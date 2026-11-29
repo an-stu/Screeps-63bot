@@ -10,6 +10,9 @@
  *   ② 两人 → 不抢容器格（走原来的选点，容器格被别人预占时尤其不能抢）
  *   ③ 容器离控制器 > 3 格 → 站上去就升不了级，必须退回原选点
  *   ④ 没有容器（只有 link）→ 退回原选点
+ *   · 道路格不作为默认站位（用户 2026-11-29）：存下的站位在道路上时，只要
+ *     存在非道路候选就必须换过去；整片候选都是道路才保留原站位；新选点也
+ *     不会挑道路格（即使它离补给最近）。
  */
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -30,11 +33,14 @@ function extractMethod(source, header) {
     throw new Error("unterminated " + header);
 }
 
+// 测试里的「铺装」标记：lookFor 只用于判断站位格是不是路
+let roadTiles = new Set();
+
 class RoomPosition {
     constructor(x, y, roomName) { this.x = x; this.y = y; this.roomName = roomName; }
     getRangeTo(o) { return Math.max(Math.abs(this.x - o.x), Math.abs(this.y - o.y)); }
     inRangeTo(o, r) { return this.getRangeTo(o) <= r; }
-    lookFor() { return []; }
+    lookFor() { return roadTiles.has(this.x + ":" + this.y) ? [{ structureType: "road" }] : []; }
 }
 
 function makeSandbox({ upgraders, reservations = {} }) {
@@ -113,6 +119,50 @@ const linkAt = (x, y) => ({ structureType: "link", pos: new RoomPosition(x, y, "
     const container = containerAt(9, 10);
     const p = pro.getUpgradePosition(creep, controller, [container]);
     assert.equal(p, container.pos, "自己预占的容器格要照常返回");
+}
+
+// ⑥ 默认站位避开道路（用户 2026-11-29）：存下的 (10,11) 是主干道格且预占给
+//    自己；只要存在非道路候选，就必须换掉（现场 shard2_78449256_2 长期钉在
+//    E58S26 主干道 (30,37) 的回归）。
+{
+    roadTiles = new Set(["10:11"]);
+    const { pro, creep, controller } = makeSandbox({
+        upgraders: [1, 2], reservations: { "10:11": "u1" },
+    });
+    creep.memory.upgradePosition = { x: 10, y: 11, controllerId: "ctrl" };
+    const p = pro.getUpgradePosition(creep, controller, [containerAt(9, 10)]);
+    assert.ok(p, "仍然要选出站位");
+    assert.ok(!(p.x === 10 && p.y === 11), "存下的道路站位必须被放弃");
+    assert.ok(!roadTiles.has(p.x + ":" + p.y), "默认站位必须是道路以外的格");
+    assert.ok(p.getRangeTo(controller.pos) <= 3, "站位仍要在控制器 3 格内");
+    assert.deepEqual({ ...creep.memory.upgradePosition }, { x: p.x, y: p.y, controllerId: "ctrl" },
+        "新站位要写回 memory.upgradePosition");
+    roadTiles = new Set();
+}
+
+// ⑦ 极端布局：控制器 3 格内全是道路 → 保留原站位（不每 tick 重扫/改写 memory）。
+{
+    const all = new Set();
+    for (let x = 7; x <= 13; x++) for (let y = 7; y <= 13; y++) all.add(x + ":" + y);
+    roadTiles = all;
+    const { pro, creep, controller } = makeSandbox({
+        upgraders: [1, 2], reservations: { "10:11": "u1" },
+    });
+    creep.memory.upgradePosition = { x: 10, y: 11, controllerId: "ctrl" };
+    const p = pro.getUpgradePosition(creep, controller, [containerAt(9, 10)]);
+    assert.equal(p.x, 10, "整片候选都是道路时保留原 x");
+    assert.equal(p.y, 11, "整片候选都是道路时保留原 y");
+    roadTiles = new Set();
+}
+
+// ⑧ 新选点也不挑道路格：即使道路紧贴补给、离爬更近，也优先非道路格。
+{
+    roadTiles = new Set(["10:11"]);
+    const { pro, creep, controller } = makeSandbox({ upgraders: [1, 2] });
+    const p = pro.getUpgradePosition(creep, controller, [containerAt(9, 10)]);
+    assert.ok(p, "必须选出站位");
+    assert.ok(!roadTiles.has(p.x + ":" + p.y), "即使道路格离补给最近，默认也不站道路");
+    roadTiles = new Set();
 }
 
 console.log("upgrader container stance checks passed");

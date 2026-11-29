@@ -582,10 +582,17 @@ let pro = {
             }
         }
         let stored = creep.memory.upgradePosition;
+        // 道路格不作为默认站位（用户 2026-11-29）：upgrader 一站就是几百 tick，
+        // 站主干道会长期堵路。先记下 storedPosition，候选格算完后再决定：
+        // 存在非道路格就换过去；整片候选都只有道路（极端布局）才保留原站位。
+        let storedPosition;
         if (stored && stored.controllerId == controller.id) {
             let position = new RoomPosition(stored.x, stored.y, creep.room.name);
             let key = position.x + ":" + position.y;
-            if (key !== deliveryKey && key !== approachKey && !traffic?.has(key) && reservations[key] == creep.name) return position;
+            if (key !== deliveryKey && key !== approachKey && !traffic?.has(key) && reservations[key] == creep.name) {
+                storedPosition = position;
+                if (!position.lookFor(LOOK_STRUCTURES).some(s => s.structureType == STRUCTURE_ROAD)) return position;
+            }
         }
 
         let candidates = [];
@@ -599,17 +606,26 @@ let pro = {
                 let supplyPenalty = supplyRanges.filter(range => range > 1).length;
                 let supplyRange = supplyRanges.reduce((sum, range) => sum + range, 0);
                 let structures = position.lookFor(LOOK_STRUCTURES);
-                let paved = structures.some(structure => structure.structureType == STRUCTURE_CONTAINER || structure.structureType == STRUCTURE_ROAD);
-                candidates.push({position:position, supplyPenalty:supplyPenalty, supplyRange:supplyRange, paved:paved ? 0 : 1,
+                // 升级爬默认站非道路格：道路只用于去 link/container 取能量时路过。
+                // 容器格是工作格（货车要交付），同等条件下也尽量让开。
+                let onRoad = structures.some(structure => structure.structureType == STRUCTURE_ROAD);
+                let onContainer = structures.some(structure => structure.structureType == STRUCTURE_CONTAINER);
+                candidates.push({position:position, supplyPenalty:supplyPenalty, supplyRange:supplyRange,
+                    roadPenalty:onRoad ? 1 : 0, containerPenalty:onContainer ? 1 : 0,
                     travel:creep.pos.getRangeTo(position), order:(x * 53 + y * 97 + textHash(creep.name)) % 997});
             }
         }
-        candidates.sort((left, right) => left.supplyPenalty - right.supplyPenalty || left.supplyRange - right.supplyRange || left.paved - right.paved
+        candidates.sort((left, right) => left.roadPenalty - right.roadPenalty
+            || left.supplyPenalty - right.supplyPenalty || left.supplyRange - right.supplyRange
+            || left.containerPenalty - right.containerPenalty
             || left.travel - right.travel || left.order - right.order);
         if (!candidates.length) {
+            if (storedPosition) return storedPosition;
             delete creep.memory.upgradePosition;
             return undefined;
         }
+        // 所有候选都是道路时保留原站位，避免每 tick 重扫/改写 memory。
+        if (storedPosition && candidates[0].roadPenalty > 0) return storedPosition;
         let selected = candidates[0].position;
         reservations[selected.x + ":" + selected.y] = creep.name;
         creep.memory.upgradePosition = {x:selected.x, y:selected.y, controllerId:controller.id};
