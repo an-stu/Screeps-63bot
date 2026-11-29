@@ -1,3 +1,9 @@
+## v0.78.392 — 运输模块加入整包清单
+
+- `deploy/core-modules.json` 漏了新增的 `strategy_crossShardHaul`，整包部署只写了
+  75 个模块，main.js 的钩子因 `global.StrategyCrossShardHaul` 不存在而空转。
+  补进清单并同步 `uploadedModules = 76`。
+
 ## v0.78.391 — 跨 shard 资源运输（GH 强化补给）
 
 - 新增 `StrategyCrossShardHaul`：按 `Memory.crossShardHauls[目标房]` 配置，从
