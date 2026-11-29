@@ -976,7 +976,7 @@ console.log("outer defense adjacent combat: stay put and attack");
         owner:{username:"Invader"},pos:makePos(x,y,roomName)});
     const striker = invader("striker",2,11,[...parts("tough",2,"GO"),...parts("move",5),
         ...parts("ranged_attack",1,"KO"),...parts("work",1,"ZH"),...parts("attack",1,"UH")]);
-    const healer = invader("healer",3,10,[...parts("move",5),...parts("heal",5,"LO")]);
+    const healer = invader("healer",5,10,[...parts("move",5),...parts("heal",5,"LO")]);
     let hostiles = [striker,healer], structures = [], spawns = [];
     const room = {name:roomName,find(type) {
         return type === CONSTANTS.FIND_HOSTILE_CREEPS ? hostiles : type === CONSTANTS.FIND_HOSTILE_STRUCTURES ? structures : [];
@@ -1010,7 +1010,21 @@ console.log("outer defense adjacent combat: stay put and attack");
     ready.headTask = () => task;ctx.Game.creeps.ready = ready;
     assert.equal(station.trySpawnOuterDefenser(roomName,home,true),null,"reuse a capable local defender");
     ctx.Creep.prototype.outerDefense.call(ready);
-    assert.deepEqual(ready.calls,[["attack","healer"]],"melee attack must not be cancelled by self-heal");
+    assert.deepEqual(ready.calls,[["attack","striker"]],"两个 Invader 先打最近的（striker 距离 1，healer 距离 3）");
+    ready.calls.length = 0;
+    // 同距离时按非 heal 优先，仍然不会固定先打 healer。
+    striker.pos = makePos(2,11,roomName);
+    healer.pos = makePos(3,10,roomName);
+    hostiles = [striker,healer];tick();
+    ctx.Creep.prototype.outerDefense.call(ready);
+    assert.deepEqual(ready.calls,[["attack","striker"]],"距离相同时优先非 heal 目标");
+    ready.calls.length = 0;
+    // healer 更近时仍然先打 healer：选目标是按距离，不是固定反 heal。
+    striker.pos = makePos(3,13,roomName);
+    healer.pos = makePos(3,10,roomName);
+    hostiles = [striker,healer];tick();
+    ctx.Creep.prototype.outerDefense.call(ready);
+    assert.deepEqual(ready.calls,[["attack","healer"]],"最近的是 healer 时先打 healer");
     ready.calls.length = 0;
     hostiles = [striker];tick();
     ctx.Creep.prototype.outerDefense.call(ready);

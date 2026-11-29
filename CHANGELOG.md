@@ -1,3 +1,12 @@
+## v0.78.402 — 双 Invader 防守先打最近目标
+
+- 用户 2026-11-29：两个外矿 Invader 时，defenser 先打**距离最近**的，不再固定
+  先打 heal 单位。`outerInvaderDuoIntel` 的 heal 排序只保留给可行性预算
+  （按最坏情况估算）；实战 `fightOuterInvaderDuo` 按 `getRangeTo` 选目标，
+  距离相同时优先非 heal 目标、再按 id 稳定排序。
+- 回归：`outer-defense` 覆盖「近的是 striker → 打 striker」「同距离 → 非 heal」
+  「近的是 healer → 打 healer」三种情况。
+
 ## v0.78.401 — 固化外矿 defenser 的 spawn 顺序
 
 - 用户 2026-11-29：defenser 还要排在 upgrader 与 mineral 之前。实际调用顺序

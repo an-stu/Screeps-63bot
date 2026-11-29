@@ -3068,6 +3068,9 @@ let pro = {
         if (pro.defenseHostileStructures(room).some(s => s.structureType === STRUCTURE_TOWER
             || s.structureType === STRUCTURE_RAMPART || s.structureType === STRUCTURE_INVADER_CORE
             || s.structureType === STRUCTURE_KEEPER_LAIR)) return;
+        // 这个顺序只用于**可行性预算**（按最坏情况先算掉 heal 单位）。
+        // 实战选目标在 fightOuterInvaderDuo 里按距离重排，见用户 2026-11-29：
+        // 「两个 Invader 先打近的，而不是固定先打 heal」。
         const targets = invaders.map(pro.outerInvaderDuoStats)
             .sort((a,b) => b.heal - a.heal || (a.id < b.id ? -1 : 1));
         // A melee defender can intercept a melee attacker with a supporting
@@ -3127,7 +3130,15 @@ let pro = {
             if (creep.hits < creep.hitsMax) creep.heal(creep);
             return pro.outerRetreatMove(creep, false);
         }
-        const target = live.find(c => c.id === targets[0].id);
+        // 先打最近的：距离相同时优先非 heal 目标（heal 在后），再按 id 稳定排序。
+        const statsById = new Map(targets.map(t => [t.id, t]));
+        const target = live.slice().sort((a,b) => {
+            const range = creep.pos.getRangeTo(a) - creep.pos.getRangeTo(b);
+            if (range) return range;
+            const heal = (statsById.get(a.id)?.heal || 0) - (statsById.get(b.id)?.heal || 0);
+            if (heal) return heal;
+            return a.id < b.id ? -1 : 1;
+        })[0];
         creep.memory.targetId = target.id;
         if (creep.attack(target) === OK) return; // no self-heal intent may cancel this attack
         if (creep.hits < creep.hitsMax) creep.heal(creep);
