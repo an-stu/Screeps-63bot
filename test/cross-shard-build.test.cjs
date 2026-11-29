@@ -901,4 +901,29 @@ function runExec(sb, time) {
     assert.deepEqual(intents,[["near","transfer","spawn1"]],"hive refill still comes first");
 }
 
+// 20. Spawn destroyed after bootstrap completion: the persisted
+//     room.memory.crossShardBootstrap must restore the build config even though
+//     Memory.crossShardBuilds[room] was deleted at COMPLETE, and a builder wave
+//     must be dispatched again (owned RCL3 spawnless room).
+{
+    const sb = makeWorld({ensureCreatesSite:true});
+    const bootstrap = {originShard:"shard3", spawnRoom:"E49S31", builders:2,
+        path:{path:[{shard:"shard3", roomName:"E50S30", x:15, y:5}]}};
+    makeRoom(sb, "E51S29", {level:3, spawns:[], sites:[],
+        memory:{structMap:{spawn:"encoded"}, crossShardBootstrap:bootstrap}});
+    sb.Memory.crossShardBuilds = {};      // completed room left only the empty map
+    runExec(sb, 2000);
+    const cfg = sb.Memory.crossShardBuilds.E51S29;
+    assert.ok(cfg, "spawnless owned room must restore its bootstrap config");
+    assert.equal(cfg.originShard, "shard3");
+    assert.equal(cfg.spawnRoom, "E49S31");
+    runExec(sb, 2005);
+    const reqs = world.missions.filter(m => m.mission.func == "spawnCrossShardBuilder");
+    assert.equal(reqs.length, 1, "recovered config must dispatch a builder wave");
+    assert.equal(reqs[0].toShard, "shard3");
+    assert.equal(reqs[0].mission.data.targetRoomName, "E51S29");
+    assert.equal(reqs[0].mission.data.spawnRoom, "E49S31");
+    assert.equal(reqs[0].mission.data.role, "crossShardBuilder");
+}
+
 console.log("cross-shard build checks passed");
