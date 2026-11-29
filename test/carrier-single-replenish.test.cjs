@@ -158,6 +158,26 @@ function mkRoom({ cap = 12900, avail = 11154, storageEnergy = 0, carriers = 1, k
 }
 
 {
+    // ── ⑦ 接班制：2 只编制里有一只即将老死 ⇒ 不等它死就补一只 ─────────────
+    const { High, spawned } = load();
+    const room = mkRoom({ carriers: 2, busyAvg: 0.69 });
+    // 满配体型在测试桩里是 5 部件：接班窗口 = 5×3 + 3 = 18 tick。
+    room._carriers[0].ticksToLive = 15;
+    room._carriers[1].ticksToLive = 1200;
+    High.trySpawnCarrier(room);
+    assert.equal(spawned.length, 1, "即将老死的 carrier 必须提前触发替补；实得 " + JSON.stringify(spawned));
+    assert.equal(spawned[0].role, "carrier");
+}
+
+{
+    // ── ⑧ 两只都健康（TTL 远超 body×3+3）⇒ 不提前补 ──────────────────────
+    const { High, spawned } = load();
+    const room = mkRoom({ carriers: 2, busyAvg: 0.69 });
+    High.trySpawnCarrier(room);
+    assert.equal(spawned.length, 0, "满编且都在接班窗口外，不应额外孵化");
+}
+
+{
     // ── ⑥ 源码断言：n=1 的放行必须在常规补员闸里，且不能回退成裸 0.85 ────────
     const code = raw.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
     assert.ok(code.includes("let haulerSaturated = carrierCnt <= 1 ||"),

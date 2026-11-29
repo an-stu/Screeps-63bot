@@ -1,3 +1,13 @@
+## v0.78.407 — 主房 carrier 接班制（body×3 + 3 tick）
+
+- 主房 carrier 改为接班制：用满配车体计算孵化时间 `body.length×3`
+  （RCL8 50 部件 = 150 tick，RCL6 45 部件 = 135 tick），余量按用户定稿
+  只留 **3 tick**；`ttl <= body×3+3` 的车不再计入有效覆盖，立即安排替补，
+  不等老车死亡。
+- 接班分支只数「有效覆盖」（孵化中的新车算覆盖），不看 haulerSaturated；
+  编制仍由 carrierTarget 封顶，避免连环刷。
+- 回归：`carrier-single-replenish` 覆盖「即将老死提前补」与「两只健康不补」。
+
 ## v0.78.406 — 外矿容器选 source 与路端点之间的中间格
 
 - 用户 2026-11-29 澄清：容器应在**相邻 road 的那一格**，road 端点距 source

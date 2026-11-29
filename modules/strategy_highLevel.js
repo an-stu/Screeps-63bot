@@ -35,6 +35,13 @@ const POWER_SPAWN_ENERGY_FLOOR = 100000;
 const POWER_SPAWN_ENERGY_OPEN = 150000;
 
 /**
+ * 主房 carrier 接班提前量（tick）。满配 carrier 的孵化时间 = body.length × 3
+ * （50 部件 = 150 tick），余量按用户 2026-11-29 定稿只留 3 tick：
+ * 在 `ttl <= body×3 + 3` 时开始孵替补。
+ */
+const CARRIER_REPLACE_PRESPAWN = 3;
+
+/**
  * 本房没有可花的能量时**不生 worker**（用户 10-11 指示：「有的主房间没有能量
  * 就不要生产 worker 了，也用不了」）。
  *
@@ -893,6 +900,21 @@ let pro = {
         }
         if (starved && carrierCnt < carrierTarget && (global.taskDispatchThrottle === false || (Game.time + room.hashCode()) % 100 == 0)) {
             spawnCarrierNow(StationCarry.getCarrierBodyConfig(room))
+            if (room.memory.carryBusy.length > 130) room.memory.carryBusy = room.memory.carryBusy.slice(-100)
+            room.memory.carryBusy.push(0)
+            return;
+        }
+        // **接班制**：按满配车体的孵化时间提前补位，不等老车死亡。
+        // 覆盖率排除了 `ttl <= body×3 + 50` 的车（即将老死，来不及接班），
+        // 孵化中的新车算覆盖，避免连环派；因此每只老车在窗口内只补一只。
+        // 不走 haulerSaturated：利用率低不代表不需要接班，只看「有效覆盖数」。
+        let fullCarrierBody = StationCarry.getCarrierBodyConfig(room);
+        let carrierReplaceLead = fullCarrierBody.length * 3 + CARRIER_REPLACE_PRESPAWN;
+        let coveredCarrierCnt = carrierList.filter(e => e.spawning || !e.ticksToLive
+            || e.ticksToLive > carrierReplaceLead).length;
+        if (coveredCarrierCnt < carrierTarget
+            && !(StationHive.HiveNeedToFill(room) && room.energyAvailable < carrierBodyMinEnergy)) {
+            spawnCarrierNow(fullCarrierBody);
             if (room.memory.carryBusy.length > 130) room.memory.carryBusy = room.memory.carryBusy.slice(-100)
             room.memory.carryBusy.push(0)
             return;
