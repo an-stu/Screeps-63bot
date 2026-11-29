@@ -43,7 +43,7 @@ function load(opts = {}) {
         OK: 0, ERR_NOT_IN_RANGE: -9,
         SYSTEM_USERNAME: "Screeps",
         MIN_CPU: false, isSaveCpu: false,
-        isCpuFeatureEnabled: () => true,
+        isCpuFeatureEnabled: name => opts.featureOff === name ? false : true,
         Utils: { getBodyEnergyNeed: () => 2500 },
         UtilsTask: {
             taskData: (name, id, data) => ({ taskName: name, ...(data || {}) }),
@@ -147,6 +147,17 @@ function homeRoom(overrides = {}) {
     assert.equal(requests.length, 1, "同批次不得每 tick 重发");
 }
 
+// ①b 同 shard 拦截的 npcConvoy 开关（shard2 默认关闭）不得挡住跨 shard 回收。
+{
+    const { requests, S } = load({
+        rooms: { E40S30: intelRoom([cargoCreep(6, 5000)]) },
+        memory: { npcConvoyPrices: { XGH2O: 100, energy: 0.01, XKH2O: 5 } },
+        featureOff: "npcConvoy",
+    });
+    S.execSalvageIntel();
+    assert.equal(requests.length, 1, "回收只看 crossShard，不依赖 npcConvoy 拦截开关");
+}
+
 // ② 有外部威胁（不只是 NPC 小队）⇒ 不建任务，避免把车送进战场。
 {
     const foreign = {
@@ -248,6 +259,15 @@ function homeRoom(overrides = {}) {
     delete world.ctx.Memory.npcConvoySalvage.finished;
     world.S.execSalvage();
     assert.deepEqual(world.spawns.map(s => s.slot), ["scout", CARGO[0]], "提前死亡且未交付必须补位");
+
+    // 跨 shard 后 origin 的 Game.creeps 查不到名字，但 crossed 在过洞时写入：
+    // 不得把已经过洞的成员当成死亡重复孵化。
+    world.ctx.Memory.npcConvoySalvage.crossed = { [CARGO[0]]: 12345 };
+    world.ctx.Memory.npcConvoySalvage.units = { scout: "deadScout", [CARGO[0]]: "deadHauler" };
+    world.spawns.length = 0;
+    world.S.execSalvage();
+    assert.deepEqual(world.spawns.map(s => s.slot), ["scout"], "crossed 的成员不得补位");
+    delete world.ctx.Memory.npcConvoySalvage.crossed;
 
     // 正在孵化的名字在 spawn.spawning 里，绝不能当成死亡重复孵化
     world.ctx.Game.rooms.E41S32.spawn[0].spawning = { name: "incScout" };

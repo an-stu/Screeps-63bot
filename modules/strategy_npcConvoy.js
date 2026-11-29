@@ -406,8 +406,10 @@ function publishSalvageIntel(intel) {
  * intel；没有视野就向任意可用 observer 申请观测（有 observer 后自动切换）。
  */
 function execSalvageIntel() {
+    // 回收不依赖同 shard 拦截的 npcConvoy 开关（shard2 上该开关是 opt-in，
+    // 默认关闭）；只要开了跨 shard 通道就能自动建任务。
     if (Game.shard.name !== SALVAGE_TARGET || MIN_CPU
-        || !isCpuFeatureEnabled("npcConvoy") || !isCpuFeatureEnabled("crossShard")
+        || !isCpuFeatureEnabled("crossShard")
         || !global.ManagerCrossShard) return;
     const room = Game.rooms[SALVAGE_ROOM];
     if (!room) {
@@ -672,12 +674,12 @@ function execSalvage() {
     for (const slot of ["scout",...cfg.cargo]) {
         const current = units[slot];
         if (current) {
-            // Game.creeps 里查不到也可能是正在孵化（150 部件要 450 tick），
-            // 只有确认既不在队列、又没交付过，才允许补位。
+            // 跨 shard 后 origin 上 Game.creeps 查不到，不能当成死亡重复孵：
+            // crossed 在过洞那一刻写进 cfg。仍在本 shard 队列里的名字也算活着。
             const alive = Game.creeps[current]
                 || room.spawn.some(s => s.spawning && s.spawning.name === current);
             const delivered = slot === "scout" ? !!cfg.ready : cfg.finished?.[slot] !== undefined;
-            if (alive || delivered) continue;
+            if (alive || delivered || cfg.crossed?.[slot]) continue;
             delete units[slot];
         }
         if (!room.spawn.some(s => !s.spawning && !room.spawnedMap?.[s.id] && s.isActive())) continue;
@@ -700,11 +702,12 @@ function execSalvage() {
 function salvageCross(creep, from, destination) {
     const portal = portalPositions(creep.room).find(p => p.pos.x === from.x && p.pos.y === from.y
         && p.destination?.shard === destination);
-    if (!portal) return;
+    if (!portal) return false;
     creep.addTask(UtilsTask.taskData("moveCrossShardByPath",undefined,{
         path:[from], expectedDestShard:destination, peaceful:true,
     }));
     creep.execLastTask();
+    return true;
 }
 
 function salvageUnboost(creep,task) {
@@ -795,10 +798,16 @@ Creep.prototype.npcConvoySalvage = function () {
             return salvageReturn(this,task);
         }
         if (this.room.name !== SALVAGE_ROOM) return followRoute(this,SALVAGE_ROUTE,1);
-        if (scout || cfg.ready?.available.includes(task.slot)) return salvageCross(this,SALVAGE_OUT,SALVAGE_TARGET);
+        if (scout || cfg.ready?.available.includes(task.slot)) {
+            if (salvageCross(this,SALVAGE_OUT,SALVAGE_TARGET))
+                (cfg.crossed || (cfg.crossed = {}))[task.slot] = Game.time;
+            return;
+        }
         if (cfg.ready) return salvageReturn(this,task);
         if (salvageStageCurrent(cfg.stageHint) && cfg.stageHint.slots.includes(task.slot)) {
-            return salvageCross(this,SALVAGE_OUT,SALVAGE_TARGET);
+            if (salvageCross(this,SALVAGE_OUT,SALVAGE_TARGET))
+                (cfg.crossed || (cfg.crossed = {}))[task.slot] = Game.time;
+            return;
         }
         const slot = SALVAGE_WAIT[task.cargo.indexOf(task.slot)];
         if (!slot) return salvageReturn(this,task);

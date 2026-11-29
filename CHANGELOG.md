@@ -1,3 +1,15 @@
+## v0.78.414 — 回收自动化修复：不依赖 npcConvoy 开关；跨洞成员不重复孵化
+
+- 线上发现 1：shard2 的 `Memory.cpuFeatures.npcConvoy` 是 opt-in 且未开启，
+  v0.78.413 的 `execSalvageIntel` 用它当闸门 ⇒ 永远不建任务。回收本身不攻击、
+  只走跨 shard 通道，改为只看 `crossShard`（shard2 已开）。
+- 线上发现 2：成员过洞后 origin（shard3）的 `Game.creeps` 查不到名字，v0.78.413
+  的补位逻辑把它当成死亡，会重复孵化（已实测多孵了一只 scout）。现在过洞成功
+  时在 cfg 写 `crossed[slot]`，`execSalvage` 见到 crossed 不再补位；正在
+  `spawn.spawning` 队列里的名字仍算活着。
+- 测试：npc-convoy-salvage-auto 增加「npcConvoy 关闭仍投递 intel」和
+  「crossed 成员不补位」两个回归用例。
+
 ## v0.78.413 — NPC 小队全自动回收：发现即建任务、贴身抢墓碑、按精确死亡 tick 开抢
 
 - 用户 2026-11-30：把 E40S30 回收写成自动化；scouter 看虫洞房、有 observer 后
