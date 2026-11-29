@@ -1,3 +1,16 @@
+## v0.78.398 — 外矿清场即恢复，停产与满仓矿优先补员
+
+- 亲眼确认 Invader 清零，或仅有 Invader 的旧撤退记录按寿命到期后，不再用更长的旧敌情把采运留在闸外。仍尊重更新的玩家敌情、Keeper 和 Invader Core。
+- 防守只约束当前矿。主房 keeper、worker、carrier 先补；剩余 Spawn 先给安全且无矿工的矿，再给有满容器却无对应车的矿。保留者不抢恢复档，正常时仍有优先机会。
+- 撤退沿主房路线；出矿后在同室再向内至少两格，已远离边界则不折回。战后防守爬会自疗并接近伤员，贴身后优先治疗队友，不在战斗中抢近战动作。
+- 将已在游戏运行的双 Invader 单近战分支纳入仓库：适打时复用防守爬或出 10 ATTACK、1 HEAL、11 MOVE，不强化，不追补来不及接战的旧目标。
+
+## v0.78.398 — 循环任务去重
+
+- deliver 与 return 原先各压一条 `crossShardHaulRestock`，回程成功后任务栈会
+  同时存在两条装货任务并逐圈堆积。改为 deliver 只压 `crossShardHaulReturn`，
+  过洞后由 return 补 `restock + moveCrossShardByPath`，一圈只有一条装货任务。
+
 ## v0.78.397 — 运输回执按实际转移量记账
 
 - 0.78.396 的回执沿用 `amount - store` 计算；实测 transfer 后同一 tick 读

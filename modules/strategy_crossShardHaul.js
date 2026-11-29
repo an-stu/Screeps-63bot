@@ -244,7 +244,8 @@ Creep.prototype.crossShardHaulDeliver = function () {
     sendReceipt(this, task, delivered, canLoop, trip);
     this.popTask();
     if (canLoop) {
-        this.addTask([restockTaskFrom(task), returnTaskFrom(task)]);
+        // 只排回程；restock + 去程由 crossShardHaulReturn 过洞后补，避免重复压栈。
+        this.addTask([returnTaskFrom(task)]);
         this.execLastTask();
     } else {
         this.addTask([UtilsTask.taskData("crossShardHaulRetire")]).execLastTask();

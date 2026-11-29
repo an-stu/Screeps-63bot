@@ -210,7 +210,8 @@ function mkJob(overrides = {}) {
     assert.equal(receipts[0].mission.data.loop, true, "TTL 足够时必须回程继续搬");
     assert.equal(creep.memory.haulTripTicks, 300, "首次到达用 1500-ticksToLive 记录单程耗时");
     assert.ok(creep.memory.tasks.some(t => t.taskName == "crossShardHaulReturn"), "循环任务里必须有回程");
-    assert.ok(creep.memory.tasks.some(t => t.taskName == "crossShardHaulRestock"), "回程后要重新装货");
+    assert.equal(creep.memory.tasks.filter(t => t.taskName == "crossShardHaulRestock").length, 0,
+        "装货任务由回程过洞后补，不能与回程同时压栈（会重复）");
     assert.ok(!creep.dead, "不能交付完就自杀");
 }
 
