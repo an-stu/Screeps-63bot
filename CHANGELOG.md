@@ -1,3 +1,13 @@
+## v0.78.412 — scouter 监视先判空闲 spawn / 能量，避免置脏 spawnFailure
+
+- v0.78.411 的 `execScoutWatch` 无条件调 `StationHive.trySpawn`：E41S29 的
+  spawn 正忙时每 tick 都失败并置 `spawnFailure`，会连累本 tick 后续
+  rescue/aid/mineral 孵化（同 0.78.406 外矿补员的教训）。
+- 改为先检查「有空闲且可用的 spawn」和「可用能量 ≥ 50（1 MOVE）」，
+  不满足就静默等下一 tick；命中才清 `spawnFailure` 并孵化，失败不占
+  3000 tick 窗口。
+- 测试：npc-convoy-scout-watch 增加 spawn 全忙 / 能量不足两个负例。
+
 ## v0.78.411 — 每 3000 tick 派 scouter 监视 E40S30 / E50S30
 
 - 用户 2026-11-29：观察 shard2/E40S30 的 NPC 小队，用现有逻辑经 shard3 搬运

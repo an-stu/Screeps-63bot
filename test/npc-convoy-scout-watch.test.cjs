@@ -14,7 +14,9 @@ function load(opts = {}) {
     const homes = {};
     function home(name, existing = []) {
         return homes[name] = {
-            name, my: true, spawn: [{}], spawnFailure: false,
+            name, my: true, level: 8, spawnFailure: false,
+            spawn: [{ spawning: null, isActive: () => true }],
+            getEnergyAvailable: () => opts.energy === undefined ? 2300 : opts.energy,
             creeps: role => role === "scouter" ? existing : [],
         };
     }
@@ -84,6 +86,22 @@ function load(opts = {}) {
     const b = load({ feature: false });
     b.S.execScoutWatch();
     assert.equal(b.calls.length, 0, "scouter 功能关闭时不派");
+}
+
+// ⑤ spawn 正忙或能量不够：不调 trySpawn（失败会置 spawnFailure 连累本 tick
+//    后续 rescue/aid/mineral 孵化），也不记录 3000 tick 窗口，下一 tick 再试。
+{
+    const busy = load();
+    for (const room of Object.values(busy.ctx.Game.rooms)) {
+        room.spawn = [{ spawning: { name: "x" }, isActive: () => true }];
+    }
+    busy.S.execScoutWatch();
+    assert.equal(busy.calls.length, 0, "spawn 全忙时不得尝试孵化");
+    assert.deepEqual({ ...busy.ctx.Memory.npcConvoyScout }, {}, "失败不得占用 3000 tick 窗口");
+
+    const poor = load({ energy: 10 });
+    poor.S.execScoutWatch();
+    assert.equal(poor.calls.length, 0, "能量不够 50 时不得尝试孵化");
 }
 
 console.log("npc convoy scout watch: OK");

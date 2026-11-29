@@ -313,6 +313,10 @@ function execScoutWatch() {
         if (existing) continue;
         const last = Number(state[watch.room]);
         if (Number.isFinite(last) && Game.time - last < SCOUT_WATCH_INTERVAL) continue;
+        // 空闲 spawn + 够付 50 能量才试：失败会置 spawnFailure，挡掉本 tick
+        // 后续的 rescue/aid/mineral 孵化；不满足就静默等下一 tick。
+        if (home.getEnergyAvailable() < 50) continue;
+        if (!home.spawn.some(e => !e.spawning && (home.level == 8 || e.isActive()))) continue;
         const task = UtilsTask.taskOutView("scoutwatch:" + watch.room, watch.room,
             watch.x, watch.y, "goToPop");
         home.spawnFailure = false;
