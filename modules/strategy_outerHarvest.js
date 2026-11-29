@@ -51,7 +51,16 @@ let pro = {
             // clearance marker. Only accept it when later than hostile intel.
             const clean = hostileAt <= (mem?.outerInvaderClearedAt || 0)
                 || (lastInvaders?.n === 0 && !lastInvaders.otherHostiles && lastInvaders.t > hostileAt);
-            return !clean && Game.time - hostileAt < OUTER_HOSTILE_MEMORY_TICKS;
+            if (clean) return false;
+            // 无视野且最后目击的只是 Invader：用**那次目击时它的剩余 TTL**
+            // 推算安全时刻（用户 2026-11-29），不套固定 3000 tick。若之后又看到
+            // 过其它敌对爬（keeper/玩家），lastInvaders 不覆盖新的 hostileAt，
+            // 退回固定记忆窗口。
+            let invaderExpire = lastInvaders && !lastInvaders.otherHostiles
+                && lastInvaders.t >= hostileAt && Number.isFinite(lastInvaders.expireAt)
+                ? lastInvaders.expireAt : null;
+            if (invaderExpire !== null) return Game.time <= invaderExpire;
+            return Game.time - hostileAt < OUTER_HOSTILE_MEMORY_TICKS;
         }
         let hostiles = room.getHostileCreeps?.() ?? room.find(FIND_HOSTILE_CREEPS);
         // 只剩没有攻击部件的 Invader（heal-only）视为安全；其它敌对爬仍算威胁。

@@ -1,3 +1,16 @@
+## v0.78.405 — 外矿容器选路侧 + 无视野按 Invader TTL 判安全
+
+- 后续外矿 source 容器不再由 keeper 随机站位决定：`ensureOuterKeeperContainerSite`
+  在 source 邻格中优先选**已有道路**的格子（container 合法与 road 同格），
+  没有路时按朝主房方向 + 开阔度确定性选择。keeper 先走到该格再立容器工地，
+  road/container/keeper 工位重合，不再出现 E33S29 那种容器选到背街、
+  路与容器之间空两格的错位。
+- 无视野安全判定改用**最后目击时的 Invader 剩余 TTL**（`outerInvaderSeen.expireAt`，
+  写入时按 `Game.time + maxTtl + margin`）；有视野仍只看实时威胁，不套 TTL。
+  若此后又见过其它敌对爬，才退回原来的固定 3000 tick 记忆窗口。
+- 回归：`outer-road-keeper-tile` 断言容器优先选 source 邻格的道路；
+  `outer-recovery-dispatch` 断言无视野下 TTL 到期前后与固定窗口兜底。
+
 ## v0.78.404 — 外矿缓存路校验起点贴容器
 
 - 用户 2026-11-29：shard2/E33S29 的 road 终点与 container 之间空着 (35,22)。

@@ -483,9 +483,7 @@ Creep.prototype.harvestEnergyOuterKeeper = function () {
                 this.transfer(container, RESOURCE_ENERGY);
             }
         }
-        if (!container && this.ticksToLive % 7 == 0) {
-            this.pos.createConstructionSite(STRUCTURE_CONTAINER)
-        }
+        if (!container) pro.ensureOuterKeeperContainerSite(this, source);
         if (this.store.getFreeCapacity(RESOURCE_ENERGY) < this.getPartCnt(WORK) * 2) {
             let constructionSite = this.room.constructionSite ? this.room.constructionSite.filter(e => e.pos.isNearTo(this)).head() : undefined;
             // let inBuild=false;
@@ -2425,6 +2423,86 @@ let pro = {
         return typeof LOOK_CONSTRUCTION_SITES != "undefined"
             && room.lookForAt(LOOK_CONSTRUCTION_SITES, x, y).some(s => s.structureType == STRUCTURE_CONTAINER);
     },
+    /**
+     * 外矿 source 容器选址：优先 source 邻格中**已有道路**的那格。
+     * 容器合法地与 road/rampart 同格（现网 E34S29/E41S29 等都这样），
+     * 这样容器、keeper 工位、运输路三者重合，不会出现「路在 35,21、
+     * 容器在 35,23、中间 35,22 空两格」的错位（E33S29 实测）。
+     * 没有道路时按「朝主房方向 + 邻格开阔度」挑，保证确定性。
+     */
+    preferredOuterSourceContainerPosition(room, source) {
+        if (!room || !source || !source.pos) return;
+        if (!Game.map || typeof Game.map.getRoomTerrain != "function") return;
+        let terrain = Game.map.getRoomTerrain(room.name);
+        let parse = name => {
+            let m = /^([WE])(\d+)([NS])(\d+)$/.exec(name || "");
+            return m ? {x:(m[1] == "W" ? -1 : 1) * +m[2], y:(m[3] == "S" ? -1 : 1) * +m[4]} : null;
+        };
+        let homeName = pro.outerHomeRoom(room.name);
+        let a = parse(room.name), b = homeName && parse(homeName);
+        let homeVec = a && b ? {x:b.x - a.x, y:b.y - a.y} : null;
+        let candidates = [];
+        for (let dx = -1; dx <= 1; dx++) {
+            for (let dy = -1; dy <= 1; dy++) {
+                if (!dx && !dy) continue;
+                let x = source.pos.x + dx, y = source.pos.y + dy;
+                if (x < 1 || x > 48 || y < 1 || y > 48) continue;
+                if (terrain.get(x, y) & TERRAIN_MASK_WALL) continue;
+                let structures = room.lookForAt(LOOK_STRUCTURES, x, y) || [];
+                if (structures.some(st => st.structureType != STRUCTURE_ROAD
+                    && st.structureType != (typeof STRUCTURE_RAMPART != "undefined" ? STRUCTURE_RAMPART : "rampart"))) continue;
+                let sites = (typeof LOOK_CONSTRUCTION_SITES != "undefined" && room.lookForAt)
+                    ? room.lookForAt(LOOK_CONSTRUCTION_SITES, x, y) || [] : [];
+                if (sites.some(st => st.structureType != STRUCTURE_ROAD)) continue;
+                let hasRoad = structures.some(st => st.structureType == STRUCTURE_ROAD);
+                let nearRoad = 0;
+                for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+                    if ((!ox && !oy) || terrain.get(x + ox, y + oy) & TERRAIN_MASK_WALL) continue;
+                    let at = room.lookForAt(LOOK_STRUCTURES, x + ox, y + oy) || [];
+                    if (at.some(st => st.structureType == STRUCTURE_ROAD)) nearRoad++;
+                }
+                let open = 0;
+                for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+                    if ((!ox && !oy) || terrain.get(x + ox, y + oy) & TERRAIN_MASK_WALL) continue;
+                    open++;
+                }
+                let toward = homeVec ? homeVec.x * dx + homeVec.y * dy : 0;
+                candidates.push({x, y, road:hasRoad ? 0 : 1, nearRoad:-nearRoad,
+                    toward:-toward, open:-open});
+            }
+        }
+        if (!candidates.length) return;
+        candidates.sort((l, r) => l.road - r.road || l.nearRoad - r.nearRoad
+            || l.toward - r.toward || l.open - r.open || l.x - r.x || l.y - r.y);
+        return {x:candidates[0].x, y:candidates[0].y, roomName:room.name};
+    },
+    /** 外矿 source 容器不存在时：把 keeper 定到优选格并在那里立容器工地。 */
+    ensureOuterKeeperContainerSite(creep, source) {
+        if (!creep || !source || !creep.room) return;
+        let room = creep.room;
+        let sites = (typeof FIND_MY_CONSTRUCTION_SITES != "undefined" && typeof room.find == "function")
+            ? room.find(FIND_MY_CONSTRUCTION_SITES) || []
+            : room.constructionSite || [];
+        let existing = sites.find(site => site.structureType == STRUCTURE_CONTAINER && site.pos.isNearTo(source.pos));
+        if (existing) {
+            if (!creep.pos.isEqualTo(existing)) creep.moveTo(existing, {range:0});
+            return;
+        }
+        let pos = pro.preferredOuterSourceContainerPosition(room, source);
+        if (!pos) {
+            if (creep.ticksToLive % 7 == 0 && typeof creep.pos.createConstructionSite == "function") {
+                creep.pos.createConstructionSite(STRUCTURE_CONTAINER);
+            }
+            return;
+        }
+        if (!creep.pos.isEqualTo(pos)) {
+            creep.moveTo(pos, {range:0});
+            return;
+        }
+        if (creep.ticksToLive % 7 == 0 && typeof room.createConstructionSite == "function") {
+            room.createConstructionSite(pos.x, pos.y, STRUCTURE_CONTAINER);
+        }
+    },
     /** Energy-source and upgrade-container work tiles, once per visible room and tick. */
     outerRoadSourceContainerTileSet(room) {
         if (!room) return new Set();
@@ -3221,7 +3299,17 @@ let pro = {
         let mem = Memory.rooms[room.name] || (Memory.rooms[room.name] = {});
         let seen = mem.outerInvaderSeen;
         if (!seen || seen.n !== threatCount || Boolean(seen.otherHostiles) !== Boolean(otherHostiles) || Game.time - seen.t >= 50) {
-            mem.outerInvaderSeen = {n:threatCount, t:Game.time, otherHostiles:otherHostiles || undefined};
+            // 无视野安全判定要用**最后目击时 Invader 的剩余 TTL**：把到期 tick
+            // 一起落盘，失视野后不再用固定 3000 tick 窗口猜。
+            let ttl = null;
+            for (let invader of aggressive) {
+                let left = Number(invader.ticksToLive);
+                if (Number.isFinite(left) && left >= 0 && (ttl === null || left > ttl)) ttl = left;
+            }
+            let expireAt = ttl === null ? undefined
+                : Game.time + ttl + OUTER_INVADER_EXPIRE_MARGIN;
+            mem.outerInvaderSeen = {n:threatCount, t:Game.time, otherHostiles:otherHostiles || undefined,
+                maxTtl:ttl === null ? undefined : ttl, expireAt:expireAt};
         }
         return n;
     },

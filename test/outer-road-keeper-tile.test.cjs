@@ -28,6 +28,8 @@ const methods = [
     "outerRoadWalkable(path, data)",
     "blueprintWalkableSet(room)",
     "structMapPositions(value)",
+    "    outerHomeRoom(mineRoom) {",
+    "preferredOuterSourceContainerPosition(room, source)",
     "outerRoadRoomCallback(roomName, useBlueprint, homeRoom, mergePaths)",
     "outerRoadLocalDetour(path, first, last)",
     "spliceOuterRoadWorkTiles(path, crossingSig)",
@@ -93,7 +95,7 @@ const sandbox = {
     OUTER_ROAD_SOURCE_CONTAINER_COST: 40,
     PathFinder: {CostMatrix},
     Utils: {decodePosArray: value => value === "planned" ? [{x: 19, y: 20}, {x: 29, y: 18}] : []},
-    Game: {rooms: {"E41S29": room}, map: {getRoomTerrain: () => terrain},
+    Game: {rooms: {"E41S29": room}, flags: {}, map: {getRoomTerrain: () => terrain},
         getObjectById: id => id === "upgC" ? structures[1] : null},
     console: {log() {}},
 };
@@ -127,6 +129,20 @@ assert.equal(cm.get(34, 11), 2, "源格本身不按容器工位惩罚（普通�
 // 3) 道路工地与不可走地形口径不变
 assert.equal(cm.get(33, 13), 1, "道路工地仍按已修好计 1");
 assert.equal(cm.get(37, 12), 255, "墙仍然封死");
+
+// 3a) 外矿 source 容器优先选 source 邻格中已有道路的那格：容器合法与 road
+// 同格，keeper/容器/运输路重合，不会出现 E33S29 那种路在 35,21、容器在
+// 35,23、中间空两格的错位。
+{
+    const preferred = pro.preferredOuterSourceContainerPosition(room, sources[0]);
+    assert.ok(preferred, "必须返回一个 source 邻格");
+    assert.equal(preferred.roomName, "E41S29");
+    assert.equal(preferred.y, 12);
+    assert.ok([33, 34, 35].includes(preferred.x),
+        "应选 source (34,11) 邻格中已有 road 的那一行（33~35,12），而不是背街格");
+    const at = structures.filter(s => s.pos.x === preferred.x && s.pos.y === preferred.y);
+    assert.ok(at.some(s => s.structureType === "road"), "选中的格子必须本来就有路");
+}
 
 // 3b) 主房蓝图外的既有旧路也必须是 1：若抬到 3（高于空地 2），重算会宁可
 // 走旁边草地，随后 placeOuterRoadSites 就铺出平行路（E58S25/E58S26 实测）。

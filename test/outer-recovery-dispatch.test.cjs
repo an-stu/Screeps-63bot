@@ -250,4 +250,28 @@ function sourceMemory(id, container) {
         "safe mines still dispatch their economy after defense");
 }
 
+// 无视野安全判定：Invader-only 的最后目击按它当时的剩余 TTL 到期，
+// 不再套固定 3000 tick；有新的其它敌对目标时仍用固定记忆窗口。
+{
+    const target = "W1N2";
+    const fl = flag(target, target);
+    const f = makeFixture({
+        flags: [fl],
+        rooms: {},
+        roomMemory: {[target]: {
+            lastHostileSeen: 1000,
+            outerInvaderSeen: {n: 1, t: 1000, maxTtl: 80, expireAt: 1080},
+        }},
+        distances: {[target]: 1},
+    });
+    const S = f.context.StrategyOuterHarvest;
+    f.context.Game.time = 1050;
+    assert.equal(S.roomNeedsDefense(undefined, fl), true, "未到最后目击 Invader 的 TTL 到期前仍是威胁");
+    f.context.Game.time = 1081;
+    assert.equal(S.roomNeedsDefense(undefined, fl), false, "超过最后目击 TTL 后按安全处理");
+    f.context.Game.time = 1200;
+    delete f.context.Memory.rooms[target].outerInvaderSeen.expireAt;
+    assert.equal(S.roomNeedsDefense(undefined, fl), true, "没有 TTL 记录才退回固定 3000 tick 兜底");
+}
+
 console.log("outer recovery dispatch ordering: OK");
