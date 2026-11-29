@@ -116,6 +116,16 @@ let pro = {
         if (!Memory.crossShardHauls) return;
         if (global.taskDispatchThrottle !== false && Game.time % HAUL_INTERVAL != 0) return;
         let local = Game.shard.name;
+        // 全局在途上限：Memory.crossShardHaulMaxInFlight = 1 时整个账号同时只派一只，
+        // 两个目标房按配置顺序轮流补货（用户 2026-11-29：后续就一只）。
+        let maxTotalInFlight = Number(Memory.crossShardHaulMaxInFlight);
+        if (!isFinite(maxTotalInFlight) || maxTotalInFlight <= 0) maxTotalInFlight = Infinity;
+        let totalInFlight = 0;
+        for (let name in Memory.crossShardHauls) {
+            let job = Memory.crossShardHauls[name];
+            if (!job || !validRoomName(job.targetRoom)) continue;
+            totalInFlight += Object.keys(job.inFlight || {}).length;
+        }
         for (let key in Memory.crossShardHauls) {
             let job = Memory.crossShardHauls[key];
             if (!job || !validRoomName(job.targetRoom) || !validRoomName(job.sourceRoom)
@@ -138,6 +148,7 @@ let pro = {
             if (outstanding < 50) continue;
             let maxInFlight = Math.max(1, Math.floor(job.maxInFlight || 2));
             if (Object.keys(job.inFlight).length >= maxInFlight) continue;
+            if (totalInFlight >= maxTotalInFlight) continue;
 
             let room = Game.rooms[job.sourceRoom];
             if (!room || !room.my || !room.terminal || !room.spawn || !room.spawn.length) continue;
@@ -164,6 +175,7 @@ let pro = {
             let name = StationHive.trySpawn(room, job.targetRoom, body, HAULER_ROLE, tasks);
             if (!name) continue;
             job.inFlight[name] = {amount:batch, tick:Game.time};
+            totalInFlight++;
             if (global.Logger) Logger.info("CrossShardHaul", "dispatch", key, job.resource, batch, name);
         }
     },

@@ -185,4 +185,19 @@ function mkJob(overrides = {}) {
     assert.equal(creep.dead, true, "交付后 carrier 自杀，不再占用目标房");
 }
 
+// ── 7. 全局在途上限：Memory.crossShardHaulMaxInFlight=1 时两个房只派一只 ───
+{
+    const {ctx, spawns} = load();
+    ctx.Game.rooms.E41S32 = mkRoom("E41S32", 3000);
+    ctx.Game.rooms.E49S31 = mkRoom("E49S31", 3000);
+    ctx.Memory.crossShardHauls.E41S29 = mkJob({amount:1250, batch:1250});
+    ctx.Memory.crossShardHauls.E51S29 = mkJob({
+        sourceRoom:"E49S31", targetRoom:"E51S29", amount:1250, batch:1250,
+    });
+    ctx.Memory.crossShardHaulMaxInFlight = 1;
+    ctx.StrategyCrossShardHaul.exec();
+    assert.equal(spawns.length, 1, "全局上限 1 时两个任务合计只允许一只在途");
+    assert.equal(spawns[0].room, "E41S32", "按配置顺序先补第一个目标房");
+}
+
 console.log("cross-shard haul: dispatch order, receipts, timeout retry, delivery transfer OK");
