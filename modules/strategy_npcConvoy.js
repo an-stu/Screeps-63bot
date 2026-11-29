@@ -650,7 +650,7 @@ function salvageAuto(data) {
     };
     if (deathTicks) next.deathTicks = deathTicks;
     if (same) {
-        for (const key of ["units","finished","ready","stageHint","staged","unboosted"]) {
+        for (const key of ["units","crossed","finished","ready","stageHint","staged","unboosted"]) {
             if (cfg[key]) next[key] = cfg[key];
         }
         next.launchUntil = Math.max(next.launchUntil, cfg.launchUntil || 0);
@@ -773,7 +773,9 @@ function salvageReturn(creep,task) {
     }
     const cfg = Memory.npcConvoySalvage;
     if (cfg?.id === task.id && task.slot !== "scout") {
-        (cfg.finished || (cfg.finished = {}))[task.slot] = task.delivered || 0;
+        // 重复 crew/晚到的空车不能把已交付的 5000 覆盖成 0。
+        (cfg.finished || (cfg.finished = {}))[task.slot] =
+            Math.max(cfg.finished?.[task.slot] || 0, task.delivered || 0);
         if (task.unboostAt) (cfg.unboosted || (cfg.unboosted = {}))[task.slot] = Game.time;
     }
     creep.popTask().addTask(UtilsTask.taskData("recycleCreep"));

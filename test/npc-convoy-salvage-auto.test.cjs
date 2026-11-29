@@ -203,11 +203,14 @@ function homeRoom(overrides = {}) {
     assert.equal(cfg.launchUntil, 84567000 + 1200 + 200);
     assert.deepEqual([...cfg.cargo], CARGO);
 
-    // 同批次后续 intel：保留已经孵化的单位，不重置任务窗口
+    // 同批次后续 intel：保留已经孵化的单位/过洞标记，不重置任务窗口
     cfg.units = { scout: "scout1" };
+    cfg.crossed = { [CARGO[0]]: 1 };
     ctx.Game.time += 100;
     ctx.missionFunc.npcConvoySalvageAuto({ ...data, tick: 1100, deathTick: 2200, ttl: 1100 });
     assert.equal(ctx.Memory.npcConvoySalvage.units.scout, "scout1");
+    assert.equal(ctx.Memory.npcConvoySalvage.crossed[CARGO[0]], 1,
+        "crossed 必须跨 intel 更新保留，否则会把已过洞成员当成死亡再孵一遍");
     assert.ok(ctx.Memory.npcConvoySalvage.launchUntil >= 84567000 + 1200 + 200);
 }
 

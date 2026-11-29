@@ -1,3 +1,12 @@
+## v0.78.415 — 回收任务：crossed 跨 intel 更新保留；交付记账取最大值
+
+- v0.78.414 的 `crossed` 标记没有列进 `salvageAuto` 同批次更新的保留字段：
+  下一次 intel 重发（300 tick）会把 crossed 丢掉，随后 `execSalvage` 又会把
+  已在 shard2 的成员误判为死亡并重复孵化。现在 units/crossed 一起保留。
+- 交付记账改为 `max(旧值, 本次 delivered)`：晚到的空车/重复 crew 不能把其他人
+  已交付的 5000 覆盖成 0。
+- 测试：auto 用例断言 crossed 跨 intel 更新保留。
+
 ## v0.78.414 — 回收自动化修复：不依赖 npcConvoy 开关；跨洞成员不重复孵化
 
 - 线上发现 1：shard2 的 `Memory.cpuFeatures.npcConvoy` 是 opt-in 且未开启，
