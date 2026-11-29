@@ -84,14 +84,15 @@ assert.ok(move.includes("moveOuterCarrierOnRoad(creep, task, data, 1)")
         "不得恢复「任何撤退状态下 defenser 都离场」的旧逻辑");
 }
 
-// ④ 派兵顺序：先尝试单 Invader 的 defenser，再让经济生产撤退
+// ④ 派兵顺序：defense pre-pass 必须在所有外矿经济爬之前
 {
-    const retreatIdx = strat.indexOf("StationSources.outerRetreatCheck?.(target)");
-    const defIdx = strat.indexOf("StationSources.trySpawnOuterDefenser(targetRoomName");
-    const continueIdx = strat.indexOf("if (outerRetreat) {", defIdx);
-    assert.ok(retreatIdx > 0 && defIdx > retreatIdx && continueIdx > defIdx,
-        "defenser 派发必须在撤退 continue 之前，保证单 Invader 仍有兵清理");
-    assert.ok(/if \(isInvader \|\| outerRetreat\)/.test(strat),
+    const defIdx = strat.indexOf("StationSources.trySpawnOuterDefenser");
+    const reserveIdx = strat.indexOf("StationSources.trySpawnReservers?.(room)");
+    const keeperIdx = strat.indexOf("StationSources.trySpawnOuterHarKeeper(targetRoomName");
+    const carrierIdx = strat.indexOf("StationSources.trySpawnOuterHarCarrier(targetRoomName");
+    assert.ok(defIdx > 0 && defIdx < reserveIdx && defIdx < keeperIdx && defIdx < carrierIdx,
+        "defenser pre-pass 必须排在 reserver / keeper / carrier 之前（外矿最高优先）");
+    assert.ok(/row\.needsDefense \|\| !!row\.retreat/.test(strat),
         "有威胁或撤退状态下都要尝试 defenser 派发（双怪由派兵函数评估）");
     assert.ok(/if \(!outerRetreat\) \{[\s\S]{0,300}spawnCoreBuster/.test(strat),
         "core/tower 专队只在未撤退时派");

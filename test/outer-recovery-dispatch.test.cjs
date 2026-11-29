@@ -230,4 +230,24 @@ function sourceMemory(id, container) {
     assert.deepEqual(f.events, [], "unready home economy launches no external roles");
 }
 
+// Outer defenders are the highest-priority outer role: dispatch them before
+// reserver / keeper / carrier even when a recovery or nearer mine exists.
+{
+    const threat = "W1N2", clean = "W1N3";
+    const f = makeFixture({
+        flags: [flag(threat, threat), flag(clean, clean)],
+        rooms: {[threat]: mineRoom(threat, {threatened: true}), [clean]: mineRoom(clean)},
+        roomMemory: {
+            [threat]: {stationSources: {sThreat: sourceMemory("sThreat")}},
+            [clean]: {stationSources: {sClean: sourceMemory("sClean")}},
+        },
+        distances: {[threat]: 5, [clean]: 1},
+    });
+    f.context.StrategyOuterHarvest.exec(f.home);
+    assert.equal(f.events[0], `defenser:${threat}`,
+        "threatened mine's defender must be dispatched before any outer economy role");
+    assert.ok(f.events.filter(e => /^(reservers|keeper|carrier):/.test(e)).length > 0,
+        "safe mines still dispatch their economy after defense");
+}
+
 console.log("outer recovery dispatch ordering: OK");

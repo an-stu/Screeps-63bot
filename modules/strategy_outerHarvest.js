@@ -384,6 +384,19 @@ let pro = {
         room._outerPassTick = Game.time;
         const rows = pro.orderOuterMines(room, ManagerFlags.getFlagsByPrefix("har"));
         if (!rows.length) return;
+        // 外矿 defenser 是本房**外矿相关爬里的最高优先**（用户 2026-11-29）：
+        // 先把所有受威胁 / 撤退中的矿的防守爬各要一遍，再轮到 reserver、
+        // keeper、carrier、矿工、修路。本函数在 StrategyHighLevel 里排在
+        // trySpawnHarKeeper / trySpawnCarrier 之后，因此不会挤占主房核心；
+        // homeCoreReady 不满足时更是在入口就返回。
+        for (const row of rows) {
+            if (!row.needsDefense && !row.retreat) continue;
+            const targetRoomName = row.flag.pos.roomName;
+            if (!Memory.rooms[targetRoomName]) continue;       // 没 source 记忆派不了兵
+            if (Memory.outerPaused && Memory.outerPaused[targetRoomName] > Game.time) continue;
+            StationSources.trySpawnOuterDefenser(targetRoomName, room,
+                row.needsDefense || !!row.retreat);
+        }
         let reserved = false;
         for (const {flag, rank, retreat:outerRetreat, needsDefense:isInvader} of rows) {
             // Don’t let an optional reserve take the only spawn slot from
@@ -439,11 +452,8 @@ let pro = {
             // 派/保留 1 只 defenser；明确能处理的双怪交给一只近战，否则等自然死亡。
             // 不派撤退侦察爬：有视野看到 0 即恢复，无视野用最后一次目击的 TTL。
             if (Memory.rooms[targetRoomName]) {
-                // 派兵函数内部会评估双怪是否可打；待命的采运爬与派兵仍是两条链。
-                if (isInvader || outerRetreat) {
-                    StationSources.trySpawnOuterDefenser(targetRoomName, spawnRoom,
-                        isInvader || !!outerRetreat);
-                }
+                // 防守已在循环前的 pre-pass 统一派发（外矿最高优先）；
+                // 这里只处理拆核心/拆塔专队。
                 if (!outerRetreat) {
                     // core 专队：房里有 invaderCore 就派一队去拆（规模按 core 等级）。
                     pro.spawnCoreBuster(targetRoomName, spawnRoom);
