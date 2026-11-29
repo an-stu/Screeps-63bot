@@ -645,29 +645,21 @@ let pro = {
         //
         // `room.currentEnergyAvailable` 是本 tick 的孵化预算缓存（首个 trySpawn 初始化、
         // 每次成功孵化就扣减），取它和实时能量的**小值**才是本 tick 还能花的钱。
-        // **下限必须是「最便宜的可用法体型（300）」，不能是 600。**
         //
-        // 600 的下限会强行把预算抬到 600 ⇒ `getBodyLowLevel` 造出 4 WORK 的 550
-        // 能量体型。而 RCL6 单 spawn 房的 hive 在后一次孵化之后长期停在 300~500
-        // （keeper 950、carrier 1,100~1,500 轮流抽干）⇒ 这个体型**永远付不起**，
-        // `trySpawn` 静默失败、spawn 空转，控制器进度原地不动。
-        //
-        // 2026-11-05 W26N58 实测：控制器 2,302,949 冻结 ~30 分钟，storage 161,167、
-        // 升级容器 1,870、spawn 大段空闲，hive 在 158/300/464/704 之间打转；
-        // 唯一一次冲到 1,354 时 spawn 正在孵 keeper（84084680 起 64 tick），
-        // 等它空出来 hive 又掉回 400。**这一段完全可以用 2 WORK 的退化体型顶住**。
-        //
-        // 300 = 2 WORK + 1 MOVE + 1 CARRY（`getBodyLowLevel(300)` 的 num=1 档），
-        // 比 keeper（950）便宜 ⇒ 抢不走 keeper 的孵化费（MEMORY：keeper 永远第一）。
+        // 下限不再固定 300（用户 2026-11-29）：正常状态只孵**满容量体型**，
+        // 300 = 2 WORK + 1 MOVE + 1 CARRY（`getBodyLowLevel(300)` 的 num=1 档）
+        // 只留给 emergency（0 只在岗 + 控制器进入 5,000 tick 降级余量）。
+        // 现场 shard2/E53S21（RCL3、容量 800）：hive 剩 300 时照单孵出 4 部件
+        // 2 WORK 的 upgrader，升级只有 2/tick，升级容器堆到 1,944/2,000 ——
+        // 能量白堆着；等 hive 回满再孵 6 WORK 满配才是对的。
         let cachedEnergy = room.currentEnergyAvailable === undefined
             ? room.energyAvailable : Math.min(room.energyAvailable, room.currentEnergyAvailable);
         let capacity = room.getEnergyCapacityAvailable();
-        // 高 RCL 不再为了「有只爬在升级」而孵 4 部件的小 upgrader。
-        // E56S29 RCL5（容量 1,800）实测：hive 被 keeper/carrier 抽到 300 时这里
-        // 照单孵出 WORK2/CARRY1/MOVE1（300），等 3 只正常体出生后它成了只会
-        // 占 spawn 的累赘。正常状态攒到「容量一半、至少 1,000」再孵；只有
-        // 「有效在岗 0 只 + 控制器进入 5,000 tick 降级余量」才允许退化体型顶住。
-        let minBudget = room.level >= 4 ? Math.min(capacity, Math.max(1000, Math.floor(capacity * 0.5))) : 300;
+        // RCL>=4：容量一半、至少 1,000；RCL<4：直接等满容量（小体型只允许
+        // emergency 破例）。高 RCL 的 E56S29 教训见下。
+        let minBudget = room.level >= 4
+            ? Math.min(capacity, Math.max(1000, Math.floor(capacity * 0.5)))
+            : capacity;
         let emergency = room.controller && room.controller.ticksToDowngrade < 5000
             && pro.upgraderCoverageCount(room) == 0;
         let bodyBudget = Math.min(capacity, cachedEnergy);

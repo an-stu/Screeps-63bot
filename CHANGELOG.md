@@ -4,6 +4,20 @@
 - 已有 Spawn、Hive 满、且当前工地全是道路时，选一只载能的跨 shard 援建爬升级，其他爬继续施工。首个 Spawn、容器等关键工地与 Hive 补能政策不变；RCL3 前本地仍只孵防守爬。
 - 回归覆盖双援建爬只选一只升级，以及有容器工地、Hive 缺能时不抢走建设或补能。
 
+## v0.78.386 — upgrader 体型：RCL<4 也只孵满配，小体型仅限应急
+
+- 用户 2026-11-29：shard2_78452404_4 这种小体型爬不要产（除非应急）。现场
+  shard2/E53S21 RCL3（容量 800）hive 只剩 300 时孵出
+  WORK2/CARRY1/MOVE1 的 4 部件 upgrader，升级只有 2/tick，升级容器堆到
+  1,944/2,000，能量白堆着没有及时转化为升级进度。
+- `StationUpgrade.trySpawnUpgrader` 的 `minBudget`：RCL<4 从固定 300 改为
+  **满容量**（与 RCL>=4 的「等真体型」同口径）；300 退化体只在 emergency
+  （有效在岗 0 + 控制器 <5,000 tick 降级）允许。
+- RCL1/2 容量本来就 300/550，满配仍是 300/500 体；RCL3 满配 = 6 WORK / 750。
+- 测试：upgrader-affordable-body 增加 RCL3「hive 300 等待 / 800 出 6 WORK /
+  快降级才出 2 WORK」三组；upgrader-degraded-body 的低 RCL 用例从
+  「必须出 300」改为「等满配，快降级才出 300」。
+
 ## v0.78.385 — claimCrossShard 到 RCL3 一律停派
 
 - 用户 2026-11-29：claimCrossShard 改为 RCL3 就不派了。

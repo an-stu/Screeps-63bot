@@ -19,6 +19,9 @@
  *   ①b hive 1,000（低于高 RCL 最小预算）⇒ 不派，等 hive 攒大再孵
  *      （2026-11-27 用户：E56S29 RCL5 时 hive 被抽到 300 就孵出
  *      WORK2/CARRY1/MOVE1 的 4 部件小 upgrader，不要再产这种小体型）
+ *   ①c RCL<4 也必须等满容量（2026-11-29 用户：shard2/E53S21 RCL3 的 hive
+ *      剩 300 就孵 4 部件 2 WORK upgrader，升级容器堆到 1,944/2,000；
+ *      正常只许满配，300 小体型只留给「0 只在岗 + 快降级」的应急）
  *   ② hive 2,300（满格）⇒ 体型不缩水（16 WORK / 2,100），正常运行不受影响
  *   ③ hive 900（< cap 的 40%）⇒ 不派（hive 真的在挨饿时不许抽）
  *   ④ 源码断言：`getBodyLowLevel` 必须带预算调用；strategy 侧门槛必须按容量折算
@@ -98,7 +101,7 @@ function load() {
     return { StationUpgrade: ctx.global.StationUpgrade, attempts };
 }
 
-function mkRoom({ level = 6, cap = 2300, avail = 1000, storageEnergy = 31587, upgraders = 0, downgrade = 119965 }) {
+function mkRoom({ level = 6, cap = 2300, avail = 1000, storageEnergy = 31587, upgraders = 0, downgrade = 119965, hasStorage = true }) {
     const creepList = Array.from({ length: upgraders }, (_, i) => ({
         id: "c" + i, memory: { role: "upgrader" }, ticksToLive: 900,
     }));
@@ -109,7 +112,7 @@ function mkRoom({ level = 6, cap = 2300, avail = 1000, storageEnergy = 31587, up
         energyAvailable: avail,
         energyCapacityAvailable: cap,
         currentEnergyAvailable: undefined,
-        storage: { id: "stor", store: { energy: storageEnergy } },
+        storage: hasStorage ? { id: "stor", store: { energy: storageEnergy } } : undefined,
         terminal: { id: "term", my: true, store: { energy: 50000 } },
         extension: Array.from({ length: 20 }, (_, i) => ({ id: "e" + i })),
         controller: {
@@ -162,6 +165,32 @@ function mkRoom({ level = 6, cap = 2300, avail = 1000, storageEnergy = 31587, up
     StationUpgrade.spawnUpgrader(mkRoom({ avail: 1000, storageEnergy: 30000 }));
     assert.equal(attempts.length, 0,
         "hive 1,000 < 最小预算 1,150 时必须等待，不能再产 4 部件小 upgrader");
+}
+
+{
+    // ── ①c RCL3（无 storage）hive 只有 300：等满容量，不许孵 4 部件小爬 ──
+    const { StationUpgrade, attempts } = load();
+    StationUpgrade.spawnUpgrader(mkRoom({ level: 3, cap: 800, avail: 300, hasStorage: false }));
+    assert.equal(attempts.length, 0,
+        "RCL3 hive 300 < 满容量 800：必须等待，不能再产 WORK2/CARRY1/MOVE1 小 upgrader");
+}
+
+{
+    // ── ①d RCL3 hive 满格：正常孵满配（6 WORK / 750）──
+    const { StationUpgrade, attempts } = load();
+    StationUpgrade.spawnUpgrader(mkRoom({ level: 3, cap: 800, avail: 800, hasStorage: false }));
+    assert.equal(attempts.length, 1, "hive 满格时必须孵满配 upgrader");
+    assert.equal(attempts[0].body.filter(p => p === "work").length, 6,
+        "RCL3 满配是 6 WORK，不再是 2 WORK 的小体型：" + JSON.stringify(attempts[0].body));
+}
+
+{
+    // ── ①e RCL3 + 0 只在岗 + 5,000 tick 内要降级：应急允许 300 小体型 ──
+    const { StationUpgrade, attempts } = load();
+    StationUpgrade.spawnUpgrader(mkRoom({ level: 3, cap: 800, avail: 300, downgrade: 4000, hasStorage: false }));
+    assert.equal(attempts.length, 1, "控制器快降级且 0 只在岗时必须应急补一只");
+    assert.equal(attempts[0].body.filter(p => p === "work").length, 2,
+        "应急破例才允许 2 WORK 退化体型");
 }
 
 {
@@ -219,9 +248,9 @@ function mkRoom({ level = 6, cap = 2300, avail = 1000, storageEnergy = 31587, up
         "负对照：不得再有无预算的 getBodyLowLevel() 调用（那会按 hive 满容量算体型）");
     assert.ok(/bodyBudget\s*=\s*Math\.min\(capacity,\s*cachedEnergy\)/.test(upg),
         "bodyBudget 必须取本 tick 真可用能量与容量的较小值（无强制下限，靠 minBudget 闸等待）");
-    assert.ok(/minBudget\s*=\s*room\.level\s*>=\s*4\s*\?\s*Math\.min\(capacity,\s*Math\.max\(1000,\s*Math\.floor\(capacity\s*\*\s*0\.5\)\)\)\s*:\s*300/.test(upg),
-        "RCL>=4 的 upgrader 最小预算必须是「容量一半、至少 1,000」（RCL<4 才允许 300 退化体）；"
-        + "2026-11-27 E56S29 实测：RCL5 容量 1,800 时 hive 被抽到 300 就出 4 部件小 upgrader");
+    assert.ok(/minBudget\s*=\s*room\.level\s*>=\s*4\s*\?\s*Math\.min\(capacity,\s*Math\.max\(1000,\s*Math\.floor\(capacity\s*\*\s*0\.5\)\)\)\s*:\s*capacity/.test(upg),
+        "RCL>=4 的 upgrader 最小预算必须是「容量一半、至少 1,000」；RCL<4 必须等满容量，"
+        + "300 小体型只留给 emergency（2026-11-29 shard2/E53S21 RCL3 小 upgrader 现场）");
     assert.ok(upg.includes("bodyBudget < minBudget && !emergency"),
         "攒不到最小预算时必须等待；只有 emergency（0 只在岗 + 快降级）才可破例");
     assert.ok(/zeroUpgraderNeedEnergy\s*=\s*Math\.min\(room\.getEnergyCapacityAvailable\(\)\s*\*\s*0\.4,\s*4000\)/.test(upg),

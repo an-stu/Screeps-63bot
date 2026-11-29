@@ -8,8 +8,8 @@
  *
  * 新政策：
  *   · RCL>=4：最小预算 = min(容量, max(1,000, 容量的一半))，攒不到就等待；
- *   · 唯一例外 = 有效在岗 0 只 且 控制器 < 5,000 tick 降级（emergency，允许退化体）；
- *   · RCL<4：仍允许 300 退化体（低 RCL 房 hive 本来就只有 300~800）。
+ *   · RCL<4：同样等满容量（用户 2026-11-29 shard2/E53S21 的 4 部件小爬现场）；
+ *   · 唯一例外 = 有效在岗 0 只 且 控制器 < 5,000 tick 降级（emergency，允许退化体）。
  *
  * 旧行为（hive 464 / storage 16 万 / 降级还远也立刻孵 300 体）作为负对照保留：
  * 它正是用户点名要停掉的行为。
@@ -128,10 +128,14 @@ assert.equal(rich.length, 1, "hive 满格照样能孵");
 assert.ok(rich[0].spend > 1500, `hive 满格必须按大体系孵（实际 ${rich[0].spend}）`);
 assert.ok(rich[0].spend <= 2300, "且不能超支");
 
-// ── 5. 低 RCL（<4）仍允许 300 退化体：hive 本来就只有 300~800 ────────────
+// ── 5. 低 RCL（<4）同样等满容量；300 退化体只给 emergency ─────────────────
+// 2026-11-29 shard2/E53S21：RCL3（容量 800）hive 只剩 300 时孵出 4 部件
+// WORK2/CARRY1/MOVE1，升级只有 2/tick，升级容器堆到 1,944/2,000。
 const lowRcl = run(SRC, 300, 0, 0, { level: 3, noStorage: true, cap: 800, downgrade: 50000 });
-assert.equal(lowRcl.length, 1, "RCL<4 无 storage 的房必须能出 300 小工，否则控制器停摆");
-assert.equal(costOf(lowRcl[0].body), 300);
+assert.equal(lowRcl.length, 0, "RCL3 hive 300 且降级还远 ⇒ 等满配，不许产 4 部件小爬");
+const lowRclEmergency = run(SRC, 300, 0, 0, { level: 3, noStorage: true, cap: 800, downgrade: 4000 });
+assert.equal(lowRclEmergency.length, 1, "RCL3 快降级且 0 只在岗 ⇒ 应急补一只");
+assert.equal(costOf(lowRclEmergency[0].body), 300, "应急才允许 300 能量的退化体型");
 
 // ── 6. 没钱的房不许硬抽：hive 太小（<300）时不能造空体型 ────────────────
 for (const hive of [100, 200, 250]) {
@@ -139,4 +143,4 @@ for (const hive of [100, 200, 250]) {
     for (const s of r) assert.ok(s.spend <= hive, `hive ${hive} 时孵出 ${s.spend} 能量的爬 = 超支`);
 }
 
-console.log("upgrader body floor: high-RCL waits for a real body; degraded only on downgrade emergency");
+console.log("upgrader body floor: RCL<4 waits for a full body too; degraded only on downgrade emergency");
