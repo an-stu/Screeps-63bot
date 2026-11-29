@@ -2420,8 +2420,52 @@ let pro = {
     outerRoadContainerTile(room, x, y) {
         if (!room || !room.lookForAt) return false;
         if (room.lookForAt(LOOK_STRUCTURES, x, y).some(s => s.structureType == STRUCTURE_CONTAINER)) return true;
-        return typeof LOOK_CONSTRUCTION_SITES != "undefined"
-            && room.lookForAt(LOOK_CONSTRUCTION_SITES, x, y).some(s => s.structureType == STRUCTURE_CONTAINER);
+        if (typeof LOOK_CONSTRUCTION_SITES != "undefined"
+            && room.lookForAt(LOOK_CONSTRUCTION_SITES, x, y).some(s => s.structureType == STRUCTURE_CONTAINER)) return true;
+        return pro.outerRoadReservedContainerTileSet(room).has(x + ":" + y);
+    },
+    /**
+     * 路书为 source 预留的 container 格（离 source 1 格，road 只到它外侧 2 格处）。
+     * 用户 2026-11-30：E48S29 的 (3,44)/(45,40) 不该铺 road，直接放 container。
+     * 容器还没建成、工地也还没立时，只能靠 stationSources.containerPos 记住这一格。
+     */
+    outerRoadReservedContainerTileSet(room) {
+        if (!room) return new Set();
+        let cached = room._outerRoadReservedContainerTiles;
+        if (cached && cached.tick == Game.time) return cached.tiles;
+        let tiles = new Set();
+        let sm = Memory.rooms?.[room.name]?.[pro.stationName];
+        if (sm) {
+            for (let id in sm) {
+                let d = sm[id];
+                if (d && d.containerPos && d.roomName == room.name)
+                    tiles.add(d.containerPos.x + ":" + d.containerPos.y);
+            }
+        }
+        room._outerRoadReservedContainerTiles = {tick:Game.time, tiles:tiles};
+        return tiles;
+    },
+    /**
+     * 把路书靠近 source 的相邻格裁掉：road 终点必须离 source ≥2 格，
+     * source 与 road 终点之间那一格留给 container（不铺路）。
+     * 返回 {path, containerPos}；containerPos 仅在确实裁出合法形状时给出。
+     */
+    trimOuterRoadSourceApproach(path, data) {
+        if (!path || path.length < 2 || !data || data.x === undefined || data.y === undefined)
+            return {path:path, containerPos:undefined};
+        let i = 0;
+        while (i < path.length && path[i].roomName == data.roomName
+            && Math.max(Math.abs(path[i].x - data.x), Math.abs(path[i].y - data.y)) <= 1) i++;
+        if (!i) return {path:path, containerPos:undefined};
+        let first = path[0];
+        if (Math.max(Math.abs(first.x - data.x), Math.abs(first.y - data.y)) != 1)
+            return {path:path, containerPos:undefined}; // 首点就是 source 本身，不处理
+        let next = path[i];
+        if (!next || next.roomName != data.roomName
+            || Math.max(Math.abs(next.x - data.x), Math.abs(next.y - data.y)) < 2
+            || Math.max(Math.abs(next.x - first.x), Math.abs(next.y - first.y)) > 1)
+            return {path:path, containerPos:undefined};
+        return {path:path.slice(i), containerPos:{x:first.x, y:first.y}};
     },
     /**
      * 外矿 source 容器选址：优先 source 邻格中**已有道路**的那格。
@@ -2499,6 +2543,11 @@ let pro = {
             return;
         }
         let pos = pro.preferredOuterSourceContainerPosition(room, source);
+        // 路书已经把 source 邻格定为 container 位（road 终点退到 2 格外），优先用它。
+        let station = room.memory && room.memory[pro.stationName] && room.memory[pro.stationName][source.id];
+        let reserved = station && station.containerPos;
+        if (reserved && Math.max(Math.abs(reserved.x - source.pos.x), Math.abs(reserved.y - source.pos.y)) == 1)
+            pos = {x:reserved.x, y:reserved.y, roomName:room.name};
         if (!pos) {
             if (creep.ticksToLive % 7 == 0 && typeof creep.pos.createConstructionSite == "function") {
                 creep.pos.createConstructionSite(STRUCTURE_CONTAINER);
@@ -2543,6 +2592,15 @@ let pro = {
         pro.structMapPositions(planned).forEach(p => {
             containerTiles.add((p.x != undefined ? p.x : p[0]) + ":" + (p.y != undefined ? p.y : p[1]));
         });
+        // 路书预留的 container 格（road 终点在 2 格外）：还没立工地也要当工作格保护。
+        let sm = room.memory && room.memory[pro.stationName];
+        if (sm) {
+            for (let id in sm) {
+                let d = sm[id];
+                if (d && d.containerPos && d.roomName == room.name)
+                    containerTiles.add(d.containerPos.x + ":" + d.containerPos.y);
+            }
+        }
         let tiles = new Set();
         const addTile = (x,y) => {
             let key = x + ":" + y;
@@ -2836,6 +2894,9 @@ let pro = {
         delete data.roadCompleteTick;
         delete data.roadPath;
         delete data.roadPathError;
+        // 路线形状变了：立即重铺/清理工地（尤其 source 旁被裁掉的 container 格）。
+        delete data.roadSiteBuildTick;
+        delete data.roadSiteCleanupTick;
         return pro.getOuterRoadPath(data);
     },
     /**
@@ -2867,6 +2928,15 @@ let pro = {
                 && Math.max(Math.abs(end.x - to.x), Math.abs(end.y - to.y)) <= 1
                 && startOk
                 && pro.outerRoadWalkable(cached, data)) {
+                // 旧缓存可能是「road 直接压在 source 邻格」的年代：先把 source
+                // 相邻的首点裁掉，road 终点退到 2 格外，那一格留给 container。
+                let approach = pro.trimOuterRoadSourceApproach(cached, data);
+                if (approach.containerPos && approach.path.length > 1
+                    && approach.path.length != cached.length) {
+                    if (!data.container) data.containerPos = approach.containerPos;
+                    return pro.saveOuterRoadPath(data, approach.path,
+                        pro.outerRoadSourceContainerPassThroughs(approach.path, data).join("|"));
+                }
                 let crossingSig = data.roadSourceContainerCrossingSig || "";
                 if (crossingSig && data.roadSourceContainerAttemptSig !== crossingSig) {
                     // A soft work-tile conflict merits only a small local patch:
@@ -2969,6 +3039,13 @@ let pro = {
                 roadPath = ret.path.slice(0, -1);
             }
             if (roadPath.length > 1) {
+                // road 不铺到 source 邻格：终点离 source ≥2，中间那格留给 container。
+                let approach = pro.trimOuterRoadSourceApproach(roadPath, data);
+                if (approach.containerPos && approach.path.length > 1
+                    && approach.path.length != roadPath.length) {
+                    if (!data.container) data.containerPos = approach.containerPos;
+                    roadPath = approach.path;
+                }
                 delete data.roadSourceContainerAttemptSig;
                 return pro.saveOuterRoadPath(data,roadPath,pro.outerRoadSourceContainerPassThroughs(roadPath,data).join("|"));
             }
@@ -3037,9 +3114,29 @@ let pro = {
      *  4. 每轮每个矿点最多 OUTER_ROAD_SITE_BATCH 个，避免 createConstructionSite
      *     在单个 tick 里刷爆 CPU。
      */
+    /**
+     * source 旁预留格：直接立 container 工地，并把占格的 road 工地拆掉
+     * （用户 2026-11-30：E48S29 (3,44)/(45,40) 不铺 road，直接放 container）。
+     */
+    ensureOuterRoadContainerSite(data, spawnRoom) {
+        if (!data || !data.containerPos) return;
+        if (data.container && Game.getObjectById(data.container)) return;
+        let room = Game.rooms[data.roomName];
+        if (!room || !room.lookForAt) return;
+        let x = data.containerPos.x, y = data.containerPos.y;
+        let structures = room.lookForAt(LOOK_STRUCTURES, x, y) || [];
+        if (structures.some(s => s.structureType == STRUCTURE_CONTAINER)) return;
+        if (structures.some(s => !pro.outerRoadStructureWalkable(s))) return;
+        let sites = room.lookForAt(LOOK_CONSTRUCTION_SITES, x, y) || [];
+        if (sites.some(s => s.structureType == STRUCTURE_CONTAINER)) return;
+        sites.filter(s => s.structureType == STRUCTURE_ROAD).forEach(s => s.remove());
+        if (typeof room.createConstructionSite == "function")
+            room.createConstructionSite(x, y, STRUCTURE_CONTAINER);
+    },
     placeOuterRoadSites(data, spawnRoom) {
         if (data.roadSiteBuildTick && Game.time - data.roadSiteBuildTick < OUTER_ROAD_SITE_REFRESH) return;
         data.roadSiteBuildTick = Game.time;
+        pro.ensureOuterRoadContainerSite(data, spawnRoom);
         let path = pro.getOuterRoadPath(data);
         if (!path || !path.length) return;
         let created = 0;
@@ -3050,6 +3147,8 @@ let pro = {
             if (p.x == 0 || p.x == 49 || p.y == 0 || p.y == 49) continue;
             let room = Game.rooms[p.roomName];
             if (!room) continue;                              // 没视野的房间跳过，等有视野再铺
+            // 容器格（已建成/已立工地/路书预留）不铺路：road 只到它外侧 2 格。
+            if (pro.outerRoadContainerTile(room, p.x, p.y)) continue;
             // 注意：**这里不再要求主房必须是「蓝图内的路」**。
             //
             // 上一版加过 `if (room.name == spawnRoom.name && !blueprintWalkableSet.has(...)) continue;`，

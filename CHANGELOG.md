@@ -1,3 +1,21 @@
+## v0.78.417 — 外矿 road 不铺 source 邻格：终点退到 2 格外，邻格直接放 container
+
+- 用户 2026-11-30：shard2/E48S29 的 (3,44) 与 (45,40) 不该铺 road，应该直接放
+  container；外矿 road 蓝图应修到离 source 两格处，container 在 road 终点与
+  source 之间；若路线经过 source 邻格，要弯一下留出 container 位且该格无 road。
+- `trimOuterRoadSourceApproach`：路线靠近 source 的连续邻格（≤1 格）从 road
+  路径裁掉，road 终点必须离 source ≥2 且贴着被裁掉的邻格；该邻格记为
+  `data.containerPos`（没有已登记容器时）。切线型旧路不强行改道。
+- 新路径与缓存路径都会裁：旧缓存下次维护自动重存，`saveOuterRoadPath` 同时
+  清掉工地 build/cleanup 的节流，立刻重铺/清理。
+- `outerRoadContainerTile` 把 `containerPos` 也当容器格：`placeOuterRoadSites`
+  永不在这格铺 road；`ensureOuterRoadContainerSite` 在有视野时直接立 container
+  工地，并拆掉占格的 road 工地。keeper 建容器时也优先用 `containerPos`。
+- `outerRoadSourceContainerTileSet` 把预留 container 格并入工作格，路线穿格时
+  照常触发局部绕行/保护。
+- 测试：outer-road-keeper-tile 增加 E48S29 (3,44)/(45,40) 裁切、切线旧路不动、
+  预留 container 格禁铺 road 的回归用例。
+
 ## v0.78.416 — 回收孵化提前量 900 → 650 tick
 
 - 用户 2026-11-30：生产时间太早，预估偏多。实测 4 只 25C/25M：3 个 spawn

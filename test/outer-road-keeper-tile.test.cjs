@@ -24,6 +24,8 @@ const methods = [
     "outerRoadStructureWalkable(s)",
     "outerRoadTileWalkable(structures)",
     "outerRoadSourceContainerTileSet(room)",
+    "outerRoadContainerTile(room, x, y) {",
+    "outerRoadReservedContainerTileSet(room) {",
     "outerRoadSourceContainerPassThroughs(path, data)",
     "outerRoadWalkable(path, data)",
     "blueprintWalkableSet(room)",
@@ -34,6 +36,7 @@ const methods = [
     "outerRoadLocalDetour(path, first, last)",
     "spliceOuterRoadWorkTiles(path, crossingSig)",
     "saveOuterRoadPath(data, path, crossingSig)",
+    "trimOuterRoadSourceApproach(path, data)",
     "ensureOuterRoadPath(data, spawnRoom)",
 ].map(h => extractMethod(src, h));
 
@@ -144,6 +147,30 @@ assert.equal(cm.get(37, 12), 255, "墙仍然封死");
     assert.ok(structures.some(s => s.structureType === "road"
         && s.pos.x >= 34 && s.pos.y === 12),
         "容器要贴着 road 一侧，且 road 端点距 source 两格");
+}
+
+// 3a2) 源旁邻格裁掉：road 终点退到 2 格外，中间格留给 container。
+{
+    const p = (x,y,roomName = "E48S29") => ({x,y,roomName});
+    const data = {roomName: "E48S29", x: 4, y: 43};
+    const radial = [p(3,44), p(3,45), p(3,46), p(2,48)];
+    const trimmed = pro.trimOuterRoadSourceApproach(radial, data);
+    assert.deepEqual(trimmed.path.map(q => [q.x,q.y]), [[3,45],[3,46],[2,48]],
+        "source 邻格 (3,44) 必须从 road 路径裁掉，road 终点到 (3,45)");
+    assert.deepEqual({...trimmed.containerPos}, {x:3, y:44}, "被裁掉的邻格就是 container 位");
+
+    const tangential = [p(33,11), p(33,12), p(33,13)];
+    const keep = pro.trimOuterRoadSourceApproach(tangential, {roomName:"E48S29", x:34, y:11});
+    assert.equal(keep.path.length, 3, "切线型旧路不强行改道（下一路点不贴 container 位）");
+
+    pro.stationName = "stationSources";
+    sandbox.Memory = {rooms:{}};
+    sandbox.Memory.rooms.E48S29 = {stationSources: {a: {roomName:"E48S29", containerPos:{x:3,y:44}}}};
+    sandbox.Game.time = 101;
+    const plainRoom = {name:"E48S29", lookForAt: () => []};
+    assert.equal(pro.outerRoadContainerTile(plainRoom,3,44), true,
+        "预留 container 格在还没有容器/工地时也必须禁止铺路");
+    assert.equal(pro.outerRoadContainerTile(plainRoom,3,45), false);
 }
 
 // 3b) 主房蓝图外的既有旧路也必须是 1：若抬到 3（高于空地 2），重算会宁可
