@@ -56,8 +56,8 @@ assert.ok(!/if \(pro\.outerRetreatCheck\(task\.roomName\)\)/.test(code),
 assert.ok(/if \(task && task\.mineRoom && pro\.outerRetreatCheck\(task\.mineRoom\)\)/.test(code),
     "路线维修爬用 mineRoom 判撤退");
 const move = /outerRetreatMove\(creep, dropEnergy\) \{[\s\S]*?\n    \},/.exec(code)[0];
-assert.ok(move.includes("Math.max(2, Math.min(47, x))") && move.includes("maxRooms:1"),
-    "撤退后待命点要离开边界两格，走位必须限在本房");
+assert.ok(move.includes("Math.max(1, Math.min(48, x))") && move.includes("maxRooms:1"),
+    "撤退后待命点停在矿区边界外一格，走位必须限在本房");
 assert.ok(move.includes("moveOuterCarrierOnRoad(creep, task, data, 1)")
     && !move.includes("moveOuterCarrierOnRoad(creep, task, data, -1)"),
     "撤退走主房方向，房外不得反向折返");

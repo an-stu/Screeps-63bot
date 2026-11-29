@@ -232,7 +232,7 @@ function makeStore(contents, capacity) {
         { carry: 33, move: 17, cost: 2500 }, "满编普通搬运爬 33C17M / 1650 容量 / 成本 2500");
 }
 
-// ── 1b) 外矿撤退只退到矿区房外 1~2 格，不跑回 storage ────────────────────
+// ── 1b) 外矿撤退停在矿区边界外一格，不跑回 storage ──────────────────────
 {
     const ctx = makeContext();
     vm.runInNewContext(read("station_sources.js"), ctx);
@@ -250,7 +250,7 @@ function makeStore(contents, capacity) {
     const creep = {
         headTask: () => ({taskName: "harvestEnergyOuterCarrier", roomName: "W31N51", id: "s1"}),
         pos: {
-            roomName: "W30N51", x: 2, y: 20,
+            roomName: "W30N51", x: 1, y: 20,
             findClosestByRange: () => null,
             getRangeTo: () => 99,
         },
@@ -258,18 +258,18 @@ function makeStore(contents, capacity) {
         moveTo: p => { moves.push(p); return 0; },
     };
     S.outerRetreatMove(creep, false);
-    assert.equal(moves.length, 0, "已在矿区房外 2 格必须原地等待，不得回 storage");
+    assert.equal(moves.length, 0, "已在矿区房外 1 格必须原地等待，不得回 storage");
 
-    for (const x of [0, 1]) {
+    for (const x of [0, 2]) {
         creep.pos.x = x;
         S.outerRetreatMove(creep, false);
         assert.equal(moves.at(-1).roomName, "W30N51", "离开矿区后只在安全房内走");
-        assert.equal(moves.at(-1).x, 2, "边界与边一格都向房内走到两格");
+        assert.equal(moves.at(-1).x, 1, "边界格与两格内都归位到边界外一格");
     }
-    const atTwo = moves.length;
+    const atHold = moves.length;
     creep.pos.x = 3;
     S.outerRetreatMove(creep, false);
-    assert.equal(moves.length, atTwo, "已经离开边界的爬不再折返");
+    assert.equal(moves.length, atHold, "已经逃得更远的爬不再折返");
 
     // 已经越过相邻房回到主房一侧：不得被撤退逻辑又拉回战区。
     const before = moves.length;

@@ -3496,6 +3496,15 @@ let pro = {
         }
         return result.length ? result : null;
     },
+    /** 当前房与矿区房相邻的方向（describeExits 的 key）；不相邻返回 null。 */
+    outerRetreatMineSide(roomName, mineRoom) {
+        let exits = Game.map && Game.map.describeExits ? Game.map.describeExits(roomName) : null;
+        if (!exits) return null;
+        for (let dir in exits) {
+            if (exits[dir] == mineRoom) return Number(dir);
+        }
+        return null;
+    },
     outerRetreatMove(creep, dropEnergy) {
         let task = creep.headTask();
         if (!task) return;
@@ -3516,13 +3525,23 @@ let pro = {
             }
         }
         if (outside) {
-            const ix = Math.max(2, Math.min(47, x)), iy = Math.max(2, Math.min(47, y));
-            if (x === ix && y === iy) return; // safely inside, never walk back to the mine
+            // 用户 2026-11-29：出去以后停在**紧贴矿区边界外一格**（相邻房里离
+            // 边界 1 格），不要停在两格、也不要来回折返。只把已经在边界 0~2 格内
+            // 的爬归位；已经逃得更远的爬不往回走（避免重复跨门/堵出口）。
+            let side = pro.outerRetreatMineSide(roomName, mineRoom);
+            let edge = side ? pro.outerRetreatEdgeDistance(creep.pos, mineRoom) : -2;
+            if (!side || edge < 0 || edge > 2) return; // 不相邻或已经足够远：原地
+            let holdX = Math.max(1, Math.min(48, x)), holdY = Math.max(1, Math.min(48, y));
+            if (side == 1) holdY = 1;        // 矿区在北
+            else if (side == 5) holdY = 48;  // 矿区在南
+            else if (side == 7) holdX = 1;   // 矿区在西
+            else if (side == 3) holdX = 48;  // 矿区在东
+            if (x === holdX && y === holdY) return; // 已在边界外一格：稳定待命
             const terrain = Game.map?.getRoomTerrain?.(roomName);
             for (let r = 0; r <= 2; r++) {
-                for (let tx = Math.max(2, ix-r); tx <= Math.min(47, ix+r); tx++) {
-                    for (let ty = Math.max(2, iy-r); ty <= Math.min(47, iy+r); ty++) {
-                        if (Math.max(Math.abs(tx-ix), Math.abs(ty-iy)) !== r) continue;
+                for (let tx = Math.max(1, holdX-r); tx <= Math.min(48, holdX+r); tx++) {
+                    for (let ty = Math.max(1, holdY-r); ty <= Math.min(48, holdY+r); ty++) {
+                        if (Math.max(Math.abs(tx-holdX), Math.abs(ty-holdY)) !== r) continue;
                         if (terrain?.get(tx,ty) === TERRAIN_MASK_WALL) continue;
                         const result = creep.moveTo(new RoomPosition(tx, ty, roomName), {range:0, maxRooms:1, maxOps:250, reusePath:4});
                         if (result !== ERR_NO_PATH) return result;
