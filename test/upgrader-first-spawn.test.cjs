@@ -139,6 +139,8 @@ Object.assign(harness.pro, {
     cleanupOuterRoadSites: () => null,
     ensureOuterEdgeLink: () => null,
     outerCarrierFleetCap: () => 6,
+    outerCarrierRetiring: () => false,
+    outerCarrierCarryParts: () => 20,
     outerMineStarvesSpawnRoom: () => false,
     outerMineWaitingByMine: () => 0,
     outerCarrierTripCapacity: () => 1650,

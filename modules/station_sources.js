@@ -4369,6 +4369,20 @@ let pro = {
         return cap;
     },
     /**
+     * 本房当前能孵出的搬运体型有多少个 CARRY 部件（用户 2026-11-29）。
+     * 用于按「实际一只车能带多少」折算单矿点最多几只 —— 原来写死 /12，
+     * RCL5 的 1,800 容量房实际是 20~24 CARRY，会把上限算大 2~3 倍。
+     */
+    outerCarrierCarryParts(spawnRoom) {
+        let trip = pro.outerCarrierTripCapacity(spawnRoom);
+        return Math.max(1, Math.round(trip / 50));
+    },
+    /** 已被标记退役（recycleCreep）的搬运爬：不再计入运力/编制，避免重复退役。 */
+    outerCarrierRetiring(creep) {
+        return !!(creep && creep.memory && Array.isArray(creep.memory.tasks)
+            && creep.memory.tasks.some(t => t && t.taskName == "recycleCreep"));
+    },
+    /**
      * 外矿有货等着运时，**按存货**该有几只搬运爬 —— 不看主房穷不穷。
      *
      * 这道判据专门用来破 `outerMineStarvesSpawnRoom` 的自锁：那个闸门的输入
@@ -4715,6 +4729,7 @@ let pro = {
                         if (!task || task.id != data["id"] || task.roomName != targetName) continue;
                     }
                     normalizedCarryCreeps.push(id);
+                    if (pro.outerCarrierRetiring(creep)) continue;
                     if (!creep.ticksToLive || creep.ticksToLive > creep.body.length * 3 + (pathTime || 0) + OUTER_CARRIER_PRESPAWN) {
                         carrierCreeps.push(creep);
                     }
@@ -4733,6 +4748,7 @@ let pro = {
                 // 实测 5 只修路体型车对 ~2 只的运输需求）。有 WORK 在途就造普通体型。
                 if (!carrierBuildCreep) {
                     carrierBuildCreep = roomCarriers.find(c => {
+                        if (pro.outerCarrierRetiring(c)) return false;
                         let t = c.headTask && c.headTask();
                         if (!t || t.roomName != targetName || t.id != data["id"]) return false;
                         return c.getPartCnt(WORK) > 0;
@@ -4799,21 +4815,59 @@ let pro = {
                 // 与 MEMORY 里「岗位超编的统计键必须是被服务的对象」是同一条规则。
                 let countedIds = {};
                 carrierCreeps.forEach(e => countedIds[e.id] = true);
+                let assignedCarry = 0;
+                carrierCreeps.forEach(e => { assignedCarry += e.getPartCnt(CARRY); });
                 roomCarriers.forEach(c => {
                     if (countedIds[c.id]) return;
+                    if (pro.outerCarrierRetiring(c)) return;
                     let t = c.headTask && c.headTask();
                     if (!t || t.roomName != targetName || t.id != data["id"]) return;
                     CarryPartCnt -= c.getPartCnt(CARRY);
+                    assignedCarry += c.getPartCnt(CARRY);
                 });
+                // 需求/在役运力落 Memory：空车改绑与超编退役都按**矿点需求**判，
+                // 不再只看「哪个容器更满」（用户 2026-11-29）。
+                data.carryNeed = NeedCarryPartCnt;
+                data.carryAssigned = assignedCarry;
                 // 兜底硬上限：单矿点的车队不超过「缺口能喂饱的数量」（至少 2 只）。
                 // 上面那条修好后理论上到不了这里，但它是 CPU 的最后一道闸（外矿爬纯消耗）。
                 // 同理按矿点（`t.id`）计数，否则一个矿点超编会把同房另一个矿点的补员整个掐死。
-                let mineCarCap = Math.max(2, Math.ceil(NeedCarryPartCnt / 12));
+                // 分母必须按**本房实际体型**的 CARRY 数（RCL5 的 1800 容量房是 20~24），
+                // 写死 12 会把上限放大 2~3 倍，超编就发生在这里（E51S27 实测 4 只对 ~2 只需求）。
+                // 运力部件口径的盈亏：不受下面「只数上限」清零影响 —— 只数到顶
+                // 只是不补员，**超编**仍要按 CARRY 部件缺口退役（见超编退役块）。
+                let partSurplus = CarryPartCnt;
+                let carrierCarryParts = pro.outerCarrierCarryParts(spawnRoom);
+                let mineCarCap = Math.max(2, Math.ceil(NeedCarryPartCnt / Math.max(1, carrierCarryParts)));
                 let mineCarCnt = roomCarriers.filter(c => {
+                    if (pro.outerCarrierRetiring(c)) return false;
                     let t = c.headTask && c.headTask();
                     return t && t.roomName == targetName && t.id == data["id"];
                 }).length;
                 if (mineCarCnt >= mineCarCap) CarryPartCnt = 0;
+                // ── 超编退役（用户 2026-11-29「carrier 太多、都堵在一起」）─────────
+                // 在役运力比需求多出整整一只纯运输车时，挑一只**空载、无 WORK**
+                // （修路编制要保留）的车加 recycleCreep 回主房回收；只退役到
+                // 「退掉它之后仍不欠运力」（CarryPartCnt + 它的 CARRY ≤ 0）为止，
+                // 防止「退役一只 → 下一轮又补一只」的空转。载货车等卸完再说。
+                // 矿点有整趟以上的积压时例外：那是临时需要更多车清库存。
+                if (!stockRecovery && partSurplus < 0
+                    && pro.outerMineWaitingByMine(spawnRoom, targetName, data) < pro.outerCarrierTripCapacity(spawnRoom)) {
+                    let surplus = roomCarriers.filter(c => {
+                        if (pro.outerCarrierRetiring(c)) return false;
+                        if (c.getPartCnt(WORK) > 0) return false;
+                        if (!(c.storeEmpty ? c.storeEmpty()
+                            : (c.store && !c.store.getUsedCapacity(RESOURCE_ENERGY)))) return false;
+                        let t = c.headTask && c.headTask();
+                        return t && t.roomName == targetName && t.id == data["id"];
+                    }).sort((a, b) => (b.ticksToLive || 0) - (a.ticksToLive || 0)).head();
+                    if (surplus && partSurplus + surplus.getPartCnt(CARRY) <= 0) {
+                        surplus.addTask([UtilsTask.taskData("recycleCreep")]);
+                        data.carryAssigned = Math.max(0, assignedCarry - surplus.getPartCnt(CARRY));
+                        why("retireSurplus:" + surplus.name + ",need" + NeedCarryPartCnt
+                            + ",assigned" + assignedCarry);
+                    }
+                }
                 // 体型拉满：每只都按 50 部件上限（33 CARRY + 17 MOVE）生成，
                 // 运力缺口只决定**补几只**，不再把需求摊薄成多只小爬。
                 // 小爬多 = 在路上的 creep 多 = CPU 和单格外矿道拥堵都更差；
@@ -4905,6 +4959,7 @@ let pro = {
                     carrierCreeps.forEach(e => { if (e.getPartCnt(WORK) > 0) builderIds[e.id] = true; });
                     roomCarriers.forEach(c => {
                         if (builderIds[c.id]) return;
+                        if (pro.outerCarrierRetiring(c)) return;
                         let t = c.headTask && c.headTask();
                         if (!t || t.roomName != targetName || t.id != data["id"]) return;
                         if (c.getPartCnt(WORK) > 0) { builderCnt++; builderIds[c.id] = true; }

@@ -69,7 +69,7 @@ function makeHarness(opts) {
         OUTER_ROAD_BUILDER_CNT: 2,
         STRUCTURE_CONTAINER: "container", STRUCTURE_ROAD: "road",
         FIND_MY_CONSTRUCTION_SITES: "mySites",
-        UtilsTask: { task: () => ({}), taskOutView: () => ({}) },
+        UtilsTask: { task: () => ({}), taskOutView: () => ({}), taskData: name => ({ taskName: name }) },
         HelperError: { catchError: fn => fn() },
         StationHive: { trySpawn: (rm, name, body, role) => { harness.__spawned.push({ role, body }); return "x"; } },
         global: null,
@@ -114,6 +114,8 @@ function makeHarness(opts) {
         ensureOuterEdgeLink: () => null,
         migrateOuterCarrierRegistration: () => null,
         outerCarrierFleetCap: () => 15,
+        outerCarrierRetiring: () => false,
+        outerCarrierCarryParts: () => 33,
         outerMineStarvesSpawnRoom: () => false,
         outerMineWaitingByMine: () => 0,
         outerCarrierTripCapacity: () => 1650,
@@ -140,6 +142,21 @@ function makeCarrier(id, work, ttl) {
         memory: { tasks: [{}] },
         headTask: () => ({ roomName: "W26N59", id: "src1" }),
         getPartCnt: p => (p === "work" ? work : p === "carry" ? 32 : 0),
+    };
+}
+
+/** 空载纯运输车（超编退役用例）：32 CARRY、无 WORK、可记录 addTask。 */
+function makeIdleCarrier(id, ttl) {
+    return {
+        name: id,
+        id,
+        ticksToLive: ttl,
+        body: { length: 50 },
+        memory: { tasks: [{ taskName: "harvestEnergyOuterCarry" }] },
+        headTask: () => ({ roomName: "W26N59", id: "src1" }),
+        getPartCnt: p => (p === "carry" ? 32 : 0),
+        storeEmpty: () => true,
+        addTask(tasks) { this.retireTasks = tasks; return this; },
     };
 }
 
@@ -211,6 +228,28 @@ function makeCarrier(id, work, ttl) {
         "任一路线房无视野 ⇒ -1（调用方退回旧判据，盲飞不误停）");
     ctx.__path = [];
     assert.equal(ctx.pro.outerRoadSiteCount({}), -1, "没有路线缓存 ⇒ -1");
+}
+
+// ── ⑤b 超编退役（用户 2026-11-29）：车队比需求多出整只纯运输车时，
+//     只给空载无 WORK 的车挂 recycleCreep；修路车/载货车保留；每轮只退役一只。
+{
+    const pure1 = makeIdleCarrier("pure1", 1500);
+    const pure2 = makeIdleCarrier("pure2", 1400);
+    const work1 = makeCarrier("work1", 2, 1500);
+    const work2 = makeCarrier("work2", 2, 1400);
+    const h = makeHarness({
+        siteCnt: 2,
+        registered: [work1, pure1, pure2],
+        inTransit: [work2],
+    });
+    h.pro.outerMineWaitingByMine = () => 0;   // 没有整趟积压，纯属运力过剩
+    h.pro.trySpawnOuterHarCarrier("W26N59", h.__spawnRoom);
+    const retired = [pure1, pure2].filter(c => c.retireTasks);
+    assert.equal(retired.length, 1, "超编时每轮只退役一只纯运输车（防止过杀）");
+    assert.equal(retired[0].retireTasks[0].taskName, "recycleCreep",
+        "退役动作是回主房 recycleCreep");
+    assert.ok(!work1.retireTasks && !work2.retireTasks,
+        "修路车（WORK）不得被退役：路还没修完，编制要保留");
 }
 
 // ── ⑥ 变异负对照：改回旧实现，对应用例必须如实失败 ───────────────────────
