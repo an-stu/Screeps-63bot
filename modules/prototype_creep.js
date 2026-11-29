@@ -255,8 +255,41 @@ Creep.prototype.execLastTask = function () {
     let depth = (this._taskExecDepth || 0) + 1;
     if (depth > TASK_EXEC_MAX_DEPTH) {
         this._taskExecDepth = 0;
-        if (global.log) log("task chain too deep", this.name, this.memory.role,
-            (this.memory.tasks || []).map(t => t.taskName).join(">"));
+        // 先记录现场再做全局节流：过去这里是每只爬每次溢出都打一行，
+        // 一个卡死的循环能把控制台刷满；现在每 100 tick 最多一条，同时把
+        // role/任务链写进 Memory._taskChainDeep 供定位。
+        const tasks = this.memory.tasks || [];
+        const chain = tasks.map(t => t.taskName).join(">");
+        let rec = Memory._taskChainDeep;
+        if (!rec || !rec.samples) rec = Memory._taskChainDeep = {samples:{}};
+        if (rec.tick !== Game.time) { rec.tick = Game.time; rec.tickCount = 0; }
+        rec.count = (rec.count || 0) + 1;
+        if (rec.tickCount++ < 50) {
+            const role = this.memory.role || "?";
+            rec.roles = rec.roles || {};
+            rec.roles[role] = (rec.roles[role] || 0) + 1;
+            const key = role + "|" + chain;
+            let s = rec.samples[key];
+            if (!s) {
+                if (Object.keys(rec.samples).length < 20) {
+                    s = rec.samples[key] = {
+                        role, chain: chain.slice(0, 300), name: this.name,
+                        room: this.room && this.room.name, n: 0, first: Game.time,
+                    };
+                }
+            }
+            if (s) {
+                s.n++;
+                s.last = Game.time;
+                s.name = this.name;
+                s.room = this.room && this.room.name;
+            }
+        }
+        if (!rec.lastLog || Game.time - rec.lastLog >= 100) {
+            rec.lastLog = Game.time;
+            if (global.log) log("task chain too deep", this.name, this.memory.role,
+                chain);
+        }
         return this;
     }
     this._taskExecDepth = depth;

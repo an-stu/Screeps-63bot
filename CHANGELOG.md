@@ -1,3 +1,11 @@
+## v0.78.419 — task chain too deep：先止住刷屏并记录现场
+
+- 用户 2026-11-30：日志全是 `task chain too deep`。该分支原来每只爬每次
+  溢出都打一行，一个卡死的递归循环即可刷满控制台。
+- 现在每 100 tick 全局最多打一条；同时把 role/chain/name/room 写进
+  `Memory._taskChainDeep`（每 tick 最多记 50 条，样本上限 20 种），用于定位
+  是哪条任务链在互相递归。定位后再做根因修复。
+
 ## v0.78.418 — keeper 建 source container 前先拆掉同格的旧 road 工地
 
 - v0.78.417 把 source 邻格从 road 路径裁掉并记为 containerPos，但一格只能有
