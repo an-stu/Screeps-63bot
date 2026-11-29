@@ -240,6 +240,17 @@ assert.equal(homeCm.get(36, 16), 1, "主房其它旧路同样 cost 1");
     pro.roadBlockedByBlueprint = () => false;
     assert.equal(pro.ensureOuterRoadPath(invalid, home), fullSearchPath);
     assert.equal(searches, 1, "a visible blocker on the cached route still triggers full PathFinder");
+
+    // E33S29 现场：容器在缓存路线之后才建好，首点离容器 2 格。旧实现只校验
+    // 终点 storage，导致 (35,22) 永远没有路。起点不贴容器也必须重算。
+    const staleContainer = {id: "staleContainer", pos: point(34, 11, "E52S29")};
+    sandbox.Game.getObjectById = id => id === "staleContainer" ? staleContainer : null;
+    const stale = {id: "stale", roomName: "E52S29", x: 34, y: 11,
+        container: "staleContainer", roadPathStr: "old", roadPathTick: 1};
+    const beforeStale = searches;
+    assert.equal(pro.ensureOuterRoadPath(stale, home), fullSearchPath);
+    assert.ok(searches > beforeStale, "容器远离缓存首点时必须触发完整重寻路");
+    assert.equal(stale.roadPathStr, "invalid", "旧缓存必须被丢弃并保存新路线");
 }
 
 console.log("outer road only protects the keeper's container tile");

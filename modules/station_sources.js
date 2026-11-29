@@ -2760,6 +2760,15 @@ let pro = {
         if (data.roadPathStr && data.roadPathStr.indexOf("undefined") < 0 && data.roadPathTick) {
             let cached = pro.getOuterRoadPath(data);
             let end = cached && cached.last();
+            // 起点也要校验：容器可能是在缓存路线**之后**才建成的（E33S29:
+            // 旧缓存从 source (34,22) 出发，首点 (35,21)；容器后来建在
+            // (35,23)，中间 (35,22) 没有路，keeper 多走两格）。首点必须贴着
+            // 当前容器；容器不存在时退回旧行为（不校验，交给 from 兜底）。
+            let startObj = data.container && Game.getObjectById(data.container);
+            let first = cached && cached[0];
+            let startOk = !startObj || !startObj.pos || (first
+                && first.roomName == startObj.pos.roomName
+                && Math.max(Math.abs(first.x - startObj.pos.x), Math.abs(first.y - startObj.pos.y)) <= 1);
             // PathFinder can return a non-empty but incomplete path. The old
             // code cached it anyway, making a road-builder stop at a room
             // entrance forever instead of ever reaching storage.
@@ -2768,6 +2777,7 @@ let pro = {
             // 而缓存原本要等 1000 tick 才重算（实测 nuker 盖好后外矿爬全卡住）。
             if (end && to && end.roomName == to.roomName
                 && Math.max(Math.abs(end.x - to.x), Math.abs(end.y - to.y)) <= 1
+                && startOk
                 && pro.outerRoadWalkable(cached, data)) {
                 let crossingSig = data.roadSourceContainerCrossingSig || "";
                 if (crossingSig && data.roadSourceContainerAttemptSig !== crossingSig) {
