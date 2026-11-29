@@ -4,6 +4,23 @@
 - 已有 Spawn、Hive 满、且当前工地全是道路时，选一只载能的跨 shard 援建爬升级，其他爬继续施工。首个 Spawn、容器等关键工地与 Hive 补能政策不变；RCL3 前本地仍只孵防守爬。
 - 回归覆盖双援建爬只选一只升级，以及有容器工地、Hive 缺能时不抢走建设或补能。
 
+## v0.78.387 — 外矿车每 tick 查脚下捡货 + 载货 TTL 闸
+
+- 用户 2026-11-29：外矿 carrier 每 tick 只查**脚下这一格**的掉落/尸体，
+  不再扫周围几格（`findInRange` 是全房对象扫描，贵；单格 `lookFor` 便宜）；
+  同时载货车寿命不够回程时**直接不装货**（比取了再卸回 source container 好，
+  keeper 只有 1 CARRY，指望它捡尸体没意义）。
+- `harvestEnergyOuterCarry`：移除每 tick 的 `findInRange(drops, 8)` 与每 4 tick
+  的 `findInRange(tombstones, 8)`，改为每 tick `pos.lookFor(LOOK_ENERGY /
+  LOOK_TOMBSTONES)`，踩到哪格捡哪格。容器卸货口的 range-1 溢出堆捡取保留
+  （`outerCarryNearbyDrop`）。
+- 新增载货 TTL 闸：回程时间取实测 `pathTime`（缺失退回缓存路线长度），
+  付不起 `pathTime + OUTER_CARRIER_LOAD_RETURN_MARGIN(50)` 时不从容器装货、
+  也不捡脚下掉落，能量留在容器里给下一只车；空车老死在路上也不带货。
+- 现场：E52S29 (5,27) 路面上 845 能量的 tombstone 就是满载车半路老死留下的。
+- 测试：edge-link 增加「脚下掉落/尸体必捡」「远处不再扫」「低 TTL 不装货」
+  三组断言。
+
 ## v0.78.386 — upgrader 体型：RCL<4 也只孵满配，小体型仅限应急
 
 - 用户 2026-11-29：shard2_78452404_4 这种小体型爬不要产（除非应急）。现场

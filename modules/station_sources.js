@@ -232,15 +232,6 @@ const OUTER_CARRY_DRY_WAIT = 60;
  */
 const OUTER_CARRY_FILL_WAIT = 150;
 /**
- * 地面掉落能量「值得专门捡」的门槛。
- *
- * keeper 站在容器上挖矿，容器满时溢出的能量全部掉在**容器那一格**；实测
- * W35N55 三个矿点地上分别堆着 4758 / 6261 / 719 能量，一起被漏掉。
- * 500 以上的大堆值得让搬运爬停一下（引擎 pickup 判定是切比雪夫 ≤1，
- * 站在容器旁边就能捡容器格上的掉落）。
- */
-const OUTER_CARRY_DROP_PICK = 500;
-/**
  * terminal 里留给市场的能量储备（`carryEnergyAuto` 的 terminalReserve 同值）：
  * 低于这个数的 terminal 能量不算「可支配」，不能被外矿补员当成资本。
  */
@@ -270,6 +261,16 @@ const OUTER_CARRIER_TRIP = 1650;
  * （defSpawnQueueWait，封顶 600），搬运车先给固定 100：略早出发好过断档。
  */
 const OUTER_CARRIER_PRESPAWN = 100;
+
+/**
+ * 装货前的最低回程 TTL 余量（用户 2026-11-29）。
+ *
+ * 回程时间取实测 `pathTime`（keeper 走完整条路的时间；缺失时退回路线长度）。
+ * `ttl < pathTime + 这个余量` 的外矿车不再从容器装货：能量留在容器里给下一只
+ * 车，空车自然老死也不带走一车能量 —— 现场 E52S29 (5,27) 路面上 845 能量的
+ * tombstone 就是满载车半路老死留下的。
+ */
+const OUTER_CARRIER_LOAD_RETURN_MARGIN = 50;
 
 /**
  * 外矿搬运爬改绑冷��（tick）。用户 2026-11-17："远的车多近的少、反复横跳浪费
@@ -1692,6 +1693,11 @@ Creep.prototype.harvestEnergyOuterCarry = function () {
     let task = this.headTask();
     if (task && pro.outerRetreatCheck(task.roomName)) return pro.outerRetreatMove(this, false);
     let rm = Memory.rooms[this.headTask().roomName];
+    // 载货 TTL 闸（用户 2026-11-29）：回程 pathTime + 余量都付不起的爬不再装货，
+    // 能量留在容器里给下一只车；空车自然老死也不会带着一车能量死在路上。
+    let boundStation = task && rm && rm[pro.stationName] && rm[pro.stationName][task.id];
+    let lowForReturn = !!(this.ticksToLive && boundStation
+        && this.ticksToLive < pro.outerCarryReturnTicks(boundStation) + OUTER_CARRIER_LOAD_RETURN_MARGIN);
     if (rm && rm[pro.stationName] && rm[pro.stationName][this.headTask().id]) {
         // ── 动态平衡（0.78.225，用户 2026-11-08「carrier 有点不平衡，动态平衡」）──
         // 车与源**静态绑死**（生成时 taskOutView 写死源 id），负载不均或重启期会
@@ -1815,27 +1821,30 @@ Creep.prototype.harvestEnergyOuterCarry = function () {
                 // 又要求半仓 —— 它就在容器边干等到老死。实测 3 只 carrier 卡在
                 // W34N55 容器边 store 10~20/1700，一只还一直往返挂机搬碎货）。
                 // 身上的能量可能来自路上捡的墓碑/掉落，属于正常状态，不能当"空手"判。
+                // 寿命不够回程（lowForReturn）时**一点都不装**：能量留容器给下一只车。
                 if (this.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
-                    // 优先捡地上的掉落（keeper 掉落的能量堆），再拿 container 里的
-                    //（Overmind 的 hauler 同样是 drops first）。
-                    //
-                    // **必须按范围找，不能只看自己脚下**：keeper 站在容器上挖矿，
-                    // 容器满时溢出的能量全部掉在**容器那一格**；而容器格被 keeper
-                    // 占着，搬运爬只能停在旁边 —— 原来用 `this.pos.lookFor(LOOK_ENERGY)`
-                    // 永远看不到这堆货。实测 W35N55 三个矿点的容器格上分别堆着
-                    // 4758 / 6261 / 719 能量没人捡。引擎的 pickup 判定是
-                    // |dx|<=1 && |dy|<=1（engine/src/processor/intents/creeps/pickup.js），
-                    // 所以站在容器旁边就能直接捡走。
-                    let drop = pro.outerCarryNearbyDrop(this);
-                    if (drop) this.pickup(drop);
-                    if (this.store.getFreeCapacity(RESOURCE_ENERGY) > 0 && container.store[RESOURCE_ENERGY] > 0) {
-                        let code = this.withdraw(container, RESOURCE_ENERGY)
-                        if (code == ERR_NOT_IN_RANGE)
-                            this.moveTo(container)
+                    if (!lowForReturn) {
+                        // 优先捡地上的掉落（keeper 掉落的能量堆），再拿 container 里的
+                        //（Overmind 的 hauler 同样是 drops first）。
+                        //
+                        // **必须按范围找，不能只看自己脚下**：keeper 站在容器上挖矿，
+                        // 容器满时溢出的能量全部掉在**容器那一格**；而容器格被 keeper
+                        // 占着，搬运爬只能停在旁边 —— 原来用 `this.pos.lookFor(LOOK_ENERGY)`
+                        // 永远看不到这堆货。实测 W35N55 三个矿点的容器格上分别堆着
+                        // 4758 / 6261 / 719 能量没人捡。引擎的 pickup 判定是
+                        // |dx|<=1 && |dy|<=1（engine/src/processor/intents/creeps/pickup.js），
+                        // 所以站在容器旁边就能直接捡走。
+                        let drop = pro.outerCarryNearbyDrop(this);
+                        if (drop) this.pickup(drop);
+                        if (this.store.getFreeCapacity(RESOURCE_ENERGY) > 0 && container.store[RESOURCE_ENERGY] > 0) {
+                            let code = this.withdraw(container, RESOURCE_ENERGY)
+                            if (code == ERR_NOT_IN_RANGE)
+                                this.moveTo(container)
+                        }
                     }
                     // 注意：**不要**在这里重置 carryWait —— 同一 tick 里引擎还没把
                     // withdraw 的结果写进 this.store，"有没有进展"判断不出来；而
-                    // 「身上有零星能量」是常态（路上捡的墓碑），顺手重置会让
+                    // 「身上有零星能量」是常态（路上捡的墓碑）顺手重置会让
                     // 「干涸等待」永远累积不到上限、又变回死等。计数器只在
                     // 真正出发（回程）时清零，见下面。
                 }
@@ -1851,36 +1860,17 @@ Creep.prototype.harvestEnergyOuterCarry = function () {
         }
     }
 
-    // 周围地上的掉落能量：**随时捡**（不再每 4 tick 才看一次）。门槛 500：
-    // 大堆值得让搬运爬绕一下，小堆不值得它偏离固定路线；容器边上 500 以下的
-    // 小堆已经由容器分支无条件捡掉（outerCarryNearbyDrop）。
-    if (this.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
-        let dropEnergy = this.pos.findInRange(FIND_DROPPED_RESOURCES, 8, {
-            filter: e => e.resourceType == RESOURCE_ENERGY && e.amount > OUTER_CARRY_DROP_PICK
-        }).head();
-        if (dropEnergy) {
-            if (this.pos.isNearTo(dropEnergy)) {
-                this.pickup(dropEnergy);
-            } else {
-                this.goTo(dropEnergy);
-                return;
-            }
-        }
-    }
-    // 拾取路径附近的尸体能量：寿命终止在路径上的旧 carrier 会留下 tombstone，
-    // 新 carrier 顺路捡起即可接续搬运，避免能量白白滞留在外矿。范围限当前房间内
-    // 8 格，只捡能量，不偏离路线。尸体不像掉落那样天天堆，扫得稀一点省 CPU。
-    if (this.ticksToLive % 4 == 0) {
-        let tombstone = this.pos.findInRange(FIND_TOMBSTONES, 8, {
-            filter: e => e.store[RESOURCE_ENERGY] > 0
-        }).head();
-        if (tombstone) {
-            if (this.pos.isNearTo(tombstone)) {
+    // 用户 2026-11-29：只查**脚下这一格**（每 tick，单格 lookFor 很便宜），
+    // 不再做 8 格全房扫描（findInRange 是拿全房对象逐个算距离，贵得多）。
+    // 路上速度 1 格/tick，踩到掉落/尸体那一格就能捡；周围几格的货留给下一只
+    // 路过的空车，不为它偏离路线。寿命不够回程时也不捡，免得带一车能量死在路上。
+    if (!lowForReturn && this.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
+        let dropEnergy = this.pos.lookFor(LOOK_ENERGY).head();
+        if (dropEnergy) this.pickup(dropEnergy);
+        if (this.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
+            let tombstone = this.pos.lookFor(LOOK_TOMBSTONES).head();
+            if (tombstone && tombstone.store && tombstone.store[RESOURCE_ENERGY] > 0) {
                 this.withdraw(tombstone, RESOURCE_ENERGY);
-            } else {
-                // 尸体不在脚下：沿缓存路径行进中可短暂绕行拾取
-                this.goTo(tombstone);
-                return;
             }
         }
     }
@@ -3536,6 +3526,17 @@ let pro = {
         return home && home.storage;
     },
     /**
+     * 外矿车回主房需要多少 tick（装货 TTL 闸用，用户 2026-11-29）。
+     * 优先用实测 `pathTime`（keeper 走完整条路的时间，写入端已按路线长度×1.2 封顶）；
+     * 缺失时退回缓存路线长度（每格约 1 tick），再退回 300。
+     */
+    outerCarryReturnTicks(data) {
+        let pathTime = Number(data && data.pathTime);
+        if (pathTime > 0) return pathTime;
+        let path = data && pro.getOuterRoadPath(data);
+        return (path && path.length) || 300;
+    },
+    /**
      * 搬运爬**身边**值得捡的地面掉落能量堆（只挑能量）。
      *
      * 用途见 harvestEnergyOuterCarry：keeper 站在容器上、容器满时溢出的能量全部
@@ -3545,9 +3546,9 @@ let pro = {
      *
      * **范围 1 内不设数量门槛**：它就在身边、不用绕路，捡多少都是净赚；带 500
      * 门槛会让容器边上那些「一点一点溢出来」的小堆永远没人收（容器已满、
-     * 别处也收不走）。500 的门槛只对**行进途中绕路去捡**有意义，见
-     * harvestEnergyOuterCarry 里那个 8 格扫描（OUTER_CARRY_DROP_PICK）。
-     * 取**最大**的一堆：范围 1 内通常只有一堆（容器格），被挤开时可能有两堆。
+     * 别处也收不走）。行进途中不再做 8 格扫描，只捡脚下这一格；本函数只在
+     * 容器卸货口使用。取**最大**的一堆：范围 1 内通常只有一堆（容器格），
+     * 被挤开时可能有两堆。
      */
     outerCarryNearbyDrop(creep) {
         if (!creep || !creep.pos) return undefined;

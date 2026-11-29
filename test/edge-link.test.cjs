@@ -833,7 +833,8 @@ function defenceGateFixture(defenders) {
 
 // ────── 8) 搬运爬「身上有零头就不取货」的死锁 + 碎货往返 + 装满再走 + 捡地面掉落 ──────
 {
-    function carryScene({ storeEnergy, containerEnergy, keeperAlive, wait, drops }) {
+    function carryScene({ storeEnergy, containerEnergy, keeperAlive, wait, drops, ttl = 1000,
+                          tileDrops = [], tileTombstones = [] }) {
         const ctx = makeContext();
         vm.runInNewContext(read("station_sources.js"), ctx);
         const container = {
@@ -861,9 +862,11 @@ function defenceGateFixture(defenders) {
             room: { name: "W34N55" }, memory: { carryWait: wait },
             store: makeStore({ energy: storeEnergy }, 1700),
             storeEmpty() { return this.store.getUsedCapacity() == 0; },
-            ticksToLive: 1000,
+            ticksToLive: ttl,
             pos: { x: 32, y: 31, roomName: "W34N55", isNearTo: () => true, isEqualTo: () => false,
-                   isBorder: () => false, lookFor: () => [],
+                   isBorder: () => false,
+                   lookFor: type => type === CONSTANTS.LOOK_ENERGY ? tileDrops
+                       : type === CONSTANTS.LOOK_TOMBSTONES ? tileTombstones : [],
                    findInRange: (type, range, opts) => {
                        if (type !== CONSTANTS.FIND_DROPPED_RESOURCES) return [];
                        // 忠实实现 findInRange：先按**切比雪夫距离 ≤ range** 筛，再套 filter。
@@ -940,11 +943,35 @@ function defenceGateFixture(defenders) {
     assert.ok(small.calls.some(c => c[0] === "pickup" && c[1] === 120),
         "身边的 120 小堆要顺手捡掉，不能因为低于 500 就放着");
 
-    // ⑩ 但**行进途中**（8 格扫描）的小堆不值得占搬运爬一趟的位置：门槛 500。
+    // ⑩ 用户 2026-11-29：行进途中**不再扫周围几格**（findInRange 全房扫描太贵），
+    //    只查脚下这一格；5 格外的 120 小堆不再让搬运爬偏离路线。
     const far = carryScene({ storeEnergy: 200, containerEnergy: 0, keeperAlive: true, wait: 0,
                              drops: [{ amount: 120, x: 37, y: 31 }] });
     assert.ok(!far.calls.some(c => c[0] === "pickup"),
-        "8 格外的 120 小堆不值得让搬运爬偏离路线");
+        "不再做 8 格扫描：周围几格的掉落不捡");
+
+    // ⑪ 脚下这一格有掉落 / 尸体 ⇒ 每 tick 直接捡（单格 lookFor，便宜）。
+    const tileDrop = carryScene({ storeEnergy: 200, containerEnergy: 0, keeperAlive: true, wait: 0,
+                                  tileDrops: [{ id: "td1", amount: 300 }] });
+    assert.ok(tileDrop.calls.some(c => c[0] === "pickup" && c[1] === 300),
+        "脚下这一格的掉落必须直接捡");
+    const tileTombstone = { id: "tb1", store: { energy: 700 } };
+    const tileTomb = carryScene({ storeEnergy: 200, containerEnergy: 0, keeperAlive: true, wait: 0,
+                                  tileTombstones: [tileTombstone] });
+    assert.ok(tileTomb.calls.some(c => c[0] === "withdraw" && c[1] === "energy"),
+        "脚下的尸体能量必须直接 withdraw");
+
+    // ⑫ 载货 TTL 闸（用户 2026-11-29）：回程时间不够就不装货，能量留容器给下一只车；
+    //    空车低 TTL 连脚下的掉落/尸体也不捡，避免带一车能量死在路上。
+    const lowTtl = carryScene({ storeEnergy: 0, containerEnergy: 500, keeperAlive: true, wait: 0, ttl: 200,
+                                tileDrops: [{ id: "td2", amount: 300 }] });
+    assert.ok(!lowTtl.calls.some(c => c[0] === "withdraw" && c[1] === "energy"),
+        "回程时间不够时不许从容器装货");
+    assert.ok(!lowTtl.calls.some(c => c[0] === "pickup"),
+        "回程时间不够时连脚下的掉落也不捡");
+    const okTtl = carryScene({ storeEnergy: 0, containerEnergy: 500, keeperAlive: true, wait: 0, ttl: 1000 });
+    assert.ok(okTtl.calls.some(c => c[0] === "withdraw" && c[1] === "energy"),
+        "TTL 足够时正常装货");
 }
 
 // ───────── 9) 外矿路完整性：掉血到阈值以下算「没修好」，提前派修路爬 ─────────
