@@ -75,8 +75,8 @@ function mkJob(overrides = {}) {
         targetShard: "shard2",
         targetRoom: "E41S29",
         resource: "GH",
-        amount: 1500,
-        batch: 1500,
+        amount: 1250,
+        batch: 1250,
         maxInFlight: 1,
         path: {path:[{shard:"shard3", roomName:"E40S30", x:14, y:8}]},
         delivered: 0,
@@ -96,14 +96,14 @@ function mkJob(overrides = {}) {
     const sp = spawns[0];
     assert.equal(sp.role, "crossShardHauler");
     assert.equal(sp.targetRoomName, "E41S29");
-    assert.equal(sp.body.filter(p => p === "carry").length, 30, "1500 GH 需要 30 CARRY");
-    assert.equal(sp.body.filter(p => p === "move").length, 30, "配 30 MOVE");
+    assert.equal(sp.body.filter(p => p === "carry").length, 25, "单趟 1250 GH = 25 CARRY");
+    assert.equal(sp.body.filter(p => p === "move").length, 25, "配 25 MOVE（1:1，且 50 部件上限）");
     assert.equal(sp.tasks.length, 3);
     assert.equal(sp.tasks[0].taskName, "crossShardHaulDeliver", "栈顶（最后压入）是取货，最先执行");
     assert.equal(sp.tasks[1].taskName, "moveCrossShardByPath");
     assert.equal(sp.tasks[2].taskName, "carryRes");
     assert.equal(sp.tasks[2].resType, "GH");
-    assert.equal(sp.tasks[2].resCount, 1500);
+    assert.equal(sp.tasks[2].resCount, 1250);
     assert.equal(sp.tasks[0].originShard, "shard3");
     assert.equal(sp.tasks[0].jobKey, "E41S29");
     assert.equal(Object.keys(ctx.Memory.crossShardHauls.E41S29.inFlight).length, 1);
@@ -117,12 +117,12 @@ function mkJob(overrides = {}) {
     // ── 3. 回执幂等 ──────────────────────────────────────────────────────
     let job = ctx.Memory.crossShardHauls.E41S29;
     let courier = Object.keys(job.inFlight)[0];
-    ctx.StrategyCrossShardHaul.receiveReceipt({jobKey:"E41S29", courier, amount:1500});
-    assert.equal(job.delivered, 1500);
+    ctx.StrategyCrossShardHaul.receiveReceipt({jobKey:"E41S29", courier, amount:1250});
+    assert.equal(job.delivered, 1250);
     assert.equal(Object.keys(job.inFlight).length, 0);
     assert.equal(job.done, true);
-    ctx.StrategyCrossShardHaul.receiveReceipt({jobKey:"E41S29", courier, amount:1500});
-    assert.equal(job.delivered, 1500, "重复回执必须幂等");
+    ctx.StrategyCrossShardHaul.receiveReceipt({jobKey:"E41S29", courier, amount:1250});
+    assert.equal(job.delivered, 1250, "重复回执必须幂等");
     ctx.Game.time = 1010;
     ctx.StrategyCrossShardHaul.exec();
     assert.equal(spawns.length, 1, "达标后不再派单");
@@ -163,13 +163,13 @@ function mkJob(overrides = {}) {
             terminal: {id:"t", pos:{roomName:"E41S29", x:20, y:20}, store:{GH:0}},
             storage: null,
         },
-        store: {GH: 1500},
+        store: {GH: 1250},
         pos: {isNearTo: () => true},
         lastTask() {
             return {taskName:"crossShardHaulDeliver", roomName:"E41S29", jobKey:"E41S29",
-                originShard:"shard3", resType:"GH", amount:1500};
+                originShard:"shard3", resType:"GH", amount:1250};
         },
-        transfer(target, resType) { this.store[resType] -= 1500; target.store[resType] += 1500; return 0; },
+        transfer(target, resType) { this.store[resType] -= 1250; target.store[resType] += 1250; return 0; },
         popTask() { this.popped = true; return this; },
         execLastTask() { },
         suicide() { this.dead = true; },
@@ -177,11 +177,11 @@ function mkJob(overrides = {}) {
         moveTo() { },
     };
     ctx.Creep.prototype.crossShardHaulDeliver.call(creep);
-    assert.equal(creep.room.terminal.store.GH, 1500);
+    assert.equal(creep.room.terminal.store.GH, 1250);
     assert.equal(receipts.length, 1, "送达必须发回执");
     assert.equal(receipts[0].shard, "shard3");
     assert.equal(receipts[0].mission.func, "crossShardHaulReceipt");
-    assert.equal(receipts[0].mission.data.amount, 1500);
+    assert.equal(receipts[0].mission.data.amount, 1250);
     assert.equal(creep.dead, true, "交付后 carrier 自杀，不再占用目标房");
 }
 

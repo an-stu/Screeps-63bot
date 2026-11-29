@@ -23,7 +23,11 @@
  */
 const HAUL_INTERVAL = 5;
 const IN_FLIGHT_TIMEOUT = 2500;
-const DEFAULT_BATCH = 1500;
+// Screeps 单爬上限 50 部件；1 CARRY : 1 MOVE 下每趟最多 25×50 = 1,250。
+// 2026-11-29 实测：配置 1,500（30C+30M=60 部件）会被 spawnCreep 直接拒绝，
+// trySpawn 只留下 spawnFailure，看起来像「钩子没跑」。
+const MAX_HAUL_CARRY = 25;
+const DEFAULT_BATCH = MAX_HAUL_CARRY * 50;
 const HAULER_ROLE = "crossShardHauler";
 
 function validRoomName(value) {
@@ -141,7 +145,7 @@ let pro = {
             if (!route) continue;
             let stock = (room.terminal.store[job.resource] || 0)
                 + (room.storage && room.storage.store[job.resource] || 0);
-            let batch = Math.min(job.batch || DEFAULT_BATCH, outstanding, stock);
+            let batch = Math.min(job.batch || DEFAULT_BATCH, DEFAULT_BATCH, outstanding, stock);
             batch = Math.floor(batch / 50) * 50;
             if (batch < 50) continue;
             let source = pickSource(room, job.resource, batch);

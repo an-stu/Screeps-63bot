@@ -1,3 +1,11 @@
+## v0.78.393 — 运输爬体型不超过 50 部件
+
+- v0.78.391 的默认批次 1,500 GH 要 30 CARRY + 30 MOVE = 60 部件，超过 Screeps
+  单爬 50 部件上限，`spawnCreep` 返回错误、`trySpawn` 只置 spawnFailure，现场
+  表现为「钩子跑了但没有爬」。单趟上限改为 25 CARRY + 25 MOVE = 1,250 GH
+  （`MAX_HAUL_CARRY`），配置里的 1,500 批次会被自动夹到 1,250。
+- 测试同步到 25/25 部件与 1,250 批次。
+
 ## v0.78.392 — 运输模块加入整包清单
 
 - `deploy/core-modules.json` 漏了新增的 `strategy_crossShardHaul`，整包部署只写了
