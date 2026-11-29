@@ -39,6 +39,9 @@ function load() {
                     x: obj.pos.x, y: obj.pos.y, regFun: registerFuncName,
                 }, ops || {});
             },
+            taskData(taskName, registerFuncName, ops) {
+                return Object.assign({taskName, regFun:registerFuncName}, ops || {});
+            },
         },
         StationHive: {
             trySpawn(room, targetRoomName, body, role, tasks) {
@@ -101,9 +104,9 @@ function mkJob(overrides = {}) {
     assert.equal(sp.tasks.length, 3);
     assert.equal(sp.tasks[0].taskName, "crossShardHaulDeliver", "栈顶（最后压入）是取货，最先执行");
     assert.equal(sp.tasks[1].taskName, "moveCrossShardByPath");
-    assert.equal(sp.tasks[2].taskName, "carryRes");
+    assert.equal(sp.tasks[2].taskName, "crossShardHaulRestock", "取货任务负责循环装货");
     assert.equal(sp.tasks[2].resType, "GH");
-    assert.equal(sp.tasks[2].resCount, 1250);
+    assert.equal(sp.tasks[2].originShard, "shard3");
     assert.equal(sp.tasks[0].originShard, "shard3");
     assert.equal(sp.tasks[0].jobKey, "E41S29");
     assert.equal(Object.keys(ctx.Memory.crossShardHauls.E41S29.inFlight).length, 1);
@@ -126,6 +129,25 @@ function mkJob(overrides = {}) {
     ctx.Game.time = 1010;
     ctx.StrategyCrossShardHaul.exec();
     assert.equal(spawns.length, 1, "达标后不再派单");
+}
+
+// ── 3b. 循环回执：loop=true 保留在途名额，amount 归零 ────────────────────
+{
+    const {ctx, spawns} = load();
+    ctx.Game.rooms.E41S32 = mkRoom("E41S32", 3000);
+    ctx.Memory.crossShardHauls.E41S29 = mkJob({amount:2500, batch:1250, maxInFlight:1});
+    ctx.StrategyCrossShardHaul.exec();
+    let job = ctx.Memory.crossShardHauls.E41S29;
+    let courier = Object.keys(job.inFlight)[0];
+    ctx.StrategyCrossShardHaul.receiveReceipt({jobKey:"E41S29", courier, amount:1250, loop:true});
+    assert.equal(job.delivered, 1250);
+    assert.equal(Object.keys(job.inFlight).length, 1, "循环中的爬继续占在途名额");
+    assert.equal(job.inFlight[courier].amount, 0, "已卸货，不再占 outstanding");
+    ctx.Game.time += 5;
+    ctx.StrategyCrossShardHaul.exec();
+    assert.equal(spawns.length, 1, "循环中的爬存在时不得再派新爬");
+    ctx.StrategyCrossShardHaul.receiveReceipt({jobKey:"E41S29", courier, amount:1250, loop:false});
+    assert.equal(Object.keys(job.inFlight).length, 0, "最终回执释放名额");
 }
 
 // ── 4. 超时无回执 ⇒ 清 inFlight 并重派 ────────────────────────────────────
@@ -153,11 +175,13 @@ function mkJob(overrides = {}) {
     assert.equal(spawns.length, 0);
 }
 
-// ── 6. 交付任务：transfer 到 terminal、回执、自杀 ─────────────────────────
+// ── 6. 交付任务：TTL 够就回程继续搬，不够才回收 ─────────────────────────
 {
     const {ctx, receipts} = load();
     const creep = {
         name: "shard3_1000_1",
+        memory: {tasks: []},
+        ticksToLive: 1200,
         room: {
             name: "E41S29",
             terminal: {id:"t", pos:{roomName:"E41S29", x:20, y:20}, store:{GH:0}},
@@ -165,24 +189,84 @@ function mkJob(overrides = {}) {
         },
         store: {GH: 1250},
         pos: {isNearTo: () => true},
-        lastTask() {
-            return {taskName:"crossShardHaulDeliver", roomName:"E41S29", jobKey:"E41S29",
-                originShard:"shard3", resType:"GH", amount:1250};
-        },
-        transfer(target, resType) { this.store[resType] -= 1250; target.store[resType] += 1250; return 0; },
-        popTask() { this.popped = true; return this; },
+        lastTask() { return this.memory.tasks[this.memory.tasks.length - 1]; },
+        addTask(task) { if (Array.isArray(task)) task.forEach(item => this.memory.tasks.push(item)); else this.memory.tasks.push(task); return this; },
+        popTask() { this.memory.tasks.pop(); return this; },
         execLastTask() { },
-        suicide() { this.dead = true; },
+        transfer(target, resType) { this.store[resType] -= 1250; target.store[resType] += 1250; return 0; },
         goTo() { },
         moveTo() { },
     };
+    creep.memory.tasks.push({taskName:"crossShardHaulDeliver", roomName:"E41S29", jobKey:"E41S29",
+        originShard:"shard3", targetShard:"shard2", resType:"GH",
+        path:[{shard:"shard3", roomName:"E40S30", x:14, y:8}],
+        returnRoom:"E40S30", originRoom:"E40S30"});
     ctx.Creep.prototype.crossShardHaulDeliver.call(creep);
     assert.equal(creep.room.terminal.store.GH, 1250);
     assert.equal(receipts.length, 1, "送达必须发回执");
     assert.equal(receipts[0].shard, "shard3");
     assert.equal(receipts[0].mission.func, "crossShardHaulReceipt");
     assert.equal(receipts[0].mission.data.amount, 1250);
-    assert.equal(creep.dead, true, "交付后 carrier 自杀，不再占用目标房");
+    assert.equal(receipts[0].mission.data.loop, true, "TTL 足够时必须回程继续搬");
+    assert.equal(creep.memory.haulTripTicks, 300, "首次到达用 1500-ticksToLive 记录单程耗时");
+    assert.ok(creep.memory.tasks.some(t => t.taskName == "crossShardHaulReturn"), "循环任务里必须有回程");
+    assert.ok(creep.memory.tasks.some(t => t.taskName == "crossShardHaulRestock"), "回程后要重新装货");
+    assert.ok(!creep.dead, "不能交付完就自杀");
+}
+
+{
+    // TTL 不够跑完下一整趟（2×单程+100）⇒ 回执 loop=false 并回收
+    const {ctx, receipts} = load();
+    const creep = {
+        name: "shard3_1000_2",
+        memory: {tasks: [], haulTripTicks: 300},
+        ticksToLive: 500,
+        room: {
+            name: "E41S29",
+            terminal: {id:"t", pos:{roomName:"E41S29", x:20, y:20}, store:{GH:0}},
+            storage: null,
+        },
+        store: {GH: 1250},
+        pos: {isNearTo: () => true},
+        lastTask() { return this.memory.tasks[this.memory.tasks.length - 1]; },
+        addTask(task) { if (Array.isArray(task)) task.forEach(item => this.memory.tasks.push(item)); else this.memory.tasks.push(task); return this; },
+        popTask() { this.memory.tasks.pop(); return this; },
+        execLastTask() { },
+        transfer(target, resType) { this.store[resType] -= 1250; target.store[resType] += 1250; return 0; },
+        goTo() { },
+        moveTo() { },
+    };
+    creep.memory.tasks.push({taskName:"crossShardHaulDeliver", roomName:"E41S29", jobKey:"E41S29",
+        originShard:"shard3", targetShard:"shard2", resType:"GH",
+        path:[{shard:"shard3", roomName:"E40S30", x:14, y:8}],
+        returnRoom:"E40S30", originRoom:"E40S30"});
+    ctx.Creep.prototype.crossShardHaulDeliver.call(creep);
+    assert.equal(receipts[0].mission.data.loop, false, "TTL 不够时不能再回程");
+    assert.ok(creep.memory.tasks.some(t => t.taskName == "crossShardHaulRetire"), "必须进入回收任务");
+}
+
+{
+    // 旧版任务（无 path/returnRoom）即使 TTL 很高也不能回程，必须退役释放名额
+    const {ctx, receipts} = load();
+    const creep = {
+        name: "shard3_1000_3",
+        memory: {tasks: []},
+        ticksToLive: 1400,
+        room: {name:"E41S29", terminal:{id:"t", pos:{roomName:"E41S29", x:20, y:20}, store:{GH:0}}, storage:null},
+        store: {GH: 1250},
+        pos: {isNearTo: () => true},
+        lastTask() { return this.memory.tasks[this.memory.tasks.length - 1]; },
+        addTask(task) { if (Array.isArray(task)) task.forEach(item => this.memory.tasks.push(item)); else this.memory.tasks.push(task); return this; },
+        popTask() { this.memory.tasks.pop(); return this; },
+        execLastTask() { },
+        transfer(target, resType) { this.store[resType] -= 1250; target.store[resType] += 1250; return 0; },
+        goTo() { }, moveTo() { },
+    };
+    creep.memory.tasks.push({taskName:"crossShardHaulDeliver", roomName:"E41S29", jobKey:"E41S29",
+        originShard:"shard3", resType:"GH"});
+    ctx.Creep.prototype.crossShardHaulDeliver.call(creep);
+    assert.equal(receipts[0].mission.data.loop, false, "缺 path/returnRoom 的旧任务不能进入循环");
+    assert.ok(creep.memory.tasks.some(t => t.taskName == "crossShardHaulRetire"));
 }
 
 // ── 6b. sourceRooms 回落：主房没货时从备用房出兵 ─────────────────────────
@@ -196,7 +280,6 @@ function mkJob(overrides = {}) {
     ctx.StrategyCrossShardHaul.exec();
     assert.equal(spawns.length, 1, "主房没货时必须按 sourceRooms 回落");
     assert.equal(spawns[0].room, "E41S23", "应从备用房 E41S23 出兵");
-    assert.equal(spawns[0].tasks[2].id, "term_E41S23", "取货目标也必须是备用房");
 }
 
 // ── 7. 全局在途上限：Memory.crossShardHaulMaxInFlight=1 时两个房只派一只 ───

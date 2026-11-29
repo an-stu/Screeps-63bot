@@ -1,3 +1,15 @@
+## v0.78.396 — 运输爬循环使用，送完不再自杀
+
+- 用户 2026-11-29：送完空车回 shard3 继续装货，只有 TTL 不够跑完下一趟才回收。
+- 交付任务在**首次到达**时记录单程耗时 `tripTicks = max(100, 1500 - ticksToLive)`
+  （用户口径）；剩余 TTL > `2×tripTicks + 100` 且任务带 path/returnRoom 时：
+  交付 → `crossShardHaulReturn`（在落点房找回 origin 的虫洞）→
+  `crossShardHaulRestock`（按 sourceRooms 重新装货）→ 再出发，形成闭环。
+- 回执 `loop=true` 时在途记录保留（amount 归零，不再占 outstanding）；
+  `loop=false`/任务完成/超时才释放名额。旧版任务缺 path/returnRoom 时按退役处理。
+- 最终回收走 `crossShardHaulRetire`：本房有 spawn 就回收，否则自杀，不再
+  依赖 mainRoom（它指向目标 shard，回程后不可见）。
+
 ## v0.78.395 — 每房一只，两房各 3 万 GH，多源房回落
 
 - 用户 2026-11-29 更正：不是合计 3 万，而是 **E41S29 / E51S29 各 30,000 GH**，
