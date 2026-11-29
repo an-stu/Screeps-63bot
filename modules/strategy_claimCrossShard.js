@@ -87,6 +87,11 @@ let DEFAULT_CLAIM_PATH = {
 // 一次占领会出现多只 claimer（2026-11-29 实测）。600 tick 给行军留出
 // 时间，同时仍能在 claimer 早死时重试。
 const CLAIMER_RETRY_TICKS = 600;
+// 占领后补派 worker 的窗口（同上）：300 tick 会在行军途中反复叠加，
+// 目标房 RCL3 本地接管后这些 50 部件大爬又排不上活，只能空手站桩。
+const WORKER_RETRY_TICKS = 600;
+// 目标房在途/在役的补派 worker 上限（含已跨 shard 到达的）。
+const MAX_CLAIM_WORKERS = 2;
 let getClaimPath = function () {
     let p = Memory.claimCrossShardPath;
     if (p && Array.isArray(p.path) && p.path.length) return p;
@@ -126,12 +131,37 @@ let pro = {
         if (global.taskDispatchThrottle !== false && Game.time % 3 != 0) return;
         if(!ManagerFlags.hasPrefix("claimCrossShard"))return;
         ManagerFlags.getFlagsByPrefix("claimCrossShard").forEach(flag => {
-            if (Game.rooms[flag.pos.roomName] && Game.rooms[flag.pos.roomName].my && Game.rooms[flag.pos.roomName].storage && Game.rooms[flag.pos.roomName].storage.my) {//&&Game.rooms[flag.pos.roomName].spawn.length>0
+            let room = Game.rooms[flag.pos.roomName];
+            if (room && room.my && room.storage && room.storage.my) {//&&Game.rooms[flag.pos.roomName].spawn.length>0
+                flag.remove();
+                return;
+            }
+            // RCL3 + 本房 spawn ⇒ 本地经济已接管（与 StrategyBuildCrossShard 的
+            // 完成线一致），摘旗停止跨 shard 补员。
+            //
+            // 原来要等 storage（RCL4）才摘：期间每 300 tick 从出兵房补派一只
+            // 50 部件 worker，而 RCL3 房（无 storage、收入低）根本排不出这么多
+            // 活。2026-11-29 实测 shard2/E48S19、E53S21 累计 6~9 只大爬空手
+            // 站桩，用户报"援建爬在挂机"。
+            if (room && room.my && room.controller && (room.controller.level || 0) >= 3
+                && room.find(FIND_MY_SPAWNS).length) {
+                // 站位上已经没活的大爬转去回收：RCL3 房排不出它们的活，回收能把
+                // 部件能量还给本房 spawn。判断用体型（>=48 部件只有跨 shard 补派
+                // worker / builder，本地 worker 最高 45），正在干活或身上有货的保留。
+                if (typeof room.creeps == "function" && global.UtilsTask) {
+                    room.creeps("worker", false).forEach(creep => {
+                        if (!creep || !creep.body || creep.body.length < 48) return;
+                        if (creep.store && creep.store.getUsedCapacity
+                            && creep.store.getUsedCapacity() > 0) return;
+                        if (creep.memory && Array.isArray(creep.memory.tasks)
+                            && creep.memory.tasks.length) return;
+                        creep.addTask([UtilsTask.taskData("recycleCreep")]);
+                    });
+                }
                 flag.remove();
                 return;
             }
             if (!flag.memory.spawnTime) flag.memory.spawnTime = 0
-            let room = Game.rooms[flag.pos.roomName]
             let withAttack = flag.name.indexOf("withAttack") >= 0
             if (!room || !room.my) {// 如果房间不是我的
                 if (Game.time - flag.memory.spawnTime > (withAttack ? 1000 : CLAIMER_RETRY_TICKS)) {
@@ -157,7 +187,12 @@ let pro = {
                     const planned = StrategyClaim.ensureClaimBlueprint(room,6000);
                     if (planned.state) StrategyClaim.recordOperation(flag,planned.state,planned);
                 } else {
-                    if (Game.time - flag.memory.spawnTime > 300) {
+                    if (Game.time - flag.memory.spawnTime > WORKER_RETRY_TICKS) {
+                        // 补员不是定期投喂：目标房已有 2 只（含行军途中/已到达，
+                        // 按 memory.roomName 统计）就不再叠加。否则每 300 tick
+                        // 无脑派一只，行军慢时会堆出一群同样体型的 worker。
+                        if (typeof room.creeps == "function"
+                            && room.creeps("worker", false).length >= MAX_CLAIM_WORKERS) return;
                         let split = flag.name.split("_");
                         let mission = {
                             func: "spawnCreepCressShard",

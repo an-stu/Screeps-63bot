@@ -4,6 +4,24 @@
 - 已有 Spawn、Hive 满、且当前工地全是道路时，选一只载能的跨 shard 援建爬升级，其他爬继续施工。首个 Spawn、容器等关键工地与 Hive 补能政策不变；RCL3 前本地仍只孵防守爬。
 - 回归覆盖双援建爬只选一只升级，以及有容器工地、Hive 缺能时不抢走建设或补能。
 
+## v0.78.383 — 占领后补派 worker 节流：RCL3 交接即停，最多 2 只
+
+- 用户 2026-11-29：shard3_84553755_1 等"援建爬"在挂机。排查发现它们不是
+  crossShardBuilder，而是 `StrategyClaimCrossShard` 在目标房占领后每 300 tick
+  补派的 `{WORK:16,CARRY:18,MOVE:16}` 50 部件 worker —— claimCrossShard 旗
+  要等 RCL4 storage 才摘，RCL3 本地接管后仍持续补派。
+- RCL3 + 本房 spawn 即摘 claimCrossShard 旗（与 `StrategyBuildCrossShard`
+  的完成线一致）：本地经济接管，不再从出兵房补派。现场 shard2/E48S19、
+  E53S21 都是 RCL3 + spawn、storage 未建，凭这条在旗子存续期堆了 6~9 只
+  大爬，空手站桩或拿着跨房取货任务在半路来回。
+- 摘旗同时把**空手站桩**的跨 shard 补派 worker（>=48 部件的 50 件大爬；
+  本地 worker 最高 45 部件）加 `recycleCreep` 回收，部件能量还给本房 spawn；
+  正在干活或身上有货的保留，让它们干完自然老死。
+- 补派窗口 300 → 600 tick（与 claimer 一致）；目标房在途/在役 worker 已有
+  2 只（`MAX_CLAIM_WORKERS`）就不再叠第三只。
+- 测试：新增 claim-worker-stream（RCL3 摘旗不补派 / 回收挂机大爬 / 600 tick
+  窗口 / 满 2 只停止四个行为断言）。
+
 ## v0.78.382 — 能量储备过少的房间暂停矿物链
 
 - 用户 2026-11-29：能量储备过少的房间不要采集 mineral 浪费能量。
