@@ -1,3 +1,21 @@
+## v0.78.409 — 外矿撤退走离 Invader 最远的出口；defenser 不再被 spawnFailure 挡住
+
+- 用户 2026-11-29：shard2_78458381_2 在 E51S27 有 Invader 时仍沿回主房路线
+  往北扎进 (6,12) 的 Invader，挨打后 flee 一步、下 tick 又沿路回到怪前，
+  来回震荡出不去；E51S26 迟迟不孵 defenser。
+- `outerRetreatMove`：仍在矿区房内且看得到 hostile 时，不再沿缓存路 `+1`
+  （回主房方向）；改为给每条出口边算「离 hunter 的距离」，优先走最远出口，
+  先到本房边界格，到了边界再跨进相邻房（`maxRooms:2`）。看不到 hostile 时
+  才回退原来的缓存路撤退。
+- `trySpawnOuterDefenser`：移除 `spawnRoom.spawnFailure` 早返回。它只是
+  「本 tick 有过一次孵化失败」的粘滞标记（主房 keeper/carrier/upgrader 付不起
+  或 spawn 正忙都会置真），会让「敌人在场但 spawn 空闲」时防守爬永远不试；
+  真正判据交给 `StationHive.trySpawn`。
+- 说明：E51S26 当时 spawn 正在孵一只 99 tick 的外矿 carrier（E51S25），
+  spawn 一旦开始不能取消，defenser 只能等它完成；此后一旦空闲会优先补。
+- 测试：edge-link 增加「矿区内有 Invader 时走最远东侧出口」；outer-retreat-policy
+  增加 defenser 补员不得被 spawnFailure 挡住的 pin。
+
 ## v0.78.408 — carrier 接班保留利用率闸门
 
 - 用户 2026-11-29 指出：接班仍要考虑利用率。v0.78.407 里独立接班分支绕过了

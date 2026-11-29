@@ -85,6 +85,8 @@ assert.ok(move.includes("moveOuterCarrierOnRoad(creep, task, data, 1)")
         "撤退判断要排在退役判断之前");
     assert.ok(!body.includes("if (task && pro.outerRetreatCheck(task.roomName)) return pro.outerRetreatMove"),
         "不得恢复「任何撤退状态下 defenser 都离场」的旧逻辑");
+    assert.ok(!/trySpawnOuterDefenser\(roomName, spawnRoom, isInvader\) \{\s*if \(spawnRoom\.spawnFailure\) return null;/.test(code),
+        "defenser 补员不得被 spawnFailure 粘滞标记挡住（本房任一孵化失败都会置真）");
 }
 
 // ④ 派兵顺序：defense pre-pass 必须在所有外矿经济爬之前

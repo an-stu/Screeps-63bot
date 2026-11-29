@@ -279,6 +279,35 @@ function makeStore(contents, capacity) {
     assert.equal(moves.length, before, "主房一侧应原地等待，不得返回矿区");
 }
 
+// ── 1b2) 矿区内有 Invader：走离它最远的出口，不能沿回主房路扎进怪物怀里 ──
+{
+    const ctx = makeContext();
+    vm.runInNewContext(read("station_sources.js"), ctx);
+    const S = ctx.StationSources;
+    ctx.ERR_NO_PATH = -2;
+    ctx.Game.map = {
+        describeExits: room => room === "E51S27"
+            ? {1: "E51S26", 3: "E52S27", 5: "E51S28", 7: "E50S27"} : {},
+    };
+    const hunter = {pos: {x: 6, y: 12, roomName: "E51S27"}};
+    const moves = [];
+    const creep = {
+        headTask: () => ({taskName: "harvestEnergyOuterCarry", roomName: "E51S27", id: "s1"}),
+        pos: {
+            roomName: "E51S27", x: 6, y: 15,
+            findClosestByRange: () => hunter,
+            getRangeTo: () => 3,
+        },
+        store: {},
+        moveTo: p => { moves.push(p); return 0; },
+    };
+    S.outerRetreatMove(creep, false);
+    assert.ok(moves.length, "矿区内有 Invader 必须发出移动，不能原地挨打");
+    assert.equal(moves[0].roomName, "E51S27", "先走到本房出口边界");
+    assert.equal(moves[0].x, 49, "应选离 (6,12) 最远的东侧出口，而不是北侧回主房路线");
+    assert.equal(moves[0].y, 15);
+}
+
 // ── 1c) Invader 撤退：有视野直接清零，无视野按最后目击 TTL 到期解除 ──────
 {
     const ctx = makeContext();

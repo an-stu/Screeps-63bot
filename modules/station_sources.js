@@ -3451,6 +3451,51 @@ let pro = {
         }
         return -2; // 不与该矿区房相邻
     },
+    /**
+     * 还在矿区房里、且看得到 Invader 时的撤退出口（用户 2026-11-29）。
+     *
+     * 旧实现只沿缓存路 `+1`（回主房方向）撤：E51S27 的南矿路线要往北经过
+     * x=6,y=11 才出矿房，Invader 恰好站在那，车在「路线→挨打→flee→路线」
+     * 之间来回震荡、始终出不去。这里改成为**每条出口边**算一个目标，按
+     * 「离 hunter 越远越优先」排序；先走本房边界格，到了边界再跨进相邻房。
+     * 调用方逐个尝试，返回第一个有路的出口。
+     */
+    outerRetreatExitTargets(creep, hunter) {
+        if (!creep || !creep.pos || !hunter || !hunter.pos) return null;
+        let roomName = creep.pos.roomName;
+        let exits = Game.map && Game.map.describeExits ? Game.map.describeExits(roomName) : null;
+        if (!exits) return null;
+        let targets = [];
+        for (let dirKey in exits) {
+            let adjacent = exits[dirKey];
+            if (!adjacent) continue;
+            let dir = Number(dirKey);
+            let bx = creep.pos.x, by = creep.pos.y;
+            if (dir == 1) by = 0;
+            else if (dir == 5) by = 49;
+            else if (dir == 7) bx = 0;
+            else if (dir == 3) bx = 49;
+            else continue; // describeExits 只有四个正方向
+            let border = new RoomPosition(bx, by, roomName);
+            let dist = Math.max(Math.abs(bx - hunter.pos.x), Math.abs(by - hunter.pos.y));
+            targets.push({dir:dir, adjacent:adjacent, border:border, dist:dist});
+        }
+        targets.sort((a, b) => b.dist - a.dist);
+        let result = [];
+        for (let t of targets) {
+            // 已在本房边界格：直接跨进相邻房；否则先走到这条边的边界格。
+            if (creep.pos.x == t.border.x && creep.pos.y == t.border.y) {
+                let across;
+                if (t.dir == 1) across = new RoomPosition(creep.pos.x, 49, t.adjacent);
+                else if (t.dir == 5) across = new RoomPosition(creep.pos.x, 0, t.adjacent);
+                else if (t.dir == 7) across = new RoomPosition(49, creep.pos.y, t.adjacent);
+                else across = new RoomPosition(0, creep.pos.y, t.adjacent);
+                result.push(across);
+            }
+            result.push(t.border);
+        }
+        return result.length ? result : null;
+    },
     outerRetreatMove(creep, dropEnergy) {
         let task = creep.headTask();
         if (!task) return;
@@ -3464,7 +3509,7 @@ let pro = {
         const {x, y, roomName} = creep.pos;
         const outside = roomName !== mineRoom;
 
-        if (hunter && creep.pos.getRangeTo(hunter) <= 3) {
+        if (hunter && outside && creep.pos.getRangeTo(hunter) <= 3) {
             let step = PathFinder.search(creep.pos, {pos:hunter.pos, range:8}, {flee:true, maxRooms:1}).path[0];
             if (step && (!outside || (step.x > 0 && step.x < 49 && step.y > 0 && step.y < 49))) {
                 return pro.defenseStep(creep, new RoomPosition(step.x, step.y, creep.room.name), 0);
@@ -3487,7 +3532,20 @@ let pro = {
             return; // do not fall back across the border
         }
 
-        // 还在矿区房内：沿缓存路 +1 往主房方向撤离。
+        // 还在矿区房内：**看得到 Invader 时优先走离它最远的出口**；
+        // 不能再沿回主房方向的缓存路扎进怪物怀里（E51S27 实测在
+        // x=6,y=11 的 Invader 前「路线→挨打→flee→路线」反复震荡）。
+        if (!outside && hunter) {
+            let exits = pro.outerRetreatExitTargets(creep, hunter);
+            if (exits) {
+                for (let target of exits) {
+                    let code = creep.moveTo(target, {range:0, maxRooms:2, reusePath:4});
+                    if (typeof ERR_NO_PATH == "undefined" || code !== ERR_NO_PATH) return code;
+                }
+            }
+        }
+
+        // 仍在矿区房内（或看不到 hunter）：沿缓存路 +1 往主房方向撤离。
         if (pro.moveOuterCarrierOnRoad(creep, task, data, 1)) return;
         // 兜底：缓存路不可用时仍先离开矿区房；跨房 moveTo 支持。
         let home = pro.outerHomeRoom(mineRoom);
@@ -5956,7 +6014,10 @@ let pro = {
      *   - 普通外矿房：只有真的看到敌人 / lair / invaderCore 才派，且已有就不派
      */
     trySpawnOuterDefenser(roomName, spawnRoom, isInvader) {
-        if (spawnRoom.spawnFailure) return null;
+        // 不能用 spawnRoom.spawnFailure 早返回：它只是「本 tick 有过一次失败」
+        // 的粘滞标记（主房 keeper/carrier/upgrader 付不起或 spawn 正忙都会置真），
+        // 拿它挡防守爬会让「敌人在场但 spawn 空闲」时也永远不试。真正的判据交给
+        // StationHive.trySpawn（没有空闲 spawn / 付不起时会自己置位）。
         let targetName = roomName.name || roomName;
         let harRoom = Game.rooms[targetName];
         let retreat = pro.outerRetreatState(targetName);
