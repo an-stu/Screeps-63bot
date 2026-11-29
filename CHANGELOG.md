@@ -1,3 +1,31 @@
+## v0.78.413 — NPC 小队全自动回收：发现即建任务、贴身抢墓碑、按精确死亡 tick 开抢
+
+- 用户 2026-11-30：把 E40S30 回收写成自动化；scouter 看虫洞房、有 observer 后
+  改走 ob；自动创建任务（类似 power bank），按时间孵化和搬运；NPC 不主动攻击
+  无攻击性的爬，可以提前进房。
+- 实测确认（shard2 E40S30，批次 6b0c49af…）：`ageTime` 就是死亡 tick，
+  在线 `ticksToLive` 与之一致（当前 78460547 + 862 = 78461409）；用 1-MOVE
+  scout 贴到 cargo 隔壁 (47,20) 站 22+ tick，hits 100/100，护送队 actionLog
+  全空 ⇒ 健康护送队不会主动攻击无攻击性的爬。若小队成员掉血（有人在开战），
+  恢复把护送队当威胁并撤离。
+- `execSalvageIntel`（shard2）：E40S30 有视野（scouter / 未来的 observer /
+  过洞回收爬）就每 3 tick 扫描批次；没有视野时每 37 tick 向任意可用 observer
+  申请观测。连续 scouter 覆盖：视野消失/快老死（TTL≤60）就补 1-MOVE scouter，
+  observer 覆盖时不再派。发现批次后通过跨 shard 请求投递 intel（同批次
+  300 tick 内不重发）。
+- `salvageAuto`（shard3，注册为 `missionFunc.npcConvoySalvageAuto`）：
+  自动创建/更新 `Memory.npcConvoySalvage`，不再需要人工写配置；`launchAt`
+  = deathTick 倒推 900 tick（覆盖 4 个 hauler × 150 tick 孵化、加速、~200 tick
+  过洞行军），提前过洞落位；旧任务未完成不覆盖，同批次更新保留已孵化单位。
+- 车可以提前进 E40S30：scout 的 stageHint 一直允许提前过洞；现改为每个 cargo
+  记录自己的 `deathTicks`，到自己的死亡 tick 就开抢，不等整队（其他玩家会抢）；
+  墓碑晚落地给 12 tick 宽限。回收位从 3 个扩到 4 个（20k XGH2O 全拿）。
+- `execSalvage`：按 `launchAt` 定时孵化；提前死亡且未交付的成员可补位
+  （正在 spawn 队列里的名字不算死亡，避免重复孵化）。
+- 测试：新增 npc-convoy-salvage-auto（intel/建任务/定时孵化/补位/换批次）；
+  更新 npc-convoy-salvage（健康护送队可贴脸、掉血才避让、精确死亡 tick 开抢、
+  4 个 cargo）与 npc-convoy-scout-watch（连续覆盖/换代）。
+
 ## v0.78.412 — scouter 监视先判空闲 spawn / 能量，避免置脏 spawnFailure
 
 - v0.78.411 的 `execScoutWatch` 无条件调 `StationHive.trySpawn`：E41S29 的

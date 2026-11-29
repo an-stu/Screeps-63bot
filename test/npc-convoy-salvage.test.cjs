@@ -314,7 +314,8 @@ test("two convoy cargo slots only dispatch one scout and two full haulers", () =
     assert.deepEqual(ctx.__boostChecks, [{XKH2O: 750}, {XKH2O: 750}]);
     assert.equal(Object.keys(ctx.Memory.npcConvoySalvage.units).length, 3);
 
-    for (const cargo of [[], [cargoNames[0], cargoNames[0]], [...cargoNames, `creep${missionId}_3`]]) {
+    for (const cargo of [[], [cargoNames[0], cargoNames[0]],
+        [...cargoNames, `creep${missionId}_3`, `creep${missionId}_4`]]) {
         const invalid = makeWorld();
         invalid.Memory.npcConvoySalvage = makeConfig({cargo});
         invalid.StrategyNpcConvoy.execSalvage();
@@ -411,10 +412,10 @@ test("a scout only authorizes early staging after stationary samples and a safe 
     assert.equal(ctx.__crossShardRequests[0].request.func,"npcConvoySalvageStage");
     assert.deepEqual(Array.from(ctx.__crossShardRequests[0].request.data.slots),[cargoNames[0]]);
     assert.ok(ctx.__paths.length > 0);
+    // 2026-11-30 实测护送队不会主动攻击无攻击性的爬：健康护送队的名义射程
+    // 不再封锁路径；仍然只避开真正的障碍/外人。
     for (const p of ctx.__paths.flat()) {
-        assert.equal(p.inRangeTo(ranged,4),false,"entire path keeps ranged buffer");
-        assert.equal(p.inRangeTo(melee,2),false,"entire path keeps melee buffer");
-        assert.equal(p.isEqualTo(outsider),false);
+        assert.equal(p.isEqualTo(outsider),false,"never step onto a foreign looter's tile");
     }
     assert.ok(scout.actions.some(a=>a[0]==="move"));
     assert.equal(scout.actions.some(a=>a[0]==="withdraw"),false);
@@ -450,13 +451,14 @@ test("a staged hauler waits adjacent without attacking and collects only after e
     ctx.__tombstones.push(makeTombstone(cargoNames[0],2500));
     h.run();
     assert.deepEqual(h.actions,[],"no pickup, attack or detour while waiting by live cargo");
+    ctx.Game.time = 99;
+    h.run();
+    assert.deepEqual(h.actions,[],"one tick before its own death tick: still waiting");
+    // 自己的 cargo 死了就抢，不必等整队（护送队在实测中不会打无攻击性的爬）。
     ctx.Game.time = 100;
     h.run();
-    assert.deepEqual(h.actions,[],"reaching the nominal tick does not bypass live escorts");
-    ctx.Game.time = 101;
-    ctx.__hostiles.splice(0,2,{name:"other-carrier",owner:{username:"other"},pos:makePos(40,30,salvageRoomName),getActiveBodyparts:()=>0});
-    h.run();
-    assert.deepEqual(h.actions,[["withdraw",`tomb-${cargoNames[0]}`,resource]]);
+    assert.deepEqual(h.actions,[["withdraw",`tomb-${cargoNames[0]}`,resource]],
+        "own death tick reached: loot immediately even with live passive escorts");
     assert.equal(h.creep.store[resource],2500);
 });
 
@@ -643,4 +645,40 @@ test("fallback unboost overflow XKH2O is delivered but not counted as recovered 
     hauler.run();
     assert.equal(ctx.Memory.npcConvoySalvage.finished[cargoNames[1]], 400);
     assert.ok(hauler.actions.some(a => a[0] === "addTask" && a[1].taskName === "recycleCreep"));
+});
+
+test("healthy convoy escorts are ignored; a damaged escort makes the area dangerous", () => {
+    function makeNpc(name, x, y, partType, hits) {
+        const body = partType ? [{type: partType, hits: 100}] : [];
+        return {
+            name, my: false, owner: {username: "Screeps"}, body, store: {},
+            hits, hitsMax: 4800, pos: makePos(x, y, salvageRoomName),
+            getActiveBodyparts(type) { return body.filter(p => p.type === type && p.hits > 0).length; },
+        };
+    }
+    const ctx = makeWorld();
+    const cargo = makeNpc(cargoNames[0], 30, 30, undefined, 1200);
+    cargo.body = [{type: "carry", hits: 100}];
+    cargo.store = {[resource]: 5000};
+    cargo.hitsMax = 1200;
+    const escort = makeNpc(`creep${missionId}_0`, 31, 30, "ranged_attack", 4800);
+    ctx.__hostiles.push(cargo, escort);
+
+    // 实测：健康护送队不主动攻击无攻击性的爬 ⇒ 允许贴到 cargo 隔壁等待。
+    const healthy = makeCreep(ctx, {slot: cargoNames[0], shard: "shard2",
+        roomName: salvageRoomName, x: 30, y: 31});
+    healthy.task.deathTick = 500;
+    healthy.run();
+    assert.ok(!healthy.task.returning, "健康护送队不应把旁边待命的搬运爬赶走");
+    assert.ok(healthy.task.stagePark, "应停在 cargo 相邻格等待死亡");
+
+    // 有成员掉血 ⇒ 有人在开战，恢复把护送队当威胁，爬必须撤离。
+    escort.hits = 4000;
+    delete ctx.__target._salvageField;
+    const engaged = makeCreep(ctx, {slot: cargoNames[0], shard: "shard2",
+        roomName: salvageRoomName, x: 30, y: 31});
+    engaged.task.deathTick = 500;
+    engaged.run();
+    assert.ok(!engaged.task.stagePark, "护送队被打后不得继续贴脸待命（先撤离）");
+    assert.ok(!engaged.actions.some(a => a[0] === "withdraw"), "开战区域不取货");
 });

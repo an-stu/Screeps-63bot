@@ -1,6 +1,7 @@
 /**
- * 低频 scouter 监视（用户 2026-11-29）：E40S30/E50S30 每 3000 tick 一只
- * 1-MOVE scouter，从最近出兵房（E41S29/E51S29）派出，只提供视野。
+ * 虫洞房间 scouter 监视（用户 2026-11-29 / 11-30）：E40S30/E50S30 有视野
+ * （scouter 已到 / observer 覆盖 / 其他爬在场）就不重复派；scouter 只有
+ * 1500 tick 寿命，快老死时提前补一只，尽量没有观察空窗。
  */
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -12,28 +13,32 @@ const src = fs.readFileSync(path.join(__dirname, "..", "modules", "strategy_npcC
 function load(opts = {}) {
     const calls = [];
     const homes = {};
-    function home(name, existing = []) {
+    function home(name) {
         return homes[name] = {
             name, my: true, level: 8, spawnFailure: false,
             spawn: [{ spawning: null, isActive: () => true }],
             getEnergyAvailable: () => opts.energy === undefined ? 2300 : opts.energy,
-            creeps: role => role === "scouter" ? existing : [],
+            creeps: () => [],
         };
     }
-    home("E41S29", opts.e40Existing || []);
-    home("E51S29", opts.e50Existing || []);
+    home("E41S29");
+    home("E51S29");
+    if (opts.visible) for (const room of opts.visible) homes[room] = { name: room, my: false };
     const ctx = {
         console,
         Creep: function () {},
-        Game: { time: opts.time || 1000, shard: { name: opts.shard || "shard2" }, rooms: homes },
-        Memory: {},
+        Game: {
+            time: opts.time || 1000, shard: { name: opts.shard || "shard2" },
+            rooms: homes, creeps: opts.creeps || {},
+        },
+        Memory: opts.memory ? { npcConvoyScout: opts.memory } : {},
         MOVE: "move",
         isCpuFeatureEnabled: name => opts.feature === undefined ? true : name === "scouter" ? opts.feature : true,
         UtilsTask: { taskOutView: (id, room, x, y, name) => ({ taskName: name, id, roomName: room, x, y }) },
         StationHive: {
             trySpawn(room, target, body, role, tasks) {
                 calls.push({ room: room.name, target, body, role, tasks });
-                return "scout";
+                return "newScout";
             },
         },
     };
@@ -56,25 +61,26 @@ function load(opts = {}) {
     }
 }
 
-// ② 3000 tick 内不重复派；满 3000 才补。
+// ② 活着的 scouter 在跑就不再派；死了（或从未去成）才补。
 {
-    const { ctx, calls, S } = load({ time: 5000 });
+    const { ctx, calls, S } = load();
     S.execScoutWatch();
     assert.equal(calls.length, 2);
-    ctx.Game.time = 7999;
+    ctx.Game.creeps.newScout = { ticksToLive: 1200 };
+    ctx.Game.time = 5000;
     S.execScoutWatch();
-    assert.equal(calls.length, 2, "距上次派出不足 3000 tick 不得重复派");
-    ctx.Game.time = 8000;
+    assert.equal(calls.length, 2, "scouter 还活着时不重复派");
+    delete ctx.Game.creeps.newScout;
+    ctx.Game.time = 5060;
     S.execScoutWatch();
-    assert.equal(calls.length, 4, "满 3000 tick 后各补一只");
+    assert.equal(calls.length, 4, "scouter 死后下一轮补两只");
 }
 
-// ③ 已有对应房间的 scouter：不重复派。
+// ③ 房间已有视野（observer 覆盖 / 过洞的回收爬）：不派 scouter。
 {
-    const existing = [{ headTask: () => ({ roomName: "E40S30" }) }];
-    const { calls, S } = load({ e40Existing: existing, time: 999999 });
+    const { calls, S } = load({ visible: ["E40S30"] });
     S.execScoutWatch();
-    assert.equal(calls.length, 1, "已有 scouter 的房间不得重复派");
+    assert.equal(calls.length, 1, "E40S30 有视野不派，E50S30 照常");
     assert.equal(calls[0].tasks[0].roomName, "E50S30");
 }
 
@@ -89,7 +95,7 @@ function load(opts = {}) {
 }
 
 // ⑤ spawn 正忙或能量不够：不调 trySpawn（失败会置 spawnFailure 连累本 tick
-//    后续 rescue/aid/mineral 孵化），也不记录 3000 tick 窗口，下一 tick 再试。
+//    后续 rescue/aid/mineral 孵化），也不记录状态，下一 tick 再试。
 {
     const busy = load();
     for (const room of Object.values(busy.ctx.Game.rooms)) {
@@ -97,11 +103,23 @@ function load(opts = {}) {
     }
     busy.S.execScoutWatch();
     assert.equal(busy.calls.length, 0, "spawn 全忙时不得尝试孵化");
-    assert.deepEqual({ ...busy.ctx.Memory.npcConvoyScout }, {}, "失败不得占用 3000 tick 窗口");
+    assert.deepEqual({ ...busy.ctx.Memory.npcConvoyScout }, {}, "失败不得记录已派出");
 
     const poor = load({ energy: 10 });
     poor.S.execScoutWatch();
     assert.equal(poor.calls.length, 0, "能量不够 50 时不得尝试孵化");
+}
+
+// ⑥ 换代提前量：视野里的 scouter 快老死（≤60 tick）时提前补一只。
+{
+    const { ctx, calls, S } = load({ visible: ["E40S30", "E50S30"], time: 1000,
+        memory: { E40S30: { tick: 0, name: "old" }, E50S30: { tick: 0, name: "old" } },
+        creeps: { old: { ticksToLive: 200 } } });
+    S.execScoutWatch();
+    assert.equal(calls.length, 0, "scouter 健康时不补");
+    ctx.Game.creeps.old.ticksToLive = 30;
+    S.execScoutWatch();
+    assert.equal(calls.length, 2, "快老死时提前补，避免 1500 tick 寿命造成观察空窗");
 }
 
 console.log("npc convoy scout watch: OK");

@@ -283,18 +283,30 @@ const SALVAGE_HOME = "E41S32";
 const SALVAGE_ROUTE = [SALVAGE_HOME,"E40S32","E40S31",SALVAGE_ROOM];
 const SALVAGE_OUT = {shard:SALVAGE_ORIGIN,roomName:SALVAGE_ROOM,x:14,y:8};
 const SALVAGE_BACK = {shard:SALVAGE_TARGET,roomName:SALVAGE_ROOM,x:30,y:37};
-const SALVAGE_WAIT = [[11,11],[10,12],[12,11]];
+const SALVAGE_WAIT = [[11,11],[10,12],[12,11],[11,12]];
 const SALVAGE_RETURN_TTL = 220;
+const SALVAGE_LOOT_GRACE = 12;
 const SALVAGE_STAGE_MAX_AGE_MS = 90000;
 const SALVAGE_STAGE_REFRESH = 12;
 const SALVAGE_STABLE_TICKS = 4;
+// 自动任务：看到 NPC 批次后直接建任务，按 deathTick 倒推孵化窗口。
+// 小队不会移动，车可以提前过洞在 E40S30 边缘等待（由 scout 的 stageHint 放行）。
+const SALVAGE_AUTO_LEAD = 900;
+const SALVAGE_INTEL_INTERVAL = 37;
+const SALVAGE_INTEL_SCAN = 3;
+const SALVAGE_INTEL_RESEND = 300;
+const SALVAGE_INTEL_MIN_TTL = 250;
+const SCOUT_WATCH_RETRY = 50;
+let nextSalvageObserver = 0;
+let nextSalvageIntel = 0;
 
 /**
- * 低频 scouter 监视（用户 2026-11-29）：每 3000 tick 从最近的出兵房派一只
- * 1-MOVE scouter 常驻 E40S30 / E50S30，补观察者的盲区并随时准备 NPC 批次。
- * 与 salvage/intercept 独立：只提供视野，不攻击、不搬运。
+ * scouter 监视（用户 2026-11-29 / 11-30）：E40S30 / E50S30 是虫洞房间，
+ * shard2 的 observer 还没建；先用 1-MOVE scouter 维持视野，observer 一旦
+ * 可见就完全交给 observer（不再派 scouter）。scouter 只有 1500 tick 寿命，
+ * 快老死时提前补一只，避免观察空窗；房间已有视野（scouter 到达/其他爬在）
+ * 时不重复派。
  */
-const SCOUT_WATCH_INTERVAL = 3000;
 const SCOUT_WATCH_ROOMS = [
     {room: "E40S30", home: "E41S29", x: 25, y: 25},
     {room: "E50S30", home: "E51S29", x: 25, y: 25},
@@ -306,13 +318,15 @@ function execScoutWatch() {
     for (const watch of SCOUT_WATCH_ROOMS) {
         const home = Game.rooms[watch.home];
         if (!home || !home.my || !home.spawn || !home.spawn.length) continue;
-        const existing = home.creeps("scouter", false).some(creep => {
-            const task = creep.headTask && creep.headTask();
-            return task && task.roomName === watch.room;
-        });
-        if (existing) continue;
-        const last = Number(state[watch.room]);
-        if (Number.isFinite(last) && Game.time - last < SCOUT_WATCH_INTERVAL) continue;
+        const prev = state[watch.room];
+        const tracked = prev && typeof prev === "object" ? prev.name : undefined;
+        const tracker = tracked && Game.creeps[tracked];
+        if (Game.rooms[watch.room]) {
+            // 有视野：observer 覆盖，或 scouter 还健康——都不需要再派。
+            if (!tracker || (tracker.ticksToLive || 0) > 60) continue;
+        } else if (tracker) continue;
+        const lastTick = prev && typeof prev === "object" ? prev.tick : Number(prev);
+        if (Number.isFinite(lastTick) && Game.time - lastTick < SCOUT_WATCH_RETRY) continue;
         // 空闲 spawn + 够付 50 能量才试：失败会置 spawnFailure，挡掉本 tick
         // 后续的 rescue/aid/mineral 孵化；不满足就静默等下一 tick。
         if (home.getEnergyAvailable() < 50) continue;
@@ -321,8 +335,94 @@ function execScoutWatch() {
             watch.x, watch.y, "goToPop");
         home.spawnFailure = false;
         const name = StationHive.trySpawn(home, home.name, [MOVE], "scouter", [task]);
-        if (name) state[watch.room] = Game.time;
+        if (name) state[watch.room] = {tick: Game.time, name};
     }
+}
+
+function scaledMinerals(spec, count) {
+    return Object.fromEntries(Object.entries(minerals(spec)).map(([r,q]) => [r, q * count]));
+}
+
+/**
+ * 从可见房间里提取最值得回收的 NPC 批次（同组、静止、有 CARRY 与货物）。
+ * 只返回一份 intel；shard2 时钟的 deathTick 供蠕虫两端各自换算。
+ */
+function convoyIntel(room) {
+    const groups = Object.create(null);
+    for (const creep of hostileCreeps(room)) {
+        const id = convoyGroup(creep);
+        if (!id || !creep.store || !creep.body.some(b => b.type === CARRY && b.hits > 0)) continue;
+        if (!Number.isFinite(creep.ticksToLive) || creep.ticksToLive <= 0) continue;
+        const used = creep.store.getUsedCapacity ? creep.store.getUsedCapacity() : 0;
+        if (!used) continue;
+        const g = groups[id] || (groups[id] = {id, cargo: [], totals: Object.create(null), ttl: 0});
+        g.cargo.push(creep);
+        g.ttl = Math.max(g.ttl, creep.ticksToLive);
+        for (const r of Object.keys(creep.store)) {
+            if (creep.store[r] > 0) g.totals[r] = (g.totals[r] || 0) + creep.store[r];
+        }
+    }
+    let best;
+    for (const g of Object.values(groups)) {
+        if (!g.cargo.length || g.ttl < SALVAGE_INTEL_MIN_TTL || dangerousRoom(room, g.id)) continue;
+        const resource = Object.keys(g.totals).sort((a,b) => g.totals[b] - g.totals[a])[0];
+        if (!resource) continue;
+        const cargo = g.cargo.filter(c => (c.store[resource] || 0) >= MIN_LOOT)
+            .sort((a,b) => (b.store[resource] || 0) - (a.store[resource] || 0))
+            .slice(0, SALVAGE_WAIT.length);
+        if (!cargo.length) continue;
+        const amount = cargo.reduce((n,c) => n + c.store[resource], 0);
+        if (!worthLaunching(resource, amount, cargo.map(() => materialize(HAULER)),
+            scaledMinerals(HAULER, cargo.length))) continue;
+        const intel = {
+            id: g.id, shard: SALVAGE_TARGET, tick: Game.time, deathTick: Game.time + g.ttl,
+            deathTicks: Object.fromEntries(cargo.map(c => [c.name, Game.time + c.ticksToLive])),
+            ttl: g.ttl, resource, cargo: cargo.map(c => c.name),
+            amounts: Object.fromEntries(cargo.map(c => [c.name, c.store[resource]])),
+        };
+        if (!best || intel.ttl < best.ttl) best = intel;
+    }
+    return best;
+}
+
+function publishSalvageIntel(intel) {
+    const sent = Memory.npcConvoyIntel || (Memory.npcConvoyIntel = {});
+    const last = sent[intel.id];
+    if (last && last.resource === intel.resource && last.deathTick === intel.deathTick
+        && last.cargo.join() === intel.cargo.join()
+        && Game.time - last.tick < SALVAGE_INTEL_RESEND) return;
+    for (const id of Object.keys(sent)) {
+        if (Game.time - (sent[id].tick || 0) > 3000) delete sent[id];
+    }
+    sent[intel.id] = {tick: Game.time, deathTick: intel.deathTick,
+        resource: intel.resource, cargo: intel.cargo};
+    ManagerCrossShard.addCrossShardRequest(SALVAGE_ORIGIN,
+        {func: "npcConvoySalvageAuto", data: intel},
+        "npcConvoySalvageAuto:" + intel.id + ":" + Game.time);
+}
+
+/**
+ * shard2 侧侦察：房间有视野（scouter/observer/过洞的回收爬）就扫描并投递
+ * intel；没有视野就向任意可用 observer 申请观测（有 observer 后自动切换）。
+ */
+function execSalvageIntel() {
+    if (Game.shard.name !== SALVAGE_TARGET || MIN_CPU
+        || !isCpuFeatureEnabled("npcConvoy") || !isCpuFeatureEnabled("crossShard")
+        || !global.ManagerCrossShard) return;
+    const room = Game.rooms[SALVAGE_ROOM];
+    if (!room) {
+        if (Game.time < nextSalvageObserver) return;
+        nextSalvageObserver = Game.time + SALVAGE_INTEL_INTERVAL;
+        const home = Object.values(Game.rooms).filter(observerReady)
+            .sort((a,b) => Game.map.getRoomLinearDistance(a.name, SALVAGE_ROOM)
+                - Game.map.getRoomLinearDistance(b.name, SALVAGE_ROOM))[0];
+        if (home && global.StationObserver) StationObserver.requestRoom(SALVAGE_ROOM, home.name, true);
+        return;
+    }
+    if (Game.time < nextSalvageIntel) return;
+    nextSalvageIntel = Game.time + SALVAGE_INTEL_SCAN;
+    const intel = convoyIntel(room);
+    if (intel) publishSalvageIntel(intel);
 }
 
 
@@ -336,15 +436,20 @@ function salvageField(room, task) {
     if (cache?.tick === Game.time && cache.id === task.id) return cache;
     const hostiles = hostileCreeps(room);
     const convoy = hostiles.filter(c => convoyGroup(c) === task.id);
+    // 实测（2026-11-30，W 侧批次）：护送队不会主动攻击没有攻击性的爬 ——
+    // 1-MOVE scout 贴身 (47,20) 站在 cargo 旁 22+ tick，hits 100/100，
+    // actionLog 全空。所以健康的护送队不参与威胁/寻路封锁，车可以贴墓碑。
+    // 一旦 convoy 任意成员掉血，说明有人在开战，护送队可能反击，恢复避让。
+    const engaged = convoy.some(c => c.hits < c.hitsMax);
     const threats = hostiles.map(c => ({pos:c.pos, range:salvageDamageBuffer(c), expected:convoy.includes(c)}))
-        .filter(t => t.range);
+        .filter(t => t.range && (!t.expected || engaged));
     // Unarmed looters may compete for loot but cannot directly attack. Their
     // tiles are still blocked. Never pre-stage through armed foreign players.
     const blocked = !!(room.controller?.owner || room.find(FIND_HOSTILE_POWER_CREEPS).length
         || room.find(FIND_HOSTILE_STRUCTURES,{filter:s => s.structureType === STRUCTURE_TOWER}).length
         || threats.some(t => !t.expected));
     const cargo = convoy.filter(c => task.cargo.includes(c.name) && c.store?.[task.resource] > 0);
-    return room._salvageField = {tick:Game.time,id:task.id,blocked,convoy,threats,cargo};
+    return room._salvageField = {tick:Game.time,id:task.id,blocked,engaged,convoy,threats,cargo};
 }
 
 function salvageThreatened(field, pos) {
@@ -494,22 +599,96 @@ function validSalvage(cfg) {
         && cfg.cargo.every(n => typeof n === "string" && n.startsWith("creep"+cfg.id+"_")));
 }
 
+function validSalvageIntel(data) {
+    return !!(data && typeof data.id === "string" && /^[a-f\d]{24}$/.test(data.id)
+        && data.shard === SALVAGE_TARGET && typeof data.resource === "string" && data.resource
+        && Number.isSafeInteger(data.tick) && Number.isSafeInteger(data.deathTick)
+        && data.deathTick > data.tick
+        && Array.isArray(data.cargo) && data.cargo.length > 0
+        && data.cargo.length <= SALVAGE_WAIT.length
+        && new Set(data.cargo).size === data.cargo.length
+        && data.cargo.every(n => typeof n === "string" && n.startsWith("creep"+data.id+"_"))
+        && (!data.deathTicks || data.cargo.every(n => Number.isSafeInteger(data.deathTicks[n]))));
+}
+
+function salvageMissionDone(cfg) {
+    return !!(cfg && cfg.ready && Array.isArray(cfg.cargo)
+        && cfg.cargo.every(slot => cfg.finished && Number.isFinite(cfg.finished[slot])));
+}
+
+/**
+ * shard3 侧自动建任务（power bank 式：观测即创建，无需人工写 Memory）。
+ * deathTick 用 shard2 时钟（爬在 shard2 上按它判断过期）；launchAt/launchUntil
+ * 用 shard3 时钟（孵化发生在 shard3）。intel 里的 ttl 是剩余 tick，两 shard
+ * 同时正常推进时可直接换算。每个 cargo 另有精确的 deathTicks，先死先抢。
+ */
+function salvageAuto(data) {
+    if (Game.shard.name !== SALVAGE_ORIGIN || !validSalvageIntel(data)) return false;
+    const cfg = Memory.npcConvoySalvage;
+    if (cfg && cfg.id !== data.id && !salvageMissionDone(cfg)
+        && Game.time < (cfg.expiresAt || cfg.launchUntil || 0)) {
+        // 上一批还在任务窗口里，先不覆盖；下一批 intel 会再投递。
+        return true;
+    }
+    const ttl = data.deathTick - data.tick;
+    const same = cfg && cfg.id === data.id;
+    const deathTicks = data.deathTicks
+        ? Object.fromEntries(Object.entries(data.deathTicks)
+            .filter(([name]) => data.cargo.includes(name)))
+        : (same && cfg.deathTicks ? cfg.deathTicks : undefined);
+    const next = {
+        id: data.id, deathTick: deathTicks ? Math.min(...Object.values(deathTicks)) : data.deathTick,
+        auto: true,
+        launchAt: Math.max(Game.time, Game.time + ttl - SALVAGE_AUTO_LEAD),
+        launchUntil: Game.time + ttl + 200,
+        expiresAt: Game.time + ttl + 400,
+        resource: data.resource,
+        cargo: data.cargo.slice(0, SALVAGE_WAIT.length),
+        intel: {tick: data.tick, observedAt: Date.now()},
+    };
+    if (deathTicks) next.deathTicks = deathTicks;
+    if (same) {
+        for (const key of ["units","finished","ready","stageHint","staged","unboosted"]) {
+            if (cfg[key]) next[key] = cfg[key];
+        }
+        next.launchUntil = Math.max(next.launchUntil, cfg.launchUntil || 0);
+        next.expiresAt = Math.max(next.expiresAt, cfg.expiresAt || 0);
+        if (!next.deathTicks && cfg.deathTicks) next.deathTicks = cfg.deathTicks;
+    }
+    Memory.npcConvoySalvage = next;
+    global.Logger?.log?.("npcConvoySalvage", "auto mission " + data.id + " ttl=" + ttl
+        + " cargo=" + next.cargo.length + " " + data.resource);
+    return true;
+}
+
 function execSalvage() {
     const cfg = Memory.npcConvoySalvage;
     if (Game.shard.name !== SALVAGE_ORIGIN || !validSalvage(cfg) || Game.time > cfg.launchUntil
         || !isCpuFeatureEnabled("crossShard") || MIN_CPU) return;
+    if (Number.isFinite(cfg.launchAt) && Game.time < cfg.launchAt) return;
     const room = Game.rooms[SALVAGE_HOME];
     if (!rcl8(room) || !room.storage) return;
     const units = cfg.units || (cfg.units = {});
     for (const slot of ["scout",...cfg.cargo]) {
-        if (units[slot] || !room.spawn.some(s => !s.spawning && !room.spawnedMap?.[s.id] && s.isActive())) continue;
+        const current = units[slot];
+        if (current) {
+            // Game.creeps 里查不到也可能是正在孵化（150 部件要 450 tick），
+            // 只有确认既不在队列、又没交付过，才允许补位。
+            const alive = Game.creeps[current]
+                || room.spawn.some(s => s.spawning && s.spawning.name === current);
+            const delivered = slot === "scout" ? !!cfg.ready : cfg.finished?.[slot] !== undefined;
+            if (alive || delivered) continue;
+            delete units[slot];
+        }
+        if (!room.spawn.some(s => !s.spawning && !room.spawnedMap?.[s.id] && s.isActive())) continue;
         const scout = slot === "scout";
         const body = scout ? [MOVE] : materialize(HAULER);
         if ((room.currentEnergyAvailable ?? room.energyAvailable) < Utils.getBodyEnergyNeed(body)) continue;
         const boost = scout ? undefined : minerals(HAULER);
         if (boost && (!global.StationLab || !StationLab.boostAble(room,boost))) continue;
         const task = UtilsTask.taskData("npcConvoySalvage",undefined,{
-            id:cfg.id, slot, cargo:cfg.cargo, resource:cfg.resource, deathTick:cfg.deathTick,
+            id:cfg.id, slot, cargo:cfg.cargo, resource:cfg.resource,
+            deathTick:cfg.deathTicks?.[slot] ?? cfg.deathTick,
         });
         const boostTasks = boost ? StationLab.generatorBoostResTask(boost,room) : [];
         room.spawnFailure = false;
@@ -632,7 +811,8 @@ Creep.prototype.npcConvoySalvage = function () {
     const field = salvageField(this.room,task);
     if (field.blocked) return salvageReturn(this,task);
     if (salvageAvoidDanger(this,field)) return;
-    const safe = Game.time >= task.deathTick && !field.convoy.length;
+    // 每个 cargo 用自己的 deathTick：先死的先抢，不等整队（其他玩家会抢）。
+    const safe = Game.time >= task.deathTick;
     if (scout) {
         if (safe && !scoutAwaitingAck) {
             const available = salvageLoot(this.room,task).map(t => t.creep.name);
@@ -659,13 +839,18 @@ Creep.prototype.npcConvoySalvage = function () {
         return;
     }
     const stash = salvageLoot(this.room,task).find(t => t.creep.name === task.slot);
-    if (!stash) return salvageReturn(this,task);
+    if (!stash) {
+        // 墓碑在死亡 tick 末才落地；给几 tick 宽限，过期才回家。
+        if (Game.time <= task.deathTick + SALVAGE_LOOT_GRACE) return;
+        return salvageReturn(this,task);
+    }
     if (this.withdraw(stash,task.resource) === ERR_NOT_IN_RANGE) moveLocal(this,stash,1);
 };
 
 global.missionFunc = global.missionFunc || {};
 global.missionFunc.npcConvoySalvageReady = salvageReady;
 global.missionFunc.npcConvoySalvageStage = salvageStageReceived;
+global.missionFunc.npcConvoySalvageAuto = salvageAuto;
 global.missionCallBack = global.missionCallBack || {};
 global.missionCallBack.npcConvoySalvageReadyAcknowledged = salvageReadyAcknowledged;
-global.StrategyNpcConvoy = {enabled,watches,recordObservation,exec,execSalvage,execScoutWatch};
+global.StrategyNpcConvoy = {enabled,watches,recordObservation,exec,execSalvage,execSalvageIntel,execScoutWatch};

@@ -99,9 +99,13 @@ let pro = {
         if (global.StrategyNpcConvoy && Memory.npcConvoySalvage) {
             HelperError.catchError(() => StrategyNpcConvoy.execSalvage(), "npcConvoySalvage");
         }
-        // 低频 scouter 监视 E40S30/E50S30（shard2；每 3000 tick 一只 1-MOVE）。
+        // 低频 scouter 监视 E40S30/E50S30（shard2；有 observer 时自动改走 observer）。
         if (global.StrategyNpcConvoy && typeof StrategyNpcConvoy.execScoutWatch === "function") {
             HelperError.catchError(() => StrategyNpcConvoy.execScoutWatch(), "npcConvoyScout");
+        }
+        // 看到 NPC 批次 → 自动向 shard3 投递回收任务（E40S30 跨 shard 回收）。
+        if (global.StrategyNpcConvoy && typeof StrategyNpcConvoy.execSalvageIntel === "function") {
+            HelperError.catchError(() => StrategyNpcConvoy.execSalvageIntel(), "npcConvoyIntel");
         }
         // Blueprint rendering is an explicit, user-created Flag action. Keep
         // it outside the 25-tick auto-planner cadence so it remains visible,
