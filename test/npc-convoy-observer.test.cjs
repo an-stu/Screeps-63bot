@@ -71,4 +71,28 @@ function load() {
         "the legacy observation-result handoff remains intact");
 }
 
+// A shard can have an observer without ever having created the flattened
+// watch map, even after the legacy migration is marked complete.
+for (const alreadyMigrated of [false, true]) {
+    const ctx = load();
+    const name = "E45S21", target = "E45S20", id = "observer-3";
+    const room = {name, my: true, observer: {id}, hashCode: () => 0};
+    ctx.Game.time = 2170;
+    ctx.Game.rooms[name] = room;
+    ctx.Game.map.describeExits = rn => rn === name ? {1: target} : {};
+    ctx.Memory.rooms[name] = {};
+    delete ctx.Memory.observerWatch;
+    if (alreadyMigrated) ctx.Memory.observerWatchMigratedV2 = true;
+
+    ctx.StationObserver.update(room);
+    assert.equal(JSON.stringify(ctx.StationObserver.ObserveRoomQueue[id]), JSON.stringify([target]),
+        "without a prior sighting the highway is queued for observation");
+    assert.equal(ctx.Memory.observerWatch, undefined, "an empty read does not allocate watch memory");
+
+    ctx.Memory.observerWatch = {[target]: {u: ctx.Game.time - 1}};
+    ctx.StationObserver.update(room);
+    assert.equal(ctx.StationObserver.ObserveRoomQueue[id].length, 0,
+        "a fresh existing sighting still prevents redundant observation");
+}
+
 console.log("npc convoy observer integration checks passed");

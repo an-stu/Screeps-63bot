@@ -224,7 +224,7 @@ let pro={
         let overRoomNames = roomNames.filter(e=>e.indexOf("0")>0)// 过道
         pro.ObserveRoomQueue[room.observer.id] = []
         for(let rn of overRoomNames){
-            let lastUpdate = (Memory.observerWatch[rn]||{}).u||0
+            const lastUpdate = Memory.observerWatch?.[rn]?.u || 0
             if(Game.time - lastUpdate>checkTimeDelay/2){
                 pro.ObserveRoomQueue[room.observer.id].push(rn)
             }
