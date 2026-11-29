@@ -199,7 +199,7 @@ function homeRoom(overrides = {}) {
     assert.equal(cfg.id, ID);
     assert.equal(cfg.deathTick, 2200, "deathTick 保持 shard2 时钟（爬在 shard2 上判断）");
     assert.deepEqual({...cfg.deathTicks}, Object.fromEntries(CARGO.map(n => [n, 2200])));
-    assert.equal(cfg.launchAt, 84567000 + 1200 - 900, "提前 900 tick 开始孵化");
+    assert.equal(cfg.launchAt, 84567000 + 1200 - 650, "提前 650 tick 开始孵化（实测 300 孵化 + 250 行军 + 100 余量）");
     assert.equal(cfg.launchUntil, 84567000 + 1200 + 200);
     assert.deepEqual([...cfg.cargo], CARGO);
 

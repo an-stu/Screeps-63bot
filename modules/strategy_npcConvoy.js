@@ -291,7 +291,9 @@ const SALVAGE_STAGE_REFRESH = 12;
 const SALVAGE_STABLE_TICKS = 4;
 // 自动任务：看到 NPC 批次后直接建任务，按 deathTick 倒推孵化窗口。
 // 小队不会移动，车可以提前过洞在 E40S30 边缘等待（由 scout 的 stageHint 放行）。
-const SALVAGE_AUTO_LEAD = 900;
+// 实测 4 只 25C/25M：3 spawn 两轮 300 tick + 加速/行军/过洞约 250 tick，
+// 650 留 100 tick 余量；900 会让强化车在无主房空等太久，增加被抢/被打风险。
+const SALVAGE_AUTO_LEAD = 650;
 const SALVAGE_INTEL_INTERVAL = 37;
 const SALVAGE_INTEL_SCAN = 3;
 const SALVAGE_INTEL_RESEND = 300;
