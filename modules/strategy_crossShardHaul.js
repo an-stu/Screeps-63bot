@@ -1,0 +1,183 @@
+/**
+ * 跨 shard 资源运输（GH 等）。
+ *
+ * 配置写在**出发 shard** 的 Memory.crossShardHauls，按目标房名归档：
+ *
+ * Memory.crossShardHauls.E41S29 = {
+ *   originShard: "shard3",
+ *   sourceRoom: "E41S32",
+ *   targetShard: "shard2",
+ *   targetRoom: "E41S29",
+ *   resource: "GH",
+ *   amount: 3000,          // 目标房累计要补的数量
+ *   batch: 1500,           // 每趟 carrier 携带量（50 的整数倍）
+ *   path: {path:[{shard:"shard3",roomName:"E40S30",x:14,y:8}]},
+ *   delivered: 0,          // 由回执累加
+ *   inFlight: {},          // 已派出、未回执的爬
+ *   enabled: true,
+ * }
+ *
+ * 任务链：carryRes（源 terminal/storage 取货）→ moveCrossShardByPath（虫洞）
+ * → crossShardHaulDeliver（落地后转目标房 terminal）。送达后由目标 shard 发
+ * `crossShardHaulReceipt` 回出发 shard 记账；超时未回执的 inFlight 会被清掉并重派。
+ */
+const HAUL_INTERVAL = 5;
+const IN_FLIGHT_TIMEOUT = 2500;
+const DEFAULT_BATCH = 1500;
+const HAULER_ROLE = "crossShardHauler";
+
+function validRoomName(value) {
+    return typeof value == "string" && /^[WE]\d+[NS]\d+$/.test(value);
+}
+
+function validShardName(value) {
+    return typeof value == "string" && /^shard\d+$/.test(value);
+}
+
+function routeOf(job) {
+    let route = job.path;
+    if (route && !Array.isArray(route) && Array.isArray(route.path)) route = route.path;
+    if (!Array.isArray(route) || !route.length) return null;
+    let result = [];
+    for (let point of route) {
+        if (!point || !validShardName(point.shard) || !validRoomName(point.roomName)
+            || !Number.isInteger(point.x) || point.x < 0 || point.x > 49
+            || !Number.isInteger(point.y) || point.y < 0 || point.y > 49) return null;
+        result.push({shard:point.shard, roomName:point.roomName, x:point.x, y:point.y});
+    }
+    return result;
+}
+
+function inFlightAmount(job) {
+    let sum = 0;
+    for (let name in job.inFlight) sum += job.inFlight[name].amount || 0;
+    return sum;
+}
+
+function pickSource(room, resource, batch) {
+    let terminal = room.terminal, storage = room.storage;
+    let terminalCnt = terminal ? (terminal.store[resource] || 0) : 0;
+    let storageCnt = storage ? (storage.store[resource] || 0) : 0;
+    if (terminalCnt >= batch) return terminal;
+    if (storageCnt >= batch) return storage;
+    if (terminalCnt >= storageCnt && terminalCnt > 0) return terminal;
+    if (storageCnt > 0) return storage;
+    return null;
+}
+
+function sendReceipt(creep, task, amount) {
+    if (!global.ManagerCrossShard || typeof ManagerCrossShard.addCrossShardRequest != "function") return;
+    if (!task || !task.originShard || !task.jobKey) return;
+    ManagerCrossShard.addCrossShardRequest(task.originShard, {
+        func:"crossShardHaulReceipt",
+        data:{jobKey:task.jobKey, courier:creep.name, amount:amount || 0},
+    });
+}
+
+/**
+ * 落地后的交付任务。必须容忍目标房临时没视野/terminal 满：每 tick 重试，
+ * 不弹任务。送达后发回执并自杀（body 成本远低于一次跨 shard 运输的价值）。
+ */
+Creep.prototype.crossShardHaulDeliver = function () {
+    let task = this.lastTask();
+    if (!task || !task.roomName) return this.popTask().execLastTask();
+    if (this.room.name != task.roomName) {
+        this.goTo(new RoomPosition(25, 25, task.roomName));
+        return;
+    }
+    let target = this.room.terminal || this.room.storage;
+    if (!target) return;
+    let amount = this.store[task.resType] || 0;
+    if (!amount) {
+        sendReceipt(this, task, 0);
+        this.popTask();
+        this.suicide();
+        return;
+    }
+    if (!this.pos.isNearTo(target)) {
+        this.moveTo(target, {visualizePathStyle:{stroke:'#ffffff'}});
+        return;
+    }
+    let code = this.transfer(target, task.resType);
+    if (code == OK) {
+        let delivered = amount - (this.store[task.resType] || 0);
+        sendReceipt(this, task, delivered);
+        this.popTask();
+        this.suicide();
+    }
+};
+
+let pro = {
+    exec() {
+        if (!Memory.crossShardHauls) return;
+        if (global.taskDispatchThrottle !== false && Game.time % HAUL_INTERVAL != 0) return;
+        let local = Game.shard.name;
+        for (let key in Memory.crossShardHauls) {
+            let job = Memory.crossShardHauls[key];
+            if (!job || !validRoomName(job.targetRoom) || !validRoomName(job.sourceRoom)
+                || !validShardName(job.originShard) || !validShardName(job.targetShard)) continue;
+            job.inFlight = job.inFlight || {};
+            job.delivered = Number(job.delivered) || 0;
+            job.amount = Number(job.amount) || 0;
+
+            for (let name in job.inFlight) {
+                let record = job.inFlight[name];
+                if (!record || !Number.isFinite(record.tick)) {
+                    delete job.inFlight[name];
+                    continue;
+                }
+                if (Game.time - record.tick > IN_FLIGHT_TIMEOUT) delete job.inFlight[name];
+            }
+
+            if (job.enabled === false || local != job.originShard) continue;
+            let outstanding = job.amount - job.delivered - inFlightAmount(job);
+            if (outstanding < 50) continue;
+            let maxInFlight = Math.max(1, Math.floor(job.maxInFlight || 2));
+            if (Object.keys(job.inFlight).length >= maxInFlight) continue;
+
+            let room = Game.rooms[job.sourceRoom];
+            if (!room || !room.my || !room.terminal || !room.spawn || !room.spawn.length) continue;
+            let route = routeOf(job);
+            if (!route) continue;
+            let stock = (room.terminal.store[job.resource] || 0)
+                + (room.storage && room.storage.store[job.resource] || 0);
+            let batch = Math.min(job.batch || DEFAULT_BATCH, outstanding, stock);
+            batch = Math.floor(batch / 50) * 50;
+            if (batch < 50) continue;
+            let source = pickSource(room, job.resource, batch);
+            if (!source) continue;
+            let carryParts = Math.ceil(batch / 50);
+            let body = [];
+            for (let index = 0; index < carryParts; index++) body.push(MOVE, CARRY);
+            let tasks = [
+                {taskName:"crossShardHaulDeliver", roomName:job.targetRoom, jobKey:key,
+                    originShard:job.originShard, resType:job.resource, amount:batch},
+                {taskName:"moveCrossShardByPath", path:route.map(point => Object.assign({}, point)), index:0},
+                UtilsTask.task(source, "carryRes", undefined, {resType:job.resource, resCount:batch}),
+            ];
+            // 经济孵化先跑：只吃剩下的 spawn 与能量；清掉上一轮遗留的失败标记。
+            room.spawnFailure = false;
+            let name = StationHive.trySpawn(room, job.targetRoom, body, HAULER_ROLE, tasks);
+            if (!name) continue;
+            job.inFlight[name] = {amount:batch, tick:Game.time};
+            if (global.Logger) Logger.info("CrossShardHaul", "dispatch", key, job.resource, batch, name);
+        }
+    },
+
+    /** 目标 shard 的回执：只在 inFlight 记录存在时累加，重复回执幂等。 */
+    receiveReceipt(data) {
+        if (!data || !data.jobKey || !data.courier) return true;
+        let job = Memory.crossShardHauls && Memory.crossShardHauls[data.jobKey];
+        if (!job || !job.inFlight || !job.inFlight[data.courier]) return true;
+        let amount = Math.max(0, Number(data.amount) || 0);
+        delete job.inFlight[data.courier];
+        job.delivered = Math.min(job.amount || 0, (job.delivered || 0) + amount);
+        if (job.delivered >= job.amount) job.done = true;
+        if (global.Logger) Logger.info("CrossShardHaul", "receipt", data.jobKey, amount, job.delivered + "/" + job.amount);
+        return true;
+    },
+};
+
+global.StrategyCrossShardHaul = pro;
+global.missionFunc = global.missionFunc || {};
+global.missionFunc.crossShardHaulReceipt = data => pro.receiveReceipt(data);

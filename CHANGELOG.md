@@ -1,3 +1,17 @@
+## v0.78.391 — 跨 shard 资源运输（GH 强化补给）
+
+- 新增 `StrategyCrossShardHaul`：按 `Memory.crossShardHauls[目标房]` 配置，从
+  出发 shard 的出兵房出 carrier（1 CARRY:1 MOVE，默认 1,500/趟），任务链
+  `carryRes（源 terminal/storage）→ moveCrossShardByPath（虫洞）→
+  crossShardHaulDeliver（目标房 terminal）`。送达后目标 shard 发
+  `crossShardHaulReceipt` 回执；出发 shard 按 courier 幂等累加 `delivered`，
+  超时 2,500 tick 未回执自动清 inFlight 并重派。
+- 用途：shard2/E41S29（3 只 16 WORK upgrader 全裸）、shard2/E51S29 补 GH，
+  让 `StationUpgrade` 的 `boostAbleLevel(...,"upgradeController",...,1)` 能挂上
+  lab 强化。货物量按目标房 upgrader 每代 480 GH/只估，先各补 3,000。
+- 主循环钩子仅在 `Memory.crossShardHauls` 存在且 crossShard 开启时运行；
+  每 5 tick 检查一次，排在房间经济孵化之后，只吃剩余 spawn/能量。
+
 ## v0.78.390 — Observer 没有历史观测记录时也能排队
 
 - shard2/E45S21 首次排 E45S20 时，迁移已完成但可能没有旧记录可迁，`Memory.observerWatch` 尚不存在；直接作下标访问中断了本房当 tick 的管理。
