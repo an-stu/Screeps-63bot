@@ -18,12 +18,12 @@ const src = fs.readFileSync(path.join(root, "modules", "station_minetral.js"), "
 const marketSrc = fs.readFileSync(path.join(root, "modules", "strategy_market.js"), "utf8")
     .replace(/\r\n/g, "\n");
 
-function load(priceMap, mineralSettings, historyMap, overrides) {
+function load(priceMap, mineralSettings, historyMap, overrides, marketSettings) {
     const ctx = {
         console: { log() {} },
         Creep: function () {},
         CreepPrototype_stub: null,
-        Memory: { mineralSettings: mineralSettings || {}, marketSettings: {}, rooms: {} },
+        Memory: { mineralSettings: mineralSettings || {}, marketSettings: marketSettings || {}, rooms: {} },
         Game: { time: 100000, cpu: { bucket: 10000 }, shard: { name: "shard3" }, getObjectById: () => null },
         RESOURCE_ENERGY: "energy",
         RESOURCE_UTRIUM: "U", RESOURCE_KEANIUM: "K", RESOURCE_ZYNTHIUM: "Z",
@@ -116,8 +116,8 @@ function load(priceMap, mineralSettings, historyMap, overrides) {
         StationHive: { trySpawn: () => { spawnCalls++; } },
         StationCarry: { roomMassStoreCnt: () => stock },
     };
-    const attempt = (settings, expected) => {
-        const S = load({ energy: 16, U: 10 }, settings, null, overrides);
+    const attempt = (settings, expected, marketSettings) => {
+        const S = load({ energy: 16, U: 10 }, settings, null, overrides, marketSettings);
         spawnCalls = harvestCalls = 0;
         S.trySpawnHarKeeper(room);
         Creep.prototype.harvestMineralKeeper.call(creep);
@@ -133,6 +133,18 @@ function load(priceMap, mineralSettings, historyMap, overrides) {
     stock = 50000;
     attempt({}, 1);
     attempt({ U: { stop: "" } }, 1);
+
+    // ④b 能量储备闸（用户 2026-11-29）：storage 低于线 ⇒ 不补员、不 harvest；
+    //     回血到线以上自动恢复；Memory.marketSettings.mineralEnergyFloor 可覆盖。
+    room.storage = { store: { energy: 0 } };
+    attempt({}, 0);
+    room.storage.store.energy = 9999;
+    attempt({}, 0);
+    room.storage.store.energy = 10000;
+    attempt({}, 1);
+    room.storage.store.energy = 15000;
+    attempt({}, 0, { mineralEnergyFloor: 20000 });
+    attempt({}, 1);
 
     const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
     assert.ok(!code.includes("buyOnlyMinerals"), "静态 U/K/Z 黑名单必须删除");

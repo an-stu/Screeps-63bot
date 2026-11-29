@@ -189,6 +189,52 @@ function makeCreep(ctx, { x, y, roomName, store, capacity, near }) {
         "a full container must stop the keeper from looting more energy");
 }
 
+// ───────── 出兵主房能量储备过少：外矿矿物链暂停（用户 2026-11-29） ─────────
+{
+    const ctx = makeContext();
+    const container = {
+        id: "c1", pos: { x: 43, y: 15, roomName: "W34N55", isEqualTo: () => true },
+        store: makeStore({}, 2000),
+    };
+    const mineral = { id: "m1", pos: { x: 43, y: 16, roomName: "W34N55" }, mineralType: "H", mineralAmount: 35000 };
+    ctx.Game.getObjectById = id => (id === "c1" ? container : id === "m1" ? mineral : null);
+    ctx.Game.rooms = { W33N55: { name: "W33N55", storage: { store: { energy: 0 } } } };
+    ctx.StationMineral = {
+        stationName: "stationMineral",
+        energyTooLowToMine: room => (room.storage.store.energy || 0) < 10000,
+    };
+
+    // ① 补员：主房 storage 0 → 整条外矿矿物链直接不派（连容器工地也不立）
+    let spawned = 0;
+    ctx.StationHive = { trySpawn: () => { spawned++; return "c"; } };
+    const spawnRoom = {
+        name: "W33N55", my: true, spawnFailure: false,
+        storage: { store: { energy: 0 } }, creeps: () => [], getEnergyCapacityAvailable: () => 800,
+    };
+    assert.equal(ctx.StationSources.trySpawnOuterMineralKeeper("W34N55", spawnRoom), null,
+        "主房能量储备不足 → 外矿矿物链暂停补员");
+    assert.equal(spawned, 0, "不得孵化矿物爬/搬运爬/建造爬");
+
+    // ② 在役矿爬：同一只爬在穷时暂停 harvest、回血后自动恢复
+    const calls = [];
+    const keeper = {
+        id: "k1", ticksToLive: 85,
+        pos: { x: 43, y: 16, roomName: "W34N55", isEqualTo: () => true, findInRange: () => [] },
+        room: { name: "W34N55" },
+        store: makeStore({}, 200),
+        headTask: () => ({ id: "m1", roomName: "W34N55" }),
+        mainRoom: () => ctx.Game.rooms.W33N55,
+        harvest() { calls.push("harvest"); return 0; },
+        transfer() { return 0; }, withdraw() { return 0; }, pickup() { return 0; },
+        repair() { return 0; }, addTask() { return this; }, addTaskAndExec() { return this; },
+    };
+    ctx.Creep.prototype.harvestMineralOuterKeeper.call(keeper);
+    assert.deepEqual(calls, [], "storage 0 → 在役矿物爬暂停采集，不浪费能量");
+    ctx.Game.rooms.W33N55.storage.store.energy = 50000;
+    ctx.Creep.prototype.harvestMineralOuterKeeper.call(keeper);
+    assert.deepEqual(calls, ["harvest"], "storage 回血 → 同一只矿爬恢复采集");
+}
+
 // ───────── 矿物链停用时：不立容器工地，并清掉遗留工地（用户 10-10 指示） ─────────
 //
 // 现场：W34N55 的 mineral（H，42,16）旁边挂着一个 0/5000 的容器工地，而全服

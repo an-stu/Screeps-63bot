@@ -4,6 +4,24 @@
 - 已有 Spawn、Hive 满、且当前工地全是道路时，选一只载能的跨 shard 援建爬升级，其他爬继续施工。首个 Spawn、容器等关键工地与 Hive 补能政策不变；RCL3 前本地仍只孵防守爬。
 - 回归覆盖双援建爬只选一只升级，以及有容器工地、Hive 缺能时不抢走建设或补能。
 
+## v0.78.382 — 能量储备过少的房间暂停矿物链
+
+- 用户 2026-11-29：能量储备过少的房间不要采集 mineral 浪费能量。
+- 新增 `StationMineral.energyTooLowToMine(room)`：只看 storage 能量（terminal
+  是市场储备，不给可选消耗背书，同 WORKER_ENERGY_FLOOR 口径），默认线 10000，
+  可用 `Memory.marketSettings.mineralEnergyFloor` 覆盖；没有 storage 的低级房
+  （还没有 extractor）判据不适用。
+- 主房矿物：`trySpawnHarKeeper` 低于线不再补员；`harvestMineralKeeper` 暂停
+  harvest（移动/回家逻辑不动），回血后同一只矿爬自动恢复，否则自然老死退役。
+- 外矿矿物：`StationSources.trySpawnOuterMineralKeeper` 按**出兵主房**储量判断，
+  整条链（容器工地 / 建造爬 / 矿爬 / 矿物搬运）都不派；在役
+  `harvestMineralOuterKeeper` 同样暂停 harvest。
+- 现场：shard2/W31N51 storage 能量 0（防守消耗后）仍在采 O，矿爬老死后还会
+  继续补 16W 矿爬；修复后暂停到 storage 回血 ≥ 1 万。
+- 测试：mining-policy 增加 0 / 9999 / 10000 / 自定义 20000 阈值的行为断言；
+  outer-mineral 增加主房穷时不补员、在役矿爬暂停/恢复采集断言。
+
+
 ## v0.78.380 — 容器格不需要路：不再修容器底下的旧路，任其自然衰减
 
 - 用户 2026-11-29：外矿修路总是反复修 source container 底下同一格；那一格

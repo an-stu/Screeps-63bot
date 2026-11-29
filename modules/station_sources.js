@@ -540,6 +540,12 @@ Creep.prototype.harvestMineralOuterKeeper = function () {
             return;
         }
         if (mineral && mineral.mineralAmount > 0) {
+            // 出兵主房能量储备过少 → 暂停采集（用户 2026-11-29）。外矿房没有
+            // storage，真正出能量的是主房；挖出来的矿还要占 spawn 预算去换
+            // 矿爬/搬运。站桩等主房回血，补员那道闸也已经关了。
+            let home = this.mainRoom ? this.mainRoom() : undefined;
+            if (home && global.StationMineral && global.StationMineral.energyTooLowToMine
+                && global.StationMineral.energyTooLowToMine(home)) return;
             let res = this.harvest(mineral);
             // 容器可能被 keeper 打掉（container 为 null）：harvest 照旧跑，
             // 但不能拿 null 去 repair —— 那会另外抛 TypeError。
@@ -4014,6 +4020,12 @@ let pro = {
      */
     trySpawnOuterMineralKeeper(roomName, spawnRoom) {
         if (spawnRoom.spawnFailure) return null;
+        // 出兵主房能量储备过少 → 整条外矿矿物链暂停（用户 2026-11-29）：
+        // 容器工地/建造爬/矿爬/矿物搬运全都不派（外矿房没有 storage，真正出
+        // 能量的是主房，见 StationMineral.energyTooLowToMine）。已有矿爬在
+        // harvestMineralOuterKeeper 里同样暂停采集，等主房回血或老死退役。
+        if (global.StationMineral && global.StationMineral.energyTooLowToMine
+            && global.StationMineral.energyTooLowToMine(spawnRoom)) return null;
         let harRoom = Game.rooms[roomName.name || roomName];
         if (!harRoom) return;
         let data = Memory.rooms[roomName] && Memory.rooms[roomName][StationMineral.stationName];

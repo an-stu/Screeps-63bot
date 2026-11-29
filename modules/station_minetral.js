@@ -72,6 +72,9 @@ Creep.prototype.harvestMineralKeeper = function () {
                     return;
                 }
                 if (!pro.canMine(this.room, station)) return;
+                // 能量储备过少 → 停止采集（用户 2026-11-29）。矿爬不打断移动，
+                // 只暂停 harvest：房间回血后自动恢复，不然就站到老死退役。
+                if (pro.energyTooLowToMine(this.room)) return;
                 this.harvest(mineral);
             }
         }
@@ -81,6 +84,28 @@ Creep.prototype.harvestMineralKeeper = function () {
 
 let pro = {
     stationName: "stationMineral",
+    /**
+     * 本房能量储备低于这条线时暂停矿物链（用户 2026-11-29）。
+     *
+     * 矿物是**纯消耗项**：矿爬、矿物搬运、矿点容器工地花掉的都是本房 spawn 的
+     * 能量，产出要挂牌卖掉才回本。storage 能量不够时把 spawn 预算留给 keeper /
+     * worker / carrier / 防守，别让矿物链继续抽血。
+     *
+     * 口径与 WORKER_ENERGY_FLOOR 一致：只看 storage（terminal 是市场储备，不给
+     * 可选消耗背书）。`Memory.marketSettings.mineralEnergyFloor` 可覆盖。
+     *
+     * 闸门只控**生产**（补员）与**采集动作**，不打断在役矿爬的移动/回家逻辑：
+     * 房间回血后同一只矿爬自动恢复采集；能量一直不够就让它自然老死退役。
+     */
+    MINERAL_ENERGY_FLOOR: 10000,
+    energyTooLowToMine(room) {
+        if (!room) return true;
+        // 没 storage 的房间（低级房）还没有 extractor，判据不适用
+        if (!room.storage) return false;
+        let floor = Number(Memory.marketSettings && Memory.marketSettings.mineralEnergyFloor)
+            || pro.MINERAL_ENERGY_FLOOR;
+        return (room.storage.store[RESOURCE_ENERGY] || 0) < floor;
+    },
     /**
      * 采集判据（用户 2026-11-07）：**单价 > 能量单价一半** 的矿就采，有矿就采。
      *
@@ -175,6 +200,9 @@ let pro = {
     },
     trySpawnHarKeeper(room) {
         if (room.spawnFailure) return null;
+        // 能量储备过少 → 暂停矿物链补员（用户 2026-11-29）：矿爬死掉/老死都
+        // 不再补，等 storage 回血到 MINERAL_ENERGY_FLOOR 以上再恢复。
+        if (pro.energyTooLowToMine(room)) return null;
         if (room.mineral.ticksToRegeneration > 0) return; // 如果已经生了，就不生了
         let data = room.memory[StationMineral.stationName]
         if(!data||!data["creeps"])return;// update 尚未执行时（新占领房间）直接返回
