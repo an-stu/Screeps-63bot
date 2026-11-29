@@ -1084,12 +1084,7 @@ let pro = {
         // 向隔壁健康房要一只搬运爬过来把 storage 的能量填进 hive。放在 keeper 之后，
         // 因为 keeper 一旦付得起就该由本房自己解决。
         HelperError.catchError(() => pro.trySpawnExtinctionRescue(room), "extinctRescue:" + room.name);
-        // 保留者 = 外矿产量的总开关（Overmind 式顺序：先保留、后开采）。
-        // 未保留的控制器让源容量减半（1500 vs 3000）；reserver 便宜且低频，
-        // 但原来埋在旗循环深处抢不到单 spawn —— 提到 worker/carrier 之前，
-        // 「本房 keeper 满员才派」的能量健康闸在函数内部（0.78.155 原则）。
         if (global.StrategyOuterHarvest && isCpuFeatureEnabled("outerHarvest")) {
-            HelperError.catchError(() => StationSources.trySpawnReservers(room), "reserver:" + room.name);
             // 低频巡检外矿容器异物，派在役空 carrier 清走（1000 tick/房）。
             HelperError.catchError(() => StationSources.cleanDirtyOuterContainers(room), "outerClean:" + room.name);
         }

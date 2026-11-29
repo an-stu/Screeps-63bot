@@ -67,8 +67,12 @@ function load(now = 100000, rooms = {}) {
 {
     // ⑦ 两个调用点都在（只测 helper 抓不到「helper 在、但没人调」）
     const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
-    assert.ok(/if \(pro\.invaderCoreBlocks\(targetRoomName\)\) continue;/.test(code),
-        "外矿策略必须在派发前调用 invaderCoreBlocks");
+    assert.ok(code.includes('pro.orderOuterMines(room, ManagerFlags.getFlagsByPrefix("har"))'),
+        "派发必须使用已过滤的矿区列表");
+    const blocked = load(100000, {W34N55:{invaderCore:{lastSeen:100000,deployAt:104000}}});
+    assert.equal(blocked.orderOuterMines({name:"W33N55"},
+        [{name:"har_W33N55",pos:{roomName:"W34N55"}}]).length, 0,
+        "核心警戒中的矿区不得进入派发列表");
     const observer = fs.readFileSync(path.join(root, "modules", "station_observer.js"), "utf8")
         .replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
     assert.ok(/invaderCore = \{\s*lastSeen: Game\.time,\s*deployAt: Game\.time \+ \(core\.ticksToDeploy \|\| 0\),/.test(observer),

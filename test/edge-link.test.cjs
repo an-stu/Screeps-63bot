@@ -238,6 +238,7 @@ function makeStore(contents, capacity) {
     vm.runInNewContext(read("station_sources.js"), ctx);
     const S = ctx.StationSources;
     ctx.Game.map = {describeExits: room => room === "W30N51" ? {7: "W31N51"} : {}};
+    ctx.ERR_NO_PATH = -2;
     // 从 W31N51 西侧离开进入 W30N51；x 越小越贴近矿区边界
     assert.equal(S.outerRetreatEdgeDistance({roomName: "W30N51", x: 0, y: 20}, "W31N51"), 0);
     assert.equal(S.outerRetreatEdgeDistance({roomName: "W30N51", x: 2, y: 20}, "W31N51"), 2);
@@ -259,10 +260,16 @@ function makeStore(contents, capacity) {
     S.outerRetreatMove(creep, false);
     assert.equal(moves.length, 0, "已在矿区房外 2 格必须原地等待，不得回 storage");
 
+    for (const x of [0, 1]) {
+        creep.pos.x = x;
+        S.outerRetreatMove(creep, false);
+        assert.equal(moves.at(-1).roomName, "W30N51", "离开矿区后只在安全房内走");
+        assert.equal(moves.at(-1).x, 2, "边界与边一格都向房内走到两格");
+    }
+    const atTwo = moves.length;
     creep.pos.x = 3;
     S.outerRetreatMove(creep, false);
-    assert.equal(moves.length, 1, "房外但还超过 2 格时必须继续向矿区边界靠拢");
-    assert.equal(moves[0].roomName, "W31N51", "目标方向必须是矿区房，而不是主房/storage");
+    assert.equal(moves.length, atTwo, "已经离开边界的爬不再折返");
 
     // 已经越过相邻房回到主房一侧：不得被撤退逻辑又拉回战区。
     const before = moves.length;
@@ -514,12 +521,12 @@ function dropOffFixture({ linkFree, linkType = CONSTANTS.STRUCTURE_LINK, keepBui
             suicide: () => killed.push("c" + i),
         };
     }
-    const target = { name: "W34N55", flags: () => [] };
+    const target = { name: "W34N55", flags: () => [], find: () => [] };
     const room = {
         name: "W33N55", my: true, hashCode: () => 2,      // (Game.time + 2) % 6 == 0
         storage: {},                                      // 没有 storage 的出兵房会被提前跳过
         find: () => Object.values(ctx.Game.creeps),
-        flags: () => [],
+        flags: () => [], creeps: () => [],
     };
     ctx.Game.rooms = { W33N55: room, W34N55: target };
     ctx.ManagerFlags = {
@@ -529,6 +536,8 @@ function dropOffFixture({ linkFree, linkType = CONSTANTS.STRUCTURE_LINK, keepBui
         }],
     };
     ctx.StationHive = { getClosestSpawnRoom: () => undefined, trySpawn: () => undefined };
+    ctx.StationSources = {stationName:"stationSources"};
+    ctx.Game.map.getRoomLinearDistance = () => 1;
     ctx.Game.time = 100000;
     assert.doesNotThrow(() => S.exec(room),
         "熔断首次触发不能抛异常：写入前必须先把 Memory.outerPaused 建出来");

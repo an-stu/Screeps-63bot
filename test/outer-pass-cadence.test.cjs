@@ -24,6 +24,7 @@ const src = fs.readFileSync(path.join(root, "modules/strategy_outerHarvest.js"),
 const m = src.match(/\n {4}exec\(room\) \{[\s\S]*?\n {4}\},/);
 assert.ok(m, "strategy_outerHarvest.exec 必须存在");
 const execSrc = m[0];
+const orderSrc = src.match(/\n {4}orderOuterMines\(room, flags\) \{[\s\S]*?\n {4}\},/)[0];
 
 // ── 行为层：在相邻的两个「非 %6 对齐」tick 上都必须真的去要 spawn ─────────────
 const ctx = {
@@ -51,7 +52,7 @@ const ctx = {
     },
 };
 ctx.global = ctx;
-vm.runInNewContext("var pro = {" + execSrc + "\n};\n", ctx, { filename: "strategy_outerHarvest-exec.js" });
+vm.runInNewContext("var pro = {" + orderSrc + execSrc + "\n};\n", ctx, { filename: "strategy_outerHarvest-exec.js" });
 
 // exec 内部会用到这几个 pro 方法：威胁判定关掉、防守编制放行、专队空操作。
 Object.assign(ctx.pro, {

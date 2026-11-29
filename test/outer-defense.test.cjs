@@ -946,3 +946,85 @@ console.log("outer defense checks passed");
         "已经相邻时不得再 moveTo");
 }
 console.log("outer defense adjacent combat: stay put and attack");
+
+// Post-clear support runs before retirement. Approach while self-healing,
+// then switch to full adjacent heal rather than holding ranged-heal distance.
+{
+    const ctx = loadStation();
+    const defender = makeCreep(ctx, {x:10,y:10,hits:2100,hitsMax:2200,
+        body:[{type:"heal"}], memory:{outerHealAfterInvader:true,role:"outerHarvestDefenser"}});
+    const patient = makeCreep(ctx, {x:13,y:10,hits:300,hitsMax:1000});
+    const room = {name:"W34N55",find:t=>t===CONSTANTS.FIND_MY_CREEPS?[defender,patient]:[]};
+    defender.room = room;patient.room = room;
+    // This used to recycle the dedicated fighter immediately on Invader=0.
+    defender.headTask = () => ({taskName:"outerDefense",roomName:room.name,invaderDuoSpawn:true});
+    ctx.Game.rooms = {[room.name]:room};
+    ctx.Creep.prototype.outerDefense.call(defender);
+    assert.ok(defender.calls.some(a=>a[0]==="heal" && a[1]==="self"));
+    assert.ok(defender.calls.some(a=>a[0]==="moveTo" && a[1]===13 && a[3]?.range===1));
+    assert.ok(!defender.calls.some(a=>a[0]==="pop"),"do not recycle a defender while allies need aid");
+    defender.pos.x = 12;defender.calls.length = 0;ctx.Game.time++;
+    ctx.Creep.prototype.outerDefense.call(defender);
+    assert.deepEqual(defender.calls,[["heal",patient.id]],"within one tile use direct heal on the ally");
+}
+
+// Live E57S29 profile: the budget counts LO healing, GO armor and melee hit-back.
+{
+    const roomName = "E57S29";
+    const parts = (type,n,boost) => Array.from({length:n},() => ({type,hits:100,boost}));
+    const invader = (id,x,y,body) => ({id,body,hits:1000,hitsMax:1000,ticksToLive:500,
+        owner:{username:"Invader"},pos:makePos(x,y,roomName)});
+    const striker = invader("striker",2,11,[...parts("tough",2,"GO"),...parts("move",5),
+        ...parts("ranged_attack",1,"KO"),...parts("work",1,"ZH"),...parts("attack",1,"UH")]);
+    const healer = invader("healer",3,10,[...parts("move",5),...parts("heal",5,"LO")]);
+    let hostiles = [striker,healer], structures = [], spawns = [];
+    const room = {name:roomName,find(type) {
+        return type === CONSTANTS.FIND_HOSTILE_CREEPS ? hostiles : type === CONSTANTS.FIND_HOSTILE_STRUCTURES ? structures : [];
+    }};
+    const ctx = loadStation({
+        STRUCTURE_TOWER:"tower", BODYPART_COST:{move:50,attack:80,heal:250},
+        BOOSTS:{attack:{UH:{attack:2}},ranged_attack:{KO:{rangedAttack:2}},tough:{GO:{damage:0.7}},heal:{LO:{heal:2}}},
+        ManagerCreeps:{calcBodyPart:counts=>counts.flatMap(([type,n])=>Array(n).fill(type))},
+        UtilsTask:{taskOutView:(id,roomName,x,y,taskName,reg,ops)=>({id,roomName,x,y,taskName,...ops})},
+        StationHive:{trySpawn(_room,_home,body,role,tasks){spawns.push({body,role,tasks});return "duo1";}},
+    });
+    ctx.Game.rooms = {[roomName]:room};ctx.Game.creeps = {};
+    ctx.Game.map = {getRoomLinearDistance:()=>1};
+    ctx.Memory.rooms[roomName] = {stationSources:{s:{id:"s",roomName,x:26,y:3,pathTime:64}}};
+    const station = ctx.StationSources, home = {name:"E56S29",energyAvailable:2300};
+    const body = [...parts("move",11),...parts("attack",10),...parts("heal",1)];
+    const tick = () => ctx.Game.time++;
+    let state = station.outerRetreatCheck(roomName);
+    assert.equal(state.duo.targets[0].id,"healer");
+    assert.equal(state.duo.targets[0].heal,120);
+    assert.equal(station.outerInvaderDuoFightTicks(state.duo.targets,body,2200),10);
+    assert.equal(station.trySpawnOuterDefenser(roomName,{...home,energyAvailable:1599},true),null);
+    striker.ticksToLive = healer.ticksToLive = 120;
+    tick();
+    assert.equal(station.trySpawnOuterDefenser(roomName,home,true),null,"already expiring during spawn/travel is not worth a spawn");
+    striker.ticksToLive = healer.ticksToLive = 500;
+    tick();
+    const ready = makeCreep(ctx,{x:3,y:11,hits:2150,hitsMax:2200,body,memory:{role:"outerHarvestDefenser"}});
+    ready.name = "ready";ready.room = room;ready.pos.roomName = roomName;ready.ticksToLive = 1000;
+    const task = {taskName:"outerDefense",id:"s",roomName};
+    ready.headTask = () => task;ctx.Game.creeps.ready = ready;
+    assert.equal(station.trySpawnOuterDefenser(roomName,home,true),null,"reuse a capable local defender");
+    ctx.Creep.prototype.outerDefense.call(ready);
+    assert.deepEqual(ready.calls,[["attack","healer"]],"melee attack must not be cancelled by self-heal");
+    ready.calls.length = 0;
+    hostiles = [striker];tick();
+    ctx.Creep.prototype.outerDefense.call(ready);
+    assert.deepEqual(ready.calls,[["attack","striker"]],"finish the surviving attacker without retriggering the normal heal/attack collision");
+
+    hostiles = [striker,healer];ctx.Game.creeps = {};tick();
+    structures = [{structureType:"tower"}];
+    assert.equal(station.trySpawnOuterDefenser(roomName,home,true),null,"no solo assault on a tower");
+    structures = []; tick();
+    assert.equal(station.trySpawnOuterDefenser(roomName,home,true),"duo1");
+    assert.deepEqual(Array.from(spawns[0].body),body.map(p=>p.type));
+    assert.equal(spawns[0].tasks[0].invaderDuoSpawn,true);
+    tick();
+    assert.equal(station.trySpawnOuterDefenser(roomName,home,true),null,"only one spawn per identical duo");
+    hostiles = [striker,healer,invader("extra",3,12,parts("attack",10))];tick();
+    assert.equal(station.trySpawnOuterDefenser(roomName,home,true),null,"larger groups still wait");
+}

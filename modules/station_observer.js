@@ -158,6 +158,8 @@ let pro={
             Memory.rooms[room.name] = Memory.rooms[room.name] || {};
             Memory.rooms[room.name].lastHostileSeen = Game.time;
         }
+        // Observer vision may last only one tick, between economy passes.
+        if (Memory.rooms[room.name]?.outerRetreat) global.StationSources?.outerRetreatCheck?.(room);
         // Invader Core 记忆（用户 2026-10-19：「核心存在且快长大了就停止外矿，足够久消失后再开」）。
         // 与 lastHostileSeen 同一个套路：观测只给 1 tick 视野，而外矿策略每 6 tick 才决策一次，
         // 两个节拍几乎必然错开 —— 所以必须**趁有视野时就地刷新**，别指望决策时能看见。

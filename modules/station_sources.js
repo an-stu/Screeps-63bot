@@ -40,6 +40,7 @@ const OUTER_KEEPER_FLEE_RANGE = 6;
  */
 const OUTER_INVADER_LIFE_FALLBACK = 1500;
 const OUTER_INVADER_EXPIRE_MARGIN = 30;
+const OUTER_INVADER_DUO_INTEL_TTL = 250;
 /** 外矿 container 异物巡检间隔（tick）：低频扫描，避免每 pass 扫全量容器。 */
 const OUTER_CONTAINER_CLEAN_INTERVAL = 1000;
 /**
@@ -1063,9 +1064,32 @@ Creep.prototype.coreBuster = function () {
 
 Creep.prototype.outerDefense = function () {
     let task = this.headTask();
-    // 单个 Invader 由 defenser 留场清理；≥2 时防守爬也先回主房，只派侦察确认清零。
     let retreat = task && pro.outerRetreatCheck(task.roomName);
-    if (retreat && retreat.count >= 2) return pro.outerRetreatMove(this, false);
+    const atMine = task && this.room.name === task.roomName;
+    if (retreat && atMine) this.memory.outerHealAfterInvader = true;
+    if (!retreat && atMine && this.memory.outerHealAfterInvader && !pro.defenseHostiles(this.room).length) {
+        if (pro.healOuterAfterInvader(this)) return;
+        delete this.memory.outerHealAfterInvader;
+    }
+    if (retreat && (retreat.count >= 2 || task.invaderDuoKey)) {
+        if (task.invaderDuoKey && task.invaderDuoAbandoned === task.invaderDuoKey) {
+            return pro.outerRetreatMove(this, false);
+        }
+        if (retreat.count >= 2) {
+            if (pro.outerInvaderDuoFighter(task.roomName, retreat) !== this) {
+                if (this.hits < this.hitsMax) this.heal(this);
+                return pro.outerRetreatMove(this, false);
+            }
+            task.invaderDuoKey = retreat.duo.key;
+        }
+        if (this.room.name === task.roomName) return pro.fightOuterInvaderDuo(this, task, retreat);
+        if (this.hits < this.hitsMax) this.heal(this);
+    } else if (task?.invaderDuoSpawn) {
+        return this.popTask().addTask([UtilsTask.taskData("recycleCreep")]).execLastTask();
+    } else if (task?.invaderDuoKey) {
+        delete task.invaderDuoKey;
+        delete task.invaderDuoContact;
+    }
     // T3 强化的小队防守爬：目标房的 invader 清干净一段时间 → 回主房贴 spawn 回收。
     // 放在最前面：回收期间不再接战、不再巡逻，直接走人（见 squadDefenderShouldRecycle）。
     if (pro.squadDefenderShouldRecycle(this, task)) {
@@ -3023,7 +3047,112 @@ let pro = {
         }
         return { index: best, dist: bestDist };
     },
-    /** 外矿撤退政策（用户 2026-11-18）：1 个 Invader 可打，≥2 全员撤。 */
+    /** Lightweight combat facts; use actual live parts and boosts. */
+    outerInvaderDuoStats(creep) {
+        let attack = 0, ranged = 0, heal = 0, toughness = 1, extraArmor = 0;
+        for (const part of creep.body || []) {
+            if (part.hits <= 0) continue;
+            const boost = global.BOOSTS?.[part.type]?.[part.boost];
+            if (part.type === ATTACK) attack += 30 * (boost?.attack || 1);
+            if (part.type === RANGED_ATTACK) ranged += 10 * (boost?.rangedAttack || 1);
+            if (part.type === HEAL) heal += 12 * (boost?.heal || 1);
+            if (part.type === TOUGH) {
+                const multiplier = boost?.damage || 1;
+                toughness = Math.min(toughness, multiplier);
+                extraArmor += part.hits * (1 / multiplier - 1);
+            }
+        }
+        return {id:creep.id, hits:creep.hits, attack, ranged, heal, toughness, extraArmor};
+    },
+    outerInvaderDuoIntel(room, invaders) {
+        if (room.controller?.owner && !room.controller.my) return;
+        if (invaders.some(c => !c.id || !c.body?.length || !Number.isFinite(c.hits) || !Number.isFinite(c.ticksToLive))) return;
+        if (pro.defenseHostileStructures(room).some(s => s.structureType === STRUCTURE_TOWER
+            || s.structureType === STRUCTURE_RAMPART || s.structureType === STRUCTURE_INVADER_CORE
+            || s.structureType === STRUCTURE_KEEPER_LAIR)) return;
+        const targets = invaders.map(pro.outerInvaderDuoStats)
+            .sort((a,b) => b.heal - a.heal || (a.id < b.id ? -1 : 1));
+        // A melee defender can intercept a melee attacker with a supporting
+        // healer. Do not assume it can catch a purely ranged kiting pair.
+        if (!targets.some(t => t.attack) || targets.some(t => t.ranged && !t.attack)) return;
+        return {key:targets.map(t => t.id).sort().join(":"), targets,
+            until:Game.time + Math.min(...invaders.map(c => c.ticksToLive))};
+    },
+    outerInvaderDuoFightTicks(targets, body, hits) {
+        const attack = pro.outerInvaderDuoStats({body}).attack;
+        if (!attack || !body.some(p => p.type === MOVE && p.hits > 0)
+            || !body.some(p => p.type === HEAL && p.hits > 0)) return 0;
+        let rounds = 0, damage = 3 * targets.reduce((n,t) => n + t.ranged, 0);
+        for (let i = 0; i < targets.length; i++) {
+            const target = targets[i], remaining = targets.slice(i);
+            const net = attack - remaining.reduce((n,t) => n + t.heal, 0) / target.toughness;
+            if (net <= 0) return 0;
+            const ticks = Math.ceil((target.hits + target.extraArmor) / net);
+            rounds += ticks;
+            // ATTACK and HEAL conflict. Do not count self-heal in contact;
+            // melee targets also deal automatic hit-back on top of intents.
+            damage += ticks * remaining.reduce((n,t) => n + t.attack + t.ranged, target.attack);
+        }
+        let armor = 0;
+        for (const p of body) { if (p.type === ATTACK) break; armor += Math.max(0, p.hits); }
+        // A nick to the first ATTACK part is fine, but don't budget for
+        // destroying it; that would invalidate the damage estimate.
+        return rounds > 0 && damage < Math.min(hits * 0.65, armor + 100) ? rounds : 0;
+    },
+    outerInvaderDuoFighter(roomName, state) {
+        const duo = state.count === 2 && state.duo;
+        if (!duo || Game.time >= duo.until || Game.time - state.lastSeen > OUTER_INVADER_DUO_INTEL_TTL) return;
+        let best, rank = Infinity;
+        for (const c of pro.outerDefenseAssignments(roomName)) {
+            if (c.spawning || c.headTask().invaderDuoAbandoned === duo.key
+                || (typeof c.lastTask === "function" && c.lastTask()?.taskName !== "outerDefense")) continue;
+            const edge = pro.outerRetreatEdgeDistance(c.pos, roomName);
+            const travel = c.room.name === roomName ? 0 : edge >= 0 ? edge + 10
+                : Game.map.getRoomLinearDistance(c.room.name, roomName) * 50;
+            const rounds = pro.outerInvaderDuoFightTicks(duo.targets, c.body || [], c.hits);
+            if (!rounds || (c.ticksToLive || 0) <= rounds + travel || Game.time + travel + rounds >= duo.until) continue;
+            if (travel < rank || (travel === rank && (!best || c.name < best.name))) { best = c; rank = travel; }
+        }
+        return best;
+    },
+    fightOuterInvaderDuo(creep, task, state) {
+        const hostiles = pro.defenseHostiles(creep.room);
+        const key = task.invaderDuoKey;
+        const ids = key.split(":");
+        const live = hostiles.filter(c => ids.includes(c.id));
+        const rated = state.count === 2 && state.duo?.key === key;
+        const targets = rated ? state.duo.targets : live.map(pro.outerInvaderDuoStats);
+        task.invaderDuoContact ??= Game.time;
+        if (!live.length || live.length !== hostiles.length || Game.time - task.invaderDuoContact > 55
+            || (!rated && !pro.outerInvaderDuoFightTicks(targets, creep.body, creep.hits))) {
+            task.invaderDuoAbandoned = key;
+            if (creep.hits < creep.hitsMax) creep.heal(creep);
+            return pro.outerRetreatMove(creep, false);
+        }
+        const target = live.find(c => c.id === targets[0].id);
+        creep.memory.targetId = target.id;
+        if (creep.attack(target) === OK) return; // no self-heal intent may cancel this attack
+        if (creep.hits < creep.hitsMax) creep.heal(creep);
+        pro.defenseStep(creep, target, 1);
+    },
+    trySpawnOuterInvaderDuo(roomName, spawnRoom, state) {
+        const duo = state.count === 2 && state.duo;
+        if (!duo || state.duoSent || Game.time - state.lastSeen > OUTER_INVADER_DUO_INTEL_TTL
+            || pro.outerInvaderDuoFighter(roomName,state)) return null;
+        const data = Object.values(Memory.rooms[roomName]?.[pro.stationName] || {}).find(e => e?.id);
+        if (!data) return null;
+        const body = ManagerCreeps.calcBodyPart([[MOVE,11],[ATTACK,10],[HEAL,1]]);
+        const rounds = pro.outerInvaderDuoFightTicks(duo.targets, body.map(type => ({type,hits:100})), body.length * 100);
+        const travel = data.keeperTravelTime || data.pathTime || Game.map.getRoomLinearDistance(spawnRoom.name,roomName) * 50;
+        if (!rounds || Game.time + body.length * 3 + travel + rounds + 10 >= duo.until) return null;
+        const cost = body.reduce((n,p) => n + BODYPART_COST[p], 0);
+        const budget = spawnRoom.currentEnergyAvailable ?? spawnRoom.energyAvailable;
+        if (!(budget >= cost)) return null;
+        const tasks = pro.generatorOuterHarDefenseTask(data,{invaderDuoSpawn:true,invaderDuoKey:duo.key});
+        const name = StationHive.trySpawn(spawnRoom,spawnRoom.name,body,"outerHarvestDefenser",tasks);
+        if (name) state.duoSent = name;
+        return name;
+    },
     outerInvaderCount(room) {
         if (!room) return 0;
         let cache = Game._outerInvaderCnt || (Game._outerInvaderCnt = {});
@@ -3038,11 +3167,16 @@ let pro = {
             if (Number.isFinite(ttl) && ttl >= 0 && (maxTtl === null || ttl > maxTtl)) maxTtl = ttl;
         }
         // maxTtl 供无视野时的自然死亡推算；没有 TTL 的 NPC 用标准寿命兜底。
-        cache[room.name] = {t: Game.time, n: n, maxTtl: maxTtl};
+        const otherHostiles = hostiles.length - n;
+        const invadersOnly = n > 0 && otherHostiles === 0;
+        const duo = n === 2 && hostiles.length === 2 ? pro.outerInvaderDuoIntel(room, invaders) : undefined;
+        cache[room.name] = {t: Game.time, n: n, maxTtl: maxTtl, duo, invadersOnly, otherHostiles};
         // 供无视野时的编制决策使用（有变化或每 50 tick 落一次，避免 Memory 抖动）
         let mem = Memory.rooms[room.name] || (Memory.rooms[room.name] = {});
         let seen = mem.outerInvaderSeen;
-        if (!seen || seen.n !== n || Game.time - seen.t >= 50) mem.outerInvaderSeen = {n: n, t: Game.time};
+        if (!seen || seen.n !== n || Boolean(seen.otherHostiles) !== Boolean(otherHostiles) || Game.time - seen.t >= 50) {
+            mem.outerInvaderSeen = {n, t:Game.time, otherHostiles:otherHostiles || undefined};
+        }
         return n;
     },
     outerRetreatState(roomName) {
@@ -3055,10 +3189,28 @@ let pro = {
             state.expireAt = lastSeen + OUTER_INVADER_LIFE_FALLBACK + OUTER_INVADER_EXPIRE_MARGIN;
         }
         if (Game.time > state.expireAt) {
+            let coveredAt = Number.isFinite(state.lastSeen) ? state.lastSeen
+                : Number.isFinite(state.tick) ? state.tick : null;
+            let explicitlyMixed = state.invadersOnly === false
+                || (Number.isFinite(state.otherHostiles) && state.otherHostiles > 0);
+            // A later generic hostile sighting may be a player/keeper, not an Invader.
+            // Never let an old Invader episode clear threat intel newer than its last sighting.
+            let newerHostile = Number.isFinite(mem.lastHostileSeen)
+                && Number.isFinite(coveredAt) && mem.lastHostileSeen > coveredAt;
+            let legacyInvadersOnly = state.invadersOnly === undefined && state.otherHostiles === undefined;
+            if (Number.isFinite(coveredAt) && !explicitlyMixed && !newerHostile
+                && (state.invadersOnly === true || legacyInvadersOnly)) {
+                pro.markOuterInvaderCleared(mem, coveredAt);
+            }
             delete mem.outerRetreat;
             return null;
         }
         return state;
+    },
+    markOuterInvaderCleared(mem, coveredAt) {
+        if (!mem || !Number.isFinite(coveredAt)) return;
+        let prev = mem.outerInvaderClearedAt;
+        if (!Number.isFinite(prev) || coveredAt > prev) mem.outerInvaderClearedAt = coveredAt;
     },
     outerRetreatCheck(roomOrName) {
         let rooms = Game.rooms || {};
@@ -3067,20 +3219,53 @@ let pro = {
         if (!roomName) return null;
         let mem = Memory.rooms[roomName] || (Memory.rooms[roomName] = {});
         if (room) {
+            // Keep the prior observation before outerInvaderCount refreshes its cache entry.
+            let previousSeen = mem.outerInvaderSeen;
+            let previousLastHostileSeen = mem.lastHostileSeen;
             let count = pro.outerInvaderCount(room);
+            let liveInfo = (Game._outerInvaderCnt && Game._outerInvaderCnt[room.name]) || {};
+            // A live room is confirmed clean only when neither Invaders nor any other
+            // hostile creeps remain. Only write a marker if there is prior intel to cover.
+            if (count === 0 && (liveInfo.otherHostiles || 0) === 0) {
+                let oldRetreat = mem.outerRetreat;
+                let oldSeenTick = previousSeen && previousSeen.n > 0 && Number.isFinite(previousSeen.t)
+                    ? previousSeen.t : null;
+                let oldRetreatTick = oldRetreat && (Number.isFinite(oldRetreat.lastSeen)
+                    ? oldRetreat.lastSeen : Number.isFinite(oldRetreat.tick) ? oldRetreat.tick : null);
+                let trace = oldRetreat || oldSeenTick !== null || Number.isFinite(previousLastHostileSeen);
+                let latest = Math.max(Number.isFinite(oldSeenTick) ? oldSeenTick : -Infinity,
+                    Number.isFinite(oldRetreatTick) ? oldRetreatTick : -Infinity,
+                    Number.isFinite(previousLastHostileSeen) ? previousLastHostileSeen : -Infinity);
+                let alreadyCovered = Number.isFinite(mem.outerInvaderClearedAt)
+                    && mem.outerInvaderClearedAt >= latest;
+                if (trace && latest <= Game.time && !alreadyCovered) {
+                    pro.markOuterInvaderCleared(mem, Game.time);
+                }
+            }
             if (count >= 1) {
-                let info = (Game._outerInvaderCnt && Game._outerInvaderCnt[room.name]) || {};
+                let info = liveInfo;
                 let maxTtl = Number.isFinite(info.maxTtl) ? info.maxTtl : OUTER_INVADER_LIFE_FALLBACK;
                 let prev = mem.outerRetreat;
-                let firstSeen = prev && prev.firstSeen ? prev.firstSeen : Game.time;
-                mem.outerRetreat = {
-                    tick: Game.time,
-                    count: count,
-                    firstSeen: firstSeen,
-                    lastSeen: Game.time,
-                    maxTtl: maxTtl,
-                    expireAt: Game.time + maxTtl + OUTER_INVADER_EXPIRE_MARGIN,
-                };
+                // Avoid rewriting a same-tick state, but always continue through expiry handling.
+                if (prev?.tick !== Game.time) {
+                    let firstSeen = prev && prev.firstSeen ? prev.firstSeen : Game.time;
+                    let otherHostiles = Math.max(Number.isFinite(info.otherHostiles) ? info.otherHostiles : 0,
+                        Number.isFinite(prev?.otherHostiles) ? prev.otherHostiles : 0);
+                    let invadersOnly = prev?.invadersOnly === false || otherHostiles > 0
+                        ? false : info.invadersOnly === true;
+                    mem.outerRetreat = {
+                        tick: Game.time,
+                        count: count,
+                        firstSeen: firstSeen,
+                        lastSeen: Game.time,
+                        maxTtl: maxTtl,
+                        expireAt: Game.time + maxTtl + OUTER_INVADER_EXPIRE_MARGIN,
+                        duo: info.duo,
+                        duoSent: info.duo && info.duo.key === prev?.duo?.key ? prev.duoSent : undefined,
+                        invadersOnly: invadersOnly,
+                        otherHostiles: otherHostiles,
+                    };
+                }
             } else if (mem.outerRetreat) delete mem.outerRetreat;
         }
         // 有视野：count=0 直接解除；没视野：按最后目击 TTL 自然死亡到期解除。
@@ -3092,11 +3277,8 @@ let pro = {
      * 用户 2026-11-28：Invader 出现时外矿爬撤离，但离开矿区房一两格即可，
      * 因为 Invader 一死就要马上回矿；跑回主房既浪费往返，也把车堆到 storage。
      *
-     * 位置判定：当前房必须是与矿区房相邻、且共享边界朝向矿区房的那一侧；
-     * 距共享边界 ≤2 格（左右 x / 上下 y / 角房 Chebyshev）即进入待命。
-     * 还在矿区房里 → 沿缓存路 +1 往外走；已经在房外 → 沿缓存路 -1 回到
-     * 矿区边界外；没有缓存路时朝矿区房中心走，但每 tick 先判边界距离，
-     * 不会真正跨进矿区房。
+     * 矿区内沿缓存路向主房撤，进入相邻房后离开边界两格再待命。
+     * 已经更远的爬不折返，避免重复跨房间门口。
      */
     outerRetreatEdgeDistance(pos, mineRoom) {
         if (!pos || !mineRoom || pos.roomName == mineRoom) return -1;
@@ -3119,32 +3301,37 @@ let pro = {
     outerRetreatMove(creep, dropEnergy) {
         let task = creep.headTask();
         if (!task) return;
-        let mineRoom = task.roomName;
+        let mineRoom = task.mineRoom || task.roomName;
         let data = Memory.rooms[mineRoom] && Memory.rooms[mineRoom][pro.stationName]
             && Memory.rooms[mineRoom][pro.stationName][task.id];
         if (dropEnergy && creep.store && creep.store[RESOURCE_ENERGY] > 0) creep.drop(RESOURCE_ENERGY);
 
         // 先看当前房里的追兵：已经在待命点但 Invader 追出来时要继续拉开。
         let hunter = creep.pos.findClosestByRange(FIND_HOSTILE_CREEPS);
-        let edgeDist = pro.outerRetreatEdgeDistance(creep.pos, mineRoom);
-        let waiting = edgeDist >= 0 && edgeDist <= 2;
+        const {x, y, roomName} = creep.pos;
+        const outside = roomName !== mineRoom;
 
         if (hunter && creep.pos.getRangeTo(hunter) <= 3) {
             let step = PathFinder.search(creep.pos, {pos:hunter.pos, range:8}, {flee:true, maxRooms:1}).path[0];
-            if (step) return pro.defenseStep(creep, new RoomPosition(step.x, step.y, creep.room.name), 0);
-        }
-        if (waiting) return;
-
-        if (creep.pos.roomName != mineRoom) {
-            if (edgeDist < 0) {
-                // 已经越过相邻房、回到主房一侧：不再往矿区折返，就在这里等
-                // Invader 清零；避免被撤退逻辑从 home 又拉回战区。
-                return;
+            if (step && (!outside || (step.x > 0 && step.x < 49 && step.y > 0 && step.y < 49))) {
+                return pro.defenseStep(creep, new RoomPosition(step.x, step.y, creep.room.name), 0);
             }
-            // 已经在矿区房相邻的外侧：沿缓存路反向回到边界外；没有缓存路就
-            // 朝矿区房走，下一 tick 的 waiting 判定会在 1~2 格处截停。
-            if (pro.moveOuterCarrierOnRoad(creep, task, data, -1)) return;
-            return creep.moveTo(new RoomPosition(25, 25, mineRoom));
+        }
+        if (outside) {
+            const ix = Math.max(2, Math.min(47, x)), iy = Math.max(2, Math.min(47, y));
+            if (x === ix && y === iy) return; // safely inside, never walk back to the mine
+            const terrain = Game.map?.getRoomTerrain?.(roomName);
+            for (let r = 0; r <= 2; r++) {
+                for (let tx = Math.max(2, ix-r); tx <= Math.min(47, ix+r); tx++) {
+                    for (let ty = Math.max(2, iy-r); ty <= Math.min(47, iy+r); ty++) {
+                        if (Math.max(Math.abs(tx-ix), Math.abs(ty-iy)) !== r) continue;
+                        if (terrain?.get(tx,ty) === TERRAIN_MASK_WALL) continue;
+                        const result = creep.moveTo(new RoomPosition(tx, ty, roomName), {range:0, maxRooms:1, maxOps:250, reusePath:4});
+                        if (result !== ERR_NO_PATH) return result;
+                    }
+                }
+            }
+            return; // do not fall back across the border
         }
 
         // 还在矿区房内：沿缓存路 +1 往主房方向撤离。
@@ -4430,9 +4617,8 @@ let pro = {
      * 经济补员之后 —— 单 spawn 房常年 100% 忙，实测永远抢不到坑
      * （W26N59 `noFreeSpawn` 连续数日，控制器始终裸奔）。
      *
-     * Overmind 式顺序：**先保留、后开采**。本函数由 strategy_highLevel 在
-     * home keeper 之后、worker/carrier 之前调用；能量健康闸沿用 0.78.155
-     * 原则 —— 本房 keeper 没满员就不派，主房永远优先。
+     * 由外矿策略在主房核心和紧急恢复之后、普通外矿工作之前调用；保护
+     * 保留换班，同时不让它抢走空矿或满仓矿的唯一 Spawn。
      *
      * 目标侧条件与旗循环老入口一致；两边靠「无在役 reserver」天然去重，
      * 谁先碰到空闲 spawn 都算数。每 pass 最多排一只。
@@ -5162,6 +5348,30 @@ let pro = {
         if (creep.fatigue > 0 || (global.taskDispatchThrottle !== false && Game.time % 2 != 0)) return;
         creep.moveTo(target, { range: range });
     },
+    healOuterAfterInvader(creep) {
+        if (!creep.getActiveBodyparts(HEAL)) return false;
+        let patient, distance = Infinity;
+        for (const ally of pro.defenseAllies(creep.room)) {
+            if (ally === creep || ally.spawning || !(ally.hits < ally.hitsMax)) continue;
+            const range = creep.pos.getRangeTo(ally);
+            if (range < distance || (patient && range === distance
+                && ally.hits / ally.hitsMax < patient.hits / patient.hitsMax)) {
+                patient = ally;
+                distance = range;
+            }
+        }
+        if (patient && distance <= 1) {
+            creep.heal(patient);
+            return true;
+        }
+        const hurt = creep.hits < creep.hitsMax;
+        if (hurt) creep.heal(creep);
+        if (patient) {
+            if (!hurt && distance <= 3) creep.rangedHeal(patient);
+            pro.defenseStep(creep, patient, 1);
+        }
+        return !!patient || hurt;
+    },
     /**
      * 没有敌人时该贴哪个窝。
      *
@@ -5437,15 +5647,7 @@ let pro = {
             return 1;
         }
         let hostiles = room.find(FIND_HOSTILE_CREEPS);
-        // invader **远程风筝小队**（≥2 只 Invader 爬）：防守爬这时会换成 T3 远程
-        // 体型（getOuterHarDefenseBodyConfig 的 squadBody）—— 一只就是 880 dps +
-        // 288 奶 + TOUGH 的 XGHO2 减伤，对小队是碾压；第二只只是把同一套化合物
-        // 再烧一遍（30 部件 × 30 单位 ≈ 900 单位 T3，市价百万信用点以上）。
-        // 用户 10-04 指示：一只就够，不要随意浪费 T3。
-        //
-        // 必须写在**编制**里而不是 trySpawnOuterDefenser 里：这个数同时喂给
-        // strategy_outerHarvest.outerDefendersFull 的「满员闸」。只在派兵侧夹 1，
-        // 闸门仍按 2 判满，外矿生产会被永久锁死（allDefendersFull 那次的教训）。
+        // 双怪只由专项策略评估，最多一只近战，不挂 T3；打不过则维持撤退。
         let invaders = hostiles.filter(c => c.owner && c.owner.username == "Invader");
         if (invaders.length >= 2) return 1;
         // 单个 Invader：一只防守就够（用户 2026-11-18）。有 lair 的 keeper 房仍按
@@ -5596,11 +5798,11 @@ let pro = {
         if (spawnRoom.spawnFailure) return null;
         let targetName = roomName.name || roomName;
         let harRoom = Game.rooms[targetName];
-        // 用户 2026-11-26：≥2 Invader 不派任何防守，只撤退+侦察直到确认清零；
-        // 单只 Invader 才派 1 只 defenser 清理。
         let retreat = pro.outerRetreatState(targetName);
-        if (retreat && retreat.count >= 2) return null;
-        if (harRoom && pro.outerInvaderCount(harRoom) >= 2) return null;
+        if (retreat?.count >= 2 || (harRoom && pro.outerInvaderCount(harRoom) >= 2)) {
+            const state = harRoom ? pro.outerRetreatCheck(harRoom) : retreat;
+            if (state?.count >= 2) return pro.trySpawnOuterInvaderDuo(targetName, spawnRoom, state);
+        }
         let sourceMemory = Memory.rooms[targetName];
         let data = sourceMemory && sourceMemory[pro.stationName]
             && _.values(sourceMemory[pro.stationName]).find(e => e && e.id);

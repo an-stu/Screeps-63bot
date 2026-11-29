@@ -42,10 +42,16 @@ let pro = {
      */
     roomNeedsDefense(room, flag) {
         if (!room) {
-            let mem = Memory.rooms[flag.pos.roomName];
-            return flag.name.includes('invader')
-                || !!(mem && mem.lastHostileSeen
-                    && Game.time - mem.lastHostileSeen < OUTER_HOSTILE_MEMORY_TICKS);
+            const name = flag.pos.roomName;
+            const mem = Memory.rooms[name];
+            if (flag.name.includes('invader') || mem?.outerLairCount || pro.invaderCoreBlocks(name)) return true;
+            const hostileAt = mem?.lastHostileSeen || 0;
+            const lastInvaders = mem?.outerInvaderSeen;
+            // Old snapshots may already have a zero-NPC observation but no
+            // clearance marker. Only accept it when later than hostile intel.
+            const clean = hostileAt <= (mem?.outerInvaderClearedAt || 0)
+                || (lastInvaders?.n === 0 && !lastInvaders.otherHostiles && lastInvaders.t > hostileAt);
+            return !clean && Game.time - hostileAt < OUTER_HOSTILE_MEMORY_TICKS;
         }
         let hostiles = room.getHostileCreeps?.() ?? room.find(FIND_HOSTILE_CREEPS);
         if (hostiles.length) {
@@ -190,8 +196,7 @@ let pro = {
     },
     /**
      * 防守满员闸（用户 10-03 定稿的优先级：主房 → 防守满员 → 外矿按距离）：
-     * spawnRoom 负责的**每个**外矿房防守编制都到位才返回 true，否则该矿本轮
-     * 只守不产 —— 先把保命的防守爬配齐，再让 keeper / carrier / 矿物链进去。
+     * 只检查调用方传入的矿。生产流程每次只传当前 flag，不把相邻矿绑在一起。
      *
      * 编制（`StationSources.outerDefenseQuota`）＝有威胁的房 2 只起，房里活着的
      * source keeper 更多时按 1 只防守爬对 1 只 keeper 加编（上限 4 = lair 数）；
@@ -212,13 +217,13 @@ let pro = {
      * 「外矿房一个矿工都没有、主房门口一只搬运爬都没有」，而防守爬（异常之前
      * 派发）看起来还正常。
      */
-    outerDefendersFull(spawnRoom, flags) {
+    outerDefendersFull(spawnRoom, flags, cachedNeed) {
         for (let flag of flags) {
             let roomName = flag.pos.roomName;
             // 该旗子由别的房间负责派发时不计在本房头上
             if (flag.memory.spawnRoom && flag.memory.spawnRoom != spawnRoom.name) continue;
             let room = Game.rooms[roomName];
-            if (!pro.roomNeedsDefense(room, flag)) continue;   // 无威胁：0 编制，直接放行
+            if (!(cachedNeed ?? pro.roomNeedsDefense(room, flag))) continue; // 无威胁：直接放行
             let need = StationSources.outerDefenseQuota(room, roomName);
             if (StationSources.outerDefenseAssignments(roomName).length < need) return false;
         }
@@ -264,6 +269,58 @@ let pro = {
         if (!m || !m.lastSeen) return false;
         if (Game.time - m.lastSeen > pro.INVADER_CORE_GONE_CLEAR) return false;
         return (m.deployAt || 0) - Game.time <= pro.INVADER_CORE_MATURE_WARN;
+    },
+    orderOuterMines(room, flags) {
+        const rows = [], assignments = new Map();
+        let indexed = false;
+        const canSpawn = !room.spawn || room.spawn.some(s => !s.spawning
+            && !room.spawnedMap?.[s.id] && (!s.isActive || s.isActive()));
+        const index = () => {
+            for (const role of ["harvestEnergyKeeper", "outerHarvestEnergyCarrier"]) {
+                for (const creep of room.creeps(role, false) || []) {
+                    const task = creep.headTask?.();
+                    if (!task?.roomName || creep.lastTask?.()?.taskName === "recycleCreep"
+                        || (role === "outerHarvestEnergyCarrier" && StationSources.outerCarrierRetiring?.(creep))) continue;
+                    let a = assignments.get(task.roomName);
+                    if (!a) assignments.set(task.roomName, a = {keeper:false, carriers:new Set()});
+                    if (role === "harvestEnergyKeeper") a.keeper = true;
+                    else if (task.id) a.carriers.add(task.id);
+                }
+            }
+            indexed = true;
+        };
+        for (const flag of flags) {
+            const target = flag.pos.roomName;
+            if (pro.hasStopRemoteFlag(target) || pro.invaderCoreBlocks(target)) continue;
+            let home = flag.memory.spawnRoom && Game.rooms[flag.memory.spawnRoom];
+            if (!home?.my) {
+                const named = Game.rooms[flag.getRoomName()];
+                home = named?.my ? named : StationHive.getClosestSpawnRoom(target, 7, 3, 15);
+                if (home) flag.memory.spawnRoom = home.name;
+            }
+            if (!home?.storage || home.name !== room.name) continue;
+            const retreat = StationSources.outerRetreatCheck?.(target);
+            const needsDefense = pro.roomNeedsDefense(Game.rooms[target], flag);
+            const sources = Memory.rooms[target]?.[StationSources.stationName];
+            let rank = 0;
+            if (canSpawn && !retreat && !needsDefense && !(Memory.outerPaused?.[target] > Game.time) && sources) {
+                const mines = Object.values(sources).filter(d => d?.id);
+                if (mines.length) {
+                    if (!indexed) index();
+                    const assigned = assignments.get(target);
+                    if (!assigned?.keeper) rank = 2;
+                    else if (mines.some(d => {
+                        if (!d.container || assigned.carriers.has(d.id)) return false;
+                        const store = Game.getObjectById?.(d.container)?.store;
+                        const capacity = store?.getCapacity?.(RESOURCE_ENERGY) || 2000;
+                        return (store?.[RESOURCE_ENERGY] || 0) >= capacity;
+                    })) rank = 1;
+                }
+            }
+            rows.push({flag, rank, retreat, needsDefense,
+                distance:Game.map.getRoomLinearDistance(room.name, target)});
+        }
+        return rows.sort((a,b) => b.rank - a.rank || a.distance - b.distance);
     },
     /**
      * 外矿优先级闸：本房必须先有至少 1 只正常体型的 home keeper 和 carrier。
@@ -325,40 +382,18 @@ let pro = {
         // （实测整条 `trySpawnOuterHarCarrier` 0.168 CPU，每 pass 一次 ≈ 0.01 CPU/tick）。
         if (room._outerPassTick === Game.time) return;
         room._outerPassTick = Game.time;
-        let flags = ManagerFlags.getFlagsByPrefix("har");
-        if (!flags.length) return;
-        // 生产优先级按**离主房的线性距离**排（用户 10-03 指示）：主房最高（由
-        // 策略执行顺序 + starves 闸保证），外矿近的先于远的。配合防守满员闸：
-        // 防守编制不满时全部暂停，满了之后近矿先恢复生产。
-        if (flags.length > 1) flags.sort((a, b) =>
-            Game.map.getRoomLinearDistance(room.name, a.pos.roomName)
-            - Game.map.getRoomLinearDistance(room.name, b.pos.roomName));
-        for (let flag of flags) {
-            let targetRoomName = flag.pos.roomName;
-            // 矿区放 stopRemote 旗则暂停该矿（常驻停用）。
-            //
-            // ⚠️ 判据**不能依赖视野**。原来写的是
-            // `Game.rooms[targetRoomName] && Game.rooms[targetRoomName].flags("stopRemote")`
-            // —— 它要求我们先看得见那个房间，而常驻停用恰恰要在「爬撤走、失去视野」
-            // 之后依然生效。一没视野这个守卫就失效、又开始补员，而 keeper 不需要
-            // 视野也能走进去（见下面「普通外矿不依赖当前视野」那段），矿会自己活回来。
-            // 所以改用 Game.flags 按「名字前缀 + 所在房名」查，不依赖视野。
-            if (pro.hasStopRemoteFlag(targetRoomName)) continue;
-            // Invader Core 闸门（用户 2026-10-19）：核心存在且**快成熟**时停止派发该外矿；
-            // 核心消失足够久之后再恢复。判据只读 Memory（由 StationObserver.observeLastRoom
-            // 在有视野时刷新），**不依赖调用时刻有没有视野** —— 停派后爬撤走就没视野了。
-            if (pro.invaderCoreBlocks(targetRoomName)) continue;
-            // 每个旗子只由它选择的派发房间处理，避免多个已方房间重复派发
-            let spawnRoom = flag.memory.spawnRoom && Game.rooms[flag.memory.spawnRoom];
-            if (!spawnRoom || !spawnRoom.my) {
-                // 旗名第二段 = 供给房间（优先），否则取最近的可用房间
-                let namedRoom = Game.rooms[flag.getRoomName()];
-                if (namedRoom && namedRoom.my) spawnRoom = namedRoom;
-                else spawnRoom = StationHive.getClosestSpawnRoom(targetRoomName, 7, 3, 15);
-                if (spawnRoom) flag.memory.spawnRoom = spawnRoom.name;
+        const rows = pro.orderOuterMines(room, ManagerFlags.getFlagsByPrefix("har"));
+        if (!rows.length) return;
+        let reserved = false;
+        for (const {flag, rank, retreat:outerRetreat, needsDefense:isInvader} of rows) {
+            // Don’t let an optional reserve take the only spawn slot from
+            // an urgent recovery. When nothing is urgent, reserve as usual.
+            if (!rank && !reserved) {
+                StationSources.trySpawnReservers?.(room);
+                reserved = true;
             }
-            // 派发房间必须有 storage 接收外矿能量
-            if (!spawnRoom || !spawnRoom.storage || spawnRoom.name != room.name) continue;
+            let targetRoomName = flag.pos.roomName;
+            const spawnRoom = room;
             // 拥堵熔断（用户 10-02 指示）：该矿的爬在主房里原地不动超过
             // OUTER_CONGESTION_TICKS 即视为堵死——先**处决堵路爬**（尸体能量
             // 顺路可捡），再暂停该矿派发一段时间，防止主房门口被钉死、
@@ -401,17 +436,10 @@ let pro = {
             // 撤退政策（用户 2026-11-26 / 2026-11-28 / 2026-11-29）：任何 Invader
             // 出现时，除 defenser 外的所有外矿爬退到**矿区房外 1~2 格**等待（不再
             // 回主房 storage，Invader 清零后马上回矿）。**恰好 1 只** Invader 时仍
-            // 派/保留 1 只 defenser 进场清理；**≥2 只**时完全不派防守，也不派
-            // scouter：有视野直接看到 0 解除，无视野按最后目击的剩余 TTL 等它们
-            // 自然老死后解除，不能无限停矿。
-            let outerRetreat = typeof StationSources != "undefined" && StationSources
-                && StationSources.outerRetreatCheck
-                ? StationSources.outerRetreatCheck(targetRoomName) : null;
+            // 派/保留 1 只 defenser；明确能处理的双怪交给一只近战，否则等自然死亡。
+            // 不派撤退侦察爬：有视野看到 0 即恢复，无视野用最后一次目击的 TTL。
             if (Memory.rooms[targetRoomName]) {
-                // 按**实际威胁**判断，而不是按旗名/房间类别（见 roomNeedsDefense）
-                let isInvader = pro.roomNeedsDefense(Game.rooms[targetRoomName], flag);
-                // trySpawnOuterDefenser 自己会在 ≥2 时拒绝出兵；这里让它排在任何
-                // 撤退 continue 之前，保证单 Invader 的战区仍有 defenser 进场。
+                // 派兵函数内部会评估双怪是否可打；待命的采运爬与派兵仍是两条链。
                 if (isInvader || outerRetreat) {
                     StationSources.trySpawnOuterDefenser(targetRoomName, spawnRoom,
                         isInvader || !!outerRetreat);
@@ -424,8 +452,7 @@ let pro = {
                 }
             }
             if (outerRetreat) {
-                // 有 defenser 就由它确认 0；没有 defenser（≥2 Invader）则由
-                // outerRetreat 记录的最后 TTL 自然到期解除，不再派 scouter。
+                // 有 defenser 就由它确认 0；否则由最后记录的 TTL 到期解除。
                 continue;
             }
             // Scout 只负责首次建立 source Memory。已有坐标、container ID 与路径
@@ -444,19 +471,18 @@ let pro = {
                 }
             }
             else {
-                // 防守满员闸：本房负责的外矿房防守编制没满就只守不产（见
-                // outerDefendersFull 的说明；这里原来是未定义的 allDefendersFull）
-                if (!pro.outerDefendersFull(spawnRoom, flags)) continue;
+                // 防守只约束当前矿，不阻塞同主房下独立的安全矿。
+                if (!pro.outerDefendersFull(spawnRoom, [flag], isInvader)) continue;
                 let harRoom = Game.rooms[targetRoomName];
                 if ((Game.time + spawnRoom.hashCode()) % 30 == 0 && harRoom) {
                     StationSources.update(harRoom)
                 }
                 // 普通外矿不依赖当前视野：任务中已有 source 坐标，keeper 会自行
                 // 进入目标房。reserve 仍只在看得见 controller 时决策。
-                if (!pro.roomNeedsDefense(harRoom, flag)) {
+                if (rank !== 1 && !isInvader) {
                     StationSources.trySpawnOuterHarKeeper(targetRoomName, spawnRoom, false);
                 }
-                if (harRoom && harRoom.controller && !harRoom.my) { // 先生claimer 再生 har 保证能量获取效率 没有视野会先生 har
+                if (!rank && harRoom && harRoom.controller && !harRoom.my) {
                     let reserver = spawnRoom.creeps("reserver", false).filter(e => {
                         let task = e.headTask();
                         return task && task.roomName == targetRoomName;
@@ -473,14 +499,14 @@ let pro = {
                     // lair / invaderCore 的中立房（W35N55）永远走不进这个分支，
                     // 矿工根本不会被派出去。
                     // 只有**真有威胁**时才要求「先有防守爬，再派矿工」。
-                    if (pro.roomNeedsDefense(harRoom, flag)) {
+                    if (isInvader) {
                         let defenser = spawnRoom.creeps("outerHarvestDefenser", false).filter(e => {
                             let task = e.headTask();
                             return task && task.roomName == harRoom.name;
                         }).head()
                         if (!defenser) continue;
                     }
-                    StationSources.trySpawnOuterHarKeeper(targetRoomName, spawnRoom, true);
+                    if (rank !== 1 && isInvader) StationSources.trySpawnOuterHarKeeper(targetRoomName, spawnRoom, true);
                 }
                 // 矿物与搬运的派发有一道「盲区闸」：没视野但记忆里刚见过敌人的房
                 // （防守爬正在路上），先把采运停下来，免得新爬一只只走进怪堆。
@@ -490,7 +516,7 @@ let pro = {
                 // 矿物只采**市场价格高**的矿（H / X / L），低价矿不值得占
                 // spawn/carrier/防守配置，见 shouldHarvestRemoteMineral 的说明。
                 if (harRoom
-                    || !pro.roomNeedsDefense(harRoom, flag)
+                    || !isInvader
                     || spawnRoom.creeps("outerHarvestDefenser", false).some(e => {
                         let t = e.headTask();
                         return t && t.roomName == targetRoomName;
@@ -507,10 +533,12 @@ let pro = {
                         });
                     }
                     StationSources.trySpawnOuterHarCarrier(targetRoomName, spawnRoom);
+                    if (rank === 1) StationSources.trySpawnOuterHarKeeper(targetRoomName, spawnRoom, false);
                 }
 
             }
         }
+        if (!reserved) StationSources.trySpawnReservers?.(room);
     },
     /**
      * 这个外矿房的矿物值不值得采。

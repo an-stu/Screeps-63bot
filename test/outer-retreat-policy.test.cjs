@@ -2,7 +2,7 @@
 //   · 任何 Invader 出现 ⇒ 除 defenser 外的所有外矿爬退到矿区房外 1~2 格等待
 //     （不再跑回主房 storage，Invader 清零后马上回矿）；
 //   · 恰好 1 个 Invader ⇒ defenser 进场清理；
-//   · ≥2 个 Invader ⇒ 不派任何 defenser，只按最后目击 TTL 等自然死；
+//   · 可击败的双怪 ⇒ 派/复用一只近战；无可验证情报或不划算 ⇒ 继续等；
 //   · 有视野 ⇒ 直接按 Invader=0 解除；
 //   · 无视野 ⇒ 按最后目击时的剩余 TTL 推算自然死亡，过期自动解除。
 const assert = require("node:assert/strict");
@@ -52,12 +52,12 @@ assert.ok(!/if \(pro\.outerRetreatCheck\(task\.roomName\)\)/.test(code),
     "撤退检查必须先判 task 存在");
 assert.ok(/if \(task && task\.mineRoom && pro\.outerRetreatCheck\(task\.mineRoom\)\)/.test(code),
     "路线维修爬用 mineRoom 判撤退");
-assert.ok(code.includes("outerRetreatEdgeDistance(creep.pos, mineRoom)"),
-    "撤退必须计算矿区边界距离");
-assert.ok(/if \(waiting\) return;/.test(code),
-    "已在矿区房外 1~2 格时必须原地等待，不得继续回主房");
-assert.ok(/moveOuterCarrierOnRoad\(creep, task, data, -1\)/.test(code),
-    "房外但还太远时必须反向朝矿区边界靠拢，而不是继续回主房");
+const move = /outerRetreatMove\(creep, dropEnergy\) \{[\s\S]*?\n    \},/.exec(code)[0];
+assert.ok(move.includes("Math.max(2, Math.min(47, x))") && move.includes("maxRooms:1"),
+    "撤退后待命点要离开边界两格，走位必须限在本房");
+assert.ok(move.includes("moveOuterCarrierOnRoad(creep, task, data, 1)")
+    && !move.includes("moveOuterCarrierOnRoad(creep, task, data, -1)"),
+    "撤退走主房方向，房外不得反向折返");
 
 // ②b 高优先级 reserver 补员也必须服从撤退：Invader 在场时连 claimer/reserver
 // 都不许生（用户 2026-11-29 的 shard2_78439166_2 白跑案例）。
@@ -68,15 +68,15 @@ assert.ok(/moveOuterCarrierOnRoad\(creep, task, data, -1\)/.test(code),
         "reserver 补员必须先查 outerRetreat，Invader 在场时不得生 claimer/reserver");
 }
 
-// ③ defenser：1 只 Invader 留场打；>=2 才撤退
+// ③ defenser：单怪照旧，双怪只有通过专项战斗判定的防守爬进场
 {
     const m = /Creep\.prototype\.outerDefense = function \(\) \{[\s\S]*?\n\};/.exec(code);
     assert.ok(m, "outerDefense 必须可定位");
     const body = m[0];
     assert.ok(/let retreat = task && pro\.outerRetreatCheck\(task\.roomName\);/.test(body),
         "defenser 也要读取当 tick 的撤退状态");
-    assert.ok(/if \(retreat && retreat\.count >= 2\) return pro\.outerRetreatMove\(this, false\);/.test(body),
-        "defenser 只在 Invader>=2 时撤退；单个 Invader 必须留场清理");
+    assert.ok(/if \(pro\.outerInvaderDuoFighter\(task\.roomName, retreat\) !== this\) \{[\s\S]{0,230}?return pro\.outerRetreatMove\(this, false\);/.test(body),
+        "未通过双怪判定的防守爬不进场；普通单怪仍走原流程");
     const retireIdx = body.indexOf("outerDefenderIdleShouldRetire");
     assert.ok(retireIdx > 0 && body.indexOf("outerRetreatCheck") < retireIdx,
         "撤退判断要排在退役判断之前");
@@ -86,13 +86,13 @@ assert.ok(/moveOuterCarrierOnRoad\(creep, task, data, -1\)/.test(code),
 
 // ④ 派兵顺序：先尝试单 Invader 的 defenser，再让经济生产撤退
 {
-    const retreatIdx = strat.indexOf("StationSources.outerRetreatCheck(targetRoomName)");
+    const retreatIdx = strat.indexOf("StationSources.outerRetreatCheck?.(target)");
     const defIdx = strat.indexOf("StationSources.trySpawnOuterDefenser(targetRoomName");
     const continueIdx = strat.indexOf("if (outerRetreat) {", defIdx);
     assert.ok(retreatIdx > 0 && defIdx > retreatIdx && continueIdx > defIdx,
         "defenser 派发必须在撤退 continue 之前，保证单 Invader 仍有兵清理");
     assert.ok(/if \(isInvader \|\| outerRetreat\)/.test(strat),
-        "有威胁或撤退状态下都要尝试 defenser 派发（>=2 由派兵函数拒绝）");
+        "有威胁或撤退状态下都要尝试 defenser 派发（双怪由派兵函数评估）");
     assert.ok(/if \(!outerRetreat\) \{[\s\S]{0,300}spawnCoreBuster/.test(strat),
         "core/tower 专队只在未撤退时派");
 }
@@ -103,13 +103,13 @@ assert.ok(!strat.includes("retreatProbe"),
 assert.ok(/if \(outerRetreat\) \{[\s\S]{0,220}?continue;/.test(strat),
     "撤退状态仍必须直接 continue，不能进入外矿生产");
 
-// ⑥ >=2 Invader 不派 defenser（视野内或撤退状态缓存都拒绝）
-assert.ok(/if \(retreat && retreat\.count >= 2\) return null;/.test(code),
-    "撤退状态记录 >=2 时必须停止派防守");
-assert.ok(/if \(harRoom && pro\.outerInvaderCount\(harRoom\) >= 2\) return null;/.test(code),
-    "当前视野内 >=2 时必须停止派防守");
+// ⑥ 多个 Invader 只走有上限的专项派兵，不能落回普通无限补员。
+assert.ok(/retreat\?\.count >= 2 \|\| \(harRoom && pro\.outerInvaderCount\(harRoom\) >= 2\)/.test(code),
+    "实时视野和撤退缓存都必须拦截普通派兵逻辑");
+assert.ok(/if \(state\?\.count >= 2\) return pro\.trySpawnOuterInvaderDuo\(targetName, spawnRoom, state\);/.test(code),
+    "多个敌人只允许专项判定派兵");
 assert.ok(/if \(invaders\.length >= 2\) return 1;/.test(code),
-    "≥2 时编制仍固定 1（但派兵闸会拒绝，不能复活多兵）");
+    "≥2 时编制最多只需要单只防守爬");
 
 // ⑦ 无威胁的普通矿房：防守爬要退役，不能站到 ttl 耗尽
 {
@@ -129,4 +129,4 @@ assert.ok(/if \(invaders\.length >= 2\) return 1;/.test(code),
         "普通矿房（无 lair）单只 invader 返回 1");
 }
 
-console.log("outer retreat policy checks passed (1 fights, 2+ scout-only)");
+console.log("outer retreat policy checks passed (eligible duos may be cleared)");

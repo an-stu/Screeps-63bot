@@ -20,12 +20,14 @@ const src = fs.readFileSync(path.join(root, "modules/station_sources.js"), "utf8
 const highSrc = fs.readFileSync(path.join(root, "modules/strategy_highLevel.js"), "utf8");
 {
     const iKeeper = highSrc.indexOf("StationSources.trySpawnHarKeeper(room);");
-    const iResv = highSrc.indexOf("StationSources.trySpawnReservers(room)");
     const iWorker = highSrc.indexOf("pro.workerManager(room);");
-    assert.ok(iKeeper >= 0 && iResv > iKeeper && iWorker > iResv,
-        "trySpawnReservers 必须排在 home keeper 之后、worker/carrier 之前（先保留后开采，又不能抢主房 keeper）");
-    assert.ok(/isCpuFeatureEnabled\("outerHarvest"\)/.test(
-        highSrc.slice(iResv - 200, iResv + 100)), "reserver 早槽必须挂在 outerHarvest 功能开关下");
+    const iCarrier = highSrc.indexOf("pro.trySpawnCarrier(room);");
+    const iOuter = highSrc.indexOf("StrategyOuterHarvest.exec(room)");
+    assert.ok(iKeeper >= 0 && iWorker > iKeeper && iCarrier > iWorker && iOuter > iCarrier,
+        "主房 keeper、worker、carrier 必须先于外矿 reserver/恢复补员");
+    assert.ok(!highSrc.includes("StationSources.trySpawnReservers(room)"), "不得绕过外矿优先级抢占主房孵化位");
+    assert.ok(/isCpuFeatureEnabled\("outerHarvest"\)/.test(highSrc.slice(iOuter - 230, iOuter)),
+        "外矿补员仍受 outerHarvest 功能开关控制");
 }
 
 // ── ② 行为测试：提取真实函数，在桩环境里驱动 ────────────────────────────
