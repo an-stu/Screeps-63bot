@@ -231,9 +231,13 @@ Creep.prototype.crossShardHaulDeliver = function () {
     // 用户口径：首次到达时 1500 - ticksToLive 就是该房单程耗时。
     let trip = this.memory.haulTripTicks;
     if (!trip && this.ticksToLive) trip = this.memory.haulTripTicks = Math.max(100, 1500 - this.ticksToLive);
-    let code = this.transfer(target, task.resType);
+    // transfer 之后同一 tick 读 store 可能还是旧值（实测回执记成 0），
+    // 按本次实际转移量记账。
+    let free = typeof target.store.getFreeCapacity == "function" ? target.store.getFreeCapacity(task.resType) : Infinity;
+    if (free <= 0) return;
+    let delivered = Math.min(amount, free);
+    let code = this.transfer(target, task.resType, delivered);
     if (code != OK) return;
-    let delivered = amount - (this.store[task.resType] || 0);
     // 旧版任务没有 path/returnRoom（无法回程）：按退役处理，避免占着在途名额。
     let canLoop = Array.isArray(task.path) && !!task.returnRoom
         && !this.memory.haulRetire && this.ticksToLive > (trip || 300) * 2 + LOOP_RESERVE_MARGIN;
