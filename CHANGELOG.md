@@ -1,3 +1,12 @@
+## v0.78.401 — 固化外矿 defenser 的 spawn 顺序
+
+- 用户 2026-11-29：defenser 还要排在 upgrader 与 mineral 之前。实际调用顺序
+  已经是「主房 keeper/carrier → 外矿 defenser pre-pass → upgrader → 本房
+  mineral」，本次不改变运行时行为，只补注释并用回归测试钉死：
+  `test/spawn-priority-order.test.cjs` 断言 high/low-level 与外矿 pass 内部
+  的调用位置，防止后续重构把 upgrader/mineral 提前。
+- 外矿 mineral keeper 在 outer pass 内本来就排在 defense pre-pass 之后。
+
 ## v0.78.400 — 外矿 defenser 优先于外矿经济爬
 
 - 用户 2026-11-29：外矿 defenser 提到**外矿相关爬的最高优先**，但不能超过

@@ -1099,6 +1099,10 @@ let pro = {
         pro.trySpawnCarrier(room); // 一定要在carrierManager后面
         // 主房 worker/carrier/keeper 优先占用 spawn 之后才轮到外矿，避免
         // 单 spawn 房被外矿抢占补员拖垮主房经济（旧顺序外矿最先，E53S21 崩盘根因之一）。
+        //
+        // **顺序（用户 2026-11-29）**：本房 keeper/carrier → 外矿 defenser
+        // （outer pass 内的 defense pre-pass）→ upgrader → 本房 mineral。
+        // 改这里的调用顺序前先跑 `test/spawn-priority-order.test.cjs`。
         if (global.StrategyOuterHarvest && isCpuFeatureEnabled("outerHarvest") && !room.flags("stopRemote").length) {
             HelperError.catchError(() => StrategyOuterHarvest.exec(room), room.name);
         }

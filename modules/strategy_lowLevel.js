@@ -359,8 +359,9 @@ let pro = {
                     StationHive.trySpawn(room, room.name, fullCarrierBody, "carrier", []);
                 }
             }
-            // 与 high-level 一致：主房 keeper 之后才排外矿（外矿需 storage
-            // 接收能量，无 storage 的低级房此调用为空操作）
+            // 与 high-level 一致：主房 keeper/carrier 之后才排外矿（外矿需 storage
+            // 接收能量，无 storage 的低级房此调用为空操作）。外矿 pass 的 defense
+            // pre-pass 因此也排在下面的 upgrader 之前（用户 2026-11-29）。
             if (global.StrategyOuterHarvest && isCpuFeatureEnabled("outerHarvest") && !room.flags("stopRemote").length) {
                 HelperError.catchError(() => StrategyOuterHarvest.exec(room), room.name);
             }
