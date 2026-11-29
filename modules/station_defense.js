@@ -20,6 +20,27 @@ Creep.prototype.repairWall = function () {
 }
 
 
+/**
+ * 特殊防守房（用户 2026-11-30）：
+ *   shard2/W31N51 被 T3 强化小队攻击过，重点补墙：
+ *   · RCL6 起 rampart 维护目标至少 29M（该房 RCL6 rampart hitsMax=30M）；
+ *   · 修墙能量闸放宽到 5 万（现场 storage 8.6 万，默认 10 万会一只都不派）；
+ *   · 修墙编制 4 只（默认最多 2），墙低于目标 60% 时直接拉满；
+ *   · RCL6 就开始给关键建筑上 rampart（默认要 RCL7），多一层保护。
+ */
+const SPECIAL_DEFENSE = {
+    shard2: {
+        W31N51: {
+            minWallHits: 29000000,
+            repairEnergyFloor: 50000,
+            repairWorkerLimit: 4,
+        },
+    },
+};
+function specialDefense(room) {
+    return room && SPECIAL_DEFENSE[Game.shard.name] && SPECIAL_DEFENSE[Game.shard.name][room.name];
+}
+
 let pro = {
     stationName: "stationDefense",
     /**
@@ -43,11 +64,24 @@ let pro = {
     repairWallAffordable(room) {
         if (!room) return false;
         if (!room.storage) return false;      // 还没起 storage 的房：先发展经济，别修墙
-        return (room.storage.store[RESOURCE_ENERGY] || 0) >= pro.repairWallEnergyFloor;
+        let floor = pro.repairWallEnergyFloor;
+        let special = specialDefense(room);
+        if (special && special.repairEnergyFloor !== undefined)
+            floor = Math.min(floor, special.repairEnergyFloor);
+        return (room.storage.store[RESOURCE_ENERGY] || 0) >= floor;
     },
     levelWallHits: {
         // 1:5000,2:5000,3:5000,4:50000,5:500000,6:1000000,7:3000000,8:(Game.shard.name == "shard3"?10:100)*1000000 // 8级最少修10m墙壁
         1: 5000, 2: 5000, 3: 5000, 4: 5000, 5: 5000, 6: 500000, 7: 5000000, 8: (Game.shard.name == "shard3" ? 300 : 150) * 1000000
+    },
+    /** 本房本级的 rampart 维护目标；特殊防守房从 RCL6 起至少 29M。 */
+    wallHitsTarget(room) {
+        if (!room) return 0;
+        let target = pro.levelWallHits[room.level] || 0;
+        let special = specialDefense(room);
+        if (special && special.minWallHits && room.level >= 6)
+            target = Math.max(target, special.minWallHits);
+        return target;
     },
     HitsCPUSave: 100 * 1000000,
     getRepairWorkerLimit(room) {
@@ -63,7 +97,13 @@ let pro = {
         let energy = room.storage ? room.storage.store[RESOURCE_ENERGY] || 0 : 0;
         let wall = pro.needRepairWallMap[room.name]
             && Game.getObjectById(pro.needRepairWallMap[room.name].head());
-        let target = pro.levelWallHits[room.level] || 0;
+        let target = pro.wallHitsTarget(room);
+        let special = specialDefense(room);
+        if (special) {
+            if (!wall || !target) return 1;
+            // 特殊防守房：缺口大时拉满修墙编制（默认 1~2 只）。
+            return wall.hits < target * 0.6 ? (special.repairWorkerLimit || 2) : 1;
+        }
         if (!wall || !target || energy < 1000000) return 1;
         // Two workers are reserved for a material defensive deficit, never
         // merely because the storage is large. Three are construction-only.
@@ -86,14 +126,15 @@ let pro = {
         if (!pro.repairWallAffordable(room)) return false;
         if (!pro.needRepairWallMap[room.name]) return false;
         let wall = Game.getObjectById(pro.needRepairWallMap[room.name].head());
-        return wall && wall.hits < pro.levelWallHits[room.level]*0.999
+        let target = pro.wallHitsTarget(room);
+        return wall && wall.hits < target*0.999
             || (isSaveCpu && Game.cpu.bucket > 8000 && room.level == 8 && wall && wall.hits < pro.HitsCPUSave);
     },
     needBuildWallWorkerFree(room) {
         // 动作侧：**没有能量闸**（见上方 2026-11-07 说明）——阈值管生产不管动作
         if (!pro.needRepairWallMap[room.name]) return false;
         let wall = Game.getObjectById(pro.needRepairWallMap[room.name].head());
-        return wall && wall.hits < pro.levelWallHits[room.level];
+        return wall && wall.hits < pro.wallHitsTarget(room);
     },
     generatorRepairTask(room) {
         if (!pro.needRepairWallMap[room.name]) return [];

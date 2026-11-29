@@ -1,3 +1,17 @@
+## v0.78.422 — shard2/W31N51 特殊防守：RCL6 rampart 29M、放宽能量闸、4 修墙工
+
+- 用户 2026-11-30：shard2/W31N51 被攻击过，特殊处理，多修墙；
+  RCL6 的 rampart 上限设为 29M。
+- `SPECIAL_DEFENSE.shard2.W31N51`：
+  · `wallHitsTarget`：RCL6 起目标至少 **29,000,000**（现场 rampart hitsMax=30M）；
+    RCL7 不回落，RCL8 仍取更高的 150M。
+  · 修墙生产能量闸从 10 万放宽到 **5 万**（现场 storage 8.6 万，原闸一只都不派）。
+  · 缺口大（低于目标 60%）时修墙编制 **4 只**（默认最多 2）。
+  · 不新增墙体布局：引擎不允许在已有建筑格上放 rampart 工地
+    （实测 W31N51 spawn 格 ERR_INVALID_TARGET），所以“多修墙”按提高修墙投入处理。
+- 仅作用于 shard2/W31N51；其它房、shard3 同名房不受影响。
+- 测试：repair-wall 增加目标/能量闸/编制/RCL6 结构 rampart/shard 隔离用例。
+
 ## v0.78.420 — task chain too deep 根治：断环 + 连续超深清链
 
 - v0.78.419 只做了日志节流和现场记录；实测部署后各 shard 已没有新的超深

@@ -28,7 +28,7 @@ if (!Array.prototype.head) {
     });
 }
 
-function load({ storage = undefined, wallHits = undefined, marketSettings = {} } = {}) {
+function load({ storage = undefined, wallHits = undefined, marketSettings = {}, shard = "shard3" } = {}) {
     const wall = wallHits === undefined ? null : { id: "wall1", hits: wallHits };
     const ctx = {
         console: { log() {} },
@@ -38,7 +38,7 @@ function load({ storage = undefined, wallHits = undefined, marketSettings = {} }
         RESOURCE_ENERGY: "energy",
         Game: {
             time: 1000, cpu: { bucket: 10000 },
-            shard: { name: "shard3" },
+            shard: { name: shard },
             getObjectById: id => (id === "wall1" ? wall : null),
         },
         Memory: { marketSettings },
@@ -128,8 +128,41 @@ function makeRoom(ctx, { name = "E53S21", level = 8, storageEnergy = 50000, hasS
     // 动作侧必须保留「墙低于目标」判据本身（不能把动作闸整个删成 true）
     const fn = codeOnly.slice(codeOnly.indexOf("needBuildWallWorkerFree(room)"),
         codeOnly.indexOf("generatorRepairTask(room)"));
-    assert.ok(fn.includes("levelWallHits"), "needBuildWallWorkerFree 仍要判断墙缺口");
+    assert.ok(fn.includes("wallHitsTarget"), "needBuildWallWorkerFree 仍要判断墙缺口（按房间目标）");
     assert.ok(!fn.includes("repairWallAffordable"), "needBuildWallWorkerFree 不得再挂能量闸");
+}
+
+// ⑧ 特殊防守房 shard2/W31N51（用户 2026-11-30）：RCL6 目标 29M、放宽能量闸、
+//    修墙编制 4 只；其它房/其它 shard 不受影响。
+{
+    const ctx = load({ shard: "shard2", wallHits: 160000 });
+    const S = ctx.StationDefense;
+    S.needRepairWallMap["W31N51"] = ["wall1"];
+    const room = makeRoom(ctx, { name: "W31N51", level: 6, storageEnergy: 86401 });
+    assert.equal(S.wallHitsTarget(room), 29000000, "W31N51 RCL6 rampart 目标 29M");
+    assert.equal(S.repairWallAffordable(room), true, "特殊房能量闸放宽到 5 万（现场 storage 8.6 万）");
+    assert.equal(S.getRepairWorkerLimit(room), 4, "特殊房缺口大时修墙编制 4 只");
+    assert.equal(S.needBuildWall(room), true);
+    assert.equal(S.needBuildWallWorkerFree(room), true);
+
+    const poor = makeRoom(ctx, { name: "W31N51", level: 6, storageEnergy: 49000 });
+    assert.equal(S.repairWallAffordable(poor), false, "低于特殊房 5 万门槛仍不派");
+    assert.equal(S.getRepairWorkerLimit(poor), 0);
+
+    const normal = makeRoom(ctx, { name: "E53S21", level: 6, storageEnergy: 86401 });
+    assert.equal(S.wallHitsTarget(normal), 500000, "普通房 RCL6 仍是 50 万");
+    assert.equal(S.repairWallAffordable(normal), false, "普通房仍按 10 万能量闸");
+
+    const s3 = load({ shard: "shard3", wallHits: 160000 });
+    s3.StationDefense.needRepairWallMap["W31N51"] = ["wall1"];
+    const shard3Room = makeRoom(s3, { name: "W31N51", level: 6, storageEnergy: 86401 });
+    assert.equal(s3.StationDefense.wallHitsTarget(shard3Room), 500000,
+        "特殊防守只作用于 shard2，不能误伤 shard3 同名房");
+
+    assert.equal(S.wallHitsTarget(makeRoom(ctx, { name: "W31N51", level: 7 })), 29000000,
+        "RCL7 不回落");
+    assert.equal(S.wallHitsTarget(makeRoom(ctx, { name: "W31N51", level: 8 })), 150000000,
+        "RCL8 默认 150M 更高，保持 150M");
 }
 
 console.log("rampart repair energy-floor checks passed");
