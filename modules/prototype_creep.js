@@ -290,6 +290,18 @@ Creep.prototype.execLastTask = function () {
             if (global.log) log("task chain too deep", this.name, this.memory.role,
                 chain);
         }
+        // 通用断环：能在一 tick 里递归超过 10 层的任务链已经是病态循环，
+        // 直接弹掉栈顶打断它；连续 3 tick 还在超深说明每次都会重新长出来，
+        // 清空该爬的任务链，交给 station/strategy 下个 pass 重新派活。
+        const prev = this.memory._taskDeep;
+        const streak = prev && prev.tick === Game.time - 1 ? (prev.streak || 0) + 1 : 1;
+        if (streak >= 3) {
+            this.memory.tasks = [];
+            this.memory._taskDeep = {tick: Game.time, streak: 0, cleared: chain.slice(0, 200)};
+        } else {
+            if (this.memory.tasks && this.memory.tasks.length) this.memory.tasks.pop();
+            this.memory._taskDeep = {tick: Game.time, streak};
+        }
         return this;
     }
     this._taskExecDepth = depth;

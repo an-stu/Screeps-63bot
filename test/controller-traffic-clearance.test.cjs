@@ -233,4 +233,28 @@ for (const scenario of ["delivery", "pop-only", "next-task"]) {
     assert.equal(carrier.memory.dontPullMe,false);
 }
 
+// Task chain overflow: break the recursion immediately, and clear the stack if
+// the same creep keeps overflowing on three consecutive ticks.
+{
+    const fn=extract(creepSource,"Creep.prototype.execLastTask = function () {");
+    const ctx={console, TASK_EXEC_MAX_DEPTH:1, Game:{flags:{},time:100}, Memory:{}, Creep:function(){},
+        StationUpgrade:{trySignController(){return false;}}};
+    ctx.global=ctx;
+    vm.runInNewContext(fn,ctx);
+    const mkTasks=()=>{const t=[{taskName:"spin"}];t.last=()=>t.at(-1);return t;};
+    const c={name:"spin",room:{my:false,controller:null},memory:{role:"carrier",tasks:mkTasks()},_taskExecDepth:1,
+        spin(){return this.execLastTask();}};
+    c.execLastTask=ctx.Creep.prototype.execLastTask;
+    c.execLastTask();
+    assert.equal(c.memory.tasks.length,0,"first overflow pops the recursive top task");
+    assert.equal(c.memory._taskDeep.streak,1);
+    ctx.Game.time=101; c.memory.tasks=mkTasks(); c._taskExecDepth=1; c.execLastTask();
+    assert.equal(c.memory.tasks.length,0);
+    assert.equal(c.memory._taskDeep.streak,2);
+    ctx.Game.time=102; c.memory.tasks=mkTasks(); c._taskExecDepth=1; c.execLastTask();
+    assert.equal(c.memory.tasks.length,0,"third consecutive overflow clears the task chain");
+    assert.ok(c.memory._taskDeep.cleared.includes("spin"));
+    assert.equal(c.memory._taskDeep.streak,0);
+}
+
 console.log("controller traffic clearance: OK");

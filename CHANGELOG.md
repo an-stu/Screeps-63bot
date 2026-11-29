@@ -1,3 +1,14 @@
+## v0.78.420 — task chain too deep 根治：断环 + 连续超深清链
+
+- v0.78.419 只做了日志节流和现场记录；实测部署后各 shard 已没有新的超深
+  递归（刷屏来自之前卡死的链），但没有根因样本，不能只靠节流。
+- `execLastTask` 深度超限时**立即弹掉栈顶任务**，在一 tick 内打断 A↔B 这类
+  互相递归；同一只爬连续 3 tick 仍然超深，说明链每次都会重新长出来，
+  直接清空该爬的任务链，交给 station/strategy 下个 pass 重新派活。
+- 保留 `Memory._taskChainDeep` 现场记录与每 100 tick 一条的日志节流，后续
+  再出现可以定位具体 role/chain。
+- 测试：controller-traffic-clearance 增加首次弹栈、连续三次清链的用例。
+
 ## v0.78.419 — task chain too deep：先止住刷屏并记录现场
 
 - 用户 2026-11-30：日志全是 `task chain too deep`。该分支原来每只爬每次
