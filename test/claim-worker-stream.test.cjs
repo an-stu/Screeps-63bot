@@ -7,7 +7,8 @@
  * 的 RCL3 本地经济又排不出这么多活 ⇒ 实测两房累计 6~9 只大爬空手站桩。
  *
  * 现在：
- *   · RCL3 + 本房 spawn 即摘旗，本地经济接管，不再补派；
+ *   · 目标房 RCL3 起摘旗、停止一切 claimCrossShard 派发（不管有没有 spawn、
+ *     也不管房是不是我们的）；
  *   · 窗口从 300 提到 600 tick（与 claimer 一致）；
  *   · 目标房在途/在役 worker 已有 2 只就不再叠。
  */
@@ -19,11 +20,11 @@ const vm = require("node:vm");
 const root = path.resolve(__dirname, "..");
 const src = fs.readFileSync(path.join(root, "modules", "strategy_claimCrossShard.js"), "utf8");
 
-function makeRoom({ level = 2, workers = 0, workerList, spawns = 1, blueprint = true }) {
+function makeRoom({ level = 2, workers = 0, workerList, spawns = 1, blueprint = true, my = true }) {
     const spawnList = Array.from({ length: spawns }, (_, i) => ({ id: "sp" + i }));
     const workerCreeps = workerList || Array.from({ length: workers }, () => ({}));
     return {
-        name: "E48S19", my: true, storage: null,
+        name: "E48S19", my, storage: null,
         controller: { level },
         memory: { structMap: blueprint ? { spawn: [[33, 6]] } : {} },
         spawn: spawnList,
@@ -112,6 +113,26 @@ function run({ time = 10000, room }) {
 {
     const { requests } = run({ time: 10000, room: makeRoom({ level: 2, workers: 2 }) });
     assert.equal(requests.length, 0, "在役/在途 worker 满 2 只后不得继续投喂");
+}
+
+// ⑤ RCL3 但 spawn 还没建成：同样摘旗停派；没有本房 spawn 不做回收（无处回收）。
+{
+    const untouched = {
+        body: Array(50).fill("work"), store: { getUsedCapacity: () => 0 }, memory: { tasks: [] },
+        addTask() { throw Error("no spawn => must not add recycle task"); },
+    };
+    const { removed, requests, flag } = run({
+        room: makeRoom({ level: 3, spawns: 0, workerList: [untouched] }),
+    });
+    assert.deepEqual(removed, [flag.name], "RCL3 起无条件摘旗（不等 spawn）");
+    assert.equal(requests.length, 0, "RCL3 后不再派 worker/claimer");
+}
+
+// ⑥ 别人的房已经养到 RCL3：同样摘旗，不再派 claimer 去争。
+{
+    const { removed, requests, flag } = run({ room: makeRoom({ level: 3, my: false }) });
+    assert.deepEqual(removed, [flag.name], "非己方 RCL3 房也要摘旗，停止 claimer 派发");
+    assert.equal(requests.length, 0, "不再向 RCL3 房派 claimer");
 }
 
 console.log("claim-worker-stream: OK");

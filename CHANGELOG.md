@@ -4,6 +4,18 @@
 - 已有 Spawn、Hive 满、且当前工地全是道路时，选一只载能的跨 shard 援建爬升级，其他爬继续施工。首个 Spawn、容器等关键工地与 Hive 补能政策不变；RCL3 前本地仍只孵防守爬。
 - 回归覆盖双援建爬只选一只升级，以及有容器工地、Hive 缺能时不抢走建设或补能。
 
+## v0.78.385 — claimCrossShard 到 RCL3 一律停派
+
+- 用户 2026-11-29：claimCrossShard 改为 RCL3 就不派了。
+- 摘旗/停派条件从「RCL3 + 本房 spawn」放宽为**目标房 RCL3**（不论 spawn 是否
+  建成、不论房是不是我们的）：别人的房已养到 RCL3 也不再派 claimer 去争；
+  本房 RCL3 但 spawn 未建成时同样不再补 worker（建设由 StrategyBuildCrossShard
+  的恢复配置继续，`recoverBootstrapConfigs` 会重建）。
+- 回收空手站桩大爬的逻辑保持不变，但只在本房 RCL3 且有 spawn 时执行
+  （没有本房 spawn 无处回收）。
+- 测试：claim-worker-stream 增加「RCL3 无 spawn 也摘旗」「非己方 RCL3 房不派
+  claimer」两组断言。
+
 ## v0.78.384 — upgrader 默认站位避开道路，不再占主干道
 
 - 用户 2026-11-29：shard2/E58S26 的 `shard2_78449256_2` 长期站在主干道

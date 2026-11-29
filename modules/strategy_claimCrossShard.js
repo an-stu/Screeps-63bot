@@ -136,19 +136,20 @@ let pro = {
                 flag.remove();
                 return;
             }
-            // RCL3 + 本房 spawn ⇒ 本地经济已接管（与 StrategyBuildCrossShard 的
-            // 完成线一致），摘旗停止跨 shard 补员。
-            //
-            // 原来要等 storage（RCL4）才摘：期间每 300 tick 从出兵房补派一只
-            // 50 部件 worker，而 RCL3 房（无 storage、收入低）根本排不出这么多
-            // 活。2026-11-29 实测 shard2/E48S19、E53S21 累计 6~9 只大爬空手
-            // 站桩，用户报"援建爬在挂机"。
-            if (room && room.my && room.controller && (room.controller.level || 0) >= 3
-                && room.find(FIND_MY_SPAWNS).length) {
-                // 站位上已经没活的大爬转去回收：RCL3 房排不出它们的活，回收能把
-                // 部件能量还给本房 spawn。判断用体型（>=48 部件只有跨 shard 补派
-                // worker / builder，本地 worker 最高 45），正在干活或身上有货的保留。
-                if (typeof room.creeps == "function" && global.UtilsTask) {
+            // RCL3 起停止 claimCrossShard 的一切派发（用户 2026-11-29）：
+            // 不论房是不是我们的（别人已养到 RCL3 的房不再派 claimer 去争），
+            // 也不再补 worker/立工地。原来要等 RCL4 storage 才摘旗：其间每
+            // 300 tick 从出兵房补派一只 50 部件 worker，而 RCL3 房（无 storage、
+            // 收入低）根本排不出这么多活。2026-11-29 实测 shard2/E48S19、
+            // E53S21 累计 6~9 只大爬空手站桩，用户报"援建爬在挂机"。
+            let level = room && room.controller ? (room.controller.level || 0) : 0;
+            if (room && level >= 3) {
+                // 本房 + 有 spawn 时，把空手站桩的跨 shard 大爬转去回收：RCL3
+                // 房排不出它们的活，回收能把部件能量还给本房 spawn。判断用体型
+                // （>=48 部件只有跨 shard 补派 worker / builder，本地 worker 最高
+                // 45），正在干活或身上有货的保留。
+                if (room.my && room.find(FIND_MY_SPAWNS).length
+                    && typeof room.creeps == "function" && global.UtilsTask) {
                     room.creeps("worker", false).forEach(creep => {
                         if (!creep || !creep.body || creep.body.length < 48) return;
                         if (creep.store && creep.store.getUsedCapacity
