@@ -1,3 +1,18 @@
+## v0.78.411 — 每 3000 tick 派 scouter 监视 E40S30 / E50S30
+
+- 用户 2026-11-29：观察 shard2/E40S30 的 NPC 小队，用现有逻辑经 shard3 搬运
+  （稍微提前落位）；另外每 3000 tick 派 scouter 监视 E40S30 与 E50S30，
+  随时准备回收 NPC 小队。
+- 现有 `StrategyNpcConvoy` 的 E40S30 跨 shard 回收与 E50S30 直接拦截逻辑不变；
+  本轮批次已写入 shard3 `Memory.npcConvoySalvage`（小队 id 6b0c49af…，按 ageTime
+  推定 deathTick，货物 `_6/_7/_8` 各 5000 XGH2O），scout + hauler 提前过洞预置。
+- 新增 `execScoutWatch`：shard2 每 3000 tick 从 E41S29 → E40S30、E51S29 → E50S30
+  各派一只 1-MOVE `scouter`（`goToPop` 到 (25,25) 后原地观察）；同房间已有
+  scouter 或未到 3000 tick 窗口不重复派；不受 spawnFailure 粘滞标记影响。
+  `main.js` 每 tick 调用（函数内部节流）。
+- 测试：新增 npc-convoy-scout-watch（首次派发/窗口节流/已有不重复/分片与
+  功能闸）。
+
 ## v0.78.410 — 外矿撤退停在矿区边界外一格，防止反复横跳
 
 - 用户 2026-11-29：撤退可以自己选出口，但出去之后要停在**边界外一格**

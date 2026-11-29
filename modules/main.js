@@ -99,6 +99,10 @@ let pro = {
         if (global.StrategyNpcConvoy && Memory.npcConvoySalvage) {
             HelperError.catchError(() => StrategyNpcConvoy.execSalvage(), "npcConvoySalvage");
         }
+        // 低频 scouter 监视 E40S30/E50S30（shard2；每 3000 tick 一只 1-MOVE）。
+        if (global.StrategyNpcConvoy && typeof StrategyNpcConvoy.execScoutWatch === "function") {
+            HelperError.catchError(() => StrategyNpcConvoy.execScoutWatch(), "npcConvoyScout");
+        }
         // Blueprint rendering is an explicit, user-created Flag action. Keep
         // it outside the 25-tick auto-planner cadence so it remains visible,
         // while adding no cost at all when the Flag is absent.

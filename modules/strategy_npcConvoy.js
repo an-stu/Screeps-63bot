@@ -289,6 +289,39 @@ const SALVAGE_STAGE_MAX_AGE_MS = 90000;
 const SALVAGE_STAGE_REFRESH = 12;
 const SALVAGE_STABLE_TICKS = 4;
 
+/**
+ * 低频 scouter 监视（用户 2026-11-29）：每 3000 tick 从最近的出兵房派一只
+ * 1-MOVE scouter 常驻 E40S30 / E50S30，补观察者的盲区并随时准备 NPC 批次。
+ * 与 salvage/intercept 独立：只提供视野，不攻击、不搬运。
+ */
+const SCOUT_WATCH_INTERVAL = 3000;
+const SCOUT_WATCH_ROOMS = [
+    {room: "E40S30", home: "E41S29", x: 25, y: 25},
+    {room: "E50S30", home: "E51S29", x: 25, y: 25},
+];
+
+function execScoutWatch() {
+    if (Game.shard.name !== TARGET_SHARD || !isCpuFeatureEnabled("scouter")) return;
+    const state = Memory.npcConvoyScout || (Memory.npcConvoyScout = {});
+    for (const watch of SCOUT_WATCH_ROOMS) {
+        const home = Game.rooms[watch.home];
+        if (!home || !home.my || !home.spawn || !home.spawn.length) continue;
+        const existing = home.creeps("scouter", false).some(creep => {
+            const task = creep.headTask && creep.headTask();
+            return task && task.roomName === watch.room;
+        });
+        if (existing) continue;
+        const last = Number(state[watch.room]);
+        if (Number.isFinite(last) && Game.time - last < SCOUT_WATCH_INTERVAL) continue;
+        const task = UtilsTask.taskOutView("scoutwatch:" + watch.room, watch.room,
+            watch.x, watch.y, "goToPop");
+        home.spawnFailure = false;
+        const name = StationHive.trySpawn(home, home.name, [MOVE], "scouter", [task]);
+        if (name) state[watch.room] = Game.time;
+    }
+}
+
+
 function salvageDamageBuffer(creep) {
     if (creep.getActiveBodyparts(RANGED_ATTACK) > 0) return 4;
     return creep.getActiveBodyparts(ATTACK) > 0 ? 2 : 0;
@@ -631,4 +664,4 @@ global.missionFunc.npcConvoySalvageReady = salvageReady;
 global.missionFunc.npcConvoySalvageStage = salvageStageReceived;
 global.missionCallBack = global.missionCallBack || {};
 global.missionCallBack.npcConvoySalvageReadyAcknowledged = salvageReadyAcknowledged;
-global.StrategyNpcConvoy = {enabled,watches,recordObservation,exec,execSalvage};
+global.StrategyNpcConvoy = {enabled,watches,recordObservation,exec,execSalvage,execScoutWatch};
