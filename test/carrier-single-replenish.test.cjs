@@ -160,13 +160,23 @@ function mkRoom({ cap = 12900, avail = 11154, storageEnergy = 0, carriers = 1, k
 {
     // ── ⑦ 接班制：2 只编制里有一只即将老死 ⇒ 不等它死就补一只 ─────────────
     const { High, spawned } = load();
-    const room = mkRoom({ carriers: 2, busyAvg: 0.69 });
+    const room = mkRoom({ carriers: 2, busyAvg: 1.0 });
     // 满配体型在测试桩里是 5 部件：接班窗口 = 5×3 + 3 = 18 tick。
     room._carriers[0].ticksToLive = 15;
     room._carriers[1].ticksToLive = 1200;
     High.trySpawnCarrier(room);
-    assert.equal(spawned.length, 1, "即将老死的 carrier 必须提前触发替补；实得 " + JSON.stringify(spawned));
+    assert.equal(spawned.length, 1, "利用率打满时，即将老死的 carrier 必须提前触发替补；实得 " + JSON.stringify(spawned));
     assert.equal(spawned[0].role, "carrier");
+}
+
+{
+    // ── ⑦b 仍然考虑利用率：同样一只将死，但利用率低 ⇒ 不提前补 ─────────
+    const { High, spawned } = load();
+    const room = mkRoom({ carriers: 2, busyAvg: 0.69 });
+    room._carriers[0].ticksToLive = 15;
+    room._carriers[1].ticksToLive = 1200;
+    High.trySpawnCarrier(room);
+    assert.equal(spawned.length, 0, "利用率不足时不得绕过闸门提前补员（用户 2026-11-29）");
 }
 
 {

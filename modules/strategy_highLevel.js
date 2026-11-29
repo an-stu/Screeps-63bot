@@ -904,21 +904,6 @@ let pro = {
             room.memory.carryBusy.push(0)
             return;
         }
-        // **接班制**：按满配车体的孵化时间提前补位，不等老车死亡。
-        // 覆盖率排除了 `ttl <= body×3 + 50` 的车（即将老死，来不及接班），
-        // 孵化中的新车算覆盖，避免连环派；因此每只老车在窗口内只补一只。
-        // 不走 haulerSaturated：利用率低不代表不需要接班，只看「有效覆盖数」。
-        let fullCarrierBody = StationCarry.getCarrierBodyConfig(room);
-        let carrierReplaceLead = fullCarrierBody.length * 3 + CARRIER_REPLACE_PRESPAWN;
-        let coveredCarrierCnt = carrierList.filter(e => e.spawning || !e.ticksToLive
-            || e.ticksToLive > carrierReplaceLead).length;
-        if (coveredCarrierCnt < carrierTarget
-            && !(StationHive.HiveNeedToFill(room) && room.energyAvailable < carrierBodyMinEnergy)) {
-            spawnCarrierNow(fullCarrierBody);
-            if (room.memory.carryBusy.length > 130) room.memory.carryBusy = room.memory.carryBusy.slice(-100)
-            room.memory.carryBusy.push(0)
-            return;
-        }
         // **「运力打满」这条判据在只剩 1 只时必须自动放行**，否则这条唯一的
         // 常规补员路径永久不可达（MEMORY 第 4 条：闸门自锁）。
         //
@@ -934,13 +919,17 @@ let pro = {
         // %25 相位凑上才补出第 2 只。单只 = 整房经济的单点故障，n=1 时利用率
         // 量不出「够不够」，只能无条件补到编制（编制本身仍由 carrierTarget 封顶，
         // 且 `creeps(role, false)` 把孵化中的算进编制 ⇒ 不会连环刷）。
-        let aliveCarrierCnt = carrierList.filter(e => !e.ticksToLive || e.ticksToLive > e.body.length * 3).length;
+        // 接班覆盖：按**满配车体**的孵化时间前置（body×3）+ 3 tick 余量。
+        // 覆盖数排除即将老死的车（它们已来不及接班），孵化中的新车算覆盖，
+        // 所以每只老车在窗口内只补一只；但仍然受下面的利用率闸门约束。
+        let fullCarrierBody = StationCarry.getCarrierBodyConfig(room);
+        let carrierReplaceLead = fullCarrierBody.length * 3 + CARRIER_REPLACE_PRESPAWN;
+        let aliveCarrierCnt = carrierList.filter(e => e.spawning || !e.ticksToLive
+            || e.ticksToLive > carrierReplaceLead).length;
         let haulerSaturated = carrierCnt <= 1 || avgBusy > aliveCarrierCnt * 0.85;
-        // **换代提前量**：aliveCarrierCnt 排除了将死的爬（ttl ≤ 3×body）。
-        // 用它（而非含将死的 carrierCnt）对标 carrierTarget ⇒ 老车还没死、
-        // 接替车就开始孵，无缝衔接（用户 11-04：carrier 应及时孵化不要等死）。
-        // 原来用 carrierCnt：老车死掉 → 编制降 → 才触发补员 → 孵化 150 tick
-        // ⇒ 每次换代必然 ~150 tick 运力空档（外矿车队的同一震荡模式）。
+        // 用覆盖数（而非含将死的 carrierCnt）对标 carrierTarget ⇒ 老车还没死、
+        // 接替车就开始孵；仍然要求 haulerSaturated（用户 2026-11-29：利用率不能丢）。
+        // full body spawn = body×3（50 部件 = 150 tick），余量 3 tick。
         if ((carrierCnt <= 0 && (room.storage.store[RESOURCE_ENERGY] > 3000 || room.creeps("harvestEnergyKeeper", false).length > 0)) || (
             aliveCarrierCnt < carrierTarget &&
             !(StationHive.HiveNeedToFill(room) && room.energyAvailable < carrierBodyMinEnergy) &&
