@@ -38,6 +38,7 @@ const CONSTANTS = {
     FIND_HOSTILE_CREEPS: 101,
     FIND_MY_CREEPS: 102,
     FIND_HOSTILE_STRUCTURES: 103,
+    FIND_STRUCTURES: 107,
     RESOURCE_ENERGY: "energy",
 };
 
@@ -1041,4 +1042,18 @@ console.log("outer defense adjacent combat: stay put and attack");
     assert.equal(station.trySpawnOuterDefenser(roomName,home,true),null,"only one spawn per identical duo");
     hostiles = [striker,healer,invader("extra",3,12,parts("attack",10))];tick();
     assert.equal(station.trySpawnOuterDefenser(roomName,home,true),null,"larger groups still wait");
+
+    // 只剩 heal-only Invader：房间视为安全，不需要等它们全部阵亡。
+    hostiles = [healer]; ctx.Game.creeps = {}; tick();
+    ctx.Memory.rooms[roomName].outerRetreat = {tick:ctx.Game.time-1, count:2,
+        lastSeen:ctx.Game.time-1, expireAt:ctx.Game.time+5000, threatCount:1};
+    assert.equal(station.outerInvaderThreatCount(room), 0, "heal-only Invader 不计入威胁");
+    assert.equal(station.outerRetreatCheck(roomName), null, "只剩 heal-only Invader 时立即解除撤退");
+    assert.equal(station.outerDefenseQuota(room, roomName), 0, "安全房不再需要防守编制");
+    const idle = makeCreep(ctx,{x:3,y:11,hits:2200,hitsMax:2200,body,
+        memory:{role:"outerHarvestDefenser"}});
+    idle.name = "idle"; idle.room = room; idle.pos.roomName = roomName; idle.ticksToLive = 1000;
+    const idleTask = {taskName:"outerDefense",id:"s",roomName}; idle.headTask = () => idleTask;
+    ctx.Creep.prototype.outerDefense.call(idle);
+    assert.ok(!idle.calls.some(a=>a[0]==="attack"), "防守爬不得攻击 heal-only Invader");
 }

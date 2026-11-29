@@ -1067,7 +1067,8 @@ Creep.prototype.outerDefense = function () {
     let retreat = task && pro.outerRetreatCheck(task.roomName);
     const atMine = task && this.room.name === task.roomName;
     if (retreat && atMine) this.memory.outerHealAfterInvader = true;
-    if (!retreat && atMine && this.memory.outerHealAfterInvader && !pro.defenseHostiles(this.room).length) {
+    if (!retreat && atMine && this.memory.outerHealAfterInvader
+        && !pro.defenseHostiles(this.room).some(h => pro.outerHostileIsThreat(h))) {
         if (pro.healOuterAfterInvader(this)) return;
         delete this.memory.outerHealAfterInvader;
     }
@@ -1167,9 +1168,13 @@ Creep.prototype.outerDefense = function () {
         // 否则各自的顺序不同会把 outerDefenseLairGroups 的缓存互相打掉（见 defenseLairs）。
         let allLairs = pro.defenseLairs(this.room);
         let hostileCreeps = pro.defenseHostiles(this.room)
-            .filter(e => (e.owner && e.owner.username == "Invader") // invader 全房可打（用户 2026-11-18）
-                || allLairs.some(l => e.pos.getRangeTo(l.pos) <= OUTER_DEFENSE_GUARD_RADIUS)
-                || allies.some(c => c.pos.getRangeTo(e.pos) <= OUTER_DEFENSE_HELP_RADIUS));
+            .filter(e => {
+                // 带攻击部件的 Invader 全房可打；只剩 heal-only Invader 视为安全，
+                // 不追着奶妈打（用户 2026-11-29）。
+                if (e.owner && e.owner.username == "Invader") return pro.outerInvaderIsAggressive(e);
+                return allLairs.some(l => e.pos.getRangeTo(l.pos) <= OUTER_DEFENSE_GUARD_RADIUS)
+                    || allies.some(c => c.pos.getRangeTo(e.pos) <= OUTER_DEFENSE_HELP_RADIUS);
+            });
         if (hostileCreeps.length) {
             // 分组纪律（用户 10-03 定稿）：**窝区威胁归它所在组的防守爬**；
             // 别组的爬只有「比本组最近的防守爬还近 ≥20 格」才许接手 —— 否则两组
@@ -1343,7 +1348,7 @@ Creep.prototype.outerDefense = function () {
                     }
                 }
                 if (fs) this.moveTo(new RoomPosition(fs.x, fs.y, this.room.name));
-            } else if (pro.defenseHostiles(this.room).length == 1) {
+            } else if (pro.defenseHostiles(this.room).filter(h => pro.outerHostileIsThreat(h)).length == 1) {
                 let reaper = pro.defenseAllies(this.room).filter(c =>
                     c.memory.role == "outerHarvestDefenser" && c != this && c.memory.targetId)[0];
                 if (reaper && reaper.hits < reaper.hitsMax && this.pos.getRangeTo(reaper) <= 3) {
@@ -3062,6 +3067,24 @@ let pro = {
         }
         return {id:creep.id, hits:creep.hits, attack, ranged, heal, toughness, extraArmor};
     },
+    /** 有活体 ATTACK / RANGED_ATTACK 部件的 Invader 才算战斗威胁。 */
+    outerInvaderIsAggressive(creep) {
+        if (!creep) return false;
+        if (creep.owner && creep.owner.username != "Invader") return false;
+        if (typeof creep.getActiveBodyparts == "function") {
+            return creep.getActiveBodyparts(ATTACK) > 0 || creep.getActiveBodyparts(RANGED_ATTACK) > 0;
+        }
+        // 拿不到 body 的情报不当作「无攻击性」，保守按威胁处理。
+        if (!Array.isArray(creep.body)) return true;
+        return creep.body.some(part =>
+            part && part.hits !== 0 && (part.type == ATTACK || part.type == RANGED_ATTACK));
+    },
+    /** 非 Invader 敌对单位一律算威胁；Invader 只在还有攻击部件时算。 */
+    outerHostileIsThreat(creep) {
+        if (!creep) return false;
+        if (creep.owner && creep.owner.username == "Invader") return pro.outerInvaderIsAggressive(creep);
+        return true;
+    },
     outerInvaderDuoIntel(room, invaders) {
         if (room.controller?.owner && !room.controller.my) return;
         if (invaders.some(c => !c.id || !c.body?.length || !Number.isFinite(c.hits) || !Number.isFinite(c.ticksToLive))) return;
@@ -3169,24 +3192,35 @@ let pro = {
         if (hit && hit.t === Game.time) return hit.n;
         let hostiles = room.getHostileCreeps ? room.getHostileCreeps() : room.find(FIND_HOSTILE_CREEPS);
         let invaders = hostiles.filter(e => e.owner && e.owner.username == "Invader");
-        let n = invaders.length;
+        let aggressive = invaders.filter(pro.outerInvaderIsAggressive);
+        let n = invaders.length;                 // 总数：双怪判定仍要含 healer
+        let threatCount = aggressive.length;     // 只有带攻击部件的才算威胁
         let maxTtl = null;
-        for (let invader of invaders) {
+        for (let invader of aggressive) {
             let ttl = Number(invader.ticksToLive);
             if (Number.isFinite(ttl) && ttl >= 0 && (maxTtl === null || ttl > maxTtl)) maxTtl = ttl;
         }
         // maxTtl 供无视野时的自然死亡推算；没有 TTL 的 NPC 用标准寿命兜底。
         const otherHostiles = hostiles.length - n;
-        const invadersOnly = n > 0 && otherHostiles === 0;
-        const duo = n === 2 && hostiles.length === 2 ? pro.outerInvaderDuoIntel(room, invaders) : undefined;
-        cache[room.name] = {t: Game.time, n: n, maxTtl: maxTtl, duo, invadersOnly, otherHostiles};
-        // 供无视野时的编制决策使用（有变化或每 50 tick 落一次，避免 Memory 抖动）
+        const invadersOnly = threatCount > 0 && otherHostiles === 0;
+        const duo = invaders.length === 2 && hostiles.length === 2
+            ? pro.outerInvaderDuoIntel(room, invaders) : undefined;
+        cache[room.name] = {t: Game.time, n: n, threatCount: threatCount, maxTtl: maxTtl, duo, invadersOnly, otherHostiles};
+        // 供无视野时的编制决策使用（有变化或每 50 tick 落一次，避免 Memory 抖动）。
+        // n 记**威胁数**：只剩 heal-only Invader 时写 0，无视野分支即可判定为安全。
         let mem = Memory.rooms[room.name] || (Memory.rooms[room.name] = {});
         let seen = mem.outerInvaderSeen;
-        if (!seen || seen.n !== n || Boolean(seen.otherHostiles) !== Boolean(otherHostiles) || Game.time - seen.t >= 50) {
-            mem.outerInvaderSeen = {n, t:Game.time, otherHostiles:otherHostiles || undefined};
+        if (!seen || seen.n !== threatCount || Boolean(seen.otherHostiles) !== Boolean(otherHostiles) || Game.time - seen.t >= 50) {
+            mem.outerInvaderSeen = {n:threatCount, t:Game.time, otherHostiles:otherHostiles || undefined};
         }
         return n;
+    },
+    /** 当前威胁 Invader 数（只有 heal/无攻击部件的不计）。 */
+    outerInvaderThreatCount(room) {
+        if (!room) return 0;
+        pro.outerInvaderCount(room);
+        let hit = Game._outerInvaderCnt && Game._outerInvaderCnt[room.name];
+        return hit && Number.isFinite(hit.threatCount) ? hit.threatCount : 0;
     },
     outerRetreatState(roomName) {
         let mem = Memory.rooms && Memory.rooms[roomName];
@@ -3231,11 +3265,12 @@ let pro = {
             // Keep the prior observation before outerInvaderCount refreshes its cache entry.
             let previousSeen = mem.outerInvaderSeen;
             let previousLastHostileSeen = mem.lastHostileSeen;
-            let count = pro.outerInvaderCount(room);
+            let total = pro.outerInvaderCount(room);
+            let threatCount = pro.outerInvaderThreatCount(room);
             let liveInfo = (Game._outerInvaderCnt && Game._outerInvaderCnt[room.name]) || {};
-            // A live room is confirmed clean only when neither Invaders nor any other
-            // hostile creeps remain. Only write a marker if there is prior intel to cover.
-            if (count === 0 && (liveInfo.otherHostiles || 0) === 0) {
+            // 只剩没有攻击部件的 Invader（例如 heal-only）也视为安全；但其它敌对爬
+            // （keeper/玩家）仍要保留威胁。Only write a marker if prior intel exists.
+            if (threatCount === 0 && (liveInfo.otherHostiles || 0) === 0) {
                 let oldRetreat = mem.outerRetreat;
                 let oldSeenTick = previousSeen && previousSeen.n > 0 && Number.isFinite(previousSeen.t)
                     ? previousSeen.t : null;
@@ -3251,7 +3286,7 @@ let pro = {
                     pro.markOuterInvaderCleared(mem, Game.time);
                 }
             }
-            if (count >= 1) {
+            if (threatCount >= 1) {
                 let info = liveInfo;
                 let maxTtl = Number.isFinite(info.maxTtl) ? info.maxTtl : OUTER_INVADER_LIFE_FALLBACK;
                 let prev = mem.outerRetreat;
@@ -3264,7 +3299,8 @@ let pro = {
                         ? false : info.invadersOnly === true;
                     mem.outerRetreat = {
                         tick: Game.time,
-                        count: count,
+                        count: total,
+                        threatCount: threatCount,
                         firstSeen: firstSeen,
                         lastSeen: Game.time,
                         maxTtl: maxTtl,
@@ -5584,7 +5620,7 @@ let pro = {
         if (!creep.room || creep.room.name != task.roomName) return false;   // 到场再判
         if (!creep.body || !creep.body.some(p => p.boost)) return false;     // 只有 T3 小队体型
         let invaders = creep.room.find(FIND_HOSTILE_CREEPS)
-            .filter(c => c.owner && c.owner.username == "Invader");
+            .filter(c => c.owner && c.owner.username == "Invader" && pro.outerInvaderIsAggressive(c));
         if (invaders.length) {
             creep.memory.invaderLastSeen = Game.time;
             return false;
@@ -5618,7 +5654,7 @@ let pro = {
         // 单元测试的 room 桩 / 无视野伪 room：一律不退役
         if (typeof room.find != "function") return false;
         if (pro.defenseLairs(room).length) { delete creep.memory.idleSince; return false; }
-        let hostiles = pro.defenseHostiles(room);
+        let hostiles = pro.defenseHostiles(room).filter(h => pro.outerHostileIsThreat(h));
         if (hostiles.length) { delete creep.memory.idleSince; return false; }
         // **超编立刻退**：编制 1 只却站着 2 只（历史遗留、或单个 invader 清完没退），
         // 按 ttl 最长者留一只，其余立刻回收 —— 不用等 300 tick 安静期。
@@ -5657,7 +5693,15 @@ let pro = {
         }
         let hostiles = room.find(FIND_HOSTILE_CREEPS);
         // 双怪只由专项策略评估，最多一只近战，不挂 T3；打不过则维持撤退。
-        let invaders = hostiles.filter(c => c.owner && c.owner.username == "Invader");
+        // 只剩 heal-only Invader 不算威胁（用户 2026-11-29）。
+        let invaders = hostiles.filter(c => c.owner && c.owner.username == "Invader"
+            && pro.outerInvaderIsAggressive(c));
+        let otherHostiles = hostiles.filter(c => !(c.owner && c.owner.username == "Invader"));
+        if (hostiles.length && !invaders.length && !otherHostiles.length) {
+            let lairs = room.find(FIND_STRUCTURES)
+                .filter(s2 => s2.structureType == STRUCTURE_KEEPER_LAIR).length;
+            if (!lairs) return 0;                 // 只剩 heal-only Invader：房间已安全
+        }
         if (invaders.length >= 2) return 1;
         // 单个 Invader：一只防守就够（用户 2026-11-18）。有 lair 的 keeper 房仍按
         // 「一爬管两窝」的旧口径，避免为了一只 invader 额外加编。
@@ -5844,7 +5888,7 @@ let pro = {
         } else {
             // 普通外矿：确认有威胁才派
             if (!harRoom) return;
-            let em = harRoom.find(FIND_HOSTILE_CREEPS).head();
+            let em = harRoom.find(FIND_HOSTILE_CREEPS).filter(h => pro.outerHostileIsThreat(h)).head();
             if (!em) em = harRoom.find(FIND_HOSTILE_STRUCTURES)
                 .filter(e => e.structureType == STRUCTURE_INVADER_CORE || e.structureType == STRUCTURE_KEEPER_LAIR).head();
             if (em && !front) needSpawn = true;

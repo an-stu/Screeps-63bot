@@ -54,11 +54,17 @@ let pro = {
             return !clean && Game.time - hostileAt < OUTER_HOSTILE_MEMORY_TICKS;
         }
         let hostiles = room.getHostileCreeps?.() ?? room.find(FIND_HOSTILE_CREEPS);
-        if (hostiles.length) {
+        // 只剩没有攻击部件的 Invader（heal-only）视为安全；其它敌对爬仍算威胁。
+        let threats = hostiles.filter(h => !global.StationSources
+            || typeof StationSources.outerHostileIsThreat != "function"
+            || StationSources.outerHostileIsThreat(h));
+        if (threats.length) {
             let mem = Memory.rooms[room.name] || (Memory.rooms[room.name] = {});
             mem.lastHostileSeen = Game.time;
             return true;
         }
+        // 让 outerInvaderSeen.n 落成 0，失视野后也能按「已清」处理。
+        if (hostiles.length && global.StationSources?.outerInvaderCount) StationSources.outerInvaderCount(room);
         let hostileStructures = room.getHostileStructures?.() ?? room.find(FIND_HOSTILE_STRUCTURES);
         return hostileStructures.some(e =>
             e.structureType == STRUCTURE_KEEPER_LAIR || e.structureType == STRUCTURE_INVADER_CORE);

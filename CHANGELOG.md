@@ -1,3 +1,16 @@
+## v0.78.403 — 只剩无攻击性 Invader 视为安全
+
+- 用户 2026-11-29：只剩没有攻击部件的 Invader（例如只有 HEAL 的奶妈）时，
+  房间按安全处理，不需要等 Invader 全部阵亡。
+- 新增 `outerInvaderIsAggressive` / `outerHostileIsThreat`：有活体 ATTACK /
+  RANGED_ATTACK 的 Invader 才算威胁；拿不到 body 情报时保守按威胁处理。
+- 接入点：`outerInvaderSeen` 记录威胁数、撤退状态的建立/解除、`roomNeedsDefense`、
+  Observer 威胁记忆、防守编制（只剩奶妈且无 lair → 0）、防守爬目标筛选、
+  idle/小队回收、`trySpawnOuterDefenser` 的敌人探测。奶妈不再被追打。
+- 有攻击部件的 Invader + 奶妈仍按双怪处理（总数 2 触发 duo 情报）。
+- 回归：`outer-defense` 覆盖「只剩 heal-only → 解除撤退、零编制、不攻击」；
+  `outer-retreat-policy` 同步到 threatCount 语义。
+
 ## v0.78.402 — 双 Invader 防守先打最近目标
 
 - 用户 2026-11-29：两个外矿 Invader 时，defenser 先打**距离最近**的，不再固定

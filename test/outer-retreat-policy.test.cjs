@@ -1,6 +1,6 @@
 // 外矿撤退政策（用户 2026-11-26 / 2026-11-28 定稿）：
-//   · 任何 Invader 出现 ⇒ 除 defenser 外的所有外矿爬退到矿区房外 1~2 格等待
-//     （不再跑回主房 storage，Invader 清零后马上回矿）；
+//   · 有攻击部件的 Invader 出现 ⇒ 除 defenser 外的所有外矿爬退到矿区房外 1~2 格等待
+//     （不再跑回主房 storage，威胁清零后马上回矿；只剩 heal-only Invader 视为安全）；
 //   · 恰好 1 个 Invader ⇒ defenser 进场清理；
 //   · 可击败的双怪 ⇒ 派/复用一只近战；无可验证情报或不划算 ⇒ 继续等；
 //   · 有视野 ⇒ 直接按 Invader=0 解除；
@@ -23,11 +23,14 @@ const creepCode = strip(read("prototype_creep.js"));
     const m = /outerRetreatCheck\(roomOrName\) \{[\s\S]*?\n    \},/.exec(code);
     assert.ok(m, "outerRetreatCheck 必须存在");
     const body = m[0];
-    assert.ok(/if \(count >= 1\) \{/.test(body) && /count: count/.test(body)
+    assert.ok(/if \(threatCount >= 1\) \{/.test(body) && /count: total/.test(body)
+        && /threatCount: threatCount/.test(body)
         && /expireAt: Game\.time \+ maxTtl \+ OUTER_INVADER_EXPIRE_MARGIN/.test(body),
-        "任何 Invader（>=1）都必须触发撤退，并记录自然死亡到期时间");
+        "有攻击部件的 Invader（threatCount>=1）才触发撤退，并记录自然死亡到期时间");
+    assert.ok(/threatCount === 0 && \(liveInfo\.otherHostiles \|\| 0\) === 0/.test(body),
+        "只剩 heal-only Invader 且无其它敌对时按安全处理");
     assert.ok(/else if \(mem\.outerRetreat\) delete mem\.outerRetreat;/.test(body),
-        "有视野且 Invader=0 时必须直接解除撤退");
+        "有视野且威胁=0 时必须直接解除撤退");
     assert.ok(code.includes("OUTER_INVADER_LIFE_FALLBACK") && code.includes("OUTER_INVADER_EXPIRE_MARGIN"),
         "无视野兜底必须使用 Invader 寿命常量");
 }
