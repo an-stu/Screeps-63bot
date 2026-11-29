@@ -1,0 +1,89 @@
+---
+name: screeps-63bot-project
+description: Screeps-63bot 项目开发与线上运维指南。用于修改 modules/ 模块、排查线上房间/creep/spawn/外矿/跨 shard 问题、写测试、升版本与 CHANGELOG、构建 payload 与部署、通过 screeps.com HTTP API 探测实时状态。强调验证优先：先查官方文档与游戏内运行时常量，不凭印象猜机制（例如 creep 体型上限是 MAX_CREEP_SIZE=50，不是 48/64）。官方机制细节见 .qoder/skills/screeps-game-facts/SKILL.md。
+---
+
+# Screeps-63bot 项目开发与运维
+
+## 0. 第一原则：先验证，再动手
+
+- 不要凭印象写常量、body 组成、API 字段或跨 shard 语义。按以下顺序取证：
+  1. **游戏内运行时常量**（console 里 `return {max:MAX_CREEP_SIZE, life:CREEP_LIFE_TIME, ...}`）；
+  2. **官方文档**（docs.screeps.com、api/#Constants、api/#InterShardMemory、api/#StructurePortal）；
+  3. **本项目源码/实测注记**（modules/ 注释、test/ 回归、Memory 里的诊断埋点）。
+- 典型易错点：**一个 creep 最多 50 个部件**（`MAX_CREEP_SIZE=50`；超过 50 的 `spawnCreep` 直接失败，封装层只留下 `spawnFailure`，看起来像“闸门没跑”）。body part 常量是小写字符串（`"carry"`/`"move"`），`calcBodyPart({CARRY:33})` 用**变量键**才是对的，字面量 `{CARRY:33}` 会生成非法部件名。
+- 官方硬事实（寿命 1500、3 tick/部件、intent 次 tick 生效、store 记账、虫洞 destination 无坐标等）见
+  `.qoder/skills/screeps-game-facts/SKILL.md`，本 skill 不重复。
+
+## 1. 工作区与仓库
+
+- 代码：`/mnt/d/Codes/Screeps/Screeps-63bot`（git，线上 `default` 分支快照）。
+- 常驻工具：`/mnt/d/Codes/Screeps/tools/`：
+  - `monitor.py`：版本、codeHealth、CPU 分桶、实时状态；
+  - `deploy.py`：把 `deploy/core-payload.json` 传到 default；
+  - `diff_live.py`：部署前逐模块 diff 线上代码。
+- 工作区规则：`/mnt/d/Codes/Screeps/AGENTS.md`（WSL 命令、临时 python 脚本、token 位置、长途路线避开他人控制房）。
+- token 只在 WSL home：`~/.screeps_token`、`~/.git-credentials`；**绝不写进仓库/工作区文件或提交**。
+
+## 2. 开发流程（按顺序）
+
+1. **同步**：`git fetch origin main` → `git pull --rebase origin main`。用户开发会话会并行提交/部署，远端版本可能远超本地；动手前看 `main_mount.js` 的 `RUNTIME_PROFILE.version`。
+   - github.com 偶发 TLS 阻断：重试、`git -c http.version=HTTP/1.1`，或改用 api.github.com Git Data API 逐提交推送。
+2. **改代码**：优先复用现有 station/strategy/manager 机制；新模块必须同时加入
+   `deploy/core-modules.json`，否则 `build-core-payload.cjs` 不打包，线上表现为 `main.js` 引用了但模块缺失、静默空转。
+3. **加测试**：`test/*.test.cjs` 直接 `node test/<name>.test.cjs` 运行（仓库根目录没有 package.json）。
+   - 行为改动要有 VM/桩测试 + 负对照（把实现改回旧逻辑，测试必须失败）；纯约定可用源码 pin。
+   - 全量：`for f in test/*.test.cjs; do node "$f"; done`。
+4. **版本/变更记录**：改 `modules/main_mount.js` 的 version；在 CHANGELOG.md 顶部加同版本的一节（用户/日期/现场证据/改动）。
+   `node test/changelog-integrity.test.cjs` 必须通过。
+5. **部署**：
+   - `node scripts/build-core-payload.cjs`；
+   - `cd /mnt/d/Codes/Screeps && python3 tools/diff_live.py`（真实内容差异应只有本次改的模块；CRLF-only 差异是噪音）；
+   - `python3 tools/deploy.py`（读 `~/.screeps_token`）；
+   - 用 console 探针确认 `RUNTIME_PROFILE.version` 已变为新版本。
+6. **涉及线上状态**（Memory 配置、删旗/删配置、回收 creep）属于不可逆动作：先说明再执行；不要用破坏性命令绕过检查。
+
+## 3. 项目机制要点
+
+- **任务栈 LIFO**：`execLastTask()` 执行**最后一个**任务；`addTask(array)` 按数组顺序 append。
+  需要 A→B 时压 `[B, A]`（最后元素先执行）。
+- **Memory 分区**：
+  - `Memory.rooms[roomName].stationSources / stationUpgrade / stationMineral / stationLab / stationCarry`；
+  - `Memory.rooms[roomName].stationSources[*].carryCreeps` 是外矿补员需求的注册表；
+  - `Memory.crossShardBuilds`（目标 shard，援建配置）；
+  - `Memory.crossShardGarrisons`（跨 shard 驻守配置；`active:false` 或删除 key 即停派/停审计）；
+  - `Memory.crossShardHauls`（出发 shard，跨 shard 资源运输任务）。
+- **外矿**：`station_sources.js` 是核心。派兵/派车前核对路线、keeper 数、容器存量、`pathTime`；长途路线不得经过其他玩家**控制中**的房间（用 `/game/map-stats` 的 `owner0` 核对；user `"2"` 是 Invader NPC）。Invader 撤退、TTL、容器异物巡检等策略都在源码注释里有现场依据。
+- **跨 shard**：
+  - 每 shard `Memory` 隔离；creep 过虫洞**不会自动携带 memory**，由 `moveCrossShardByPath` / `submitCrossShardCreepMemory` 通过 InterShardMemory 传递。
+  - 路径 waypoint 是**出发侧虫洞格**；回程必须在目标 shard 动态找 `STRUCTURE_PORTAL`（按 `destination.shard`/`destination.room` 过滤）。虫洞 `destination` 只有 `{shard, room}`，没有坐标。
+  - `strategy_crossShardHaul.js`：配置 `Memory.crossShardHauls.<targetRoom>`，字段 `originShard/sourceRoom(s)/targetShard/targetRoom/resource/amount/batch/path/delivered/inFlight/enabled`；batch 默认 1250（25 CARRY×50，50 部件上限），送达由 `crossShardHaulReceipt` 累加。
+- **体型**：所有 body 必须 ≤50 部件且 spawn 开孵时能量**全部已在 spawn+extensions**。修路/搬运/升级等体型都有源码里的成本与配比注释；先读再改。
+
+## 4. 线上 API 速查（screeps.com/api，头 `X-Token`）
+
+- `GET /user/memory?shard=<shard>&path=X`：`data` 为 `gz:<base64 gzip>`，需解压；path 不存在为 null。
+- `POST /user/console` `{expression, shard}`：异步，约下一 tick 执行，HTTP 不返回输出。
+  - 表达式尽量短（约 850~1000 字符上限，长表达式会静默失败）；把结果写 `Memory.probeX` 再读回，用完 `delete`；写入/回读可能丢，需重试。
+- `POST /game/map-stats` `{rooms, shard, statName:"owner0"}`：免视野查归属。
+- `GET /game/room-objects?shard=&room=`：对象清单（`type/x/y/store/body/actionLog` 等；不要假设所有字段都存在，先打印原始 JSON）。
+- `GET /game/room-terrain?shard=&room=`：不带 `encoded` 时返回 wall/swamp 点列表；带 encoded 形状不同，先看返回结构再解析。
+- `POST /user/code`：部署 payload；`GET /user/code` 可拉线上模块做 diff。
+- 实时排查优先写一次性 python（放工作区临时文件，执行后删除），不要在仓库留下脚本或 token。
+
+## 5. 常见坑核对清单
+
+- [ ] 新模块已加进 `deploy/core-modules.json`。
+- [ ] body ≤50 部件；部件名来自常量变量，不是字面量大写。
+- [ ] spawn 能量在 spawn+extensions 内够；孵化时长 = 3×部件数。
+- [ ] task 栈顺序是 LIFO；跨 shard 任务不要把落地侧回程点追加为最后 waypoint。
+- [ ] 跨 shard 的 Memory 不共享；目标侧回程虫洞要动态查找。
+- [ ] `transfer/withdraw` 当 tick 读不到新 store；记账用意图量。
+- [ ] 版本号 + CHANGELOG + changelog-integrity 测试一致。
+- [ ] 部署前 pull --rebase + diff_live；并行会话的版本可能更高。
+
+## 参考
+
+- Screeps 官方文档：https://docs.screeps.com/creeps.html、game-loop.html、simultaneous-actions.html、api/#Constants、api/#InterShardMemory、api/#StructurePortal
+- 官方硬事实与快速 probe：`.qoder/skills/screeps-game-facts/SKILL.md`
+- 工作区规则：`/mnt/d/Codes/Screeps/AGENTS.md`
