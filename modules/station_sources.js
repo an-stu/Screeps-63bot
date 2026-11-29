@@ -2559,6 +2559,11 @@ let pro = {
             return;
         }
         if (creep.ticksToLive % 7 == 0 && typeof room.createConstructionSite == "function") {
+            // 路书预留格上可能还压着旧的 road 工地（一个格只能有一个工地）；
+            // 先拆掉它，container 才能落地（用户 2026-11-30 E48S29）。
+            let sites = (typeof LOOK_CONSTRUCTION_SITES != "undefined" && room.lookForAt)
+                ? (room.lookForAt(LOOK_CONSTRUCTION_SITES, pos.x, pos.y) || []) : [];
+            sites.filter(s => s.structureType == STRUCTURE_ROAD).forEach(s => s.remove());
             room.createConstructionSite(pos.x, pos.y, STRUCTURE_CONTAINER);
         }
     },

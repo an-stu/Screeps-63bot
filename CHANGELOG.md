@@ -1,3 +1,13 @@
+## v0.78.418 — keeper 建 source container 前先拆掉同格的旧 road 工地
+
+- v0.78.417 把 source 邻格从 road 路径裁掉并记为 containerPos，但一格只能有
+  一个工地：旧缓存时代已经铺下的 road 工地还压在那格，keeper 到岗后
+  `createConstructionSite(container)` 一直失败。
+- `ensureOuterKeeperContainerSite` 在立 container 工地前先 remove 同格 road
+  工地；配合 `ensureOuterRoadContainerSite`（维护 pass 也会拆）保证 container
+  能马上落地。E48S29 (3,44)/(45,40) 即刻生效。
+- 测试沿用 outer-road-keeper-tile 的裁切/预留格用例（全量通过）。
+
 ## v0.78.417 — 外矿 road 不铺 source 邻格：终点退到 2 格外，邻格直接放 container
 
 - 用户 2026-11-30：shard2/E48S29 的 (3,44) 与 (45,40) 不该铺 road，应该直接放
