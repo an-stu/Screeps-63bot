@@ -2453,13 +2453,22 @@ let pro = {
                     && st.structureType != (typeof STRUCTURE_RAMPART != "undefined" ? STRUCTURE_RAMPART : "rampart"))) continue;
                 let sites = (typeof LOOK_CONSTRUCTION_SITES != "undefined" && room.lookForAt)
                     ? room.lookForAt(LOOK_CONSTRUCTION_SITES, x, y) || [] : [];
-                if (sites.some(st => st.structureType != STRUCTURE_ROAD)) continue;
+                if (sites.length) continue;                 // 已有工地（含 road）先不抢格
                 let hasRoad = structures.some(st => st.structureType == STRUCTURE_ROAD);
-                let nearRoad = 0;
+                let roadNear = 0, roadTwo = 0;
                 for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
                     if ((!ox && !oy) || terrain.get(x + ox, y + oy) & TERRAIN_MASK_WALL) continue;
                     let at = room.lookForAt(LOOK_STRUCTURES, x + ox, y + oy) || [];
-                    if (at.some(st => st.structureType == STRUCTURE_ROAD)) nearRoad++;
+                    let road = at.some(st => st.structureType == STRUCTURE_ROAD);
+                    if (!road && typeof LOOK_CONSTRUCTION_SITES != "undefined") {
+                        let nearSites = room.lookForAt(LOOK_CONSTRUCTION_SITES, x + ox, y + oy) || [];
+                        road = nearSites.some(st => st.structureType == STRUCTURE_ROAD);
+                    }
+                    if (!road) continue;
+                    roadNear++;
+                    // 容器应该是 source 与路端点之间的那一格：路端点距 source 2 格
+                    // （中间隔着容器），优先这种 roadTwo，而不是贴着 source 的路。
+                    if (Math.max(Math.abs(x + ox - source.pos.x), Math.abs(y + oy - source.pos.y)) >= 2) roadTwo++;
                 }
                 let open = 0;
                 for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
@@ -2467,13 +2476,14 @@ let pro = {
                     open++;
                 }
                 let toward = homeVec ? homeVec.x * dx + homeVec.y * dy : 0;
-                candidates.push({x, y, road:hasRoad ? 0 : 1, nearRoad:-nearRoad,
-                    toward:-toward, open:-open});
+                candidates.push({x, y, selfRoad:hasRoad ? 1 : 0, roadTwo:-roadTwo,
+                    roadNear:-roadNear, toward:-toward, open:-open});
             }
         }
         if (!candidates.length) return;
-        candidates.sort((l, r) => l.road - r.road || l.nearRoad - r.nearRoad
-            || l.toward - r.toward || l.open - r.open || l.x - r.x || l.y - r.y);
+        candidates.sort((l, r) => l.selfRoad - r.selfRoad || l.roadTwo - r.roadTwo
+            || l.roadNear - r.roadNear || l.toward - r.toward || l.open - r.open
+            || l.x - r.x || l.y - r.y);
         return {x:candidates[0].x, y:candidates[0].y, roomName:room.name};
     },
     /** 外矿 source 容器不存在时：把 keeper 定到优选格并在那里立容器工地。 */

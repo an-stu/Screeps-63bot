@@ -1,3 +1,13 @@
+## v0.78.406 — 外矿容器选 source 与路端点之间的中间格
+
+- 用户 2026-11-29 澄清：容器应在**相邻 road 的那一格**，road 端点距 source
+  刚好两格、中间隔着的就是容器。v0.78.405 先选「容器直接在 road 上」不对。
+- 选址改为：跳过 road 格本身，优先 source 邻格中「本身空、且邻格有 road 端点
+  距 source ≥2」的格子；没有这种格子才退回 road 邻格/开阔格/朝主房方向。
+  E33S29 对应位置是 (35,22)，road 端点 (36,22) 距 source (34,22) 两格。
+- 回归：`outer-road-keeper-tile` 断言选中 (35,11)，本身不是 road，且外侧有
+  距 source 两格的 road。
+
 ## v0.78.405 — 外矿容器选路侧 + 无视野按 Invader TTL 判安全
 
 - 后续外矿 source 容器不再由 keeper 随机站位决定：`ensureOuterKeeperContainerSite`

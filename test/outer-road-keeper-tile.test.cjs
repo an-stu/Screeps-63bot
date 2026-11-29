@@ -137,11 +137,13 @@ assert.equal(cm.get(37, 12), 255, "墙仍然封死");
     const preferred = pro.preferredOuterSourceContainerPosition(room, sources[0]);
     assert.ok(preferred, "必须返回一个 source 邻格");
     assert.equal(preferred.roomName, "E41S29");
-    assert.equal(preferred.y, 12);
-    assert.ok([33, 34, 35].includes(preferred.x),
-        "应选 source (34,11) 邻格中已有 road 的那一行（33~35,12），而不是背街格");
+    assert.equal(preferred.x, 35, "应选 source (34,11) 与路端点之间的空格 (35,11)");
+    assert.equal(preferred.y, 11);
     const at = structures.filter(s => s.pos.x === preferred.x && s.pos.y === preferred.y);
-    assert.ok(at.some(s => s.structureType === "road"), "选中的格子必须本来就有路");
+    assert.ok(!at.length, "容器格本身不该是 road（road 应在它外侧）");
+    assert.ok(structures.some(s => s.structureType === "road"
+        && s.pos.x >= 34 && s.pos.y === 12),
+        "容器要贴着 road 一侧，且 road 端点距 source 两格");
 }
 
 // 3b) 主房蓝图外的既有旧路也必须是 1：若抬到 3（高于空地 2），重算会宁可
