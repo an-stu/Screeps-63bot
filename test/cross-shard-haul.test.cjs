@@ -185,6 +185,20 @@ function mkJob(overrides = {}) {
     assert.equal(creep.dead, true, "交付后 carrier 自杀，不再占用目标房");
 }
 
+// ── 6b. sourceRooms 回落：主房没货时从备用房出兵 ─────────────────────────
+{
+    const {ctx, spawns} = load();
+    ctx.Game.rooms.E41S32 = mkRoom("E41S32", 0);
+    ctx.Game.rooms.E41S23 = mkRoom("E41S23", 3000);
+    ctx.Memory.crossShardHauls.E41S29 = mkJob({
+        sourceRoom:"E41S32", sourceRooms:["E41S23"], amount:1250, batch:1250,
+    });
+    ctx.StrategyCrossShardHaul.exec();
+    assert.equal(spawns.length, 1, "主房没货时必须按 sourceRooms 回落");
+    assert.equal(spawns[0].room, "E41S23", "应从备用房 E41S23 出兵");
+    assert.equal(spawns[0].tasks[2].id, "term_E41S23", "取货目标也必须是备用房");
+}
+
 // ── 7. 全局在途上限：Memory.crossShardHaulMaxInFlight=1 时两个房只派一只 ───
 {
     const {ctx, spawns} = load();

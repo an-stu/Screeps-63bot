@@ -58,6 +58,22 @@ function inFlightAmount(job) {
     return sum;
 }
 
+/** 候选出兵房：主房在前，`sourceRooms` 作为主房 GH 不足时的回落。 */
+function sourceRoomsOf(job) {
+    let names = [];
+    let add = name => {
+        if (validRoomName(name) && !names.includes(name)) names.push(name);
+    };
+    add(job.sourceRoom);
+    if (Array.isArray(job.sourceRooms)) job.sourceRooms.forEach(add);
+    return names;
+}
+
+function roomStock(room, resource) {
+    return (room.terminal ? room.terminal.store[resource] || 0 : 0)
+        + (room.storage ? room.storage.store[resource] || 0 : 0);
+}
+
 function pickSource(room, resource, batch) {
     let terminal = room.terminal, storage = room.storage;
     let terminalCnt = terminal ? (terminal.store[resource] || 0) : 0;
@@ -150,13 +166,33 @@ let pro = {
             if (Object.keys(job.inFlight).length >= maxInFlight) continue;
             if (totalInFlight >= maxTotalInFlight) continue;
 
-            let room = Game.rooms[job.sourceRoom];
-            if (!room || !room.my || !room.terminal || !room.spawn || !room.spawn.length) continue;
             let route = routeOf(job);
             if (!route) continue;
-            let stock = (room.terminal.store[job.resource] || 0)
-                + (room.storage && room.storage.store[job.resource] || 0);
-            let batch = Math.min(job.batch || DEFAULT_BATCH, DEFAULT_BATCH, outstanding, stock);
+            // 单源房往往不够 3 万 GH：按 sourceRoom → sourceRooms 顺序找第一个
+            // 够一整趟的房；都不够就退回库存最多的那个，按剩余量发车。
+            let desired = Math.min(job.batch || DEFAULT_BATCH, DEFAULT_BATCH, outstanding);
+            let room, stock = 0, fallbackRoom, fallbackStock = 0;
+            for (let name of sourceRoomsOf(job)) {
+                let candidate = Game.rooms[name];
+                if (!candidate || !candidate.my || !candidate.terminal
+                    || !candidate.spawn || !candidate.spawn.length) continue;
+                let candidateStock = roomStock(candidate, job.resource);
+                if (candidateStock >= desired) {
+                    room = candidate;
+                    stock = candidateStock;
+                    break;
+                }
+                if (candidateStock > fallbackStock) {
+                    fallbackRoom = candidate;
+                    fallbackStock = candidateStock;
+                }
+            }
+            if (!room) {
+                room = fallbackRoom;
+                stock = fallbackStock;
+            }
+            if (!room || stock < 50) continue;
+            let batch = Math.min(desired, stock);
             batch = Math.floor(batch / 50) * 50;
             if (batch < 50) continue;
             let source = pickSource(room, job.resource, batch);
