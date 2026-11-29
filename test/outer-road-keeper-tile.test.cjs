@@ -128,6 +128,13 @@ assert.equal(cm.get(34, 11), 2, "源格本身不按容器工位惩罚（普通�
 assert.equal(cm.get(33, 13), 1, "道路工地仍按已修好计 1");
 assert.equal(cm.get(37, 12), 255, "墙仍然封死");
 
+// 3b) 主房蓝图外的既有旧路也必须是 1：若抬到 3（高于空地 2），重算会宁可
+// 走旁边草地，随后 placeOuterRoadSites 就铺出平行路（E58S25/E58S26 实测）。
+const homeCm = pro.outerRoadRoomCallback("E41S29", true, "E41S29", undefined);
+assert.equal(homeCm.get(33, 12), 1, "主房蓝图外旧路 cost 1，重算才能复用旧路");
+assert.equal(homeCm.get(34, 12), 1);
+assert.equal(homeCm.get(36, 16), 1, "主房其它旧路同样 cost 1");
+
 // E52S29: cached-route repair is local, preserves the already-built cross-room
 // suffix, and never falls back to a full search for a merely occupied work tile.
 {

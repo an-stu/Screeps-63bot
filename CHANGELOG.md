@@ -9136,4 +9136,17 @@ Current feature switches are `market`, `autoPlanner`, and `visual`.
 - Auto-planning may be enabled, but runs only with bucket at least 6,000 and a
   recent 1,000-tick average below 95% of the account CPU limit. Without an
   `autoBlueprint`, `saveBlueprint`, or `showBlueprint` flag its scheduled pass
-  is effectively a no-op.
+  is effectively a no-op.## v0.78.399 — 外矿重算不再另铺平行路
+
+- 用户 2026-11-29 发现 shard2/E58S25 外矿路线重算后与已修好的路并行。
+  实测：该矿清 invader 后重启（`outerInvaderClearedAt=78457835`），缓存在
+  `78458131` 被判失效重算；主房 E58S26 的**蓝图外旧路**在
+  `outerRoadRoomCallback` 里被抬到 cost 3（高于空地 2），于是寻路宁可走旁边
+  草地，修路爬沿新线铺出平行工地（E58S26 (21,1)… 与旧路 (20,1)… 平行）。
+- 修复：主房旧路不再特殊惩罚，所有可走建筑（含旧路）统一 cost 1。
+  旧路要衰减就让它在无流量时自然掉血，不能靠外矿路线绕开它再铺新路。
+- 现有 E58S25 缓存路线仍指向新线，部署后清两个源的 `roadPathStr/tick`
+  强制重算；`cleanupOuterRoadSites` 会清掉不在新路线且不在主房蓝图内的工地。
+- 回归：`outer-road-keeper-tile` 增加主房蓝图外旧路 cost=1 的断言。
+
+
