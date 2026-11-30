@@ -485,8 +485,12 @@ Creep.prototype.outerInvaderScout = function () {
     if (room || Game.time >= task.arriveBy) {
         let danger = false;
         if (room) {
-            if (!Memory.rooms[room.name]?.stationSources) global.ManagerRooms?.refreshRoom?.(room);
-            StationSources.outerInvaderCount(room);
+            // 前哨只取视野，不把 W31N52 登记成外矿：否则会创建 stationSources
+            // 并可能触发外矿采集/补员。普通 outer scout 保持原流程。
+            if (!task.garrisonTripwire) {
+                if (!Memory.rooms[room.name]?.stationSources) global.ManagerRooms?.refreshRoom?.(room);
+                StationSources.outerInvaderCount(room);
+            }
             // 前哨报告：W31N52 等中立房只靠 1-MOVE scout 取视野。这里记录
             // 所有玩家敌对爬（不只是 NPC Invader），供 CrossShardGarrison
             // 判断“看到 hydralisk 才派跨 shard 四人小队”。

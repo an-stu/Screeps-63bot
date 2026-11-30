@@ -1,3 +1,10 @@
+## v0.78.456 — W31N52 前哨不登记外矿，避免误触发采集
+
+- `outerInvaderScout` 的 tripwire 模式只写 `garrisonScout` 视野报告，跳过
+  `ManagerRooms.refreshRoom` 与 `StationSources.outerInvaderCount`；否则
+  W31N52 会被写成 `stationSources`，外矿策略可能把它当矿区并派 keeper。
+- 普通 outer scout 行为不变。
+
 ## v0.78.455 — W31N51 前哨优先：scout 未派出时暂缓 worker 占 spawn
 
 - 修墙 worker 编制 6 后，W31N51 的 spawn 会连续排满，1-MOVE 前哨永远排不上；
