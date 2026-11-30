@@ -3408,27 +3408,46 @@ let pro = {
         // 只要房里还有 Invader，HEAL 每 tick 都按下；没挨打/满血也照按，
         // 不能等掉血后才开始奶（用户 2026-11-30）。
         creep.heal(creep);
-        let stats = live.map(pro.outerInvaderDuoStats)
-            .sort((a,b) => b.ranged - a.ranged || b.attack - a.attack || (a.id < b.id ? -1 : 1));
-        let primary = live.find(c => c.id === stats[0].id);
-        let inRange = creep.pos.getRangeTo(primary) <= 3 ? primary
-            : live.filter(c => creep.pos.getRangeTo(c) <= 3)
-                .sort((a,b) => stats.findIndex(s => s.id == a.id) - stats.findIndex(s => s.id == b.id))[0];
-        if (inRange) creep.rangedAttack(inRange);
+        // 默认针对**最近的** Invader 风筝；距离相同才按 RA 威胁排序。
+        // 这样不会固定先打远处的 3RA 而一直吃两只的伤害。
+        let stats = new Map(live.map(c => [c.id, pro.outerInvaderDuoStats(c)]));
+        let primary = live.slice().sort((a,b) => {
+            let range = creep.pos.getRangeTo(a) - creep.pos.getRangeTo(b);
+            if (range) return range;
+            let sa = stats.get(a.id) || {}, sb = stats.get(b.id) || {};
+            return (sb.ranged - sa.ranged) || (sb.attack - sa.attack) || (a.id < b.id ? -1 : 1);
+        })[0];
+        let primaryRange = creep.pos.getRangeTo(primary);
+        if (primaryRange <= 3) creep.rangedAttack(primary);
 
-        let nearest = live.slice().sort((a,b) => creep.pos.getRangeTo(a) - creep.pos.getRangeTo(b))[0];
-        let nearestRange = creep.pos.getRangeTo(nearest);
-        if (nearestRange < 3) {
-            let step;
-            if (typeof PathFinder != "undefined" && PathFinder.search) {
-                let result = PathFinder.search(creep.pos, {pos:nearest.pos, range:3},
-                    {flee:true, maxRooms:1});
-                step = result && result.path && result.path[0];
-            }
-            if (step) creep.moveTo(new RoomPosition(step.x, step.y, creep.room.name), {range:0, reusePath:4});
-        } else if (creep.pos.getRangeTo(primary) > 3) {
+        if (primaryRange > 3) {
             creep.moveTo(primary, {range:3, reusePath:8});
+            return;
         }
+        // 已经能打到最近目标：找一格同时拉开与所有 Invader 距离的落点，
+        // 避免站在两只的 3 格交集里。
+        let best, bestMin = -1, bestTarget = -1;
+        for (let dx = -1; dx <= 1; dx++) {
+            for (let dy = -1; dy <= 1; dy++) {
+                if (!dx && !dy) continue;
+                let x = creep.pos.x + dx, y = creep.pos.y + dy;
+                if (x < 1 || x > 48 || y < 1 || y > 48) continue;
+                let pos = new RoomPosition(x, y, creep.room.name);
+                if (typeof pos.walkable == "function" && !pos.walkable()) continue;
+                let minRange = Infinity, targetRange = 0;
+                for (let enemy of live) {
+                    let range = pos.getRangeTo(enemy.pos);
+                    if (range < minRange) minRange = range;
+                    if (enemy === primary) targetRange = range;
+                }
+                if (minRange > bestMin || (minRange === bestMin && targetRange > bestTarget)) {
+                    best = pos;
+                    bestMin = minRange;
+                    bestTarget = targetRange;
+                }
+            }
+        }
+        if (best) creep.moveTo(best, {range:0, reusePath:4});
     },
     fightOuterInvaderDuo(creep, task, state) {
         const hostiles = pro.defenseHostiles(creep.room);

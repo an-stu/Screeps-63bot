@@ -794,6 +794,10 @@ assert.ok(!/defenseLairIds === undefined && cnt\[g\] > least/.test(stationSource
     ctx.Creep.prototype.outerDefense.call(creep);
     assert.ok(creep.calls.some(c=>c[0]==="moveTo"), "2 格内必须后撤风筝");
     assert.ok(creep.calls.some(c=>c[0]==="heal" && c[1]==="self"), "风筝时继续自奶");
+    assert.ok(creep.calls.some(c=>c[0]==="rangedAttack" && c[1]==="b"),
+        "默认应针对最近的 b，而不是固定先打远处的 a");
+    assert.ok(!creep.calls.some(c=>c[0]==="rangedAttack" && c[1]==="a"),
+        "最近目标未死前不应分火打 a");
 }
 
 console.log("outer defense checks passed");
