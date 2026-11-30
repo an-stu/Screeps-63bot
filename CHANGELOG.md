@@ -1,3 +1,14 @@
+## v0.78.425 — 解除 alloy 市场出价上限 10，恢复正常市场价购买
+
+- 用户 2026-11-30：Alloy 的 market 限制解除，正常购买，不要卡在单价 10。
+- `DEFAULT_COMMODITY_BUY_CAP` 清空（原 `{ alloy: 10 }`）；T0/T1 扫货的
+  `commodityBuyDecision` 不再把 alloy 建单价夹到 10，直接按
+  max(竞争买价×1.02, 历史均价×0.9) 出价。
+- 显式 `Memory.marketSettings.commodityBuyCap` 仍然生效，需要限价时可随时设置。
+- 线上已有的 alloy 买单（50,000 @ 10，E41S23）已手动重挂到当前目标价；
+  代码后续保持“不追价”策略，不会反复付费重挂。
+- 测试：market-reprice 更新为“默认无上限”，并保留显式 cap 覆盖用例。
+
 ## v0.78.424 — 工地建造优先级：terminal = extension 最高，lab 垫底
 
 - 用户 2026-11-30：worker 修 constructionSite 有没有顺序？要求 lab 最低，

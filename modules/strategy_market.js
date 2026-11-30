@@ -211,10 +211,10 @@ let commodityBuyDecision = function (ourPrice, buyHigh, histPrice, cap) {
     return { action: "none", price: ourPrice };
 };
 /**
- * 每资源出价硬上限（用户 11-12：alloy 不得超过 10）。
- * `Memory.marketSettings.commodityBuyCap` 可按资源覆盖/扩展，例如 { alloy: 8 }。
+ * 每资源出价硬上限（默认无；用户 2026-11-30 解除 alloy ≤10 限制，正常按市场价买）。
+ * `Memory.marketSettings.commodityBuyCap` 仍可按资源显式设置，例如 { alloy: 8 }。
  */
-let DEFAULT_COMMODITY_BUY_CAP = { alloy: 10 };
+let DEFAULT_COMMODITY_BUY_CAP = {};
 /**
  * 完整生产链的 CPU 开销加成（用户 11-12：不能只看原料自产成本，要把整条
  * 生产链和 CPU 消耗算进去）。默认按链成本的 10% 计，可用
@@ -845,7 +845,7 @@ let pro = {
         // 按利润率降序；两条上限分开算：
         //  - capByComp（建新单）：保持**整条链**利润率 ≥ marginPct 时的最高原料价；
         //  - beCapByComp（已有单允许的最高价）：盈亏平衡价（利润率 0）。
-        // 另有按资源的硬上限 commodityBuyCap（默认 alloy ≤ 10）。
+        // 另有按资源的硬上限 commodityBuyCap（默认无；可用 Memory 显式设置）。
         let buyCaps = Object.assign({}, DEFAULT_COMMODITY_BUY_CAP,
             (Memory.marketSettings && Memory.marketSettings.commodityBuyCap) || {});
         results.sort((a, b) => b.margin - a.margin);

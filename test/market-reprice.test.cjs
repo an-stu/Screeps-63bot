@@ -1,8 +1,8 @@
 /**
  * T0/T1 扫货回归（用户 11-12 定稿规则）：
  *   ① 节拍必须能从 autoBuy 的实际调用偏移（Game.time % 100 == 81）命中。
- *   ② **不追价、不反复重挂**：已有单即使被超越也不动；只有超过硬上限
- *      （commodityBuyCap，默认 alloy ≤ 10）才一次性重挂到上限。
+ *   ② **不追价、不反复重挂**：已有单即使被超越也不动；只有超过显式硬上限
+ *      （commodityBuyCap；默认无，alloy 已解除 ≤10 限制）才一次性重挂到上限。
  *   ③ 成本含买入费（×1.05）、收入取保守价 min(最高买价, 历史均价) 并扣卖出费（×0.95）。
  */
 const assert = require("node:assert/strict");
@@ -104,8 +104,17 @@ for (let i = 1; i < dueHits.length; i++) {
     assert.equal(exp2.otherCost, 600 * 30, "battery 50 → energy 600（终止），不反向展开回 battery");
 }
 
-// ③ 默认硬上限与成本口径钉子
-assert.equal(DEFAULT_COMMODITY_BUY_CAP.alloy, 10, "alloy 默认出价上限必须 ≤ 10");
+// ③ 默认无硬上限（alloy 限制已解除），成本口径钉子
+assert.equal(DEFAULT_COMMODITY_BUY_CAP.alloy, undefined, "alloy 默认不再有出价上限");
+{
+    // 无 cap：建单价格直接跟市场/历史，不再被 10 夹住
+    let d = commodityBuyDecision(undefined, 53.53, 54.82, undefined);
+    assert.equal(d.action, "create");
+    assert.equal(+d.price.toFixed(2), 54.60, "alloy 无上限时按 max(buyHigh*1.02, hist*0.9) 出价");
+    // 显式 Memory 覆盖仍然有效（cap 机制保留）
+    let capped = commodityBuyDecision(undefined, 5000, 9000, 10);
+    assert.deepEqual([capped.action, capped.price], ["create", 10], "显式 cap 仍可夹住价格");
+}
 assert.equal(DEFAULT_CHAIN_CPU_PREMIUM, 0.1, "完整链 CPU 开销默认按成本 10% 计");
 assert.ok(BASE_TERMINAL_SET.has("energy") && BASE_TERMINAL_SET.has("U") && BASE_TERMINAL_SET.has("G"),
     "base terminal set must stop the reversible bar/mineral and energy/battery cycles");
