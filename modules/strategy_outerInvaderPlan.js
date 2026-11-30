@@ -215,17 +215,60 @@ function oipSingleCandidate(profile) {
             [OIP_PART.MOVE, 8], [OIP_PART.ATTACK, 7], [OIP_PART.HEAL, 1]
         ], "attack", true);
     }
-    if (profile.a === 0 && profile.h === 0 && profile.r >= 1 && profile.r <= 2) {
-        return oipPlan("single-ranged-1-2", "ranged", [
-            [OIP_PART.HEAL, 2], [OIP_PART.MOVE, 4], [OIP_PART.RANGED_ATTACK, 2]
-        ], "ranged", false);
-    }
-    if (profile.a === 0 && profile.h === 0 && profile.r === 3) {
-        return oipPlan("single-ranged-3", "ranged", [
-            [OIP_PART.HEAL, 3], [OIP_PART.MOVE, 5], [OIP_PART.RANGED_ATTACK, 2]
-        ], "ranged", false);
-    }
     return null;
+}
+
+/**
+ * 纯远程 Invader（无 ATTACK、带 RA）只能用远程 kiter 打：
+ * melee 追不上会一直风筝。按目标的实际 RA/治疗/血量算最小可胜体型，
+ * HEAL 最多 2 个、MOVE 不少于目标，保证「治疗少、体型小、能稳赢」。
+ * 目标有 TOUGH 强化时，把 GO/GHO2/XGHO2 的减伤折进有效血量。
+ */
+const OIP_KITER_MAX_HEAL = 2;
+const OIP_KITER_MAX_RA = 20;
+function oipRangedCandidate(profile) {
+    if (!profile || profile.a !== 0 || profile.r < 1 || profile.hp <= 0 || profile.hp > 1000) return null;
+    const incoming = profile.ranged;
+    const enemyHeal = Math.max(0, profile.heal);
+    let armor = 1;
+    let toughHp = 0;
+    for (const use of profile.boostProvenance || []) {
+        if (use.type !== OIP_PART.TOUGH) continue;
+        toughHp += 100;
+        const data = globalThis.BOOSTS && globalThis.BOOSTS[OIP_PART.TOUGH]
+            && globalThis.BOOSTS[OIP_PART.TOUGH][use.mineral];
+        if (data && oipFinite(data.damage) && data.damage > 0) armor = Math.min(armor, data.damage);
+    }
+    const effectiveHp = profile.hp + (armor < 1 ? toughHp * (1 / armor - 1) : 0);
+    const minMove = Math.max(5, profile.m);
+    let best = null;
+    for (let ranged = 2; ranged <= OIP_KITER_MAX_RA; ranged++) {
+        const dps = ranged * 10 - enemyHeal;
+        if (!(dps > 0)) continue;
+        const rounds = Math.ceil(effectiveHp / dps);
+        if (!oipFinite(rounds) || rounds < 1 || rounds > 60) continue;
+        for (let heal = 1; heal <= OIP_KITER_MAX_HEAL; heal++) {
+            const damageTaken = Math.max(0, incoming - heal * 12) * rounds;
+            for (let move = minMove; move <= 20; move++) {
+                const parts = ranged + heal + move;
+                if (parts > 50) continue;
+                const hp = parts * 100;
+                // 与近战方案同一余量口径；kiter 还要留出被逼角/换位的冗余。
+                if (hp <= damageTaken * 2 + 500) continue;
+                const cost = ranged * 150 + heal * 250 + move * 50;
+                const key = [cost, parts, ranged, heal, move];
+                if (!best || key[0] < best.key[0]
+                    || key[0] === best.key[0] && key[1] < best.key[1]) {
+                    best = {key, ranged, heal, move};
+                }
+            }
+        }
+    }
+    if (!best) return null;
+    return oipPlan("single-ranged-kiter", "ranged", [
+        [OIP_PART.HEAL, best.heal], [OIP_PART.MOVE, best.move],
+        [OIP_PART.RANGED_ATTACK, best.ranged]
+    ], "ranged", false);
 }
 
 function oipTwoCandidate(profiles) {
@@ -321,13 +364,6 @@ function oipBoostedSingleCandidate(profile) {
     ], "attack", true);
 }
 
-function oipBoostedKoRanged(profile) {
-    return profile.a === 0 && profile.h === 0 && profile.r >= 1 && profile.r <= 3 &&
-        profile.boosts.length === 1 && profile.boosts[0] === "KO" &&
-        profile.ranged <= 60 && profile.boostProvenance.length > 0 &&
-        profile.boostProvenance.every(use => use.type === OIP_PART.RANGED_ATTACK && use.mineral === "KO");
-}
-
 function oipRounds(profiles, grossDamage) {
     const totalHeal = profiles.reduce((sum, profile) => sum + profile.heal, 0);
     const netDamage = grossDamage - totalHeal;
@@ -395,15 +431,16 @@ function oipChoose(units, capacity) {
     if (profiles.length === 1) {
         const profile = profiles[0];
         if (profile.attack <= 0 && profile.ranged <= 0) return null;
-        candidate = oipSingleCandidate(profile);
-        if (!candidate && profile.boosts.length) {
-            // KO 纯远程仍用风筝方案（先手、少挨打）；其余强化类型按实际
-            // 攻/远/奶/血/TOUGH 减伤算一个最小可胜近战体型。
-            candidate = oipBoostedKoRanged(profile)
-                ? oipPlan("single-ko-ranged", "ranged", [
-                    [OIP_PART.HEAL, 6], [OIP_PART.MOVE, 10], [OIP_PART.RANGED_ATTACK, 4]
-                ], "ranged", false)
-                : oipBoostedSingleCandidate(profile);
+        if (profile.attack === 0) {
+            // 纯远程/远程+治疗目标永远远程风筝；近战会被它一直拉开距离。
+            candidate = oipRangedCandidate(profile);
+        } else {
+            candidate = oipSingleCandidate(profile);
+            if (!candidate && profile.boosts.length) {
+                // 带 ATTACK 的目标会主动贴身，按实际攻/远/奶/血/TOUGH
+                // 减伤算一个最小可胜近战体型。
+                candidate = oipBoostedSingleCandidate(profile);
+            }
         }
     } else {
         if (profiles.every(profile => profile.attack <= 0 && profile.ranged <= 0)) return null;

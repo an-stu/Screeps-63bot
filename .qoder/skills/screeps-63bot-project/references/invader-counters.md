@@ -1,36 +1,69 @@
 # Invader 形态与防守方案对照
 
-更新时间：2026-11-30。来源按可信度排序：
+更新时间：2026-12-01。来源按可信度排序：
 
 1. 游戏内 `BOOSTS` / 运行时常量（本文件所有倍率均已用 console 核对）；
-2. 官方文档 `docs.screeps.com/invaders.html`（raid 规则、轻/重体型、强化种类）；
-3. Screeps 引擎源码 `screeps/engine`（强点/stronghold 的精确 body、population）；
-4. 本项目实况扫描（shard2 可见 Invader body）。
+2. 官方文档 `docs.screeps.com/invaders.html` 及六张官方 body 图（逐像素点数）；
+3. Screeps 引擎源码 `screeps/engine`（Stronghold 的精确 body、population）；
+4. 本项目线上 API 实况：shard2 `Memory.outerInvaderHistory`、`Memory.rooms.*.outerInvaderIntel`、`/game/room-objects`（2026-11-30/12-01）。
 
 NPC Invader 的 `owner.username` 是 `"Invader"`（engine user id `"2"`）。Source Keeper 不算 Invader，不在本表。
 
-## 1. Raid Invader（会进房猎杀玩家爬）
+## 0. 先分清 Light / Heavy（本项目的关键）
 
-官方规则（invaders.html）：
+官方规则：**Light** 出在中立、被 reserve、以及 RCL≤3 的 claimed 房；**Heavy** 只出在 RCL≥4 的 claimed 房。
 
-- 每个持续采矿的房间约每 100,000 采集能量触发一次；普通是单只，**10% 概率**是 2~5 只组成的小队。
-- 小队角色：melee / ranged / healer；ranged 会保持距离风筝。
-- 分两档：
-  - **Light**：中立 / 被 reserve / RCL≤3 的房；
-  - **Heavy**：RCL≥4 的房。
-- 部分小队成员会带 T1 强化：`UH`、`KO`、`LO`、`ZH`、`GO`。
-- Invader 不能跨房移动（docs 明示）。
+本项目的「外矿」都是 RCL0 的中立/预留房（现场核对 E48S29、E52S29、E42S29、E53S22：`controller.level=0`，只有 reservation），所以：
 
-### 1.1 本项目已实测的 Heavy body
+- **外矿 raid 只会是 Light，1000 hits，不是 Heavy。**
+- 之前本文件把 E52S29/E53S22 的 10 部件 body 写成 Heavy，是分类错误；它们与官方 `smallMelee.png` 一致，实际是 Light。
+- 只有把某个房间 claim 到 RCL4 后，它才按主房防守处理 Heavy；那时也不应再按「外矿 defenser」派兵。
 
-| 代号 | body（按类型计数） | 部件/ hits | 输出（未强化） | 现场 |
+线上证据（shard2，最近 9 条 operation history）：
+
+| 观察 | 数量 | 说明 |
+| --- | --- | --- |
+| `a1 r1 h0 m5 w1`，无 boost，1000 hits | 5 | Light hybrid；E33S28/E33S29/E51S25/E57S29 等 |
+| 同 body，`GO+KO+ZH+UH` 全 T1 强化 | 3 | Light boosted hybrid；E42S29/E51S28/E52S29 |
+| `a0 r0 h5 m5`，无 boost，1000 hits | 2 | Light healer；E48S29 的 4 只小队 |
+| 同 body，`LO` 强化 | 1 | Light LO healer；E48S29 |
+| E48S29 4 只小队 | 1 波 | 3 healer（1 LO）+ 1 hybrid，当前策略 hold |
+| shard3 | 0 条 | 最近没有外矿 raid 记录 |
+
+## 1. Raid 规则（官方 docs）
+
+- 每个持续采矿的房间约每 **100,000 采集能量**触发一次；普通是单只，**10% 概率**是 2~5 只小队。
+- 小队角色：melee / ranged / healer；ranged 会保持 3 格距离风筝。
+- 部分成员带 T1 强化：`UH`、`KO`、`LO`、`ZH`、`GO`。
+- Invader 不能跨房移动；只会从中立出口出现。若目标房或出口被控制/预留，该出口不会刷 Invader。
+- 单只 healer 没有攻击力；真正有威胁的是 melee/hybrid、ranged，以及 2 只以上的小队。
+
+## 2. 精确 body 表
+
+### 2.1 Light（RCL<4 / 中立 / reserved；外矿实际只会遇到这一档）
+
+| 代号 | body（完整顺序，官方图） | 部件 / hits | 未强化输出 | 强化后的常见输出 |
 | --- | --- | --- | --- | --- |
-| R3 | `2 TOUGH + 5 MOVE + 3 RANGED_ATTACK` | 10 / 1000 | 30 ranged（≤3 格） | shard2/E53S22 |
-| M1 | `2 TOUGH + 5 MOVE + 1 RANGED_ATTACK + 1 WORK + 1 ATTACK` | 10 / 1000 | 10 ranged + 30 melee（贴身）；WORK 可 dismantle | shard2/E52S29、E53S22 |
+| L-HY | 2 TOUGH + 5 MOVE + 1 RANGED_ATTACK + 1 WORK + 1 ATTACK | 10 / 1000 | 30 melee（贴身）+ 10 ranged（≤3） | UH→60 melee；KO→20 ranged；ZH→dismantle×2；GO→受伤×0.7 |
+| L-RA | 2 TOUGH + 5 MOVE + 3 RANGED_ATTACK | 10 / 1000 | 30 ranged（≤3） | KO→60 ranged；若同时有 GO，TOUGH 受伤×0.7 |
+| L-H | 5 MOVE + 5 HEAL | 10 / 1000 | 60 heal/tick | LO→120 heal/tick |
 
-两只都未强化。扫描时 shard3 可见范围内没有 Invader，因此目前只确认这两种 Heavy 模板；Light 模板未公开，按“更少部件/更低 hits”处理，必须用现场扫描或 `Memory.rooms.*.outerInvaderSeen.profile` 确认，不能凭图猜数值。
+实况 body 顺序有一处小差异：E52S29 的 boosted hybrid 是
+`2 TOUGH + 4 MOVE + RA + WORK + ATTACK + 1 MOVE`（最后一个 MOVE 在 ATTACK 后面）；部件计数和官方图一致，战斗计算按计数/有效血量，不按顺序猜测。
 
-### 1.2 Raid 强化倍率（console `BOOSTS` 核对）
+### 2.2 Heavy（仅 RCL≥4 claimed；不是外矿 raid）
+
+官方六张图逐像素点数得到的精确模板：
+
+| 代号 | body | 部件 / hits | 未强化输出 |
+| --- | --- | --- | --- |
+| H-MELEE | 16 TOUGH + 25 MOVE + 3 RANGED_ATTACK + 4 WORK + 2 ATTACK | 50 / 5000 | 60 melee + 30 ranged；WORK 可 dismantle |
+| H-RANGED | 6 TOUGH + 25 MOVE + 18 RANGED_ATTACK + 1 WORK | 50 / 5000 | 180 ranged（≤3） |
+| H-HEALER | 25 MOVE + 25 HEAL | 50 / 5000 | 300 heal/tick |
+
+Heavy 的 T1/T2/T3 强化同样可能出现在 raid 中；单只 50 部件 Heavy 不是 RCL4 外矿 defenser 能处理的量级，当前 `OuterInvaderPlan` 用 `hp>1000` 直接拒绝（返回 null，保持撤退）。
+
+## 3. Raid 强化倍率（console `BOOSTS` 核对）
 
 T1（raid 可能出现）：
 
@@ -53,9 +86,42 @@ Stronghold 防守会用 T2/T3（不是普通 raid 的常见档，但必须认识
 | ZHO2 / XZHO2 | fatigue（MOVE 效率） | ×3 / ×4 |
 | GHO2 / XGHO2 | 受到伤害 | ×0.5 / ×0.3 |
 
-判断一个 Invader 是否强化：看 `body[]` 的 `part.boost`；`outerInvaderSeen.profile.boosted` 已落盘。
+判断是否强化：看 `body[]` 的 `part.boost`；`outerInvaderSeen.profile.boosted` 与 `outerInvaderIntel.units[].boostProvenance` 已落盘。
 
-## 2. Stronghold 防守 body（engine 精确表）
+## 4. 单只目标的反制表（当前代码行为）
+
+原则（用户 2026-12-01 定稿）：
+
+- **hybrid / 带 ATTACK 的目标 → 近战进战**（它自己会贴上来，melee 能稳定输出）；
+- **纯 RA（ATTACK=0）→ 远程 kiter**，不能派近战（会被一直风筝）；
+- kiter **最多 2 个 HEAL**、MOVE ≥ 目标、体型取满足胜算的最小值；
+- 算不出稳定胜算就返回 `null`，保持撤退，不送兵。
+
+| 目标 profile | 方案 | 部件 / 成本 | 战斗估算 |
+| --- | --- | --- | --- |
+| L-HY 未强化 `a1 r1 h0` | melee `6A + 1H + 7M` | 14 / 1030 | 180 dps；6 tick 打完；承伤 ~168，HP 1400 |
+| L-HY 强化 `GO+KO+ZH+UH` | melee `10A + 1H + 6M` | 17 / 1350 | GO 减伤后 ~210 dps；4~5 tick；HP 1700 |
+| L-RA 未强化 `3RA`，完整 1000 血 | ranged `3RA + 2H + 5M` | 10 / 1200 | 30 dps vs 30 dps；34 tick；净承伤 204，HP 1000 |
+| L-RA 未强化，残血 1~2 RA | ranged 动态搜索（最小可到 `2RA+1H+5M`，8 / 800） | 8~10 / 800~1000 | 按剩余 RA/血量重新算，不会套用满血体型 |
+| L-RA `KO`（无 GO） | ranged `7RA + 2H + 7M` | 16 / 1900 | 70 dps vs 60 dps；15 tick；HP 1600 |
+| L-RA `KO+GO` | ranged `7RA + 2H + 8M` | 17 / 1950 | 有效 1086 血；70 dps；16 tick；HP 1700 |
+| L-H 单只 healer | 不派 | — | 无攻击力，不构成威胁 |
+
+说明：
+
+- 纯 RA 的 `oipRangedCandidate` 用目标实际 `ranged / heal / hp`、TOUGH 减伤、`MOVE ≥ max(5, 目标 MOVE)` 搜索；`HEAL` 上限 2。找不到满足 `HP > 2×预计承伤 + 500` 的体型就 hold。
+- 近战方案仍用 `oipBoostedSingleCandidate` 的 10A 起步搜索；用户已定稿 10A 足以打 1000 血。
+- `plan.rounds` 是偏保守的预计 tick 数，实际战斗还会按 `stalled` 和血量比例提前撤退。
+
+## 5. 多只 / 小队
+
+- 当前 `OuterInvaderPlan.choose` 只对 **1~2 只**做选型；3 只以上直接返回 null（operation 保持 hold/撤退）。
+- 2 只未强化 pure RA 仍走旧的 `two-ranged` 保守体型 `4RA+6H+10M`（20 / 2600）；2 只带 boost 的纯 RA 不走通用 kiter，直接 hold。
+- 2 只近战/melee+healer 有固定方案；`ranged+hybrid`、`ranged+healer` 也有固定方案，但都需要在 RCL≥5 的容量下才付得起。
+- 线上 E48S29 的 4 只小队（3 healer + hybrid）当前正确 hold；不要用一只小 defenser 接小队。
+- 若必须清小队：优先外矿爬撤退等 TTL；或从有 lab 的高 RCL 房派 T3 强化小队。不要让普通 defenser 进入多只 3 格交集。
+
+## 6. Stronghold 防守 body（engine 精确表）
 
 `screeps/engine/src/processor/intents/invader-core/stronghold/creeps.js`：
 
@@ -69,7 +135,7 @@ Stronghold 防守会用 T2/T3（不是普通 raid 的常见档，但必须认识
 | fullBoostedMelee | 44 ATTACK + 6 MOVE | ATTACK `XUH2O`，MOVE `XZHO2` |
 | fullBoostedRanger | 44 RANGED_ATTACK + 6 MOVE | RA `XKHO2`，MOVE `XZHO2` |
 
-Stronghold 按 bunker 等级的 population（`stronghold.js`）：
+Stronghold 按 bunker 等级的 population：
 
 - bunker2：1 × weakDefender（simple-melee）
 - bunker3：2 × fullDefender（simple-melee）
@@ -78,71 +144,31 @@ Stronghold 按 bunker 等级的 population（`stronghold.js`）：
 
 强点不是外矿 defenser 能处理的量级；没有 T3 强化小队不要碰。
 
-## 3. 针对性防守方案与胜负判断
+## 7. 快速判断流程
 
-先记住硬约束：
+1. 读 `Memory.rooms[room].outerInvaderIntel.units[]`（或 `outerInvaderSeen.profile`）：`n / a / r / h / m / hp / boosts`。
+2. 确认目标房 controller：`level=0` + reservation ⇒ Light；RCL≥4 claimed ⇒ Heavy，按主房防守处理。
+3. 单只：
+   - `a>0` ⇒ melee 方案（hybrid 也进战）；
+   - `a=0, r>0` ⇒ ranged kiter（HEAL≤2，MOVE≥5）；
+   - `a=0, r=0, h>0` ⇒ 不派。
+4. 2 只：只有已知未强化组合有固定方案；其他 hold。
+5. 3 只以上 / 有 healer 小队 / Heavy / Stronghold：hold，撤退等 TTL 或上 T3 小队。
+6. 任何方案都算：`hits = parts×100`、`dps = 10×RA (+30×A 若贴身)`、`heal = 12×H`，并检查 body 前部被破坏后 MOVE 是否仍足够；不满足就不能承诺“打过”。
 
-- hits = 部件数 × 100；RANGED_ATTACK 每部件 10 伤/ tick（≤3 格）；ATTACK 30 伤/ tick（贴身）；
-- HEAL 每部件 12/tick 自奶（贴身 heal），ranged heal 4/tick；
-- 部件伤害从 body **最前面**往后扣，前部 MOVE 被打光后无法 1 tick/格；
-- 满速要求 MOVE 数 ≥ 其他部件数（空 CARRY 不计疲劳；TOUGH 会计）。
-
-### 3.1 单只未强化小 Invader（profile n=1, heal=0, boosted=false, ranged+attack≤2）
-
-已实现（v0.78.437）：**6 ATTACK + 6 MOVE + 1 HEAL = 1030 能量**。
-
-- 13 部件 / 1300 hits；DPS 180；单只 1000 hits 约 6 tick 打完；
-- 对手即使有 1A+1RA（40 伤/tick）也只吃 ~240 伤，自奶 12；**能打过**；
-- 不需要 50 部件近战模板，更不需要按 RCL 容量放大的 15A/15M。
-
-### 3.2 两只未强化 RA 组合（n=2, heal=0, boosted=false，两只都带 RA）
-
-当前方案（v0.78.438）：**2 RA + 3 HEAL + 5 MOVE = 1300 能量，10 部件**，body 顺序 `HEAL×3 → MOVE×5 → RA×2`。
-
-- 目标默认**最近**的 Invader；同距离按 RA 威胁；有 Invader 就每 tick `heal(self)`；
-- 目标 3 格外靠到 3 格；能攻击时选同时拉开所有 Invader 距离的相邻格后撤；
-- HEAL 放最前：两只 RA 的 40 伤先打 HEAL 而不是 MOVE；3 HEAL =36 自奶，净 4 伤/tick；
-- 先杀 3RA：约 50 tick，承受 200 伤（只消耗 2 个 HEAL，MOVE/RA 完好）；
-- 之后只剩 B 的 10 伤，自奶 36，净回血；B 即使追也追不上满速 5 MOVE。
-- 理论总伤害约 200~300，1000 hits + 36 自奶，**能稳赢**；代价是 DPS 只有 20，战斗约 100 tick。
-
-对比：旧 **5RA/1H/6M** 实测 `shard2_78476236_2` 阵亡——6 MOVE 在最前，被打光后无法 1 tick/格，B 的 1 ATTACK 贴近，自奶 12 不够。新 body 用“HEAL 前置吸伤 + 高自奶 + MOVE 完整”解决这个问题；仍要求开阔地形能维持 3 格，房间被堵角时需换位/第二只。
-
-### 3.3 近战 + healer 双怪（duo）
-
-现有 `outerInvaderDuoIntel` 只对“可近战拦截 + 有 healer 支撑”的组合返回 duo；body 由 `trySpawnOuterDefenser` 按出兵房容量缩放（RCL4 通常付不起 1,600 的 `MOVE11/ATTACK10/HEAL1`）。RCL4 不推荐硬打；RCL≥5 有足够容量/lab 再评估。
-
-### 3.4 Raid 2~5 只 / 带 healer / 带强化
-
-- 不要用单只 RCL4 defenser 接：healer 会把输出抵消，T1 强化后伤害 ×2、受伤 ×0.7；
-- 优先策略：外矿爬撤退，等 TTL；或从有 lab 的高 RCL 房派 **T3 强化小队**（至少 RA/HEAL 成对，按对方 HEAL 和 RA 数量配比）；
-- 若必须用无强化 local 防守，先确认对方没有 healer/boost，并至少保证 MOVE 数 ≥ 其他部件，且不要站进多只的 3 格交集。
-
-### 3.5 Stronghold
-
-按 bunker 等级直接对照第 2 节：bunker4/5 的 boosted ranger/melee 不是普通外矿防守能处理的；需要 T3 强化小队 + 集火/风筝，先算 `damage > 对方 heal` 再进场。
-
-## 4. 快速判断流程
-
-1. 读 `Memory.rooms[room].outerInvaderSeen.profile`：`n / ranged / attack / heal / boosted`；有视野时直接扫 body 并核对 `part.boost`。
-2. 单只、无 heal、无 boost、`ranged+attack≤2` → 6A/6M/1H。
-3. 两只、无 heal、无 boost、都有 RA → 2RA/3H/5M（HEAL 前置；理论稳赢，待线上复验）。
-4. 有 healer / boosted / n≥3 → 不派普通 defenser；撤退等 TTL 或调 T3 小队。
-5. 任何方案计算：`hits = parts×100`、`dps = 10×RA (+30×A 若贴身)`、`heal = 12×H`，并检查 body 前部被破坏后 MOVE 是否仍 ≥ 非 MOVE；不满足就不能承诺“打过”。
-
-
-## 5. 来源与待办
+## 8. 来源与待办
 
 来源：
 
 - Raid 规则/轻中重型/强化种类：https://docs.screeps.com/invaders.html
+- 官方 body 图：`https://docs.screeps.com/img/{small,big}{Melee,Ranged,Healer}.png`（2026-12-01 逐像素点数）
 - Stronghold body/population：https://github.com/screeps/engine/blob/master/src/processor/intents/invader-core/stronghold/creeps.js 与同目录 `stronghold.js`
 - 强化倍率：游戏内 console `BOOSTS.attack / ranged_attack / heal / tough / work / move`（2026-11-30 已核对）
-- 实况 body：shard2 E52S29 / E53S22 的 `FIND_HOSTILE_CREEPS` 扫描（`owner.username=="Invader"`）
+- 实况 body：shard2 `E48S29/E52S29/E42S29/E53S22` 的 room-objects 与 `outerInvaderHistory`（2026-11-30/12-01）
 
 待办：
 
-- [ ] 线上复验新 2RA/3H/5M kiter（HEAL 前置、MOVE 在后）是否稳定打过两只未强化 RA。
-- [ ] 按 profile 自动选择 body（单小怪已实现；duo/healer/boosted 还要补）。
-- [ ] 用引擎规则做离线战斗模拟，把每种形态的 defenser 胜负固化成测试/表格。
-- [ ] 更新 Light Invader 的精确 body（当前无公开数组，需要现场扫描）。
+- [ ] 线上复验 7RA/2H/8M kiter 对 KO+GO 3RA 的实战（当前只在 E52S29 的 boosted hybrid 上验证了近战方案）。
+- [ ] 2 只纯 RA 的最小化方案（当前仍是旧的 4RA/6H/10M 保守体型）。
+- [ ] 2 只带 boost 纯 RA 的小队方案；当前有意 hold。
+- [ ] 把 Light 三模板和 kiter 选型固化成离线战斗模拟测试（当前是解析式估算 + 余量约束）。

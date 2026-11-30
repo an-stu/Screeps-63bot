@@ -131,15 +131,14 @@ test("boosted single 1A+1R hybrid gets a small 10A melee answer", () => {
         "below 1,350 energy the small answer does not fit; do not send a losing body");
 });
 
-test("generic boosted single counters cover melee/ranged/hybrid and reject unwinnable", () => {
+test("boosted melee/hybrid use melee, boosted pure RA stays ranged", () => {
     const {plan} = loadPlan();
     const p = (id, parts, options) => profile(plan, id, parts, options);
-    const cases = [
+    const meleeCases = [
         p("boosted-melee", {attack: 3}, {attackBoost: "UH", tough: 2, toughBoost: "GO"}),
-        p("boosted-ranged", {ranged: 2}, {rangedBoost: "XKHO2", tough: 1, toughBoost: "GO"}),
         p("boosted-hybrid", {attack: 2, ranged: 1}, {attackBoost: "UH", rangedBoost: "KO"}),
     ];
-    for (const unit of cases) {
+    for (const unit of meleeCases) {
         const choice = plan.choose([unit], 5600);
         assert.ok(choice, `boosted ${unit.id} must get a counter plan`);
         assert.equal(choice.kind, "melee");
@@ -149,6 +148,20 @@ test("generic boosted single counters cover melee/ranged/hybrid and reject unwin
         assert.ok(counts.heal >= 1 && counts.move >= 1);
         assert.ok(plan.cost(body) <= 5600);
     }
+    // 带 GO 的强化纯 RA 仍然会风筝；绝不能回退成近战。
+    const ranged = p("boosted-ranged", {ranged: 2}, {
+        rangedBoost: "XKHO2", tough: 1, toughBoost: "GO",
+    });
+    const rangedChoice = plan.choose([ranged], 5600);
+    assert.ok(rangedChoice, "boosted pure RA needs a kiter plan");
+    assert.equal(rangedChoice.kind, "ranged");
+    assert.equal(rangedChoice.allowContact, false);
+    const rangedCounts = bodyCounts(rangedChoice.bodies[0]);
+    assert.equal(rangedCounts.attack || 0, 0, "pure RA must not receive a melee body");
+    assert.ok(rangedCounts.heal >= 1 && rangedCounts.heal <= 2, "kiter carries at most two HEAL parts");
+    assert.ok(rangedCounts.move >= 5, "kiter must not be outrun by a 5-MOVE invader");
+    assert.ok(plan.cost(rangedChoice.bodies[0]) <= 5600);
+
     const unwinnable = p("boosted-nuke", {attack: 10}, {attackBoost: "XUH2O"});
     assert.equal(plan.choose([unwinnable], 5600), null,
         "if no 50-part body has a stable win, hold instead of feeding the invader");
@@ -176,8 +189,8 @@ test("chooses the documented minimum knockback body tiers", () => {
         },
         {
             name: "single 3RA",
-            units: [p("three-ranged", {ranged: 3})], capacity: 1300,
-            expected: {kind: "ranged", bodies: [{ranged_attack: 2, heal: 3, move: 5}], costs: [1300]},
+            units: [p("three-ranged", {ranged: 3}, {tough: 2, move: 5})], capacity: 1300,
+            expected: {kind: "ranged", bodies: [{ranged_attack: 3, heal: 2, move: 5}], costs: [1200]},
         },
         {
             name: "double 3A",
@@ -201,8 +214,16 @@ test("chooses the documented minimum knockback body tiers", () => {
         },
         {
             name: "single 3KO-RA",
-            units: [p("boosted-ranged", {ranged: 3}, {rangedBoost: "KO"})], capacity: 3000,
-            expected: {kind: "ranged", bodies: [{ranged_attack: 4, heal: 6, move: 10}], costs: [2600]},
+            units: [p("boosted-ranged", {ranged: 3}, {tough: 2, move: 5, rangedBoost: "KO"})],
+            capacity: 3000,
+            expected: {kind: "ranged", bodies: [{ranged_attack: 7, heal: 2, move: 7}], costs: [1900]},
+        },
+        {
+            name: "single 3KO-GO-RA",
+            units: [p("boosted-ranged-go", {ranged: 3}, {
+                tough: 2, toughBoost: "GO", move: 5, rangedBoost: "KO",
+            })], capacity: 3000,
+            expected: {kind: "ranged", bodies: [{ranged_attack: 7, heal: 2, move: 8}], costs: [1950]},
         },
         {
             name: "3RA+5H",

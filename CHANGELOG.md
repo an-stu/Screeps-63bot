@@ -1,3 +1,29 @@
+## v0.78.450 — 纯 RA Invader 一律远程 kiter；外矿形态分类纠正为 Light
+
+- 用户 2026-12-01：宗旨是 hybrid 派近战进战，纯 RA 派远程，带很少治疗、
+  体型小、能稳赢；给出外矿 Invader 完整表格。
+- 官方文档 + 六张官方 body 图逐像素点数 + 线上 API 核对：
+  · 外矿房都是 RCL0 中立/reserved，只会刷 **Light**（1,000 hits）；
+    之前参考表把 10 部件的 Light 写成了 Heavy，已纠正。
+  · Light：hybrid `2T+5M+1RA+1W+1A`、ranged `2T+5M+3RA`、
+    healer `5M+5H`，各 10 部件 / 1,000 血。
+  · 线上 shard2 近 9 条记录：5 只未强化 hybrid、3 只 GO+KO+ZH+UH hybrid、
+    2 只 healer + 1 只 LO healer；E48S29 有一波 3 healer + hybrid 的 4 只小队。
+- 新增 `oipRangedCandidate`：只要目标 `ATTACK=0` 且有 RA，就一律远程风筝，
+  不再落入通用近战（带 GO 的纯 RA 原来会被误判成 melee，追不上必失败）。
+  · 搜索 2..20 RA / 1..2 HEAL / MOVE≥max(5, 目标 MOVE)；
+  · 把 TOUGH 的 GO/GHO2/XGHO2 减伤折进有效血量；
+  · 仍要求 `HP > 2×预计承伤 + 500`，算不出就返回 null。
+  · 实例：未强化 3RA → `3RA+2H+5M` 10 部件 1,200（旧 2RA/3H/5M 1,300）；
+    KO+GO 3RA → `7RA+2H+8M` 17 部件 1,950（旧方案会误走近战）。
+- 删除固定 `single-ranged-1-2/single-ranged-3` 与只认纯 KO 的
+  `oipBoostedKoRanged`，统一由实际 profile 计算；hybrid/带 ATTACK 目标
+  仍走近战，10A 起步的强化 hybrid 方案不变。
+- 测试：3RA/KO/KO+GO 更新为新体型；新增「带 GO 的纯 RA 必须是 ranged、
+  不得出现 ATTACK、HEAL≤2、MOVE≥5」；全量通过。
+- 参考文档 `.qoder/skills/.../invader-counters.md` 重写：Light/Heavy 精确
+  body、线上观察表、单只反制表、小队/hold 策略。
+
 ## v0.78.449 — 通用「强化单只 Invader」反制体型，不再逐类型漏
 
 - 用户 2026-11-30：外矿爬各种问题，其他类型的 boost invader 会不会也有问题。
