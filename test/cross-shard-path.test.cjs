@@ -72,7 +72,7 @@ function makeCreep(Creep, shard, x, y, roomName, tasks, portal) {
     RoomPosition.prototype.lookFor = function (type) {
         if (type !== "structures" || !portal || portal.exists === false) return [];
         if (this.x === portal.x && this.y === portal.y && this.roomName === portal.roomName) {
-            return [{ structureType: "portal", destination: {shard: portal.destinationShard}}];
+            return [{ structureType: "portal", destination: {shard: portal.destinationShard, room: portal.destinationRoom}}];
         }
         return [];
     };
@@ -160,6 +160,27 @@ function makeCreep(Creep, shard, x, y, roomName, tasks, portal) {
     assert.equal(authorizedCall.livePortal.destination.shard,"shard2");
     assert.equal(c.submitted,undefined,"explicit denial must not submit creep memory");
     assert.equal(c.goto,undefined,"explicit denial must not move onto the portal");
+}
+
+// A supply courier only uses its paired portal even if another portal lands
+// on the right shard. Recheck the paired room before retrying a pending hop.
+{
+    const portal = {x:15,y:5,roomName:"E50S30",destinationShard:"shard2",destinationRoom:"E40S30"};
+    const world = makeWorld({shard:"shard3",portal});
+    const move = {taskName:"moveCrossShardByPath",peaceful:true,expectedDestShard:"shard2",
+        expectedDestRoom:"E50S30",path:[{shard:"shard3",roomName:"E50S30",x:15,y:5}]};
+    const c = makeCreep(world.Creep,"shard3",15,6,"E50S30",[move],portal);
+    c.moveCrossShardByPath();
+    assert.equal(c.goto,undefined);
+    assert.equal(c.submitted,undefined);
+    portal.destinationRoom = "E50S30";
+    c.moveCrossShardByPath();
+    assert.deepEqual(c.submitted,["shard2"]);
+    portal.destinationRoom = "E40S30";
+    c.moveCrossShardByPath();
+    assert.equal(move.pendingTransition,undefined);
+    assert.equal(c.goto.length,1);
+    assert.equal(c.submitted.length,1);
 }
 
 // Authorization is rechecked while a source-side hop is pending. A lapse

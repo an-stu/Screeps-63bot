@@ -35,6 +35,8 @@ const MAX_HAUL_CARRY = 25;
 const DEFAULT_BATCH = MAX_HAUL_CARRY * 50;
 const LOOP_RESERVE_MARGIN = 100;
 const HAULER_ROLE = "crossShardHauler";
+const SUPPLY_MIN_BATCH = 250;
+const SUPPLY_LEASE_MS = 2 * 60 * 60 * 1000;
 
 function validRoomName(value) {
     return typeof value == "string" && /^[WE]\d+[NS]\d+$/.test(value);
@@ -69,13 +71,17 @@ function sourceRoomsOf(job) {
         if (validRoomName(name) && !names.includes(name)) names.push(name);
     };
     add(job.sourceRoom);
-    if (Array.isArray(job.sourceRooms)) job.sourceRooms.forEach(add);
+    if (!job.supply && Array.isArray(job.sourceRooms)) job.sourceRooms.forEach(add);
     return names;
 }
 
 function roomStock(room, resource) {
     return (room.terminal ? room.terminal.store[resource] || 0 : 0)
         + (room.storage ? room.storage.store[resource] || 0 : 0);
+}
+
+function availableStock(room, job) {
+    return Math.max(0, roomStock(room, job.resource) - (job.supply ? job.reserve || 0 : 0));
 }
 
 function pickSource(room, resource, batch) {
@@ -105,6 +111,7 @@ function taskBase(jobKey, job, route) {
         path: routeCopy(route),
         returnRoom: job.returnRoom || route[route.length - 1].roomName,
         originRoom: route[0].roomName,
+        supply: job.supply,
     };
 }
 
@@ -119,22 +126,27 @@ function restockTask(jobKey, job, route) {
 function returnTaskFrom(task) {
     return Object.assign({taskName:"crossShardHaulReturn"}, {
         jobKey:task.jobKey, originShard:task.originShard, targetShard:task.targetShard,
-        resType:task.resType, path:task.path, returnRoom:task.returnRoom, originRoom:task.originRoom,
+        resType:task.resType, path:task.path, returnRoom:task.returnRoom, originRoom:task.originRoom, supply:task.supply,
     });
 }
 
 function restockTaskFrom(task) {
     return Object.assign({taskName:"crossShardHaulRestock"}, {
         jobKey:task.jobKey, originShard:task.originShard, targetShard:task.targetShard,
-        resType:task.resType, path:task.path, returnRoom:task.returnRoom, originRoom:task.originRoom,
+        resType:task.resType, path:task.path, returnRoom:task.returnRoom, originRoom:task.originRoom, supply:task.supply,
     });
 }
 
 function deliverTaskFrom(task, targetRoom) {
     return Object.assign({taskName:"crossShardHaulDeliver", roomName:targetRoom}, {
         jobKey:task.jobKey, originShard:task.originShard, targetShard:task.targetShard,
-        resType:task.resType, path:task.path, returnRoom:task.returnRoom, originRoom:task.originRoom,
+        resType:task.resType, path:task.path, returnRoom:task.returnRoom, originRoom:task.originRoom, supply:task.supply,
     });
+}
+
+function travelTask(path, destShard, destRoom) {
+    return {taskName:"moveCrossShardByPath", path:routeCopy(path), index:0, peaceful:true,
+        expectedDestShard:destShard, expectedDestRoom:destRoom};
 }
 
 function sendReceipt(creep, task, amount, loop, tripTicks) {
@@ -142,7 +154,8 @@ function sendReceipt(creep, task, amount, loop, tripTicks) {
     if (!task || !task.originShard || !task.jobKey) return;
     ManagerCrossShard.addCrossShardRequest(task.originShard, {
         func:"crossShardHaulReceipt",
-        data:{jobKey:task.jobKey, courier:creep.name, amount:amount || 0, loop:!!loop, tripTicks:tripTicks || undefined},
+        data:{jobKey:task.jobKey, courier:creep.name, amount:amount || 0, loop:!!loop, tripTicks:tripTicks || undefined,
+            shipment:task.supply ? creep.memory.haulSupplyTrip : undefined},
     });
 }
 
@@ -152,11 +165,59 @@ function retire(creep, job) {
     creep.addTask([UtilsTask.taskData("crossShardHaulRetire")]).execLastTask();
 }
 
+function restockSupply(creep, task, job) {
+    const loaded = creep.store[task.resType] || 0;
+    const room = Game.rooms[job.sourceRoom];
+    const canContinue = creep.ticksToLive > (creep.memory.haulTripTicks || 100) + 70
+        && global.StrategyCrossShardSupply?.canRestock(job);
+    // If a plan is withdrawn while we are loading, return any confirmed cargo
+    // to the source instead of recycling a loaded creep.
+    if (!canContinue && !loaded) return retire(creep, job);
+    if (!room?.my || !room.terminal?.my || !room.terminal.isActive()) return;
+    if (creep.room.name !== room.name) {
+        creep.goTo(new RoomPosition(25, 25, room.name));
+        return;
+    }
+    if (!canContinue) {
+        const target = [room.terminal, room.storage].find(s => s && s.store.getFreeCapacity(task.resType) > 0);
+        if (!target) return;
+        if (!creep.pos.isNearTo(target)) return creep.moveTo(target, {reusePath:15});
+        creep.transfer(target, task.resType);
+        return;
+    }
+    if (loaded) {
+        const record = job.inFlight?.[creep.name];
+        if (!record) return;
+        record.amount = loaded;
+        record.tick = Game.time;
+        creep.memory.haulSupplyTrip = (creep.memory.haulSupplyTrip || 0) + 1;
+        const delivery = deliverTaskFrom(task, job.targetRoom);
+        delivery.moreSupply = job.amount - job.delivered - loaded >= SUPPLY_MIN_BATCH;
+        creep.popTask();
+        creep.addTask([delivery, travelTask(task.path, task.targetShard, task.returnRoom)]);
+        return;
+    }
+    let desired = Math.min(job.batch, job.amount - job.delivered, availableStock(room, job),
+        creep.store.getFreeCapacity(task.resType));
+    const source = desired >= SUPPLY_MIN_BATCH && pickSource(room, task.resType, desired);
+    desired = source ? Math.min(desired, source.store[task.resType] || 0) : 0;
+    if (desired < SUPPLY_MIN_BATCH) {
+        task.stockWaitSince ??= Game.time;
+        if (Game.time - task.stockWaitSince >= 240 || creep.ticksToLive < 300) return retire(creep, job);
+        return;
+    }
+    delete task.stockWaitSince;
+    if (!creep.pos.isNearTo(source)) return creep.moveTo(source, {reusePath:15});
+    // Wait for the actual Store delta before activating travel.
+    creep.withdraw(source, task.resType, desired);
+}
+
 /** 回 origin shard 装货；没有库存就原地等，任务完成/配置删除则回收。 */
 Creep.prototype.crossShardHaulRestock = function () {
     let task = this.lastTask();
     if (!task || !task.jobKey) return this.popTask().execLastTask();
     let job = Memory.crossShardHauls && Memory.crossShardHauls[task.jobKey];
+    if (task.supply && job) return restockSupply(this, task, job);
     if (!job || job.enabled === false || this.memory.haulRetire
         || (job.delivered || 0) >= (job.amount || 0)) return retire(this, job);
 
@@ -209,6 +270,31 @@ Creep.prototype.crossShardHaulRestock = function () {
     }
 };
 
+function deliverSupply(creep, task, target) {
+    const cargo = creep.store[task.resType] || 0;
+    if (task.loadBeforeSend !== undefined) {
+        const delivered = Math.max(0, task.loadBeforeSend - cargo);
+        delete task.loadBeforeSend;
+        if (delivered) {
+            task.shipped = (task.shipped || 0) + delivered;
+            global.StrategyCrossShardSupply?.recordDelivery(task.roomName, task.resType, delivered);
+        }
+    }
+    if (cargo) {
+        if (!target?.my || !target.isActive()) return;
+        if (!creep.pos.isNearTo(target)) return creep.moveTo(target, {reusePath:15});
+        const amount = Math.min(cargo, target.store.getFreeCapacity(task.resType));
+        if (amount > 0 && creep.transfer(target, task.resType, amount) === OK) task.loadBeforeSend = cargo;
+        return; // Keep partial shipments on the same delivery task until empty.
+    }
+    const trip = creep.memory.haulTripTicks || 300;
+    const nextTrip = !!task.shipped && task.moreSupply && !creep.memory.haulRetire
+        && creep.ticksToLive > 2 * trip + LOOP_RESERVE_MARGIN;
+    sendReceipt(creep, task, task.shipped, nextTrip, trip);
+    creep.popTask();
+    creep.addTask(nextTrip ? returnTaskFrom(task) : UtilsTask.taskData("crossShardHaulRetire"));
+}
+
 /** 目标房交付；TTL 够下一整趟就回程重装，否则回收。 */
 Creep.prototype.crossShardHaulDeliver = function () {
     let task = this.lastTask();
@@ -216,6 +302,10 @@ Creep.prototype.crossShardHaulDeliver = function () {
     if (this.room.name != task.roomName) {
         this.goTo(new RoomPosition(25, 25, task.roomName));
         return;
+    }
+    if (task.supply) {
+        if (!this.memory.haulTripTicks) this.memory.haulTripTicks = Math.max(100, 1500 - this.ticksToLive);
+        return deliverSupply(this, task, this.room.terminal);
     }
     let target = this.room.terminal || this.room.storage;
     if (!target) return;
@@ -264,13 +354,14 @@ Creep.prototype.crossShardHaulReturn = function () {
         structure.structureType == STRUCTURE_PORTAL && structure.destination
         && structure.destination.shard == task.originShard});
     if (!portals.length) return;
-    let portal = portals.find(structure => !task.originRoom || structure.destination.room == task.originRoom) || portals[0];
+    let portal = portals.find(structure => !task.originRoom || structure.destination.room == task.originRoom);
+    if (!portal && !task.supply) portal = portals[0];
+    if (!portal) return;
     this.popTask();
+    const path = [{shard:task.targetShard, roomName:this.room.name, x:portal.pos.x, y:portal.pos.y}];
     this.addTask([
         restockTaskFrom(task),
-        {taskName:"moveCrossShardByPath", path:[{
-            shard:task.targetShard, roomName:this.room.name, x:portal.pos.x, y:portal.pos.y,
-        }], index:0},
+        task.supply ? travelTask(path, task.originShard, task.originRoom) : {taskName:"moveCrossShardByPath", path, index:0},
     ]);
     this.execLastTask();
 };
@@ -296,13 +387,23 @@ let pro = {
         let local = Game.shard.name;
         // 全局在途上限：Memory.crossShardHaulMaxInFlight = 1 时整个账号同时只派一只；
         // 当前任务配置为 2（每房一只）。
-        let maxTotalInFlight = Number(Memory.crossShardHaulMaxInFlight);
+        const supply = local === "shard3" && Memory.crossShardSupply?.enabled !== false && global.StrategyCrossShardSupply;
+        let maxTotalInFlight = supply ? supply.courierCap() : Number(Memory.crossShardHaulMaxInFlight);
         if (!isFinite(maxTotalInFlight) || maxTotalInFlight <= 0) maxTotalInFlight = Infinity;
         let totalInFlight = 0;
+        const activeResources = new Set();
         for (let name in Memory.crossShardHauls) {
             let job = Memory.crossShardHauls[name];
-            if (!job || !validRoomName(job.targetRoom)) continue;
-            totalInFlight += Object.keys(job.inFlight || {}).length;
+            if (!job || !validRoomName(job.targetRoom) || job.originShard !== local) continue;
+            for (const [courier, record] of Object.entries(job.inFlight || {})) {
+                const expired = job.supply && global.StrategyCrossShardSupply && Number.isFinite(record?.at)
+                    ? Date.now() - record.at > SUPPLY_LEASE_MS && !StrategyCrossShardSupply.courierSeen(courier)
+                    : Game.time - (record?.tick ?? Infinity) > IN_FLIGHT_TIMEOUT;
+                if (!record || !Number.isFinite(record.tick) || expired) delete job.inFlight[courier];
+            }
+            const count = Object.keys(job.inFlight || {}).length;
+            totalInFlight += count;
+            if (count) activeResources.add(job.resource);
         }
         for (let key in Memory.crossShardHauls) {
             let job = Memory.crossShardHauls[key];
@@ -312,21 +413,18 @@ let pro = {
             job.delivered = Number(job.delivered) || 0;
             job.amount = Number(job.amount) || 0;
 
-            for (let name in job.inFlight) {
-                let record = job.inFlight[name];
-                if (!record || !Number.isFinite(record.tick)) {
-                    delete job.inFlight[name];
-                    continue;
-                }
-                if (Game.time - record.tick > IN_FLIGHT_TIMEOUT) delete job.inFlight[name];
-            }
-
             if (job.enabled === false || local != job.originShard) continue;
             let outstanding = job.amount - job.delivered - inFlightAmount(job);
-            if (outstanding < 50) continue;
+            const minBatch = job.supply ? SUPPLY_MIN_BATCH : 50;
+            if (outstanding < minBatch) {
+                if (job.supply && !Object.keys(job.inFlight).length) job.done = true;
+                continue;
+            }
             let maxInFlight = Math.max(1, Math.floor(job.maxInFlight || 2));
             if (Object.keys(job.inFlight).length >= maxInFlight) continue;
             if (totalInFlight >= maxTotalInFlight) continue;
+            if (supply && activeResources.has(job.resource)) continue;
+            if (job.supply && !supply?.canRestock(job)) continue;
 
             let route = routeOf(job);
             if (!route) continue;
@@ -338,7 +436,7 @@ let pro = {
                 let candidate = Game.rooms[name];
                 if (!candidate || !candidate.my || !candidate.terminal
                     || !candidate.spawn || !candidate.spawn.length) continue;
-                let candidateStock = roomStock(candidate, job.resource);
+                let candidateStock = availableStock(candidate, job);
                 if (candidateStock >= desired) {
                     room = candidate;
                     stock = candidateStock;
@@ -353,14 +451,14 @@ let pro = {
                 room = fallbackRoom;
                 stock = fallbackStock;
             }
-            if (!room || stock < 50) continue;
+            if (!room || stock < minBatch) continue;
             let batch = Math.min(desired, stock);
             batch = Math.floor(batch / 50) * 50;
-            if (batch < 50) continue;
+            if (batch < minBatch) continue;
             let carryParts = Math.ceil(batch / 50);
             let body = [];
             for (let index = 0; index < carryParts; index++) body.push(MOVE, CARRY);
-            let tasks = [
+            let tasks = job.supply ? [restockTask(key, job, route)] : [
                 deliverTask(key, job, route),
                 {taskName:"moveCrossShardByPath", path:routeCopy(route), index:0},
                 restockTask(key, job, route),
@@ -370,7 +468,9 @@ let pro = {
             let name = StationHive.trySpawn(room, job.targetRoom, body, HAULER_ROLE, tasks);
             if (!name) continue;
             job.inFlight[name] = {amount:batch, tick:Game.time};
+            if (job.supply) job.inFlight[name].at = Date.now();
             totalInFlight++;
+            activeResources.add(job.resource);
             if (global.Logger) Logger.info("CrossShardHaul", "dispatch", key, job.resource, batch, name);
         }
     },
@@ -381,6 +481,10 @@ let pro = {
         let job = Memory.crossShardHauls && Memory.crossShardHauls[data.jobKey];
         if (!job || !job.inFlight || !job.inFlight[data.courier]) return true;
         let record = job.inFlight[data.courier];
+        if (job.supply) {
+            if (!Number.isInteger(data.shipment) || data.shipment <= (record.lastShipment || 0)) return true;
+            record.lastShipment = data.shipment;
+        }
         let amount = Math.max(0, Number(data.amount) || 0);
         job.delivered = Math.min(job.amount || 0, (job.delivered || 0) + amount);
         if (data.loop) {

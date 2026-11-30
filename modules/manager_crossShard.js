@@ -4,6 +4,7 @@ global.ALL_SHARD_NAME = ["shard0","shard1","shard2","shard3"]
 // global.ALL_SHARD_NAME = ['shard3']
 // 收件箱扫描间隔（tick）。见 init 内注释。
 const CROSS_SHARD_SCAN_INTERVAL = 5;
+const SUPPLY_INTEL_KEY = "_supplyIntel";
 global.CORSS_SHARD_TIME_OUT = 5000 // 任务超过5000tick 自动删除，防止内存泄漏 如果没有时间默认删除 比如说我去S1，S1没有cpu，而且爬被吃了,可能我1天都不去,S1没有运行，所以内存泄漏了
 
 /**
@@ -106,7 +107,8 @@ Creep.prototype.moveCrossShardByPath = function(){
                 }
                 let portal = departurePos.lookFor(LOOK_STRUCTURES).filter(e=>e.structureType==STRUCTURE_PORTAL).head()
                 let liveDestination = portal && portal.destination && portal.destination.shard
-                if (portal && liveDestination == pending.toShard) {
+                if (portal && liveDestination == pending.toShard
+                    && (!task.expectedDestRoom || portal.destination.room === task.expectedDestRoom)) {
                     if (!canEnterPortal(portal)) return
                     // The original request already includes this task state;
                     // keep retrying movement without enqueuing another copy.
@@ -177,6 +179,7 @@ Creep.prototype.moveCrossShardByPath = function(){
         if(portal){
             let destShard = portal.destination&&portal.destination.shard
             if (task.expectedDestShard && destShard !== task.expectedDestShard) return;
+            if (task.expectedDestRoom && portal.destination?.room !== task.expectedDestRoom) return;
             let prev = path[task.index-1]
             let reverseLanding = task.index == path.length - 1 && prev
                 && prev.shard != shard && destShard == prev.shard
@@ -235,6 +238,12 @@ Creep.prototype.submitCrossShardCreepMemory = function (toShard) {
 }
 
 let pro={
+    SUPPLY_INTEL_KEY,
+    publishSupplyIntel(intel) {
+        if (!pro.localShardData) return;
+        pro.localShardData[SUPPLY_INTEL_KEY] = intel;
+        pro.dirty = true;
+    },
     getTaskId (){
         Game._cross_shard_req_cnt = ( Game._cross_shard_req_cnt || 0 ) + 1;
         return Game.time +"_"+ Game._cross_shard_req_cnt;
@@ -333,6 +342,7 @@ let pro={
         })
 
         _.keys(pro.localShardData).forEach(id=>{ //删除任务
+            if (id === SUPPLY_INTEL_KEY) return; // one replaceable inventory snapshot, not a mailbox request
             if(id.startsWith(LOCAL_SHARD_NAME)){
                 if (!pro.shardData[pro.localShardData[id].from]||!pro.shardData[pro.localShardData[id].from][id] //如果任务已经不存在了
                     ||  pro.shardData[pro.localShardData[id].from][id].stat == CLOSE ) {//或者是close状态

@@ -298,4 +298,90 @@ function mkJob(overrides = {}) {
     assert.equal(spawns[0].room, "E41S32", "按配置顺序先补第一个目标房");
 }
 
-console.log("cross-shard haul: dispatch order, receipts, timeout retry, delivery transfer OK");
+// Automatic supplies do not spawn from fallback rooms, double-book a resource,
+// or exceed the account cap even if a manually configured third slot exists.
+{
+    const {ctx, spawns} = load();
+    ctx.StrategyCrossShardSupply = {courierCap:() => 2, canRestock:() => true};
+    ctx.Memory.crossShardHaulMaxInFlight = 3;
+    ctx.Game.rooms.E41S32 = mkRoom("E41S32", 3000);
+    const home = ctx.Game.rooms.E49S31 = mkRoom("E49S31", 5000);
+    home.terminal.store.L = 5000;
+    home.terminal.store.H = 5000;
+    const supply = (resource, extra) => mkJob({supply:true, sourceRoom:"E49S31", resource, reserve:3000, ...extra});
+    ctx.Memory.crossShardHauls = {
+        "fallback":supply("GH", {sourceRoom:"E41S32", sourceRooms:["E49S31"]}),
+        "GH":supply("GH"), "duplicate":supply("GH"), "L":supply("L"), "H":supply("H"),
+    };
+    ctx.StrategyCrossShardHaul.exec();
+    assert.deepEqual(spawns.map(sp => sp.tasks[0].resType), ["GH","L"]);
+    assert.ok(spawns.every(sp => sp.room === "E49S31" && sp.tasks.length === 1));
+}
+
+// A scheduled intent is not a shipment. Do not cross until the actual load is
+// visible; on arrival credit only the confirmed delta, even with a full terminal.
+{
+    const {ctx, spawns, receipts} = load();
+    const ledger = [];
+    ctx.StrategyCrossShardSupply = {courierCap:() => 2, canRestock:() => true,
+        recordDelivery:(...entry) => ledger.push(entry)};
+    const source = ctx.Game.rooms.E41S32 = mkRoom("E41S32", 4100);
+    source.terminal.my = true;
+    source.terminal.isActive = () => true;
+    ctx.Memory.crossShardHauls.supply = mkJob({supply:true, reserve:3000, amount:1250});
+    ctx.StrategyCrossShardHaul.exec();
+    let requested = 0;
+    let sent = 0;
+    const creep = {
+        name:spawns[0].name, room:source, ticksToLive:1000,
+        memory:{tasks:spawns[0].tasks.slice()},
+        store:{GH:0, getFreeCapacity() { return 1100 - this.GH; }},
+        pos:{isNearTo:() => true},
+        lastTask() { return this.memory.tasks.at(-1); },
+        addTask(task) { this.memory.tasks.push(...(Array.isArray(task) ? task : [task])); return this; },
+        popTask() { this.memory.tasks.pop(); return this; },
+        withdraw(_target, _resource, amount) { requested = amount; return 0; },
+        transfer(_target, _resource, amount) { sent = amount; return 0; },
+    };
+    ctx.Creep.prototype.crossShardHaulRestock.call(creep);
+    assert.equal(requested, 1100, "reserve 3000 in gateway before leaving");
+    assert.equal(creep.lastTask().taskName, "crossShardHaulRestock");
+    ctx.Game.time++;
+    creep.store.GH = 1100;
+    ctx.Creep.prototype.crossShardHaulRestock.call(creep);
+    assert.equal(creep.lastTask().taskName, "moveCrossShardByPath");
+    assert.equal(creep.lastTask().peaceful, true);
+    assert.equal(creep.lastTask().expectedDestShard, "shard2");
+    assert.equal(creep.lastTask().expectedDestRoom, "E40S30");
+    creep.popTask();
+    let space = 400;
+    creep.room = {name:"E41S29", terminal:{my:true, isActive:() => true,
+        store:{getFreeCapacity:() => space}}};
+    ctx.Creep.prototype.crossShardHaulDeliver.call(creep);
+    assert.equal(sent, 400);
+    assert.equal(ledger.length, 0);
+    ctx.Game.time++;
+    creep.store.GH = 700;
+    space = 0;
+    ctx.Creep.prototype.crossShardHaulDeliver.call(creep);
+    assert.deepEqual(ledger, [["E41S29","GH",400]]);
+    assert.equal(receipts.length, 0);
+    assert.equal(creep.lastTask().taskName, "crossShardHaulDeliver");
+    ctx.Game.time++;
+    space = 700;
+    ctx.Creep.prototype.crossShardHaulDeliver.call(creep);
+    assert.equal(sent, 700);
+    ctx.Game.time++;
+    creep.store.GH = 0;
+    ctx.Creep.prototype.crossShardHaulDeliver.call(creep);
+    assert.deepEqual(ledger, [["E41S29","GH",400],["E41S29","GH",700]]);
+    assert.equal(receipts[0].mission.data.amount, 1100);
+    assert.equal(receipts[0].mission.data.shipment, 1);
+    assert.equal(creep.lastTask().taskName, "crossShardHaulRetire");
+    const receipt = {...receipts[0].mission.data, loop:true};
+    ctx.StrategyCrossShardHaul.receiveReceipt(receipt);
+    ctx.StrategyCrossShardHaul.receiveReceipt(receipt);
+    assert.equal(ctx.Memory.crossShardHauls.supply.delivered, 1100, "each auto round-trip receipt is credited once");
+}
+
+console.log("cross-shard haul: dispatch, receipts, timeout retry, and confirmed supply delivery OK");

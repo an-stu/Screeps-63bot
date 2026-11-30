@@ -122,6 +122,8 @@ let pro = {
         // 占领后建设配置按目标房间保存，兼容旧版单房配置。
         if (global.StrategyBuildCrossShard && isCpuFeatureEnabled("crossShard")
             && (Memory.crossShardBuild || Memory.crossShardBuilds)) HelperError.catchError(() => StrategyBuildCrossShard.exec());
+        if (global.StrategyCrossShardSupply && isCpuFeatureEnabled("crossShard"))
+            HelperError.catchError(() => StrategyCrossShardSupply.exec(), "crossShardSupply");
         if (global.StrategyCrossShardHaul && isCpuFeatureEnabled("crossShard")
             && Memory.crossShardHauls) HelperError.catchError(() => StrategyCrossShardHaul.exec());
         if (global.StrategyScouter && isCpuFeatureEnabled("scouter") && ManagerFlags.hasPrefix("moveto")) HelperError.catchError(() => StrategyScouter.exec());

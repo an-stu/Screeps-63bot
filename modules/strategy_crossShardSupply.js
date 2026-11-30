@@ -1,0 +1,301 @@
+// One-way supplies: the hub on either side is selected by room-route distance,
+// never by where the cargo happens to be. Other rooms use their local terminals.
+const ORIGIN = "shard3";
+const DESTINATION = "shard2";
+const SNAPSHOT_INTERVAL = 100;
+const ROUTE_TTL = 500;
+const SNAPSHOT_MAX_AGE = 30 * 60 * 1000;
+const BATCH = 1250;
+const MIN_BATCH = 250;
+const MAX_COURIERS = 2;
+const TERMINAL_HEADROOM = BATCH * MAX_COURIERS;
+const PORTALS = {
+    E50S30: {shard3:[15,5], shard2:[42,27]},
+    E40S30: {shard3:[14,8], shard2:[30,37]},
+    E50S20: {shard3:[22,5], shard2:[4,15]},
+    W30N50: {shard3:[30,8], shard2:[4,21]},
+};
+
+// [resource, target per developed room, reserve in each shard3 room, priority].
+// Energy is deliberately omitted: 1,250 per crossing is not useful for bulk energy.
+// Factory and power-spawn buffers count only rooms that can actually consume them.
+const POLICIES = [
+    ["XGH2O", 2000, 3000, 6], ["L", 3000, 3000, 5], ["G", 1800, 3000, 4],
+    ...["H","O","U","K","Z","X"].map(r => [r, 3000, 3000, 4]),
+    ["OH", 1200, 1200, 3], ["GH", 2500, 3000, 3], ["GH2O", 1200, 3000, 3],
+    ...["XZHO2","XLHO2","XGHO2","XKHO2","XUH2O","XZH2O","XUHO2","XLH2O"]
+        .map(r => [r, 900, 3000, 3]),
+    ["ops", 1200, 2000, 2], ["power", 1800, 3000, 2, "powerSpawn"],
+    ...["battery","alloy","wire","cell","condensate","composite","crystal","liquid",
+        "oxidant","reductant","purifier","utrium_bar","lemergium_bar","zynthium_bar","keanium_bar"]
+        .map(r => [r, 1000, 1000, 2, "factory"]),
+];
+const POLICY = Object.fromEntries(POLICIES.map(row => [row[0], row]));
+const routeCache = {};
+
+function state() {
+    return Memory.crossShardSupply || (Memory.crossShardSupply = {});
+}
+
+function rooms() {
+    return ManagerRooms.getNormalRoom().filter(room => room.my && room.terminal?.my && room.terminal.isActive());
+}
+
+function stock(room, resource) {
+    return (room.terminal?.store[resource] || 0) + (room.storage?.store[resource] || 0);
+}
+
+function free(terminal) {
+    return terminal.store.getFreeCapacity();
+}
+
+function eligible(room, rule) {
+    return !rule[4] || !!room[rule[4]]?.my && room[rule[4]].isActive();
+}
+
+function findPortal(name, shard, peer) {
+    const visible = Game.rooms[name];
+    if (!visible) {
+        const [x, y] = PORTALS[name][shard];
+        return {x, y};
+    }
+    const portal = visible.find(FIND_STRUCTURES).find(s => s.structureType === STRUCTURE_PORTAL
+        && s.destination?.shard === peer && s.destination.room === name
+        && (s.ticksToDecay == null || s.ticksToDecay > 500));
+    return portal ? {x:portal.pos.x, y:portal.pos.y} : null;
+}
+
+function nearestHub(name, terminals) {
+    const avoided = Array.isArray(Memory.betterMoveAvoidRooms) ? Memory.betterMoveAvoidRooms : [];
+    const signature = terminals.map(r => r.name).sort().join(",") + "|" + avoided.join(",");
+    const cached = routeCache[name];
+    if (cached && cached.signature === signature && Game.time - cached.tick < ROUTE_TTL) return cached.hub;
+    const candidates = terminals.map(room => ({
+        room:room.name, lower:Game.map.getRoomLinearDistance(name, room.name),
+    })).sort((a,b) => a.lower - b.lower || a.room.localeCompare(b.room));
+    let hub;
+    for (const {room, lower} of candidates) {
+        if (hub && lower > hub.distance) break;
+        const route = Game.map.findRoute(room, name, {routeCallback: candidate => {
+            const seen = Game.rooms[candidate];
+            return (seen?.controller?.owner && !seen.controller.my)
+                || (avoided.includes(candidate) && !seen?.my) ? Infinity : 1;
+        }});
+        if (!Array.isArray(route)) continue;
+        if (!hub || route.length < hub.distance || route.length === hub.distance && room < hub.room) {
+            hub = {room, distance:route.length};
+        }
+    }
+    routeCache[name] = {tick:Game.time, signature, hub};
+    return hub;
+}
+
+function gateways(terminals, shard, peer) {
+    const result = {};
+    for (const name of Object.keys(PORTALS)) {
+        const pos = findPortal(name, shard, peer);
+        if (!pos) continue;
+        const hub = nearestHub(name, terminals);
+        if (hub) result[name] = {...hub, ...pos};
+    }
+    return result;
+}
+
+function selectPair(local, remote) {
+    let best;
+    for (const portal of Object.keys(local).sort()) {
+        const from = local[portal], to = remote?.[portal];
+        if (!to || !Number.isFinite(to.distance) || typeof to.room !== "string") continue;
+        const distance = from.distance + to.distance;
+        if (!best || distance < best.distance) best = {portal, from, to, distance};
+    }
+    return best;
+}
+
+function demands(terminals) {
+    const result = [];
+    for (const row of POLICIES) {
+        const [resource, target, , weight] = row;
+        const wanted = terminals.filter(room => eligible(room, row)).length * target;
+        const current = terminals.reduce((n, room) => n + stock(room, resource), 0);
+        const shortage = wanted - current;
+        if (shortage >= MIN_BATCH) result.push({resource, shortage, score:weight * shortage / wanted});
+    }
+    return result.sort((a,b) => b.score - a.score || a.resource.localeCompare(b.resource));
+}
+
+function readIntel() {
+    const intel = ManagerCrossShard.shardData[DESTINATION]?.[ManagerCrossShard.SUPPLY_INTEL_KEY];
+    return intel && Array.isArray(intel.demand) && Number.isFinite(intel.at)
+        && Date.now() - intel.at < SNAPSHOT_MAX_AGE ? intel : null;
+}
+
+function send(from, to, resource, limit, headroom) {
+    const terminal = from.terminal;
+    if (terminal.cooldown || terminal._send) return 0;
+    const space = Math.max(0, free(to.terminal) - headroom - (to._crossShardSupplyIncoming || 0));
+    const amount = Math.floor(StrategyResourceBalance.freightBudget(from, to.name, resource, Math.min(
+        limit, terminal.store[resource] || 0, space
+    )));
+    if (amount < MIN_BATCH || terminal.send(resource, amount, to.name, "cross-shard supply") !== OK) return 0;
+    to._crossShardSupplyIncoming = (to._crossShardSupplyIncoming || 0) + amount;
+    return amount;
+}
+
+function stage(gateway, terminals, rule, wanted) {
+    const [resource, , reserve] = rule;
+    const need = wanted - Math.max(0, stock(gateway, resource) - reserve);
+    if (need < MIN_BATCH) return 0;
+    const donors = terminals.filter(room => room !== gateway && stock(room, resource) > reserve
+            && (room.terminal.store[resource] || 0) >= MIN_BATCH)
+        .sort((a,b) => Game.map.getRoomLinearDistance(a.name, gateway.name)
+            - Game.map.getRoomLinearDistance(b.name, gateway.name) || a.name.localeCompare(b.name));
+    for (const donor of donors) {
+        const sent = send(donor, gateway, resource, Math.min(need, stock(donor, resource) - reserve), TERMINAL_HEADROOM);
+        if (sent) return sent;
+    }
+    return 0;
+}
+
+function samePair(job, pair) {
+    return job.sourceRoom === pair.from.room && job.targetRoom === pair.to.room
+        && job.returnRoom === pair.portal && job.path?.[0]?.x === pair.from.x
+        && job.path[0].y === pair.from.y;
+}
+
+function reconcile(local, terminals, intel) {
+    if (!intel) { delete local.route; return; }
+    const pair = selectPair(gateways(terminals, ORIGIN, DESTINATION), intel?.gateways);
+    if (!pair) { delete local.route; return; }
+    local.route = {portal:pair.portal, from:pair.from.room, to:pair.to.room, distance:pair.distance};
+    const [source, shipments] = [Game.rooms[pair.from.room], Memory.crossShardHauls || (Memory.crossShardHauls = {})];
+    const active = Object.values(shipments).filter(job => job && job.originShard === ORIGIN
+        && (Object.keys(job.inFlight || {}).length || (job.enabled !== false && !job.done && job.amount > (job.delivered || 0))));
+    for (const [key, job] of Object.entries(shipments)) {
+        if (job?.supply && !Object.keys(job.inFlight || {}).length && (job.done || !job.enabled)) delete shipments[key];
+    }
+    const underway = active.filter(job => job.supply);
+    // If the nearest ends changed, finish crossing with the cargo already loaded;
+    // no new trips on the old route and no simultaneous trips on two routes.
+    for (const job of underway) {
+        if (!samePair(job, pair)) job.enabled = false;
+    }
+    if (underway.some(job => !samePair(job, pair))) return;
+    const byResource = new Map(intel.demand.map(row => [row.resource, row]));
+    let staged = false;
+    for (const job of underway) {
+        if (!job.supply || job.enabled === false) continue;
+        if (!byResource.has(job.resource)) {
+            job.enabled = false;
+        } else if (!staged) {
+            staged = stage(source, terminals, POLICY[job.resource], Math.min(BATCH, job.amount - job.delivered)) > 0;
+        }
+    }
+    if (pair.to.free < TERMINAL_HEADROOM || !source.spawn?.length) return;
+    const cap = courierCap();
+    const busyResources = new Set(active.map(job => job.resource));
+    let spare = cap - active.length;
+    for (const {resource, shortage} of intel.demand) {
+        if (spare <= 0) break;
+        const rule = POLICY[resource];
+        if (!rule || busyResources.has(resource) || !(shortage >= MIN_BATCH)) continue;
+        const batch = Math.floor(Math.min(BATCH, shortage) / 50) * 50;
+        if (stock(source, resource) - rule[2] < batch) {
+            if (!staged) staged = stage(source, terminals, rule, batch) > 0;
+            continue; // Only spawn after the terminal send actually arrived.
+        }
+        const key = "supply:" + resource;
+        const remainder = Math.floor(Math.min(shortage - batch, BATCH) / 50) * 50;
+        shipments[key] = {supply:true, originShard:ORIGIN, sourceRoom:source.name, targetShard:DESTINATION,
+            targetRoom:pair.to.room, returnRoom:pair.portal, resource, reserve:rule[2],
+            amount:batch + (remainder >= MIN_BATCH ? remainder : 0), batch, maxInFlight:1, delivered:0, enabled:true, inFlight:{},
+            path:[{shard:ORIGIN, roomName:pair.portal, x:pair.from.x, y:pair.from.y}]};
+        busyResources.add(resource);
+        spare--;
+    }
+}
+
+function distribute(terminals, incoming) {
+    for (const [gatewayName, cargo] of Object.entries(incoming)) {
+        const gateway = terminals.find(room => room.name === gatewayName);
+        if (!gateway) { delete incoming[gatewayName]; continue; }
+        for (const [resource, entry] of Object.entries(cargo)) {
+            const rule = POLICY[resource];
+            if (!rule || entry.amount < MIN_BATCH || Game.time - entry.tick > 1500) { delete cargo[resource]; continue; }
+            const total = terminals.reduce((n, room) => n + stock(room, resource), 0);
+            const keep = eligible(gateway, rule) ? Math.min(rule[1], Math.ceil(total / terminals.length)) : 0;
+            const have = Math.min(entry.amount, stock(gateway, resource) - keep, gateway.terminal.store[resource] || 0);
+            if (have < MIN_BATCH) continue;
+            const targets = terminals.filter(room => room !== gateway && eligible(room, rule))
+                .map(room => ({room, need:rule[1] - stock(room, resource)}))
+                .filter(x => x.need >= MIN_BATCH)
+                .sort((a,b) => b.need - a.need || Game.map.getRoomLinearDistance(gatewayName,a.room.name)
+                    - Game.map.getRoomLinearDistance(gatewayName,b.room.name) || a.room.name.localeCompare(b.room.name));
+            if (!targets.length) { delete cargo[resource]; continue; }
+            for (const {room, need} of targets) {
+                const sent = send(gateway, room, resource, Math.min(have, need), TERMINAL_HEADROOM);
+                if (sent) { entry.amount -= sent; break; }
+            }
+        }
+        if (!Object.keys(cargo).length) delete incoming[gatewayName];
+    }
+}
+
+function courierCap() {
+    const configured = Number(Memory.crossShardHaulMaxInFlight);
+    return Number.isFinite(configured) && configured >= 1
+        ? Math.min(MAX_COURIERS, Math.floor(configured)) : MAX_COURIERS;
+}
+
+global.StrategyCrossShardSupply = {
+    exec() {
+        const shard = Game.shard.name;
+        if ((shard !== ORIGIN && shard !== DESTINATION) || Game.time % 20) return;
+        const local = state();
+        if (local.enabled === false) {
+            if (shard === DESTINATION && Game.time % SNAPSHOT_INTERVAL === 0)
+                ManagerCrossShard.publishSupplyIntel({at:Date.now(), gateways:{}, demand:[]});
+            return;
+        }
+        if (shard === DESTINATION) {
+            if (Game.time % SNAPSHOT_INTERVAL === 0
+                || !ManagerCrossShard.localShardData?.[ManagerCrossShard.SUPPLY_INTEL_KEY]) {
+                const terminals = rooms();
+                const ends = gateways(terminals, DESTINATION, ORIGIN);
+                for (const hub of Object.values(ends)) hub.free = free(Game.rooms[hub.room].terminal);
+                ManagerCrossShard.publishSupplyIntel({at:Date.now(), gateways:ends, demand:demands(terminals),
+                    couriers:Object.values(Game.creeps).filter(c => c.memory.role === "crossShardHauler"
+                        && c.memory.tasks?.some(t => t.supply)).map(c => c.name)});
+            }
+            if (local.incoming && Object.keys(local.incoming).length) distribute(rooms(), local.incoming);
+        } else {
+            const intel = readIntel();
+            if (Game.time % SNAPSHOT_INTERVAL === 0 || (!local.route && intel && local.lastIntelAt !== intel.at)) {
+                local.lastIntelAt = intel?.at;
+                reconcile(local, rooms(), intel);
+            }
+        }
+    },
+    canRestock(job) {
+        const local = Memory.crossShardSupply;
+        const intel = readIntel();
+        const end = intel?.gateways?.[job.returnRoom];
+        return job.enabled !== false && !job.done && job.amount - job.delivered >= MIN_BATCH
+            && local?.enabled !== false && local?.route?.portal === job.returnRoom
+            && local.route.from === job.sourceRoom && local.route.to === job.targetRoom
+            && end?.room === job.targetRoom && end.free >= TERMINAL_HEADROOM
+            && intel.demand.some(row => row.resource === job.resource);
+    },
+    courierCap,
+    courierSeen(name) {
+        return !!Game.creeps[name] || !!readIntel()?.couriers?.includes(name);
+    },
+    recordDelivery(room, resource, amount) {
+        const local = state();
+        const incoming = local.incoming || (local.incoming = {});
+        const cargo = incoming[room] || (incoming[room] = {});
+        const entry = cargo[resource] || (cargo[resource] = {amount:0});
+        entry.amount += amount;
+        entry.tick = Game.time;
+    },
+};

@@ -1,3 +1,10 @@
+## v0.78.439 — shard3 自动补货到 shard2
+
+- 每 100 tick 汇总 shard2 自有可用 Terminal 房间的净缺口；优先补升级强化和基本矿物，不用跨 shard 爬搬散装能量。电力和工厂物料仅在分片有对应可用设施时纳入需求。
+- 在已核对的直通虫洞中按两侧房间路线长度选最近的门房对；每房保留基础库存，其他房只用同 shard Terminal 向门房备货或从门房分发。
+- shard3 同时最多两只跨 shard 货车，同一资源最多一只。单车按 1 CARRY : 1 MOVE，每趟最多 1,250；源房真实取货后才出发，目的 Terminal 实际入库后才记数，允许分次卸货。
+- 状态可查 `Memory.crossShardSupply` 和 `Memory.crossShardHauls`；设 `Memory.crossShardSupply.enabled = false` 停止本分片自动计划。
+
 ## v0.78.438 — RA kiter 改用更小的 2RA/3HEAL/5MOVE
 
 - 用户 2026-11-30：尽可能小体型但保证打赢。旧的 5RA/1H/6M（12 部件）
