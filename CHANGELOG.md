@@ -1,3 +1,12 @@
+## v0.78.433 — kiter 失视野画像 + defense pre-pass 清孵化失败
+
+- E53S22 当前无视野：`trySpawnOuterDefenser` 原来只能回退近战体型。
+  现在 `outerInvaderSeen` 落盘 Invader 结构画像（n/ranged/attack/heal/boosted），
+  无视野时若最后目击为「两只未强化 RA」仍选 5RA+1HEAL+6MOVE kiter。
+- defense pre-pass 调用前清 `room.spawnFailure`：同 tick 早先经济孵化的失败
+  标记不再把最高优先的外矿防守挡掉（E53S21 现场 spawn 空闲、能量满却不出兵）。
+- 回归：`outer-defense` 增加无视野画像选 kiter。
+
 ## v0.78.432 — E53S22 特化 RA kiter（5RA+1HEAL+6MOVE）
 
 - 用户 2026-11-30：shard2/E53S22 是两只未强化 RA Invader

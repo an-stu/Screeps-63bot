@@ -752,6 +752,13 @@ assert.ok(!/defenseLairIds === undefined && cnt\[g\] > least/.test(stationSource
     assert.equal(cfg.body.reduce((n,p)=>n+({move:50,heal:250,ranged_attack:150}[p]||0),0), 1300,
         "RCL4 1300 能量内满配 kiter");
 
+    // 失视野后仍按最后目击画像选 kiter，而不是近战/22RA squad。
+    ctx.Memory.rooms.E53S22 = {outerInvaderSeen: {t: 100000, n: 2,
+        profile: {n: 2, ranged: 4, attack: 1, heal: 0, boosted: false}}};
+    const memCfg = ctx.StationSources.getOuterHarDefenseBodyConfig(true, undefined, "E53S22");
+    assert.equal(memCfg.kind, "rangedKiter", "无视野也必须按最后目击画像选 kiter");
+    assert.equal(memCfg.body.filter(p => p === "ranged_attack").length, 5);
+
     // Kiter：3 格外保持距离，优先打 3RA 的 a；每 tick 自奶。
     const creep = makeCreep(ctx, {x:45, y:31, hits:1000, hitsMax:1200,
         body:[...parts("move",6),{type:"heal",hits:100},{...parts("ranged_attack",5)}]});

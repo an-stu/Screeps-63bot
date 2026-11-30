@@ -417,6 +417,9 @@ let pro = {
             const targetRoomName = row.flag.pos.roomName;
             if (!Memory.rooms[targetRoomName]) continue;       // 没 source 记忆派不了兵
             if (Memory.outerPaused && Memory.outerPaused[targetRoomName] > Game.time) continue;
+            // 前面的经济孵化可能已置 spawnFailure（本 tick 某次失败），
+            // defense 是外矿最高优先，必须给它一次尝试机会；只解标记不动能量缓存。
+            room.spawnFailure = false;
             StationSources.trySpawnOuterDefenser(targetRoomName, room,
                 row.needsDefense || !!row.retreat);
         }

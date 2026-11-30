@@ -2180,7 +2180,13 @@ let pro = {
         }
         return true;
     },
-    getOuterHarDefenseBodyConfig(isInvader, harRoom) {
+    /** 无视野时用最后目击画像判断是否为「两只未强化 RA Invader」。 */
+    isUnboostedRangedPairMemory(roomName) {
+        let seen = roomName && Memory.rooms && Memory.rooms[roomName] && Memory.rooms[roomName].outerInvaderSeen;
+        let p = seen && seen.profile;
+        return !!(p && p.n === 2 && p.ranged > 0 && p.heal === 0 && !p.boosted);
+    },
+    getOuterHarDefenseBodyConfig(isInvader, harRoom, roomName) {
         // invader 4~5 人小队是**远程风筝**打法：纯近战追不上（对方保持 3+ 格
         // 边退边打，我们一格都摸不到），实测被活活磨死。防守改远程对射：
         //   · ranged 在 range 3 与小队对轰，不追、不脱岗；
@@ -2207,7 +2213,12 @@ let pro = {
         const meleeBody = () => ({
             body: ManagerCreeps.calcBodyPart({[MOVE]: 17, [ATTACK]: 22, [HEAL]: 11}), boostRes: {}});
         const smallBody = () => ({body: ManagerCreeps.calcBodyPart({[MOVE]: 10, [ATTACK]: 9, [HEAL]: 1}), boostRes: {}});
-        if (!harRoom) return isInvader ? meleeBody() : smallBody();
+        if (!harRoom) {
+            if (isInvader && pro.isUnboostedRangedPairMemory(roomName)) {
+                return {kind:"rangedKiter", body: ManagerCreeps.calcBodyPart({[MOVE]:6, [HEAL]:1, [RANGED_ATTACK]:5}), boostRes:{}};
+            }
+            return isInvader ? meleeBody() : smallBody();
+        }
 
         // invader **远程风筝小队**（≥2 只 Invader 爬）：纯近战摸不到边退边打的
         // 小队（实测被磨死），才换强化远程（TOUGH 前置先结算减伤）。资源够时
@@ -3499,8 +3510,20 @@ let pro = {
             }
             let expireAt = ttl === null ? undefined
                 : Game.time + ttl + OUTER_INVADER_EXPIRE_MARGIN;
+            // 结构画像：失视野后仍能判断「两只未强化 RA 组合」，选择特化 kiter，
+            // 而不是退回近战/22RA 大 squad。
+            let profile = {n:invaders.length, ranged:0, attack:0, heal:0, boosted:false};
+            for (let invader of invaders) {
+                for (let part of (invader.body || [])) {
+                    if (!part || part.hits === 0) continue;
+                    if (part.boost) profile.boosted = true;
+                    if (part.type == RANGED_ATTACK) profile.ranged++;
+                    else if (part.type == ATTACK) profile.attack++;
+                    else if (part.type == HEAL) profile.heal++;
+                }
+            }
             mem.outerInvaderSeen = {n:threatCount, t:Game.time, otherHostiles:otherHostiles || undefined,
-                maxTtl:ttl === null ? undefined : ttl, expireAt:expireAt};
+                maxTtl:ttl === null ? undefined : ttl, expireAt:expireAt, profile:profile};
         }
         return n;
     },
@@ -6270,7 +6293,7 @@ let pro = {
         }
 
         // 体型按房间实际敌情算（没有视野时退回固定体型），需要 boost 时先确认 lab 有货
-        let cfg = pro.getOuterHarDefenseBodyConfig(isInvader, harRoom);
+        let cfg = pro.getOuterHarDefenseBodyConfig(isInvader, harRoom, targetName);
         // 低容量出兵房（RCL4 = 1300）付不起 5,360 的 invader 近战体型 ⇒ 防守永远生不出来；
         // 而「有威胁但无防守」会把 keeper/carrier 全部锁死（E42S29 实测 3000 tick 死锁）。
         // 按出兵房容量缩一个付得起的近战体型（MOVE:ATTACK 1:1 + 1 HEAL）。
