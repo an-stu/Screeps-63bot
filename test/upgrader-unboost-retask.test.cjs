@@ -131,6 +131,47 @@ retaskCalls = 0;
     assert.equal(retaskCalls, 1);
 }
 
+// Re-enter the real upgrade handler, not the existing execLastTask stub.
+// Intent completion can leave a truthy cached boost count on a naked creep.
+{
+    const raw = fs.readFileSync(path.join(root, "modules", "station_upgrade.js"), "utf8").replaceAll("\r\n", "\n");
+    const start = raw.indexOf("Creep.prototype.upgradeKeeper = function");
+    const end = raw.indexOf("\nlet pro = {", start);
+    assert.ok(start >= 0 && end > start);
+    vm.runInNewContext("(function(){const pro={stationName:'stationUpgrade',getUpgradePosition:()=>null};\n"
+        + raw.slice(start, end) + "\n})();", ctx);
+    let scheduled = 0;
+    ctx.StationLab.generatorUnboostTask = () => { scheduled++; return unboostTask; };
+    const prepare = (tasks,body) => {
+        const c = mkCreep({role:"upgrader",tasks,body});
+        c.room.memory.stationUpgrade = {pathTime:170,creeps:[]};
+        c.memory.needUnboost = 1;
+        c.store = {energy:0,getUsedCapacity:()=>0};
+        c.getPartCnt = () => 1;
+        c.drop = () => {};
+        c.unregisterStationUpgrade = () => {};
+        let depth = 0;
+        c.execLastTask = function () {
+            assert.ok(++depth <= 3,"the two real handlers must not re-enter each other indefinitely");
+            this[this.memory.tasks.at(-1).taskName]();
+            return this;
+        };
+        return c;
+    };
+    const completed = prepare([unboostTask],[{type:"work"}]);
+    completed.execLastTask();
+    assert.equal(completed.memory.needUnboost,0);
+    assert.equal(completed.memory.unboostCheck,true);
+    assert.equal(completed.memory.tasks.at(-1).taskName,"upgradeKeeper");
+    assert.equal(scheduled,0,"completed legacy unboost must not be scheduled again");
+
+    const lostContainer = prepare([{taskName:"upgradeKeeper"}],[{type:"work",boost:"GH"}]);
+    lostContainer.execLastTask();
+    assert.equal(scheduled,1,"missing container can abort the one scheduled attempt without a loop");
+    assert.equal(lostContainer.memory.needUnboost,1,"absence of the container is not successful unboost");
+    assert.equal(lostContainer.memory.tasks.at(-1).taskName,"upgradeKeeper");
+}
+
 // ② 负对照：carrier 不加任务（它有自己的 manager）
 retaskCalls = 0;
 {

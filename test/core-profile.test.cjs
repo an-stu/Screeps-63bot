@@ -140,8 +140,7 @@ assert.ok(stationSources.includes("outerCarrierSpawnBudget(spawnRoom, spawnAvail
     "outer carrier spawning and quota capacity must share full-hive normal / bounded depleted budgets, waiting until a full body is affordable");
 assert.ok(stationSources.includes("taskOutView(data && data.container, nextTarget.roomName"),
     "the road builder turn-around must use taskOutView when getOuterMineTarget falls back to a RoomPosition: UtilsTask.task requires .pos and a RoomPosition has none, so the no-vision case threw every tick");
-assert.ok(/if \(!target \|\| this\.pos\.isNearTo\(target\)/.test(stationSources),
-    "the road builder must not call isNearTo() on an unresolved target (no vision makes lastTaskObj() return undefined)");
+// Missing and out-of-view road-builder endpoints are exercised directly in outer-road-endpoint-fallback.test.cjs.
 assert.ok(stationSources.includes("nearestOuterRoadSite") && stationSources.includes("task.keepBuilding && !canBuild"), "external road builders must finish the nearest route site while legacy haulers resume delivery");
 assert.ok(stationSources.includes("!pro.outerRoadComplete(data) && isRoadBuilder"), "only WORK-capable external carriers may enter the road-only loop");
 assert.ok(stationSources.includes("moveOuterCarrierOnRoad(this, task, data, -1)") && stationSources.includes("delete task.returnPathIndex"), "external carriers must return to the source via cached roads and invalidate only unusable routes");

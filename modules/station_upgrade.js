@@ -202,19 +202,19 @@ Creep.prototype.upgradeKeeper = function () {
         if (code0 == ERR_NOT_IN_RANGE) this.moveTo(obj, { range: 3 });
         return;
     }
-    if (ms && this.ticksToLive < (ms.pathTime || 0) * 1.5) {// 如果寿命将近
-        if (!this.memory.unboostCheck && this.memory.needUnboost) {
-            let tasks = StationLab.generatorUnboostTask(mainRoom);
+    if (!this.memory.unboostCheck && this.ticksToLive < (ms.pathTime || 0) * 1.5) {
+        // An unboost attempt is once per creep. Mark it before handing off:
+        // the handler can synchronously resume upgrading if its lab is missing.
+        this.memory.unboostCheck = true;
+        if (this.memory.needUnboost) {
+            this.memory.needUnboost = this.body.filter(part => part.boost).length;
+            let tasks = this.memory.needUnboost ? StationLab.generatorUnboostTask(mainRoom) : [];
             if (tasks.length) {
                 this.drop(RESOURCE_ENERGY)
                 this.unregisterStationUpgrade();
                 this.popTask().addTask(tasks).execLastTask();
                 return;
             }
-            this.memory.unboostCheck = true;
-        }
-        else {
-            this.memory.unboostCheck = true;
         }
     }
 

@@ -64,6 +64,12 @@ assert.equal(ctx.fn(room([keeper(3, "W1N1")], [carrier(4, 2)])), false,
     "home keeper 体型不足（3W < 满配 6W）时暂停外矿");
 assert.equal(ctx.fn(room([keeper(6, "W1N1")], [carrier(2, 1)])), false,
     "本地 carrier 体型不足时暂停外矿");
+assert.equal(ctx.fn(room([keeper(6, "W1N1")], [carrier(2, 1), carrier(2, 1)])), true,
+    "多个本地 carrier 的可用运力合计等于一只满配时放行外矿");
+const damaged = carrier(2, 1);
+damaged.body[0] = {type: "carry", hits: 0};
+assert.equal(ctx.fn(room([keeper(6, "W1N1")], [carrier(2, 1), damaged])), false,
+    "损毁的 CARRY 部件不计入本房运力");
 assert.equal(ctx.fn(room([keeper(6, "W2N2", "W2N2")], [carrier(4, 2)])), false,
     "外矿 keeper（任务目标不在本房）不能算作 home keeper");
 assert.equal(ctx.fn(room([], [carrier(4, 2)])), false, "没有 home keeper 时暂停外矿");

@@ -368,8 +368,16 @@ let pro = {
             return task ? task.roomName == room.name : creep.room && creep.room.name == room.name;
         });
         if (!keeperReady) return false;
-        let carrierNeed = bodyCost(StationCarry.getCarrierBodyConfig(room));
-        return carrierNeed > 0 && room.creeps("carrier", false).some(creep => bodyCost(creep.body) >= carrierNeed);
+        // 不再要求「单只达到满配」：三只 28C/14M（42 部件）的总运力已经超过一只
+        // 45 部件的满配 carrier，却会把整个外矿策略卡死在入口（E47S29 实测：
+        // 3 只 28C home carrier、E48S29 容器 2,000 满、__outerWhy 475 tick 不更新）。
+        // 按**总 CARRY 部件数**判定，允许若干小 carrier 合并顶一只满配的运力。
+        let carrierNeed = (StationCarry.getCarrierBodyConfig(room) || [])
+            .filter(part => (part && part.type || part) == CARRY).length;
+        let carrierCarry = room.creeps("carrier", false).reduce((sum, creep) =>
+            sum + (creep.body || []).filter(part =>
+                (part && part.type || part) == CARRY && (part.hits === undefined || part.hits > 0)).length, 0);
+        return carrierNeed > 0 && carrierCarry >= carrierNeed;
     },
     exec(room) {
         // 外矿优先级低于本房核心：没有正常 keeper/carrier 时暂停一切外矿派发。

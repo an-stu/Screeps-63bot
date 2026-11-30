@@ -1461,6 +1461,20 @@ Creep.prototype.harvestEnergyOuterCarryRoadBuilder = function () {
     let data = task.mineRoom && Memory.rooms[task.mineRoom]
         && Memory.rooms[task.mineRoom][pro.stationName]
         && Memory.rooms[task.mineRoom][pro.stationName][task.stationId];
+    if (!target) {
+        // An out-of-view endpoint is not an arrival. Travel with the saved
+        // coordinates; if the endpoint is gone in sight, yield after popping
+        // so the parent cannot rebuild and execute this child in the same tick.
+        if (task.roomName && this.room.name !== task.roomName
+            && Number.isInteger(task.x) && Number.isInteger(task.y)
+            && task.x >= 0 && task.x < 50 && task.y >= 0 && task.y < 50) {
+            const dir = task.roadDir === -1 ? -1 : 1;
+            if (!data || !pro.moveOuterCarrierOnRoad(this, task, data, dir)) {
+                this.moveTo(new RoomPosition(task.x, task.y, task.roomName), {reusePath:20});
+            }
+        } else this.popTask();
+        return;
+    }
     let complete = !data || pro.outerRoadComplete(data);
     let canBuild = this.getPartCnt(WORK) > 0 && this.getActiveBodyparts(WORK) > 0;
     // 修路把能量修光时，不能继续空手往主房 storage 走：掉头回该矿点的
@@ -1496,7 +1510,7 @@ Creep.prototype.harvestEnergyOuterCarryRoadBuilder = function () {
         this.popTask();
         let dropHome = this.mainRoom();
         let dropOff = pro.outerCarryDropOff(dropHome);
-        if (!dropOff) return this.execLastTask();
+        if (!dropOff) return;
         this.addTask([
             UtilsTask.task(dropHome.storage, "fillRes", undefined, { resType: RESOURCE_ENERGY }),
             UtilsTask.task(dropOff, "harvestEnergyOuterCarryRoadBuilder", undefined, {
@@ -1512,7 +1526,7 @@ Creep.prototype.harvestEnergyOuterCarryRoadBuilder = function () {
         this.popTask();
         let doneHome = this.mainRoom();
         let doneDropOff = pro.outerCarryDropOff(doneHome);
-        if (!doneDropOff) return this.execLastTask();
+        if (!doneDropOff) return;
         this.addTask([
             UtilsTask.task(doneHome.storage, "fillRes", undefined, { resType: RESOURCE_ENERGY }),
             UtilsTask.task(doneDropOff, "harvestEnergyOuterCarryRoadBuilder", undefined, {
@@ -1531,11 +1545,8 @@ Creep.prototype.harvestEnergyOuterCarryRoadBuilder = function () {
     // 占着格子、照常吃 CPU，从外面看就是「堵车」。
     // 只有拿不到矿区信息（data 为空、无处可去）时才允许把任务清掉。
     let noRoute = !data;
-    // `target` 可能解析不出来（目的地房间没有视野时 lastTaskObj() 返回 undefined），
-    // 那时 `this.pos.isNearTo(undefined)` 会直接抛 TypeError —— 同一条链上
-    // shard3_83436569_2 已经因为无视野抛过一次。解析不出来就按「已到端点」处理：
-    // 下面的卸货有 `target && target.store` 守卫，随后照常掉头/返回。
-    if (!target || this.pos.isNearTo(target) || (this.store[RESOURCE_ENERGY] == 0 && noRoute)) {
+    if ((this.room.name === (target.pos?.roomName || task.roomName) && this.pos.isNearTo(target))
+        || (this.store[RESOURCE_ENERGY] == 0 && noRoute)) {
         if (target && target.store && this.store[RESOURCE_ENERGY] > 0) this.transfer(target, RESOURCE_ENERGY);
         // 修路爬空手到达矿区容器：先补能，再生成回程任务。withdraw 的
         // store 更新可能在本 tick 末才体现，所以用 refilled 记住本次成功。
@@ -1574,7 +1585,8 @@ Creep.prototype.harvestEnergyOuterCarryRoadBuilder = function () {
                 }
             }
         }
-        this.execLastTask();
+        // Transfer/withdraw are intents; store still reflects the old load.
+        // Execute the next task next tick instead of immediately reversing it.
         return;
     }
     // 旧任务没有 roadDir 时曾使 pathIndex += undefined 变成 NaN。外矿路径

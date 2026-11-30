@@ -192,6 +192,12 @@ Creep.prototype.UnboostCreepBodyPart = function () {
         }
     }else{
         this.popTask();
+        if (this.memory.role === "upgrader") {
+            // Reconcile legacy in-flight tasks too. If the container vanished,
+            // boosts still on the body must not be counted as recovered.
+            this.memory.needUnboost = needUnboost;
+            this.memory.unboostCheck = true;
+        }
         // 卸强化会把 upgrader 的**唯一一条**任务（`upgradeKeeper`）弹掉，而全仓库
         // 没有任何地方给「任务栈空了的在职 upgrader」补任务 —— 它就带着 0 能量
         // （`station_upgrade.js` 那条链会先 `drop(RESOURCE_ENERGY)`）站在 lab 旁边

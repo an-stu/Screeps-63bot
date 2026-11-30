@@ -162,4 +162,45 @@ function withRoad(ctx) {
     assert.deepEqual(calls, [[36, 20, "E33S29"]], "必须往 path[1] 走一格");
 }
 
+// A road-builder endpoint is not visible from its preceding room. Keep the
+// child and travel without synchronously resuming (and rebuilding) its parent.
+{
+    const ctx = makeContext(), S = ctx.StationSources;
+    const task = {roomName:"E33S29",x:35,y:23,mineRoom:"E33S29",stationId:"source",roadDir:-1,keepBuilding:true};
+    const route = {id:"source",container:"cnt"};
+    ctx.Memory.rooms.E33S29 = {stationSources:{source:route}};
+    S.outerRetreatCheck = () => null;
+    const calls = [];
+    let cached = true;
+    S.moveOuterCarrierOnRoad = (_c,_t,d,dir) => {calls.push(["road",d===route,dir]);return cached;};
+    const c = {room:{name:"E34S29"},pos:{roomName:"E34S29"},lastTask:()=>task,lastTaskObj:()=>null,
+        popTask:()=>calls.push(["pop"]),execLastTask:()=>calls.push(["exec"]),
+        moveTo:p=>calls.push(["move",p.x,p.y,p.roomName])};
+    ctx.Creep.prototype.harvestEnergyOuterCarryRoadBuilder.call(c);
+    assert.deepEqual(calls,[["road",true,-1]]);
+    calls.length = 0;cached = false;
+    ctx.Creep.prototype.harvestEnergyOuterCarryRoadBuilder.call(c);
+    assert.deepEqual(calls,[["road",true,-1],["move",35,23,"E33S29"]]);
+    calls.length = 0;c.room.name = "E33S29";
+    ctx.Creep.prototype.harvestEnergyOuterCarryRoadBuilder.call(c);
+    assert.deepEqual(calls,[["pop"]],"an endpoint missing in sight yields before the parent dispatcher");
+
+    // Store changes only after the tick: successful refill must not run the
+    // return task immediately while the creep still reads as empty.
+    calls.length = 0;
+    const container = {id:"cnt",pos:{roomName:"E33S29"},store:{energy:1500}};
+    S.outerRoadComplete = () => false;
+    S.outerCarryDropOff = () => ({id:"home",pos:{roomName:"E34S29"}});
+    ctx.UtilsTask.task = (target,taskName,reg,ops) => ({id:target.id,taskName,...ops});
+    c.lastTaskObj = () => container;
+    c.pos.isNearTo = () => true;
+    c.store = {energy:0};
+    c.getPartCnt = c.getActiveBodyparts = () => 2;
+    c.withdraw = () => {calls.push(["withdraw"]);return ctx.OK;};
+    c.addTask = next => calls.push(["next",next.id,next.roadDir]);
+    c.mainRoom = () => ({name:"E34S29"});
+    ctx.Creep.prototype.harvestEnergyOuterCarryRoadBuilder.call(c);
+    assert.deepEqual(calls,[["withdraw"],["pop"],["next","home",1]],"wait for the next snapshot after issuing a refill");
+}
+
 console.log("outer-road-endpoint-fallback: OK");
