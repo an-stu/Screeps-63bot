@@ -37,6 +37,7 @@ const LOOP_RESERVE_MARGIN = 100;
 const HAULER_ROLE = "crossShardHauler";
 const SUPPLY_MIN_BATCH = 250;
 const SUPPLY_LEASE_MS = 2 * 60 * 60 * 1000;
+const SUPPLY_HISTORY_LIMIT = 24;
 
 function validRoomName(value) {
     return typeof value == "string" && /^[WE]\d+[NS]\d+$/.test(value);
@@ -159,20 +160,63 @@ function sendReceipt(creep, task, amount, loop, tripTicks) {
     });
 }
 
-function retire(creep, job) {
-    if (job && job.inFlight) delete job.inFlight[creep.name];
+function migrateSupply(job) {
+    if (!job?.supply || job.lifetime) return;
+    job.lifetime = true;
+    job.batch = DEFAULT_BATCH;
+    for (const record of Object.values(job.inFlight || {})) {
+        if (!record) continue;
+        // Old auto jobs had one active slot. Only carry over receipts already
+        // acknowledged for that slot; don't attribute an unattached old total.
+        if (record.lastShipment > 0) {
+            record.delivered = Number(job.delivered) || 0;
+            record.migrated = true;
+        }
+    }
+    if (Object.keys(job.inFlight || {}).length) job.done = false;
+    delete job.amount;
+}
+
+function finishSupply(job, courier, reason) {
+    const record = job.inFlight?.[courier];
+    if (!record) return;
+    const now = Date.now();
+    const state = Memory.crossShardSupply || (Memory.crossShardSupply = {});
+    const history = state.history || (state.history = []);
+    history.push({courier, resource:job.resource, from:job.sourceRoom, to:job.targetRoom,
+        delivered:record.delivered || 0, startedAt:record.at, endedAt:now, reason,
+        migrated:record.migrated || undefined, lifecycleDelivered:record.lifecycleDelivered || 0});
+    if (history.length > SUPPLY_HISTORY_LIMIT) history.splice(0, history.length - SUPPLY_HISTORY_LIMIT);
+    const recheck = state.recheckAfter || (state.recheckAfter = {});
+    recheck[job.resource] = now;
+    delete job.inFlight[courier];
+    job.done = true; // A new courier needs a new decision from fresh demand.
+}
+
+function retire(creep, job, reason) {
+    if (job?.supply) finishSupply(job, creep.name, reason || "retired");
+    else if (job?.inFlight) delete job.inFlight[creep.name];
     creep.popTask();
     creep.addTask([UtilsTask.taskData("crossShardHaulRetire")]).execLastTask();
 }
 
 function restockSupply(creep, task, job) {
+    migrateSupply(job);
     const loaded = creep.store[task.resType] || 0;
     const room = Game.rooms[job.sourceRoom];
-    const canContinue = creep.ticksToLive > (creep.memory.haulTripTicks || 100) + 70
-        && global.StrategyCrossShardSupply?.canRestock(job);
+    const record = job.inFlight?.[creep.name];
+    if (record && creep.memory.haulSupplyDelivered > (record.lifecycleDelivered || 0)) {
+        // The returning creep also carries its confirmed tally. Reconcile it
+        // before reloading even if its inter-shard receipt arrived late.
+        pro.receiveReceipt({jobKey:task.jobKey, courier:creep.name, shipment:creep.memory.haulSupplyTrip,
+            lifetime:creep.memory.haulSupplyDelivered, phase:"return", at:creep.memory.haulSupplyLastDeliveredAt});
+    }
+    const hasTime = creep.ticksToLive > (creep.memory.haulTripTicks || 100) + 70;
+    const limit = global.StrategyCrossShardSupply?.loadLimit(job) || 0;
+    const canContinue = record && !creep.memory.haulRetire && hasTime && limit >= SUPPLY_MIN_BATCH;
     // If a plan is withdrawn while we are loading, return any confirmed cargo
     // to the source instead of recycling a loaded creep.
-    if (!canContinue && !loaded) return retire(creep, job);
+    if (!canContinue && !loaded) return retire(creep, job, !hasTime ? "ttl" : "demand-or-route");
     if (!room?.my || !room.terminal?.my || !room.terminal.isActive()) return;
     if (creep.room.name !== room.name) {
         creep.goTo(new RoomPosition(25, 25, room.name));
@@ -186,24 +230,22 @@ function restockSupply(creep, task, job) {
         return;
     }
     if (loaded) {
-        const record = job.inFlight?.[creep.name];
-        if (!record) return;
         record.amount = loaded;
         record.tick = Game.time;
         creep.memory.haulSupplyTrip = (creep.memory.haulSupplyTrip || 0) + 1;
-        const delivery = deliverTaskFrom(task, job.targetRoom);
-        delivery.moreSupply = job.amount - job.delivered - loaded >= SUPPLY_MIN_BATCH;
+        record.currentShipment = creep.memory.haulSupplyTrip;
+        record.activityAt = Date.now();
         creep.popTask();
-        creep.addTask([delivery, travelTask(task.path, task.targetShard, task.returnRoom)]);
+        creep.addTask([deliverTaskFrom(task, job.targetRoom), travelTask(task.path, task.targetShard, task.returnRoom)]);
         return;
     }
-    let desired = Math.min(job.batch, job.amount - job.delivered, availableStock(room, job),
+    let desired = Math.min(DEFAULT_BATCH, limit, availableStock(room, job),
         creep.store.getFreeCapacity(task.resType));
     const source = desired >= SUPPLY_MIN_BATCH && pickSource(room, task.resType, desired);
     desired = source ? Math.min(desired, source.store[task.resType] || 0) : 0;
     if (desired < SUPPLY_MIN_BATCH) {
         task.stockWaitSince ??= Game.time;
-        if (Game.time - task.stockWaitSince >= 240 || creep.ticksToLive < 300) return retire(creep, job);
+        if (Game.time - task.stockWaitSince >= 240 || creep.ticksToLive < 300) return retire(creep, job, "source-stock");
         return;
     }
     delete task.stockWaitSince;
@@ -270,17 +312,35 @@ Creep.prototype.crossShardHaulRestock = function () {
     }
 };
 
+function sendSupplyReceipt(creep, task, phase, cargo, reason) {
+    if (!global.ManagerCrossShard?.addCrossShardRequest) return;
+    ManagerCrossShard.addCrossShardRequest(task.originShard, {func:"crossShardHaulReceipt", data:{
+        jobKey:task.jobKey, courier:creep.name, shipment:creep.memory.haulSupplyTrip,
+        amount:task.shipped || 0, lifetime:creep.memory.haulSupplyDelivered || 0,
+        phase, cargo, reason, loop:phase !== "retire", at:Date.now(), tripTicks:creep.memory.haulTripTicks,
+    }});
+}
+
 function deliverSupply(creep, task, target) {
     const cargo = creep.store[task.resType] || 0;
+    // A delivery may already be partially unloaded when this version loads.
+    let confirmed = task.lifetimeCounted ? 0 : task.shipped || 0;
+    task.lifetimeCounted = true;
     if (task.loadBeforeSend !== undefined) {
         const delivered = Math.max(0, task.loadBeforeSend - cargo);
         delete task.loadBeforeSend;
         if (delivered) {
             task.shipped = (task.shipped || 0) + delivered;
+            confirmed += delivered;
             global.StrategyCrossShardSupply?.recordDelivery(task.roomName, task.resType, delivered);
         }
     }
+    if (confirmed) {
+        creep.memory.haulSupplyDelivered = (creep.memory.haulSupplyDelivered || 0) + confirmed;
+        creep.memory.haulSupplyLastDeliveredAt = Date.now();
+    }
     if (cargo) {
+        if (confirmed) sendSupplyReceipt(creep,task,"progress",cargo);
         if (!target?.my || !target.isActive()) return;
         if (!creep.pos.isNearTo(target)) return creep.moveTo(target, {reusePath:15});
         const amount = Math.min(cargo, target.store.getFreeCapacity(task.resType));
@@ -288,9 +348,11 @@ function deliverSupply(creep, task, target) {
         return; // Keep partial shipments on the same delivery task until empty.
     }
     const trip = creep.memory.haulTripTicks || 300;
-    const nextTrip = !!task.shipped && task.moreSupply && !creep.memory.haulRetire
-        && creep.ticksToLive > 2 * trip + LOOP_RESERVE_MARGIN;
-    sendReceipt(creep, task, task.shipped, nextTrip, trip);
+    const timeForTrip = creep.ticksToLive > 2 * trip + LOOP_RESERVE_MARGIN;
+    const nextTrip = !!task.shipped && !creep.memory.haulRetire && timeForTrip
+        && global.StrategyCrossShardSupply?.wantsAnotherLoad?.(task.resType) !== false;
+    sendSupplyReceipt(creep,task,nextTrip ? "return" : "retire",0,
+        nextTrip ? undefined : !timeForTrip ? "ttl" : "demand-or-route");
     creep.popTask();
     creep.addTask(nextTrip ? returnTaskFrom(task) : UtilsTask.taskData("crossShardHaulRetire"));
 }
@@ -395,11 +457,16 @@ let pro = {
         for (let name in Memory.crossShardHauls) {
             let job = Memory.crossShardHauls[name];
             if (!job || !validRoomName(job.targetRoom) || job.originShard !== local) continue;
+            migrateSupply(job);
             for (const [courier, record] of Object.entries(job.inFlight || {})) {
                 const expired = job.supply && global.StrategyCrossShardSupply && Number.isFinite(record?.at)
-                    ? Date.now() - record.at > SUPPLY_LEASE_MS && !StrategyCrossShardSupply.courierSeen(courier)
+                    ? Date.now() - (record.activityAt || record.at) > SUPPLY_LEASE_MS && !StrategyCrossShardSupply.courierSeen(courier)
                     : Game.time - (record?.tick ?? Infinity) > IN_FLIGHT_TIMEOUT;
-                if (!record || !Number.isFinite(record.tick) || expired) delete job.inFlight[courier];
+                if (!record) delete job.inFlight[courier];
+                else if (!Number.isFinite(record.tick) || expired) {
+                    if (job.supply) finishSupply(job,courier,"lease-expired");
+                    else delete job.inFlight[courier];
+                }
             }
             const count = Object.keys(job.inFlight || {}).length;
             totalInFlight += count;
@@ -411,20 +478,16 @@ let pro = {
                 || !validShardName(job.originShard) || !validShardName(job.targetShard)) continue;
             job.inFlight = job.inFlight || {};
             job.delivered = Number(job.delivered) || 0;
-            job.amount = Number(job.amount) || 0;
+            if (!job.supply) job.amount = Number(job.amount) || 0;
 
-            if (job.enabled === false || local != job.originShard) continue;
-            let outstanding = job.amount - job.delivered - inFlightAmount(job);
+            if (job.enabled === false || job.supply && job.done || local != job.originShard) continue;
+            const outstanding = job.supply ? supply?.loadLimit(job) || 0 : job.amount - job.delivered - inFlightAmount(job);
             const minBatch = job.supply ? SUPPLY_MIN_BATCH : 50;
-            if (outstanding < minBatch) {
-                if (job.supply && !Object.keys(job.inFlight).length) job.done = true;
-                continue;
-            }
+            if (outstanding < minBatch) continue;
             let maxInFlight = Math.max(1, Math.floor(job.maxInFlight || 2));
             if (Object.keys(job.inFlight).length >= maxInFlight) continue;
             if (totalInFlight >= maxTotalInFlight) continue;
             if (supply && activeResources.has(job.resource)) continue;
-            if (job.supply && !supply?.canRestock(job)) continue;
 
             let route = routeOf(job);
             if (!route) continue;
@@ -479,11 +542,47 @@ let pro = {
     receiveReceipt(data) {
         if (!data || !data.jobKey || !data.courier) return true;
         let job = Memory.crossShardHauls && Memory.crossShardHauls[data.jobKey];
-        if (!job || !job.inFlight || !job.inFlight[data.courier]) return true;
-        let record = job.inFlight[data.courier];
+        let record = job?.inFlight?.[data.courier];
+        if (!record) {
+            // A late cumulative receipt may refine a retired courier's total,
+            // but never releases the lease belonging to its replacement.
+            if (Number.isFinite(data.lifetime) && data.lifetime > 0) {
+                const row = Memory.crossShardSupply?.history?.find(r =>
+                    r.courier === data.courier && data.jobKey === "supply:" + r.resource);
+                const confirmed = row?.lifecycleDelivered || 0;
+                if (row && data.lifetime > confirmed) {
+                    const extra = data.lifetime - confirmed;
+                    row.delivered += extra;
+                    row.lifecycleDelivered = data.lifetime;
+                    row.lastConfirmedAt = Date.now();
+                    global.StrategyCrossShardSupply?.recordReceipt?.(row.resource,extra,data.at || Date.now());
+                }
+            }
+            return true;
+        }
         if (job.supply) {
-            if (!Number.isInteger(data.shipment) || data.shipment <= (record.lastShipment || 0)) return true;
-            record.lastShipment = data.shipment;
+            migrateSupply(job);
+            if (!Number.isInteger(data.shipment) || data.shipment < 1) return true;
+            const modern = Number.isFinite(data.lifetime) && data.lifetime >= 0;
+            const previous = record.lifecycleDelivered || 0;
+            if (modern && data.lifetime < previous || !modern && data.shipment <= (record.lastShipment || 0)) return true;
+            const delta = modern ? data.lifetime - previous : Math.max(0, Number(data.amount) || 0);
+            if (modern) record.lifecycleDelivered = data.lifetime;
+            record.delivered = (record.delivered || 0) + delta;
+            job.delivered = (job.delivered || 0) + delta;
+            if (delta) global.StrategyCrossShardSupply?.recordReceipt?.(job.resource,delta,data.at || Date.now());
+            const lastShipment = record.lastShipment || 0;
+            record.activityAt = Date.now();
+            const phase = modern ? data.phase : data.loop ? "return" : "retire";
+            const rank = {progress:1,return:2,retire:3}[phase] || 0;
+            if (data.shipment >= Math.max(lastShipment,record.currentShipment || 0)
+                && (data.shipment > lastShipment || rank >= (record.receiptRank || 0))) {
+                record.receiptRank = rank;
+                record.amount = phase === "progress" ? Math.max(0,Number(data.cargo) || 0) : 0;
+                if (phase === "retire") finishSupply(job,data.courier,data.reason || "retired");
+            }
+            record.lastShipment = Math.max(lastShipment,data.shipment);
+            return true;
         }
         let amount = Math.max(0, Number(data.amount) || 0);
         job.delivered = Math.min(job.amount || 0, (job.delivered || 0) + amount);

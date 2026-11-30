@@ -140,6 +140,72 @@ function intel(demand, gateways, at = NOW) {
     assert.equal(jobs.length, 2, "courier cap remains two despite a larger configured value");
     assert.equal(new Set(jobs.map(job => job.resource)).size, 2, "the two jobs carry different resources");
     assert.deepEqual(jobs.map(job => job.resource).sort(), ["L", "XGH2O"], "highest-priority deficits are selected first");
+    assert.ok(jobs.every(job => job.lifetime === true), "automatic jobs are replenished over one courier lifetime");
+    assert.ok(jobs.every(job => !Object.hasOwn(job, "amount")), "automatic lifetime jobs have no fixed total amount");
+}
+
+// Actual receipts newer than a snapshot reduce that snapshot's quote once;
+// after a newer snapshot includes the delivery, it must not be deducted again.
+{
+    const hub = makeRoom("E41S31", {terminal:{XGH2O:5000}});
+    const remote = intel([{resource:"XGH2O", shortage:1000}], {
+        E40S30:{room:"E42S31", distance:1, free:10000},
+    }, NOW);
+    const {ctx} = load({terminals:[hub], intel:remote});
+    ctx.Memory.crossShardSupply.route = {portal:"E40S30", from:hub.name, to:"E42S31"};
+    const job = {enabled:true, returnRoom:"E40S30", sourceRoom:hub.name,
+        targetRoom:"E42S31", resource:"XGH2O"};
+
+    ctx.StrategyCrossShardSupply.recordReceipt("XGH2O", 300, NOW + 1);
+    ctx.StrategyCrossShardSupply.recordReceipt("L", 500, NOW + 1);
+    assert.equal(ctx.StrategyCrossShardSupply.loadLimit(job), 700,
+        "only newer actual receipts for the same resource reduce the current quote");
+
+    ctx.ManagerCrossShard.shardData.shard2[INTEL_KEY] = intel([{resource:"XGH2O", shortage:1000}], {
+        E40S30:{room:"E42S31", distance:1, free:10000},
+    }, NOW + 2);
+    assert.equal(ctx.StrategyCrossShardSupply.loadLimit(job), 1000,
+        "a newer snapshot already includes the receipt and must not be debited twice");
+}
+
+// A retired lifetime cannot reopen against the same intel snapshot. A fresh
+// snapshot with no remaining demand also stays closed; only later demand opens
+// a new lifetime job.
+{
+    const hub = makeRoom("E41S31", {terminal:{XGH2O:5000}});
+    const remote = intel([{resource:"XGH2O", shortage:5000}], {
+        E40S30:{room:"E42S31", distance:1, free:10000},
+    }, NOW);
+    const {ctx} = load({terminals:[hub], intel:remote, now:NOW + 100});
+    ctx.StrategyCrossShardSupply.exec();
+    const key = "supply:XGH2O";
+    const first = ctx.Memory.crossShardHauls[key];
+    assert.ok(first?.lifetime, "initial demand opens a lifetime job");
+
+    // Model the final receipt/retirement state recorded by StrategyCrossShardHaul.
+    first.done = true;
+    first.inFlight = {};
+    ctx.Memory.crossShardSupply.recheckAfter = {XGH2O:NOW + 1};
+    ctx.StrategyCrossShardSupply.recordReceipt("XGH2O", 1250, NOW + 1);
+    ctx.StrategyCrossShardSupply.exec();
+    assert.equal(ctx.Memory.crossShardHauls[key], undefined,
+        "the unchanged snapshot cannot immediately recreate a retired job");
+
+    ctx.ManagerCrossShard.shardData.shard2[INTEL_KEY] = intel([], {
+        E40S30:{room:"E42S31", distance:1, free:10000},
+    }, NOW + 2);
+    ctx.Game.time += 100;
+    ctx.StrategyCrossShardSupply.exec();
+    assert.equal(ctx.Memory.crossShardHauls[key], undefined,
+        "a fresh snapshot with no deficiency does not create another courier job");
+
+    ctx.ManagerCrossShard.shardData.shard2[INTEL_KEY] = intel([{resource:"XGH2O", shortage:1000}], {
+        E40S30:{room:"E42S31", distance:1, free:10000},
+    }, NOW + 3);
+    ctx.Game.time += 100;
+    ctx.StrategyCrossShardSupply.exec();
+    assert.ok(ctx.Memory.crossShardHauls[key]?.lifetime,
+        "a newer snapshot with a remaining shortage opens the next lifetime job");
 }
 
 // Expired shard-2 snapshots cannot authorize route selection or dispatch.
