@@ -164,6 +164,7 @@ function loadStation(extra) {
         Creep: function () {},
         RoomPosition: function (x, y, roomName) { return makePos(x, y, roomName); },
         StationMineral: { stationName: "stationMineral" },
+        _: { values: obj => Object.values(obj || {}) },
         ManagerCreeps: { calcBodyPart: obj => Object.keys(obj).flatMap(k => Array(obj[k]).fill(k)) },
         StationHive: { trySpawn: () => undefined },
         // `outerDefenseLairGroups` 用 PathFinder 算「窝 ↔ 窝」的真实寻路距离来决定分组；
@@ -758,6 +759,9 @@ assert.ok(!/defenseLairIds === undefined && cnt\[g\] > least/.test(stationSource
     const memCfg = ctx.StationSources.getOuterHarDefenseBodyConfig(true, undefined, "E53S22");
     assert.equal(memCfg.kind, "rangedKiter", "无视野也必须按最后目击画像选 kiter");
     assert.equal(memCfg.body.filter(p => p === "ranged_attack").length, 5);
+    assert.ok(/state\?\.count >= 2/.test(stationSource)
+        && /isUnboostedRangedPairMemory\(targetName\)/.test(stationSource),
+        "纯 RA 组合（无 duo）不能被 duo 早退挡住，必须继续走 rangedKiter");
 
     // Kiter：3 格外保持距离，优先打 3RA 的 a；每 tick 自奶。
     const creep = makeCreep(ctx, {x:45, y:31, hits:1000, hitsMax:1200,

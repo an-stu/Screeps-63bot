@@ -1,3 +1,14 @@
+## v0.78.434 — 纯 RA 双怪不再被 duo 早退挡住
+
+- E53S22 两只纯 RA/RA 混合 Invader 没有 `state.duo`，`trySpawnOuterDefenser`
+  在多敌分支里直接 `return trySpawnOuterInvaderDuo(...)`（返回 null），导致
+  kiter 永远派不出来。现在：
+  · 有 duo → 仍走专项 duo；
+  · count=2 且是未强化 RA 组合（有视野或最后目击画像）→ 继续走 rangedKiter；
+  · 3 只及以上仍只等专项判定，不落回普通无限补员。
+- 这是 E53S21 spawn 空闲、能量满却一直不出兵的直接原因。
+- 回归：`outer-defense`/`outer-retreat-policy` 更新断言。
+
 ## v0.78.433 — kiter 失视野画像 + defense pre-pass 清孵化失败
 
 - E53S22 当前无视野：`trySpawnOuterDefenser` 原来只能回退近战体型。

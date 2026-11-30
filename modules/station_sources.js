@@ -6246,7 +6246,15 @@ let pro = {
         let retreat = pro.outerRetreatState(targetName);
         if (retreat?.count >= 2 || (harRoom && pro.outerInvaderCount(harRoom) >= 2)) {
             const state = harRoom ? pro.outerRetreatCheck(harRoom) : retreat;
-            if (state?.count >= 2) return pro.trySpawnOuterInvaderDuo(targetName, spawnRoom, state);
+            if (state?.count >= 2) {
+                // 近战+heal 双怪走 duo 专队；纯 RA 双怪（E53S22）没有 duo，
+                // 但允许继续走后面的 rangedKiter；3 只及以上仍然只等专项判定。
+                if (state.duo) return pro.trySpawnOuterInvaderDuo(targetName, spawnRoom, state);
+                let pair = state.count === 2 && (harRoom
+                    ? pro.isUnboostedRangedPair(harRoom, pro.defenseHostiles(harRoom))
+                    : pro.isUnboostedRangedPairMemory(targetName));
+                if (!pair) return null;
+            }
         }
         let sourceMemory = Memory.rooms[targetName];
         let data = sourceMemory && sourceMemory[pro.stationName]

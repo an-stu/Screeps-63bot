@@ -112,7 +112,7 @@ assert.ok(/if \(outerRetreat\) \{[\s\S]{0,220}?continue;/.test(strat),
 // ⑥ 多个 Invader 只走有上限的专项派兵，不能落回普通无限补员。
 assert.ok(/retreat\?\.count >= 2 \|\| \(harRoom && pro\.outerInvaderCount\(harRoom\) >= 2\)/.test(code),
     "实时视野和撤退缓存都必须拦截普通派兵逻辑");
-assert.ok(/if \(state\?\.count >= 2\) return pro\.trySpawnOuterInvaderDuo\(targetName, spawnRoom, state\);/.test(code),
+assert.ok(/if \(state\?\.count >= 2\) \{[\s\S]{0,260}?state\.duo\).*trySpawnOuterInvaderDuo/.test(code),
     "多个敌人只允许专项判定派兵");
 assert.ok(/if \(invaders\.length >= 2\) return 1;/.test(code),
     "≥2 时编制最多只需要单只防守爬");
