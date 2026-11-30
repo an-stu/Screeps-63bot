@@ -1062,6 +1062,7 @@ Creep.prototype.coreBuster = function () {
 
 Creep.prototype.outerDefense = function () {
     let task = this.headTask();
+    if (task && task.rangedKiter) return pro.outerDefenseRangedKiter(this, task);
     let retreat = task && pro.outerRetreatCheck(task.roomName);
     const atMine = task && this.room.name === task.roomName;
     if (retreat && atMine) this.memory.outerHealAfterInvader = true;
@@ -2164,6 +2165,21 @@ let pro = {
      *
      * @return {{body: string[], boostRes: Object}}
      */
+    /** 两只未强化、都会 RA 的 Invader（E53S22 型）：专门用 RCL4 可造的 RA kiter。 */
+    isUnboostedRangedPair(room, hostiles) {
+        if (!room || !hostiles || hostiles.length !== 2) return false;
+        let invaders = hostiles.filter(c => c.owner && c.owner.username == "Invader");
+        if (invaders.length !== 2) return false;
+        if (pro.defenseHostileStructures(room).some(s => s.structureType == STRUCTURE_TOWER
+            || s.structureType == STRUCTURE_RAMPART || s.structureType == STRUCTURE_INVADER_CORE
+            || s.structureType == STRUCTURE_KEEPER_LAIR)) return false;
+        for (let c of invaders) {
+            if (!c.body || !c.body.length || c.body.some(p => p.boost)) return false;
+            if (!c.body.some(p => p.hits !== 0 && p.type == RANGED_ATTACK)) return false;
+            if (c.body.some(p => p.hits !== 0 && p.type == HEAL)) return false;
+        }
+        return true;
+    },
     getOuterHarDefenseBodyConfig(isInvader, harRoom) {
         // invader 4~5 人小队是**远程风筝**打法：纯近战追不上（对方保持 3+ 格
         // 边退边打，我们一格都摸不到），实测被活活磨死。防守改远程对射：
@@ -2213,6 +2229,12 @@ let pro = {
             return isInvader ? meleeBody() : smallBody();
         }
 
+        if (isInvader && pro.isUnboostedRangedPair(harRoom, hostiles)) {
+            // E53S22 实测：2T5M3RA + 2T5M1RA1W1A，两只未强化 RA 怪。
+            // 它们会把纯近战/大 squad 风筝死；RCL4 出兵房只有 1300 能量，
+            // 用 5RA+1HEAL+6MOVE = 1300：50 dps + 12 自奶、满速风筝。
+            return {kind:"rangedKiter", body: ManagerCreeps.calcBodyPart({[MOVE]:6, [HEAL]:1, [RANGED_ATTACK]:5}), boostRes:{}};
+        }
         if (isInvader && hostiles.filter(e => e.owner.username == "Invader").length >= 2) {
             return squadBody();
         }
@@ -3352,6 +3374,49 @@ let pro = {
             if (travel < rank || (travel === rank && (!best || c.name < best.name))) { best = c; rank = travel; }
         }
         return best;
+    },
+    /**
+     * 特化 RA 风筝手（E53S22 两只未强化 RA Invader）：
+     *   · 每 tick 自奶（HEAL 一直进行）；
+     *   · 优先打 RANGED_ATTACK 最高的目标（3RA 那只）；
+     *   · 任何一只敌人进入 2 格内 → 反向风筝到 3 格外；
+     *   · 目标在 3 格外时向它靠到 3 格，不贴脸。
+     * 击杀顺序与体型由 getOuterHarDefenseBodyConfig 的 rangedKiter 分支决定。
+     */
+    outerDefenseRangedKiter(creep, task) {
+        if (!creep || !task) return;
+        if (creep.room.name != task.roomName) {
+            creep.goTo(new RoomPosition(25, 25, task.roomName));
+            return;
+        }
+        // HEAL 每 tick 都按下；满血时无副作用。
+        creep.heal(creep);
+        let live = pro.defenseHostiles(creep.room)
+            .filter(c => c.owner && c.owner.username == "Invader" && pro.outerInvaderIsAggressive(c));
+        if (!live.length) {
+            return creep.popTask().addTask([UtilsTask.taskData("recycleCreep")]).execLastTask();
+        }
+        let stats = live.map(pro.outerInvaderDuoStats)
+            .sort((a,b) => b.ranged - a.ranged || b.attack - a.attack || (a.id < b.id ? -1 : 1));
+        let primary = live.find(c => c.id === stats[0].id);
+        let inRange = creep.pos.getRangeTo(primary) <= 3 ? primary
+            : live.filter(c => creep.pos.getRangeTo(c) <= 3)
+                .sort((a,b) => stats.findIndex(s => s.id == a.id) - stats.findIndex(s => s.id == b.id))[0];
+        if (inRange) creep.rangedAttack(inRange);
+
+        let nearest = live.slice().sort((a,b) => creep.pos.getRangeTo(a) - creep.pos.getRangeTo(b))[0];
+        let nearestRange = creep.pos.getRangeTo(nearest);
+        if (nearestRange < 3) {
+            let step;
+            if (typeof PathFinder != "undefined" && PathFinder.search) {
+                let result = PathFinder.search(creep.pos, {pos:nearest.pos, range:3},
+                    {flee:true, maxRooms:1});
+                step = result && result.path && result.path[0];
+            }
+            if (step) creep.moveTo(new RoomPosition(step.x, step.y, creep.room.name), {range:0, reusePath:4});
+        } else if (creep.pos.getRangeTo(primary) > 3) {
+            creep.moveTo(primary, {range:3, reusePath:8});
+        }
     },
     fightOuterInvaderDuo(creep, task, state) {
         const hostiles = pro.defenseHostiles(creep.room);
@@ -6215,9 +6280,21 @@ let pro = {
         let defenseCapacity = typeof spawnRoom.getEnergyCapacityAvailable == "function"
             ? spawnRoom.getEnergyCapacityAvailable() : spawnRoom.energyCapacityAvailable;
         if (defenseCost > defenseCapacity) {
-            let pairs = Math.max(1, Math.floor((defenseCapacity - BODYPART_COST[HEAL])
-                / (BODYPART_COST[MOVE] + BODYPART_COST[ATTACK])));
-            cfg = {body: ManagerCreeps.calcBodyPart({[MOVE]: pairs, [ATTACK]: pairs, [HEAL]: 1}), boostRes: {}};
+            if (cfg.kind == "rangedKiter") {
+                // 低容量出兵房也保持 RA kiter 比例，缩到付得起的规模。
+                let ra = 5, move = 6, heal = 1;
+                let cost = () => ra * BODYPART_COST[RANGED_ATTACK] + move * BODYPART_COST[MOVE] + heal * BODYPART_COST[HEAL];
+                while (cost() > defenseCapacity && move > 1) move--;
+                while (cost() > defenseCapacity && ra > 1) ra--;
+                cfg = cost() <= defenseCapacity && ra >= 2
+                    ? {kind:"rangedKiter", body: ManagerCreeps.calcBodyPart({[MOVE]:move, [HEAL]:heal, [RANGED_ATTACK]:ra}), boostRes:{}}
+                    : null;
+            } else {
+                let pairs = Math.max(1, Math.floor((defenseCapacity - BODYPART_COST[HEAL])
+                    / (BODYPART_COST[MOVE] + BODYPART_COST[ATTACK])));
+                cfg = {body: ManagerCreeps.calcBodyPart({[MOVE]: pairs, [ATTACK]: pairs, [HEAL]: 1}), boostRes: {}};
+            }
+            if (!cfg) return;
         }
         // 出生即定岗：接替兵**继承**被接替者的岗位（它接的就是这个岗），补员兵挑
         // 当时人最少的那组。岗位连同「离这组窝最近的矿点」一起写进任务，见
@@ -6225,6 +6302,8 @@ let pro = {
         let assign = pro.outerDefenseAssignmentForSpawn(harRoom, front, replacingFront);
         let assignOps = assign.group === undefined
             ? undefined : { defenseGroup: assign.group, defenseLairIds: assign.lairIds };
+        if (cfg.kind == "rangedKiter")
+            assignOps = Object.assign({}, assignOps || {}, {rangedKiter:true});
         let tasks = pro.generatorOuterHarDefenseTask(assign.station || data, assignOps);
         if (cfg.boostRes && _.keys(cfg.boostRes).length) {
             if (StationLab.boostAble(spawnRoom, cfg.boostRes)) {

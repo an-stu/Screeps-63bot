@@ -1,3 +1,19 @@
+## v0.78.432 — E53S22 特化 RA kiter（5RA+1HEAL+6MOVE）
+
+- 用户 2026-11-30：shard2/E53S22 是两只未强化 RA Invader
+  （2T5M3RA + 2T5M1RA1W1A），主房 E53S21 只有 RCL4/1300 能量、无 lab。
+- 新增识别 `isUnboostedRangedPair`：两只 Invader、都带活体 RA、无 HEAL、
+  无 boost、无 tower/lair/core → 不再生成 22RA 大 squad 或近战回落，
+  改为 5 RANGED_ATTACK + 1 HEAL + 6 MOVE（正好 1300 能量）。
+- 新行为 `outerDefenseRangedKiter`：
+  · 每 tick `heal(self)`（HEAL 持续进行）；
+  · 优先打 RANGED_ATTACK 最高的目标（3RA 那只）；
+  · 任何敌人进入 2 格内 → 用 PathFinder flee 撤到 3 格外；
+  · 目标在 3 格外 → 靠到 3 格，不贴脸；
+  · 清完 Invader 后回主房 recycle。
+- 低容量出兵房按相同比例缩小 RA/MOVE；仍不够则回退近战。
+- 回归：`outer-defense` 覆盖体型选择、优先目标、自奶与 2 格内后撤。
+
 ## v0.78.431 — 修墙 worker 移动到 3 格内即可
 
 - 用户 2026-11-30：build/repair 有作用距离（3 格），worker 不需要贴到目标格。

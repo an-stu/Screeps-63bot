@@ -164,6 +164,7 @@ function loadStation(extra) {
         Creep: function () {},
         RoomPosition: function (x, y, roomName) { return makePos(x, y, roomName); },
         StationMineral: { stationName: "stationMineral" },
+        ManagerCreeps: { calcBodyPart: obj => Object.keys(obj).flatMap(k => Array(obj[k]).fill(k)) },
         StationHive: { trySpawn: () => undefined },
         // `outerDefenseLairGroups` 用 PathFinder 算「窝 ↔ 窝」的真实寻路距离来决定分组；
         // 桩只要返回一条有长度的路径即可（测试只关心分组/是否重算，不关心具体数值）。
@@ -728,6 +729,49 @@ assert.ok(!/defenseLairIds === undefined && cnt\[g\] > least/.test(stationSource
                                                     { ...lateEast, ticksToSpawn: 10 }]);
     assert.equal(after.id, before.id,
         "倒计时变化不得让分工漂移（否则两只爬会互换窝、白走 30 多格）");
+}
+
+
+// 2026-11-30 E53S22：两只未强化 RA Invader（2T5M3RA + 2T5M1RA1W1A）。
+// RCL4 出兵房必须选 5RA+1HEAL+6MOVE 的特化 kiter，而不是 22RA 大 squad/近战回落。
+{
+    const ctx = loadStation();
+    const parts = (type,n) => Array.from({length:n},()=>({type,hits:100}));
+    const invader = (id,x,y,body) => ({id, body, hits:1000, hitsMax:1000, owner:{username:"Invader"}, pos:makePos(x,y,"E53S22")});
+    const hostiles = [
+        invader("a",45,28,[...parts("tough",2),...parts("move",5),...parts("ranged_attack",3)]),
+        invader("b",48,31,[...parts("tough",2),...parts("move",5),...parts("ranged_attack",1),...parts("work",1),...parts("attack",1)]),
+    ];
+    const room = {name:"E53S22", getHostileCreeps:()=>hostiles, getHostileStructures:()=>[]};
+    const cfg = ctx.StationSources.getOuterHarDefenseBodyConfig(true, room);
+    assert.equal(cfg.kind, "rangedKiter", "两只未强化 RA Invader 必须走 kiter 体型");
+    const count = type => cfg.body.filter(p => p === type).length;
+    assert.equal(count("ranged_attack"), 5);
+    assert.equal(count("heal"), 1);
+    assert.equal(count("move"), 6);
+    assert.equal(cfg.body.reduce((n,p)=>n+({move:50,heal:250,ranged_attack:150}[p]||0),0), 1300,
+        "RCL4 1300 能量内满配 kiter");
+
+    // Kiter：3 格外保持距离，优先打 3RA 的 a；每 tick 自奶。
+    const creep = makeCreep(ctx, {x:45, y:31, hits:1000, hitsMax:1200,
+        body:[...parts("move",6),{type:"heal",hits:100},{...parts("ranged_attack",5)}]});
+    creep.pos.roomName = "E53S22";
+    creep.room = {name:"E53S22", getHostileCreeps:()=>hostiles};
+    const kiterTask = {taskName:"outerDefense", roomName:"E53S22", id:"src", rangedKiter:true};
+    creep.memory = {role:"outerHarvestDefenser", tasks:[kiterTask]};
+    creep.headTask = () => kiterTask;
+    ctx.Creep.prototype.outerDefense.call(creep);
+    assert.ok(creep.calls.some(c=>c[0]==="heal" && c[1]==="self"), "kiter 必须持续自奶");
+    assert.ok(creep.calls.some(c=>c[0]==="rangedAttack" && c[1]==="a"), "优先打 RANGED_ATTACK 最高的 a");
+    assert.ok(!creep.calls.some(c=>c[0]==="rangedAttack" && c[1]==="b"), "3RA 未死前不打 b");
+
+    // 敌人进入 2 格内 → 反向风筝；仍然自奶+输出。
+    hostiles[1].pos = makePos(47,31,"E53S22");
+    creep.calls.length = 0;
+    ctx.PathFinder = {search:()=>({path:[{x:44,y:31}]})};
+    ctx.Creep.prototype.outerDefense.call(creep);
+    assert.ok(creep.calls.some(c=>c[0]==="moveTo"), "2 格内必须后撤风筝");
+    assert.ok(creep.calls.some(c=>c[0]==="heal" && c[1]==="self"), "风筝时继续自奶");
 }
 
 console.log("outer defense checks passed");
