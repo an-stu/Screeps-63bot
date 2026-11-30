@@ -1,3 +1,19 @@
+## v0.78.445 — Invader 防守操作未接敌过期后允许一次重试
+
+- 用户 2026-11-30：shard2/E57S29 为什么不派 defenser。
+- 根因：新 `OuterInvaderDefense` 的运营记录 `outerInvaderOperation` 在上一波
+  防守爬未到场时被 `settleAbsent` 标成 `expired-unconfirmed`（E57S29:
+  78480838 派出 `shard2_78480838_9` 后失联）。`observe` 只在 roster 出现**新
+  id** 时建新 op，同一只 Invader 继续在房里时不会重启；`dispatch` 见
+  `op.result` 直接 `handled`，把 legacy 兜底也压掉 ⇒ 永远不派。
+- 修复：同一 roster、从未接敌、`expired-unconfirmed` 的操作允许重试**一次**
+  （`attempt` 计数，最多 2 波）；没有视野且 scout 反复死时，可以用仍有效的
+  内存 intel 直接重启一次，不再死等 `needsScout`。
+- 仍保持“已接敌/成员损失不自动补波”的防送兵语义；只有从未接触的空白失败
+  才会重试。
+- 测试：outer-invader-operation 增加同 roster 重试一次、无视野 dispatch
+  从内存 intel 重启并派出 outerHarvestDefenser 的用例。
+
 ## v0.78.444 — 满载外矿车撤退期仍可回主房卸货
 
 - 用户 2026-11-30：shard2/E48S30 的 `shard2_78478268_3` 和 `shard2_78478025_2`

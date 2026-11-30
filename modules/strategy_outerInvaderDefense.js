@@ -4,6 +4,9 @@ const MAX_HISTORY = 40;
 const INTEL_REFRESH = 40;
 const SCOUT_WAIT = 220;
 const FIGHT_MARGIN = 35;
+// 一次「没接触到敌人就过期」的进攻可以重试一次；再失败说明路线/敌情不适合
+// 继续填兵，停止，避免无限送防守爬。
+const MAX_UNCONFIRMED_RETRIES = 1;
 const ROLE = "outerHarvestDefenser";
 const SCOUT = "outerInvaderScout";
 const dangerous = u => u && (u.a > 0 || u.r > 0);
@@ -64,11 +67,23 @@ function observe(room, hostiles = hostileCreeps(room)) {
     }
     if (active || unknown) {
         const roster = invaders.map(c => c.id);
-        const started = !op || (op.result && (!op.roster.length || roster.some(id => !op.roster.includes(id))));
+        // E57S29 实测：同一批 Invader 仍在，但上一波防守爬没到场就被
+        // settleAbsent 标成 expired-unconfirmed；旧逻辑只在 roster 出现**新 id**
+        // 时才建新 op，导致 dispatch 永远 handled、legacy 也不兜底 —— 一只
+        // defenser 都生不出来。允许「同 roster、且从未接敌」的过期操作重试一次。
+        const reportRow = op && report(op);
+        const retryUnconfirmed = op && op.result === "expired-unconfirmed"
+            && op.roster.length && roster.every(id => op.roster.includes(id))
+            && (op.attempt || 1) <= MAX_UNCONFIRMED_RETRIES
+            && (!reportRow || !reportRow.engaged);
+        const started = !op
+            || (op.result && (!op.roster.length || roster.some(id => !op.roster.includes(id))))
+            || retryUnconfirmed;
         if (started || !op.result && roster.some(id => !op.roster.includes(id))) {
             if (op && !op.result) finish(op, "enemy-reinforced");
             const row = history(room.name, intel);
-            mem.outerInvaderOperation = {id:row.id, roster, until:intel.until, names:[]};
+            mem.outerInvaderOperation = {id:row.id, roster, until:intel.until, names:[],
+                attempt: retryUnconfirmed ? (op.attempt || 1) + 1 : 1};
         }
     } else if (!mixed && op) {
         finish(op, op.engaged ? "clear-after-contact" : "clear-observed");
@@ -135,9 +150,30 @@ function dispatch(name, home, room, makeTasks) {
     const handled = {handled:true};
     const mem = roomMemory(name);
     const intel = room ? observe(room) : mem.outerInvaderIntel;
-    const op = mem.outerInvaderOperation;
-    if (!room) settleAbsent(name);
-    if (needsScout(name, room)) {
+    let op = mem.outerInvaderOperation;
+    let restarted = false;
+    if (!room) {
+        settleAbsent(name);
+        op = mem.outerInvaderOperation;
+        // E57S29：上一波没到场（expired-unconfirmed）后 scout 也可能反复死，
+        // 不能一直卡在 needsScout 里。只要 intel 仍有效、同一批威胁、且从未接敌，
+        // 允许基于内存 intel 重启一次进攻，不再等下一次视野。
+        if (op?.result === "expired-unconfirmed" && intel
+            && intel.until > Game.time && !intel.unknown && !intel.mixed
+            && (op.attempt || 1) <= MAX_UNCONFIRMED_RETRIES) {
+            const roster = (intel.units || []).filter(dangerous).map(u => u.id);
+            const reportRow = report(op);
+            if (roster.length && roster.every(id => op.roster.includes(id))
+                && (!reportRow || !reportRow.engaged)) {
+                const row = history(name, intel);
+                mem.outerInvaderOperation = {id:row.id, roster, until:intel.until, names:[],
+                    attempt:(op.attempt || 1) + 1};
+                op = mem.outerInvaderOperation;
+                restarted = true;
+            }
+        }
+    }
+    if (!restarted && needsScout(name, room)) {
         scout(name, home);
         return handled;
     }

@@ -202,6 +202,61 @@ function makeDefenseTask(call) { return call.tasks[0]; }
     assert.deepEqual(world.spawnCalls[0].body, [C.MOVE]);
 }
 
+// An operation that expired before contact (same roster still alive) gets exactly one retry.
+{
+    const world = load();
+    const {ctx} = world;
+    const home = makeHome(ctx);
+    const roomName = "E31S30";
+    addSourceMemory(ctx, roomName, home.name);
+    const hostile = invader("inv-x", 13, 10,
+        {a:0, r:1, h:0, m:2, ranged:10, hp:1000, boosts:[], until:ctx.Game.time + 2000}, roomName);
+    const room = makeRoom(roomName, [hostile]);
+    ctx.Game.rooms[roomName] = room;
+    ctx.OuterInvaderDefense.observe(room);
+    const first = ctx.Memory.rooms[roomName].outerInvaderOperation;
+    assert.equal(first.attempt, 1);
+    first.result = "expired-unconfirmed";
+    nextTick(ctx);
+    ctx.OuterInvaderDefense.observe(room);
+    const retried = ctx.Memory.rooms[roomName].outerInvaderOperation;
+    assert.notEqual(retried.id, first.id, "same roster + expired-unconfirmed must start a new operation");
+    assert.equal(retried.attempt, 2, "retry attempt is recorded");
+    assert.equal(retried.result, undefined, "retry operation is active again");
+
+    retried.result = "expired-unconfirmed";
+    nextTick(ctx);
+    ctx.OuterInvaderDefense.observe(room);
+    assert.equal(ctx.Memory.rooms[roomName].outerInvaderOperation.id, retried.id,
+        "only one unconfirmed retry is allowed; no endless respawn waves");
+}
+
+// No vision: an unconfirmed operation can restart from still-valid memory intel
+// and spawn a defender without waiting for the repeatedly-dying scout.
+{
+    const world = load();
+    const {ctx} = world;
+    const home = makeHome(ctx);
+    const roomName = "E32S30";
+    addSourceMemory(ctx, roomName, home.name);
+    const hostile = invader("inv-y", 13, 10,
+        {a:0, r:1, h:0, m:2, ranged:10, hp:1000, boosts:[], until:ctx.Game.time + 2000}, roomName);
+    const room = makeRoom(roomName, [hostile]);
+    ctx.Game.rooms[roomName] = room;
+    ctx.OuterInvaderDefense.observe(room);
+    const op = ctx.Memory.rooms[roomName].outerInvaderOperation;
+    op.result = "expired-unconfirmed";
+    delete ctx.Game.rooms[roomName];       // no vision
+    nextTick(ctx);
+    const makeTasks = (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
+        roomName, outerInvaderOrder:ops.outerInvaderOrder}];
+    const result = ctx.OuterInvaderDefense.dispatch(roomName, home, undefined, makeTasks);
+    assert.ok(result.name, "unconfirmed defense must retry from memory intel without vision");
+    assert.equal(world.spawnCalls.length, 1);
+    assert.equal(world.spawnCalls[0].role, "outerHarvestDefenser");
+    assert.equal(ctx.Memory.rooms[roomName].outerInvaderOperation.attempt, 2);
+}
+
 // The first member cannot leave or attack before the complete pair has spawned and assembled.
 {
     const world = load();
