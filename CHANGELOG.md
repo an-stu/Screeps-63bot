@@ -1,3 +1,34 @@
+## v0.78.455 — W31N51 前哨优先：scout 未派出时暂缓 worker 占 spawn
+
+- 修墙 worker 编制 6 后，W31N51 的 spawn 会连续排满，1-MOVE 前哨永远排不上；
+  `workerManager` 在 W31N52 无视野且 `scoutSentAt` 过期时先让出 spawn，
+  由 CrossShardGarrison.audit 派 scout；scout 派出后立即恢复正常 worker 补员。
+- 仅 W31N51/shard2 生效，且本 tick 能量 ≥50 才让位，避免低能时把唯一 spawn 锁死。
+
+## v0.78.454 — W31N52 前哨 scout 清除 spawnFailure 粘滞
+
+- W31N51 的 spawn 刚孵完 worker 时可能留下本 tick 的 `spawnFailure`，
+  1-MOVE 前哨 scout（50 能量）会被 `trySpawn` 静默挡掉，`scoutSentAt`
+  永远不写，W31N52 一直没有视野。
+- 前哨出兵前先 `room.spawnFailure=false`；只在需要补前哨时执行，不影响
+  其它房/其它角色。测试沿用 garrison 全量。
+
+## v0.78.453 — W31N52 前哨 tripwire；worker 用本地 LH，不再跨 shard 拉 T3
+
+- 用户 2026-12-01：四人 R2H2 能打对面单独的一体机 hydralisk，且有双 tower
+  集火；sf 期间先不跨 shard；W31N52 放 scouter，只有看到 hydralisk 才派队；
+  worker 不需要 T3boost，用 shard2 其他房间 LH 经 terminal 传。
+- `CrossShardGarrison.audit` 增加 `scoutRoom`（W31N51 默认 W31N52）：
+  · W31N52 无视野时从 W31N51 派 1-MOVE `outerInvaderScout`（garrisonTripwire）；
+  · scout 到房后把玩家敌编写入 `Memory.rooms.W31N52.garrisonScout`，报告
+    180 tick 内且含 hydralisk（玩家 RA≥3 + HEAL≥1）才把 `tripwire` 置真；
+  · `open = (W31N51 有敌 || tripwire) && safeMode<=lead`，sf 期间仍然不开闸。
+- worker 特殊 boost 从 XLH2O(T3) 降为 **LH(T1)**：`boostAbleLevel(...,0)`；
+  不再消耗 T3。已停用 W31N55→W31N51 的跨 shard XLH2O haul，并从
+  shard2/E34S29 terminal `send(3000 LH → W31N51)`。
+- 测试：garrison 增加 W31N52 tripwire（hydralisk 开闸 / clear 不开 / 过期不开）；
+  全量通过。
+
 ## v0.78.452 — 驻军只在仍被攻击时开闸，避免敌人走了还派 T3
 
 - 用户 2026-12-01：每隔一段时间检查，如果还被打再派小队。

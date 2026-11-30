@@ -487,8 +487,36 @@ Creep.prototype.outerInvaderScout = function () {
         if (room) {
             if (!Memory.rooms[room.name]?.stationSources) global.ManagerRooms?.refreshRoom?.(room);
             StationSources.outerInvaderCount(room);
+            // 前哨报告：W31N52 等中立房只靠 1-MOVE scout 取视野。这里记录
+            // 所有玩家敌对爬（不只是 NPC Invader），供 CrossShardGarrison
+            // 判断“看到 hydralisk 才派跨 shard 四人小队”。
+            let hostilesNow = hostileCreeps(room);
+            let enemies = hostilesNow.map(c => {
+                let body = (c.body || []).filter(p => p.hits > 0);
+                let cnt = type => body.filter(p => p.type === type).length;
+                return {
+                    name: c.name,
+                    owner: c.owner && c.owner.username,
+                    x: c.pos && c.pos.x, y: c.pos && c.pos.y, hits: c.hits,
+                    attack: cnt(ATTACK), ranged: cnt(RANGED_ATTACK), heal: cnt(HEAL),
+                    boosts: Array.from(new Set(body.filter(p => p.boost).map(p => p.boost))),
+                };
+            });
+            roomMemory(room.name).garrisonScout = {
+                tick: Game.time,
+                hydralisk: enemies.some(e => e.owner && e.owner !== "Invader"
+                    && e.owner !== "Source Keeper" && e.ranged >= 3 && e.heal >= 1),
+                enemies,
+            };
             const intel = observe(room);
             danger = !!intel && (intel.unknown || intel.mixed || intel.units.some(dangerous));
+            if (!danger && task.garrisonTripwire) {
+                // 前哨常驻：无威胁时留在目标房持续提供视野/刷新报告，
+                // 而不是照普通 outer scout 一样立刻回收。
+                if (this.pos.getRangeTo(new RoomPosition(25, 25, room.name)) > 8)
+                    this.moveTo(new RoomPosition(25, 25, room.name), {range: 8, reusePath: 20});
+                return;
+            }
         }
         const home = Memory.rooms[task.home];
         if (home?.outerInvaderScout === this.name) delete home.outerInvaderScout;

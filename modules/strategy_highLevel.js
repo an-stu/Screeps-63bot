@@ -150,6 +150,15 @@ let pro = {
         return Math.max(cap, special);
     },
     workerManager(room) {
+        // W31N51：W31N52 前哨没视野且 scout 未派出时，先把 spawn 让给
+        // 50 能量的 1-MOVE tripwire；否则 6 只修墙 worker 会连续占满 spawn，
+        // scout 永远排不上（用户 2026-12-01 要求的前哨视野）。
+        if (room.name === "W31N51" && Game.shard.name === "shard2" && !Game.rooms.W31N52) {
+            let cfg = Memory.crossShardGarrisons && Memory.crossShardGarrisons.W31N51;
+            if (cfg && cfg.active !== false && (room.currentEnergyAvailable === undefined
+                ? room.energyAvailable : room.currentEnergyAvailable) >= 50
+                && (!cfg.scoutSentAt || Game.time - cfg.scoutSentAt > 150)) return;
+        }
         // 空 hive 保护：hive 缺口大且可用能量很低时不再生 worker，
         // 把 spawn 能量留给 keeper 和 bootstrap carrier（E53S21 教训）。
         //
@@ -194,9 +203,10 @@ let pro = {
             if (Utils.getBodyEnergyNeed(body) > pro.spawnTickBudget(room)) return;
             let partCnt = body.filter(e => e == WORK).length;
             let specialBoost = global.StationDefense?.repairWorkerBoost?.(room) === true;
-            // 普通房修墙不 boost（用户 11-03）；W31N51 特殊房允许 T3 build boost。
+            // 普通房修墙不 boost（用户 11-03）；W31N51 特殊房允许 build boost，
+            // 但用户 2026-12-01 明确先用 shard2 本地的 LH（T1），不消耗 T3 XLH2O。
             let boostLevel = noBoost ? -1 : (global.StationLab
-                ? StationLab.boostAbleLevel(room, "build", partCnt, specialBoost ? 2 : 1) : -1);
+                ? StationLab.boostAbleLevel(room, "build", partCnt, specialBoost ? 0 : 1) : -1);
             let isBoost = !noBoost && (specialBoost || room.creeps("carrier").length) && boostLevel >= 0;
             if (LOCAL_SHARD_NAME == "6g3y-station") isBoost = false
             // 全灭房：先解除本 tick 的粘滞标记（同 pass 里 keeper 大概率刚因付不起

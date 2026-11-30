@@ -904,6 +904,24 @@ const garrisonPro = {
         if(cfg.audit&&Game.time-cfg.audit.tick<20)return;
         const safe=room.controller.safeMode||0;
         const lead=Math.min(GARRISON_MAX_LEAD,Math.max(650,Number(cfg.leadTicks)||GARRISON_MAX_LEAD));
+        // W31N51 的前哨：W31N52 中立房没有常驻视野，用 1-MOVE scout
+        // 周期取视野；只有报告里出现 hydralisk 才把 tripwire 置真。
+        const scoutRoom=cfg.scoutRoom||(cfg.roomName==="W31N51"?"W31N52":null);
+        let tripwire=false;
+        if(scoutRoom){
+            const report=Memory.rooms&&Memory.rooms[scoutRoom]&&Memory.rooms[scoutRoom].garrisonScout;
+            tripwire=!!(report&&Game.time-report.tick<=180&&report.hydralisk);
+            if(!Game.rooms[scoutRoom]&&global.StationHive&&room.spawn&&room.spawn.length
+                &&(!cfg.scoutSentAt||Game.time-cfg.scoutSentAt>150)){
+                // 同一 tick 别的角色失败可能留下 spawnFailure 粘滞标记；
+                // 1-MOVE scout 只有 50 能量，不能被它静默挡掉。
+                room.spawnFailure=false;
+                const scout=StationHive.trySpawn(room,cfg.roomName,[MOVE],"outerInvaderScout",
+                    [{taskName:"outerInvaderScout",roomName:scoutRoom,home:cfg.roomName,
+                        arriveBy:Game.time+120,garrisonTripwire:true}]);
+                if(scout)cfg.scoutSentAt=Game.time;
+            }
+        }
         const hostiles=garrisonHostiles(room), units=this.units(cfg.roomName);
         const fighters=units.filter(c=>this.spec(c).taskName==="crossShardGarrison");
         const members=fighters.map(c=>[this.spec(c).slot,c.name,c.ticksToLive??1500,c.room.name===cfg.roomName,this.spec(c).wave]);
@@ -918,6 +936,7 @@ const garrisonPro = {
             garrison:inRoom.length,garrisonNames:inRoom.map(c=>c.name),garrisonReady:inRoom.filter(c=>garrisonBodyReady(c,this.spec(c).slot)).length,
             inTransit:fighters.length-inRoom.length,towers:(room.tower||[]).map(t=>t.store[RESOURCE_ENERGY]||0),
             lastHostileTick:hostiles.length?Game.time:(cfg.audit?.lastHostileTick||0),dispatchWindow:lead,
+            tripwire,scoutRoom,
         };
         if (hostiles.length) cfg.lastAttack=Object.assign({tick:Game.time}, {
             creeps:hostiles.slice(0,8).map(c=>[c.owner?.username,c.name,c.pos.x,c.pos.y,
@@ -927,7 +946,7 @@ const garrisonPro = {
             func:"crossShardGarrisonPlan",data:{roomName:cfg.roomName,targetShard:cfg.targetShard,
                 // 用户 2026-12-01：只有仍被攻击才开闸。之前只看 safe mode
                 // 剩余，敌人已经走了也会在 sf 快结束时白派一队 T3。
-                observedAt:Date.now(),open:hostiles.length>0&&safe<=lead,members,scoutTtl},
+                observedAt:Date.now(),open:(hostiles.length>0||tripwire)&&safe<=lead,members,scoutTtl},
         },"garrison-plan:"+cfg.roomName+":"+Game.time);
     },
     covered(cfg,slot,units) {

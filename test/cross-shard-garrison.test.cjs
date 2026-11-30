@@ -1208,4 +1208,32 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
     assert.equal(ctx.PathFinder.calls.length, 1, "the whole square shares one path");
 }
 
+// 21. W31N52 tripwire: only a fresh hydralisk report opens dispatch; a clear
+// scout report or a stale one does not. Safe mode still keeps the gate closed.
+{
+    const ctx = load({shard: "shard2"});
+    cfg(ctx, {leadTicks: 1000});
+    const room = combatRoom(ctx, {hostiles: []});
+    room.controller.safeMode = 0;
+    ctx.Game.rooms.W31N51 = room;
+    ctx.Memory.rooms = ctx.Memory.rooms || {};
+
+    ctx.Memory.rooms.W31N52 = {garrisonScout: {tick: ctx.Game.time, hydralisk: true, enemies: []}};
+    ctx.CrossShardGarrison.exec();
+    let plan = ctx.ManagerCrossShard.calls.at(-1).mission.data;
+    assert.equal(plan.open, true, "hydralisk in W31N52 opens the response window");
+
+    ctx.Game.time += 20;
+    ctx.Memory.rooms.W31N52.garrisonScout = {tick: ctx.Game.time, hydralisk: false, enemies: []};
+    ctx.CrossShardGarrison.exec();
+    plan = ctx.ManagerCrossShard.calls.at(-1).mission.data;
+    assert.equal(plan.open, false, "clear scout report keeps the squad home");
+
+    ctx.Game.time += 20;
+    ctx.Memory.rooms.W31N52.garrisonScout = {tick: ctx.Game.time - 181, hydralisk: true, enemies: []};
+    ctx.CrossShardGarrison.exec();
+    plan = ctx.ManagerCrossShard.calls.at(-1).mission.data;
+    assert.equal(plan.open, false, "stale hydralisk report does not open dispatch");
+}
+
 console.log("cross-shard garrison checks passed");
