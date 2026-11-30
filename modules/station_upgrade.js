@@ -202,7 +202,24 @@ Creep.prototype.upgradeKeeper = function () {
         if (code0 == ERR_NOT_IN_RANGE) this.moveTo(obj, { range: 3 });
         return;
     }
-    if (!this.memory.unboostCheck && this.ticksToLive < (ms.pathTime || 0) * 1.5) {
+    // 卸强化提前量按**当前位置到 unboost 容器的实际距离**算，不再用
+    // `pathTime×1.5`：pathTime 是 spawn→controller 的整段周期（含孵化/排队），
+    // 会被放大到 200+；E41S29 实测 pathTime=198 ⇒ 旧门槛 297，而 lab 容器
+    // 距离升级位只有 ~32 格（约 45 tick），导致还有 250+ tick 寿命就跑去卸强化。
+    // 远距离按 2×格数 + 30 覆盖路况/疲劳；没有卸强化容器时才退回旧口径
+    // （此时 generatorUnboostTask 也是空，不会真的派任务）。
+    let unboostContainer = typeof StationLab != "undefined" && StationLab
+        && typeof StationLab.getUnboostContainer == "function"
+        ? StationLab.getUnboostContainer(mainRoom) : undefined;
+    let unboostLead;
+    if (unboostContainer && unboostContainer.pos) {
+        let range = this.pos && this.pos.roomName == unboostContainer.pos.roomName
+            ? this.pos.getRangeTo(unboostContainer.pos) : 50;
+        unboostLead = Math.max(50, range * 2 + 30);
+    } else {
+        unboostLead = (ms.pathTime || 0) * 1.5;
+    }
+    if (!this.memory.unboostCheck && this.ticksToLive < unboostLead) {
         // An unboost attempt is once per creep. Mark it before handing off:
         // the handler can synchronously resume upgrading if its lab is missing.
         this.memory.unboostCheck = true;

@@ -318,4 +318,16 @@ retaskCalls = 0;
         "兜底必须早于「容器和 link 都没了」的早退，否则那种房里救不到人");
 }
 
+// ⑧ 卸强化提前量：按当前位置到 unboost 容器的距离算，不能再用 pathTime×1.5。
+// E41S29 实测 pathTime=198（旧门槛 297），而 lab 容器距离升级位只有 ~32 格。
+{
+    const upRaw = fs.readFileSync(path.join(root, "modules", "station_upgrade.js"), "utf8")
+        .replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
+    assert.ok(upRaw.includes("StationLab.getUnboostContainer"), "必须读取 unboost 容器位置");
+    assert.ok(/range \* 2 \+ 30/.test(upRaw), "提前量必须按到 lab 的距离（2×格数+30）");
+    assert.ok(upRaw.includes("this.ticksToLive < unboostLead"), "门槛必须使用 unboostLead");
+    assert.ok(!/ticksToLive < \(ms\.pathTime \|\| 0\) \* 1\.5/.test(upRaw),
+        "负对照：不得再用 pathTime×1.5 作为卸强化门槛");
+}
+
 console.log("upgrader-unboost-retask: passed");
