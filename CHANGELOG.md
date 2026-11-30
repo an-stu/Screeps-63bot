@@ -1,3 +1,11 @@
+## v0.78.435 — kiter 只要 Invader 在场就持续 heal
+
+- 用户 2026-11-30：RA kiter 不应该等掉血才奶；只要房间还有 Invader，
+  每 tick 都要 `heal(self)`，以抵消后续伤害。体型此轮按要求不改。
+- `outerDefenseRangedKiter` 把 heal 放到“确认 live Invader 非空”之后，
+  满血/尚未挨打也照按；Invader 清空后才 recycle。
+- 回归：`outer-defense` 覆盖满血未受伤时仍按 heal。
+
 ## v0.78.434 — 纯 RA 双怪不再被 duo 早退挡住
 
 - E53S22 两只纯 RA/RA 混合 Invader 没有 `state.duo`，`trySpawnOuterDefenser`

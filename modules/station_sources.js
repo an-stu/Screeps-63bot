@@ -3400,13 +3400,14 @@ let pro = {
             creep.goTo(new RoomPosition(25, 25, task.roomName));
             return;
         }
-        // HEAL 每 tick 都按下；满血时无副作用。
-        creep.heal(creep);
         let live = pro.defenseHostiles(creep.room)
             .filter(c => c.owner && c.owner.username == "Invader" && pro.outerInvaderIsAggressive(c));
         if (!live.length) {
             return creep.popTask().addTask([UtilsTask.taskData("recycleCreep")]).execLastTask();
         }
+        // 只要房里还有 Invader，HEAL 每 tick 都按下；没挨打/满血也照按，
+        // 不能等掉血后才开始奶（用户 2026-11-30）。
+        creep.heal(creep);
         let stats = live.map(pro.outerInvaderDuoStats)
             .sort((a,b) => b.ranged - a.ranged || b.attack - a.attack || (a.id < b.id ? -1 : 1));
         let primary = live.find(c => c.id === stats[0].id);

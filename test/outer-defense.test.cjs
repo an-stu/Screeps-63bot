@@ -776,6 +776,17 @@ assert.ok(!/defenseLairIds === undefined && cnt\[g\] > least/.test(stationSource
     assert.ok(creep.calls.some(c=>c[0]==="rangedAttack" && c[1]==="a"), "优先打 RANGED_ATTACK 最高的 a");
     assert.ok(!creep.calls.some(c=>c[0]==="rangedAttack" && c[1]==="b"), "3RA 未死前不打 b");
 
+    // 满血、尚未挨打时，只要有 Invader 也必须按 heal。
+    const full = makeCreep(ctx, {x:45, y:31, hits:1200, hitsMax:1200,
+        body:[...parts("move",6),{type:"heal",hits:100},...parts("ranged_attack",5)]});
+    full.pos.roomName = "E53S22";
+    full.room = {name:"E53S22", getHostileCreeps:()=>hostiles};
+    full.memory = {role:"outerHarvestDefenser", tasks:[kiterTask]};
+    full.headTask = () => kiterTask;
+    ctx.Creep.prototype.outerDefense.call(full);
+    assert.ok(full.calls.some(c=>c[0]==="heal" && c[1]==="self"),
+        "满血/没挨打时只要 Invader 还在，也必须按 heal 抵消后续伤害");
+
     // 敌人进入 2 格内 → 反向风筝；仍然自奶+输出。
     hostiles[1].pos = makePos(47,31,"E53S22");
     creep.calls.length = 0;
