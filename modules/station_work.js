@@ -55,6 +55,20 @@ let pro={
         return body
     },
     stationName:"stationWork",
+    /**
+     * 工地建造优先级（用户 2026-11-30）：
+     *   terminal / extension 同级最高（0）；
+     *   其它建筑（container/spawn/tower/extractor/...）次之（1）；
+     *   road（2）；
+     *   lab 最低（3）—— E47S29 一直在修 lab，terminal/extension 永远排不上。
+     */
+    buildSitePriority(site) {
+        if (!site) return 9;
+        if (site.structureType == "lab") return 3;
+        if (site.structureType == "terminal" || site.structureType == "extension") return 0;
+        if (site.structureType == "road") return 2;
+        return 1;
+    },
     generatorBuildTask(creep){
         // **目标房 = 编制房（memory.roomName），不是当前所在房**（2026-11-26 E58S26）。
         // 调用方（`strategy_lowLevel`）判的是 `creep.mainRoom()` 有没有工地，旧实现却
@@ -66,12 +80,13 @@ let pro={
         let room = (home && home.constructionSite && home.constructionSite.length) ? home : creep.room;
         if (!room) return [];
         if (room.level >= 4) {
-            // 原位房维持「最近」；跨房走位时距离无意义（getRangeTo 跨房恒 Infinity），
-            // 退回清单第一项让它先走过来。
-            let target = creep.pos.roomName == room.name
-                ? creep.pos.findClosestByRange(FIND_CONSTRUCTION_SITES) : undefined
-            if (!target) target = room.find(FIND_CONSTRUCTION_SITES)[0]
-            if(!target)return []
+            // 先按结构类型优先级，再按距离；跨房走位时距离无意义，同优先级按清单顺序。
+            let sites = room.find(FIND_CONSTRUCTION_SITES);
+            if (!sites.length) return [];
+            let inRoom = creep.pos.roomName == room.name;
+            let target = sites
+                .map(s => [s, pro.buildSitePriority(s), inRoom ? creep.pos.getRangeTo(s) : 0])
+                .sort((a, b) => a[1] - b[1] || a[2] - b[2])[0][0];
             return UtilsTask.task(target,"buildConst","registerStationBuild")
         }
         // 低 RCL：容器/spawn 是收入与产能基础设施，必须排在道路/其它工地前面。

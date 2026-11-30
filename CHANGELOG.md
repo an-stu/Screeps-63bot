@@ -1,3 +1,17 @@
+## v0.78.424 — 工地建造优先级：terminal = extension 最高，lab 垫底
+
+- 用户 2026-11-30：worker 修 constructionSite 有没有顺序？要求 lab 最低，
+  terminal 和 extension 同级；E47S29 一直在修 lab 太浪费时间。
+- 原行为：RCL<4 有类型优先级；**RCL≥4 只按“离我最近”**，所以最近的 lab
+  会把 worker 长期拽走。现在 RCL≥4 也按类型优先、同类型再按距离：
+  · terminal / extension → 0（同级最高）
+  · container / spawn / tower / extractor / 其它建筑 → 1
+  · road → 2
+  · **lab → 3（最低）**
+- RCL<4 的容器/spawn → 塔 → extension 旧顺序保留。
+- 测试：lowlevel-economy-priority 增加 lab 垫底、terminal/extension 同级、
+  逐级建完后的目标切换；原“RCL4+ 最近优先”断言同步更新。
+
 ## v0.78.423 — worker 总编制按 storage 能量阶梯封顶
 
 - 用户 2026-11-30：worker 有点多了，给 worker 加限制；storage < 2 万最多

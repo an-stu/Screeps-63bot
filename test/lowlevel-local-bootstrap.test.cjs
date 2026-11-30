@@ -272,8 +272,8 @@ function runLowExec(workerPos, hiveNeedsFill = true) {
         mainRoom: () => bigHome,
         pos: { roomName: "E58S26", x: 5, y: 5, findClosestByRange: () => nearSite, getRangeTo: () => 1 },
     };
-    assert.equal(pro.generatorBuildTask(bigCreep).target.id, "near",
-        "RCL4+ 原位房仍是「最近优先」（不改原有优先级）");
+    assert.equal(pro.generatorBuildTask(bigCreep).target.id, "siteE58",
+        "RCL4+ 改为类型优先级：container 先于更近的 road");
 }
 
 // ── 5) 行为：RCL<3 房「spawn 空闲 + hive 付得起本地体型」⇒ 自己生，别排援建队 ──

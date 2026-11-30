@@ -96,8 +96,56 @@ assert.match(lowSrc, /localWorkers\.filter\(e => e\.isFree\(\)\)[\s\S]{0,400}gen
     });
     assert.equal(sandbox.StationWork.generatorBuildTask(makeCreep(3)).id, "container",
         "RCL3 必须优先容器工地（道路更近也不行）");
-    assert.equal(sandbox.StationWork.generatorBuildTask(makeCreep(5)).id, "road",
-        "RCL>=4 保持原行为（最近的工地）");
+    assert.equal(sandbox.StationWork.generatorBuildTask(makeCreep(5)).id, "container",
+        "RCL>=4 按类型优先级：普通建筑(container)先于 road，即使 road 更近");
+}
+
+// 3b) RCL>=4 类型优先级：terminal = extension > 其它建筑 > road > lab（最低）。
+{
+    const site = (id, type, x, y) => ({id, structureType: type, pos: {x, y}});
+    let sites = [
+        site("lab", "lab", 10, 20),
+        site("road", "road", 11, 20),
+        site("container", "container", 20, 30),
+        site("extension", "extension", 30, 30),
+        site("terminal", "terminal", 40, 30),
+    ];
+    const sandbox = {
+        Creep: function () {},
+        WORK: "work", CARRY: "carry", MOVE: "move",
+        FIND_CONSTRUCTION_SITES: "sites",
+        STRUCTURE_CONTAINER: "container", STRUCTURE_SPAWN: "spawn",
+        STRUCTURE_TOWER: "tower", STRUCTURE_EXTENSION: "extension",
+        UtilsTask: {task: (target, name) => ({id: target.id, taskName: name})},
+        console: {log() {}},
+    };
+    sandbox.global = sandbox;
+    vm.runInNewContext(workSrc, sandbox);
+    const creep = {
+        room: {level: 6, find: () => sites},
+        pos: {
+            roomName: "E58S26", x: 11, y: 20,
+            getRangeTo(target) {
+                const p = target && target.pos ? target.pos : target;
+                return Math.abs(11 - p.x) + Math.abs(20 - p.y);
+            },
+        },
+    };
+    const S = sandbox.StationWork;
+    assert.equal(S.buildSitePriority(site("x", "terminal")), 0);
+    assert.equal(S.buildSitePriority(site("x", "extension")), 0,
+        "terminal 与 extension 同级最高");
+    assert.equal(S.buildSitePriority(site("x", "lab")), 3, "lab 最低");
+    assert.equal(S.generatorBuildTask(creep).id, "extension",
+        "terminal/extension 同级 -> 先建更近的 extension，而不是更近的 lab/road");
+    sites = sites.filter(s => s.id !== "extension");
+    assert.equal(S.generatorBuildTask(creep).id, "terminal", "extension 完成后建 terminal");
+    sites = sites.filter(s => s.id !== "terminal");
+    assert.equal(S.generatorBuildTask(creep).id, "container", "然后才是普通建筑");
+    sites = sites.filter(s => s.id !== "container");
+    assert.equal(S.generatorBuildTask(creep).id, "road", "再是 road");
+    sites = sites.filter(s => s.id !== "road");
+    assert.equal(S.generatorBuildTask(creep).id, "lab", "最后才建 lab");
 }
 
 console.log("low-level economy priorities: keeper > carrier > worker > upgrader; containers build first");
