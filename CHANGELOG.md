@@ -1,3 +1,15 @@
+## v0.78.441 — 近战防守爬贴脸时不再自愈顶掉 attack
+
+- 用户 2026-11-30：shard2/E51S27 的 `shard2_78478078_3`（15 ATTACK + 1 HEAL）
+  打 invader 时一直 heal、不输出。根因是引擎意图优先级
+  （`src/processor/intents/creeps/intents.js`）：`attack` 的冲突表含
+  `heal`/`rangedHeal`，同 tick 有 heal 意图时 `attack` 不执行；只有
+  `RANGED_ATTACK` 与 `heal` 可以同时生效。
+- 旧版 `outerDefense` 先救 3 格内伤员/自愈、再 `attack`，所以每次挨打都只奶不砍；
+  `coreBuster` 同样先自愈。现在近战贴脸那一 tick 只下 `attack`（含友军救援
+  也推迟到打不到时）；打不到/后退时仍照常自愈。远程 RA 保持 heal + attack。
+- 回归：`outer-defense` 覆盖近战贴脸不 heal、打不到时自愈、RA+HEAL 同 tick。
+
 ## v0.78.440 — 外矿按逐只 Invader 画像派守军
 
 - 普通外矿按每只 NPC 的活 ATTACK/RANGED_ATTACK/HEAL/MOVE、强化和剩余寿命选型。无视野只用未过期的逐只记录；缺记录或记录过旧则每主房最多派一只 1 MOVE 侦察爬，不再按总 RA 数猜体型。Source Keeper、核心和玩家防守另走原逻辑。

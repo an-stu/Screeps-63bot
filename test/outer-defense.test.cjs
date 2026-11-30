@@ -223,15 +223,18 @@ function makeCreep(ctx, { x, y, hits = 5000, hitsMax = 5000, body = [], memory =
         }),
     };
     ctx.Game.getObjectById = id => (id === "core1" ? core : null);
-    const creep = makeCreep(ctx, { x: 12, y: 43, hits: 100, hitsMax: 300, body: [{ type: "heal" }] });
+    const creep = makeCreep(ctx, {
+        x: 12, y: 43, hits: 100, hitsMax: 300,
+        body: [{ type: "attack" }, { type: "heal" }],
+    });
     creep.room = { name: "W34N55" };
     ctx.Creep.prototype.coreBuster.call(creep);
     assert.ok(creep.calls.some(c => c[0] === "attack" && c[1] === "r1"),
         "a rampart over the core must be attacked first");
     assert.ok(!creep.calls.some(c => c[0] === "attack" && c[1] === "core1"),
         "the core under the rampart must not be attacked through it");
-    assert.ok(creep.calls.some(c => c[0] === "heal" && c[1] === "self"),
-        "hurt buster with HEAL parts must self-heal while attacking");
+    assert.ok(!creep.calls.some(c => c[0] === "heal"),
+        "melee ATTACK tick must not set heal (heal would cancel the attack intent)");
 
     // 没有 barrier 时直接打 core；满血带奶体型不浪费 heal
     core.pos.lookFor = () => [];
@@ -500,6 +503,89 @@ function makeCreep(ctx, { x, y, hits = 5000, hitsMax = 5000, body = [], memory =
     assert.ok(def.calls.some(c => c[0] === "attack" && c[1] === "k1"), "贴身就打");
     assert.ok(!def.calls.some(c => c[0] === "move"),
         "命中后必须原地攻击：再 move 会与目标对穿/互换位置，白白丢攻击节奏");
+}
+
+{
+    // === ATTACK 与 HEAL 同 tick 冲突：近战贴脸必须 attack，不许先 heal ===
+    // 引擎意图优先级（src/processor/intents/creeps/intents.js）：attack 的冲突表
+    // 含 heal/rangedHeal，同 tick 有 heal 时 attack 不执行。实测 shard2_78478078_3
+    // （15A/1H）打 1A+1RA invader 时因为先自愈，一刀都没砍出去。
+    const ctx = loadStation();
+    const lair = { structureType: "keeperLair", pos: makePos(41, 14, "W34N55") };
+    ctx.StationSources.outerDefensePosts = () => [lair];
+    const invader = {
+        id: "inv1", owner: { username: "Invader" }, hits: 1000, hitsMax: 1000,
+        body: [{ type: CONSTANTS.ATTACK }],
+        getActiveBodyparts: t => (t === CONSTANTS.ATTACK ? 5 : 0),
+        pos: makePos(43, 15, "W34N55"),
+    };
+    const ally = {
+        id: "ally1", memory: { role: "outerHarvestDefenser" }, hits: 100, hitsMax: 1000,
+        pos: makePos(41, 14, "W34N55"),
+    };
+    const body = [];
+    for (let i = 0; i < 15; i++) body.push({ type: CONSTANTS.ATTACK });
+    body.push({ type: CONSTANTS.HEAL });
+    const def = makeCreep(ctx, { x: 42, y: 14, hits: 2500, hitsMax: 3000, body });
+    def.memory.role = "outerHarvestDefenser";
+    const room = {
+        name: "W34N55",
+        find: c => (c == CONSTANTS.FIND_HOSTILE_CREEPS ? [invader]
+            : c == CONSTANTS.FIND_MY_CREEPS ? [def, ally]
+            : c == CONSTANTS.FIND_HOSTILE_STRUCTURES ? [lair] : []),
+    };
+    ctx.Game.getObjectById = id => (id === "inv1" ? invader : null);
+    def.room = room;
+    def.pos.roomRef = room;
+    ctx.Creep.prototype.outerDefense.call(def);
+    assert.ok(def.calls.some(c => c[0] === "attack" && c[1] === "inv1"),
+        "近战贴脸必须 attack");
+    assert.ok(!def.calls.some(c => c[0] === "heal" || c[0] === "rangedHeal"),
+        "attack 这一 tick 不许 heal/rangedHeal（引擎会用 heal 顶掉 attack）");
+
+    // 负对照：打不到时仍然自愈（不是把防守爬的 HEAL 一刀切掉）
+    const ctx2 = loadStation();
+    ctx2.StationSources.outerDefensePosts = () => [lair];
+    const farInv = Object.assign({}, invader, { id: "inv2", pos: makePos(44, 15, "W34N55") });
+    const farDef = makeCreep(ctx2, { x: 42, y: 14, hits: 2500, hitsMax: 3000, body });
+    farDef.memory.role = "outerHarvestDefenser";
+    farDef.attackRet = CONSTANTS.ERR_NOT_IN_RANGE;
+    const room2 = {
+        name: "W34N55",
+        find: c => (c == CONSTANTS.FIND_HOSTILE_CREEPS ? [farInv]
+            : c == CONSTANTS.FIND_MY_CREEPS ? [farDef]
+            : c == CONSTANTS.FIND_HOSTILE_STRUCTURES ? [lair] : []),
+    };
+    ctx2.Game.getObjectById = id => (id === "inv2" ? farInv : null);
+    farDef.room = room2;
+    farDef.pos.roomRef = room2;
+    ctx2.Creep.prototype.outerDefense.call(farDef);
+    assert.ok(farDef.calls.some(c => c[0] === "heal" && c[1] === "self"),
+        "目标不在贴身范围时仍要自愈");
+
+    // 负对照：RANGED_ATTACK + HEAL 不冲突，两个意图同 tick 都要发
+    const ctx3 = loadStation();
+    ctx3.StationSources.outerDefensePosts = () => [lair];
+    const raInv = Object.assign({}, invader, { id: "inv3", pos: makePos(45, 15, "W34N55") });
+    const raDef = makeCreep(ctx3, {
+        x: 42, y: 14, hits: 2500, hitsMax: 3000,
+        body: [{ type: CONSTANTS.RANGED_ATTACK }, { type: CONSTANTS.HEAL }],
+    });
+    raDef.memory.role = "outerHarvestDefenser";
+    const room3 = {
+        name: "W34N55",
+        find: c => (c == CONSTANTS.FIND_HOSTILE_CREEPS ? [raInv]
+            : c == CONSTANTS.FIND_MY_CREEPS ? [raDef]
+            : c == CONSTANTS.FIND_HOSTILE_STRUCTURES ? [lair] : []),
+    };
+    ctx3.Game.getObjectById = id => (id === "inv3" ? raInv : null);
+    raDef.room = room3;
+    raDef.pos.roomRef = room3;
+    ctx3.Creep.prototype.outerDefense.call(raDef);
+    assert.ok(raDef.calls.some(c => c[0] === "rangedAttack" && c[1] === "inv3"),
+        "RA 体型照常输出");
+    assert.ok(raDef.calls.some(c => c[0] === "heal" && c[1] === "self"),
+        "RA 与直接 HEAL 不冲突，可以同 tick 自愈");
 }
 
 {

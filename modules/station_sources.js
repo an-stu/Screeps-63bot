@@ -1041,15 +1041,17 @@ Creep.prototype.coreBuster = function () {
     let barrier = core.pos.lookFor(LOOK_STRUCTURES)
         .filter(e => e.structureType == STRUCTURE_RAMPART && !e.my).head();
     let target = (barrier && barrier.hits > 0) ? barrier : core;
-    // 自愈是独立意图，和攻击同 tick 并行（lv2+ 体型带 HEAL 才实际生效；纯输出体型
-    // 没有 HEAL 部件，调了也只返回 ERR_NO_BODYPART，所以先查部件再调）。
-    if (this.hits < this.hitsMax && this.getActiveBodyparts(HEAL) > 0) this.heal(this);
+    // 引擎意图优先级（screeps/engine src/processor/intents/creeps/intents.js）：
+    // attack 的冲突表包含 heal/rangedHeal，同 tick 有 heal 时 attack 不会执行；
+    // 只有 RANGED_ATTACK 与 heal 不冲突。近战体型必须先 attack，自愈只能放在
+    // 「这一 tick 打不到」的分支里（纯输出体型没 HEAL 部件，调用也只返回 -12）。
+    let ranged = this.getActiveBodyparts(RANGED_ATTACK) > 0;
+    if (ranged && this.hits < this.hitsMax && this.getActiveBodyparts(HEAL) > 0) this.heal(this);
     // ranged 体型在 range 3 就能输出：不必贴脸 1 格（塔伤随距离衰减，
     // 而且远程对刷出来的 invader 守卫也能对射）。attack/rangedAttack 隔着
     // 房间边界时返回的都是 **-7 (ERR_INVALID_TARGET)** 而不是 -2
     // (ERR_NOT_IN_RANGE) —— 只判 -2 会把爬钉死在边界格上。所以只要
     // 攻击没真正生效就继续向 core 移动。
-    let ranged = this.getActiveBodyparts(RANGED_ATTACK) > 0;
     let ret = ranged ? this.rangedAttack(target) : this.attack(target);
     if (ret == ERR_INVALID_TARGET && !barrier && core.ticksToDeploy > 0) {
         // core 还在无敌期（未部署，attack/rangedAttack 恒 -7，实测几千 tick 零伤害）。
@@ -1057,6 +1059,8 @@ Creep.prototype.coreBuster = function () {
         // spawnCoreBuster 会在破防临近（剩 CORE_BUSTER_DEPLOY_LEAD）时重新派队。
         return this.popTask().addTask([UtilsTask.taskData("recycleCreep")]).execLastTask();
     }
+    if (!ranged && ret != OK && ret != ERR_NO_BODYPART
+        && this.hits < this.hitsMax && this.getActiveBodyparts(HEAL) > 0) this.heal(this);
     if (ret != OK && ret != ERR_NO_BODYPART) this.moveTo(target, { range: ranged ? 3 : 1 });
 };
 
@@ -1246,6 +1250,15 @@ Creep.prototype.outerDefense = function () {
             delete this.memory.targetId;
             target = undefined;
         }
+        let em = Game.getObjectById(this.memory.targetId);
+        let ranged = this.getActiveBodyparts(RANGED_ATTACK) > 0;
+        // 引擎意图优先级（screeps/engine src/processor/intents/creeps/intents.js）：
+        // attack 的冲突表含 heal / rangedHeal，同 tick 只要设置了 heal 意图，
+        // attack **不会执行**；只有 RANGED_ATTACK 与 heal 不冲突。
+        // 近战贴脸那一 tick 必须先 attack，否则就是「一直奶、一刀不砍」
+        // （实测 shard2_78478078_3：15A/1H 打 1A+1RA invader，只自愈不输出）。
+        let meleeStrike = !!em && !ranged && this.getActiveBodyparts(ATTACK) > 0
+            && this.pos.getRangeTo(em.pos) <= 1;
         // ★ 治疗：**每一 tick 都要做**，不能放进「没有敌人」的分支里。
         //
         // 原来的写法是 `if (em) { attack...; return; }`，只要有目标就直接返回 ——
@@ -1254,22 +1267,24 @@ Creep.prototype.outerDefense = function () {
         // 在自顾自地砍 core / 只自愈，矿工就这么被磨死（W34N55 一晚上丢了 13 只爬）。
         //
         // 现在：不管有没有敌人，都先救 3 格内**掉血比例最高**的己方爬（rangedHeal，
-        // ≤3 格；贴身时用 heal 效率更高）。没有伤员时才自愈。治疗和攻击是两个独立
-        // 意图，同 tick 可以同时进行，不会互相顶掉。
+        // ≤3 格；贴身时用 heal 效率更高）。没有伤员时才自愈。唯一例外是近战
+        // 贴脸出手的 tick（meleeStrike）：heal 会让 attack 被引擎跳过，所以那一 tick
+        // 只 attack；打不到时的自愈/救人照旧。
         let hurt = this.pos.findInRange(FIND_MY_CREEPS, 3, { filter: e => e.hits < e.hitsMax });
         let healingAlly = false;
-        if (hurt.length) {
-            hurt.sort((a, b) => a.hits / a.hitsMax - b.hits / b.hitsMax);
-            let ally = hurt[0];
-            let code = this.pos.getRangeTo(ally) <= 1 ? this.heal(ally) : this.rangedHeal(ally);
-            if (code == ERR_NOT_IN_RANGE) pro.defenseStep(this, ally, 1);
-            healingAlly = true;
-        } else if (this.hits < this.hitsMax) {
-            this.heal(this);
+        if (!meleeStrike) {
+            if (hurt.length) {
+                hurt.sort((a, b) => a.hits / a.hitsMax - b.hits / b.hitsMax);
+                let ally = hurt[0];
+                let code = this.pos.getRangeTo(ally) <= 1 ? this.heal(ally) : this.rangedHeal(ally);
+                if (code == ERR_NOT_IN_RANGE) pro.defenseStep(this, ally, 1);
+                healingAlly = true;
+            } else if (this.hits < this.hitsMax) {
+                this.heal(this);
+            }
         }
         this.memory.dontPullMe = false;
 
-        let em = Game.getObjectById(this.memory.targetId);
         if (em) {
             // 攻击手段跟着**实际体型**走：远程体型（风筝反制，RA 部件没有 ATTACK）
             // 在 range 3 用 rangedAttack 对射，近战体型贴身 attack。
@@ -1279,7 +1294,6 @@ Creep.prototype.outerDefense = function () {
             // 被调用 —— 防守爬在门口锁定目标后一步都不走，满血站到 ttl 耗尽
             // （实测两只钉死在 (0,17)/(49,17) 门格对上，接替兵进来也接着站）。
             // attack/rangedAttack 没真正生效（含跨房边界的 -7）就继续接近目标。
-            let ranged = this.getActiveBodyparts(RANGED_ATTACK) > 0;
             if (!ranged) {
                 // ===== 近战对拼规则：**能不能赢算了再打**，不是无脑贴脸 =====
                 //
@@ -1316,10 +1330,12 @@ Creep.prototype.outerDefense = function () {
                 let finishing = em.hits <= 30 * this.getPartCnt(ATTACK) * 2;
                 if (keeper && !finishing && (hurt || !winnable)) {
                     // 不追人的对手 + 这场账算下来赢不了 → 退到 range 4 只自愈
-                    //（治疗已在上面治疗分支做过；这里连 attack 都不调）
+                    //（这里连 attack 都不调；meleeStrike 的 tick 上面没奶，补在这里）
                     // 注意判据是 getRangeTo < 4：`inRangeTo(em, 4)` 在**贴身时也为真**
                     //（range 1 ≤ 4），原来那句等于「永远不后退」—— 重伤的防守爬其实一直
                     // 站在原地挨 400/发、自愈 132/发，净 -268/tick，只是看起来在「退守」。
+                    if (meleeStrike && this.hits < this.hitsMax
+                        && this.getActiveBodyparts(HEAL) > 0) this.heal(this);
                     if (this.pos.getRangeTo(em.pos) < 4) pro.defenseStep(this, em, 4);
                     return;
                 }
