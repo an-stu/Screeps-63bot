@@ -308,6 +308,78 @@ function makeStore(contents, capacity) {
     assert.equal(moves[0].y, 15);
 }
 
+// ── 1b3) 矿区内撤退优先沿缓存路回主房（E48S29 → E48S30）──────────────
+// 旧逻辑选「离 hunter 最远的边界」：从 E48S29 东侧矿区会往北/西横穿，
+// 路过 (34,31) 的 Invader 群；用户 2026-11-30 要求走缓存路向南进 E48S30。
+{
+    const mkRange = (from, to) => Math.max(Math.abs(from.x - to.x), Math.abs(from.y - to.y));
+    const ctx = makeContext();
+    vm.runInNewContext(read("station_sources.js"), ctx);
+    const S = ctx.StationSources;
+    ctx.ERR_NO_PATH = -2;
+    ctx.Game.map = {
+        describeExits: room => room === "E48S29"
+            ? {1: "E48S28", 3: "E49S29", 5: "E48S30", 7: "E47S29"} : {},
+    };
+    const route = [
+        {roomName: "E48S29", x: 44, y: 41},
+        {roomName: "E48S29", x: 43, y: 41},
+        {roomName: "E48S29", x: 42, y: 41},
+        {roomName: "E48S29", x: 41, y: 40},
+    ];
+    ctx.Memory.rooms.E48S29 = {
+        stationSources: {s1: {roomName: "E48S29", id: "s1", roadPathStr: encodePath(route)}},
+    };
+    const hunter = {
+        pos: {x: 34, y: 31, roomName: "E48S29", getRangeTo: p => mkRange({x: 34, y: 31}, p)},
+    };
+    const moves = [];
+    const creep = {
+        headTask: () => ({taskName: "harvestEnergyOuterKeeper", roomName: "E48S29", id: "s1"}),
+        pos: {
+            roomName: "E48S29", x: 46, y: 39,
+            getRangeTo: p => mkRange({x: 46, y: 39}, p),
+            findClosestByRange: list => (list && list.length ? list[0] : null),
+        },
+        room: {name: "E48S29", find: c => (c === ctx.FIND_HOSTILE_CREEPS ? [hunter] : [])},
+        store: {},
+        moveTo: p => { moves.push(p); return 0; },
+    };
+    S.outerRetreatMove(creep, false);
+    assert.ok(moves.length, "矿区内有 Invader 必须移动");
+    assert.equal(moves[0].roomName, "E48S29");
+    assert.deepEqual({x: moves[0].x, y: moves[0].y}, {x: 44, y: 41},
+        "hunter 还远且路线安全时必须先沿缓存路回主房（E48S30 方向），不能选最远边界");
+
+    // 负对照：hunter 虽然离自己 >6，但正压在路线前方时，不能沿路线送死。
+    const route2 = [
+        {roomName: "E48S29", x: 10, y: 10},
+        {roomName: "E48S29", x: 9, y: 10},
+        {roomName: "E48S29", x: 9, y: 9},
+        {roomName: "E48S29", x: 9, y: 8},
+    ];
+    ctx.Memory.rooms.E48S29.stationSources.s1.roadPathStr = encodePath(route2);
+    const blocker = {
+        pos: {x: 9, y: 7, roomName: "E48S29", getRangeTo: p => mkRange({x: 9, y: 7}, p)},
+    };
+    const creep2 = {
+        headTask: () => ({taskName: "harvestEnergyOuterKeeper", roomName: "E48S29", id: "s1"}),
+        pos: {
+            roomName: "E48S29", x: 20, y: 10,
+            getRangeTo: p => mkRange({x: 20, y: 10}, p),
+            findClosestByRange: list => (list && list.length ? list[0] : null),
+        },
+        room: {name: "E48S29", find: c => (c === ctx.FIND_HOSTILE_CREEPS ? [blocker] : [])},
+        store: {},
+        moveTo: p => { moves.push(p); return 0; },
+    };
+    moves.length = 0;
+    S.outerRetreatMove(creep2, false);
+    assert.ok(moves.length, "路线被堵时仍必须移动");
+    assert.equal(moves[0].x === 10 && moves[0].y === 10, false,
+        "路线前方 4 格内有敌对爬时，不能继续沿路线走");
+}
+
 // ── 1c) Invader 撤退：有视野直接清零，无视野按最后目击 TTL 到期解除 ──────
 {
     const ctx = makeContext();

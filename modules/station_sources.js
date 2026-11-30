@@ -41,6 +41,15 @@ const OUTER_KEEPER_FLEE_RANGE = 6;
 const OUTER_INVADER_LIFE_FALLBACK = 1500;
 const OUTER_INVADER_EXPIRE_MARGIN = 30;
 const OUTER_INVADER_DUO_INTEL_TTL = 250;
+/**
+ * 矿区内撤退时优先沿缓存路回主房（例如 E48S29 → E48S30）。
+ *
+ * 旧逻辑按「离 hunter 最远的边界」选出口：E48S29 四个出口里北/西边界离
+ * 怪更远，但那条路会把爬从东侧矿区带回怪物群，反而越走越近。缓存路是
+ * 已知可走、且通向主房的路，只要前方这一段没有敌对爬就优先走它。
+ */
+const OUTER_RETREAT_ROUTE_LOOKAHEAD = 8;
+const OUTER_RETREAT_ROUTE_DANGER = 4;
 /** 外矿 container 异物巡检间隔（tick）：低频扫描，避免每 pass 扫全量容器。 */
 const OUTER_CONTAINER_CLEAN_INTERVAL = 1000;
 /**
@@ -3714,6 +3723,25 @@ let pro = {
         return -2; // 不与该矿区房相邻
     },
     /**
+     * 缓存路前方一小段是否有敌对爬。撤退优先走回主房路线，但不能把
+     * 「路线」当成无视怪物的安全带（E51S27 曾有 Invader 正站在路线格上）。
+     */
+    outerRetreatRoadBlocked(creep, data, threats) {
+        let path = pro.getOuterRoadPath(data);
+        if (!path || !path.length) return true;
+        let nearest = pro.nextRoadPathIndex(path, creep.pos);
+        if (nearest.dist >= 999) return true;
+        let end = Math.min(path.length, nearest.index + OUTER_RETREAT_ROUTE_LOOKAHEAD + 1);
+        for (let i = nearest.index; i < end; i++) {
+            let point = path[i];
+            for (let h of threats) {
+                if (!h.pos || h.pos.roomName != point.roomName) continue;
+                if (h.pos.getRangeTo(point) <= OUTER_RETREAT_ROUTE_DANGER) return true;
+            }
+        }
+        return false;
+    },
+    /**
      * 还在矿区房里、且看得到 Invader 时的撤退出口（用户 2026-11-29）。
      *
      * 旧实现只沿缓存路 `+1`（回主房方向）撤：E51S27 的南矿路线要往北经过
@@ -3776,7 +3804,13 @@ let pro = {
         if (dropEnergy && creep.store && creep.store[RESOURCE_ENERGY] > 0) creep.drop(RESOURCE_ENERGY);
 
         // 先看当前房里的追兵：已经在待命点但 Invader 追出来时要继续拉开。
-        let hunter = creep.pos.findClosestByRange(FIND_HOSTILE_CREEPS);
+        // room.find + 数组 findClosestByRange 只扫一次房；路线安全检查要用全部敌人，
+        // 不能只看离自己最近的那只（另一只可能正站在回主房的路线格上）。
+        let hostiles = creep.room && creep.room.find ? creep.room.find(FIND_HOSTILE_CREEPS) : null;
+        let hunter = hostiles
+            ? creep.pos.findClosestByRange(hostiles)
+            : creep.pos.findClosestByRange(FIND_HOSTILE_CREEPS);
+        let threats = hostiles || (hunter ? [hunter] : []);
         const {x, y, roomName} = creep.pos;
         const outside = roomName !== mineRoom;
 
@@ -3813,10 +3847,17 @@ let pro = {
             return; // do not fall back across the border
         }
 
-        // 还在矿区房内：**看得到 Invader 时优先走离它最远的出口**；
-        // 不能再沿回主房方向的缓存路扎进怪物怀里（E51S27 实测在
-        // x=6,y=11 的 Invader 前「路线→挨打→flee→路线」反复震荡）。
+        // 还在矿区房内：**先走缓存路回主房，路线前方有怪才换出口**。
+        //
+        // 用户 2026-11-30 E48S29：旧逻辑按「离 hunter 最远的边界」出口，
+        // 从东侧矿区往北/西横穿，反而扎进 (34,31) 的怪群；实际应沿缓存路
+        // 向南进 E48S30。只有 hunter 已经贴近（≤FLEE_RANGE）或路线前方
+        // LOOKAHEAD 段有敌对爬时，才退回「最远边界」的应急出口。
         if (!outside && hunter) {
+            if (creep.pos.getRangeTo(hunter.pos) > OUTER_KEEPER_FLEE_RANGE
+                && data && !pro.outerRetreatRoadBlocked(creep, data, threats)) {
+                if (pro.moveOuterCarrierOnRoad(creep, task, data, 1)) return;
+            }
             let exits = pro.outerRetreatExitTargets(creep, hunter);
             if (exits) {
                 for (let target of exits) {
