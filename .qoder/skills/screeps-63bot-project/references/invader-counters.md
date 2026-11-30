@@ -61,7 +61,7 @@ NPC Invader 的 `owner.username` 是 `"Invader"`（engine user id `"2"`）。Sou
 | H-RANGED | 6 TOUGH + 25 MOVE + 18 RANGED_ATTACK + 1 WORK | 50 / 5000 | 180 ranged（≤3） |
 | H-HEALER | 25 MOVE + 25 HEAL | 50 / 5000 | 300 heal/tick |
 
-Heavy 的 T1/T2/T3 强化同样可能出现在 raid 中；单只 50 部件 Heavy 不是 RCL4 外矿 defenser 能处理的量级，当前 `OuterInvaderPlan` 用 `hp>1000` 直接拒绝（返回 null，保持撤退）。
+Heavy raid 的强化池仍是 T1（UH/KO/LO/ZH/GO）；T2/T3 属于 Stronghold 防守，不是普通 raid。单只 50 部件 Heavy 不是 RCL4 外矿 defenser 能处理的量级，当前 `OuterInvaderPlan` 用 `hp>1000` 直接拒绝（返回 null，保持撤退）。
 
 ## 3. Raid 强化倍率（console `BOOSTS` 核对）
 
