@@ -1,3 +1,16 @@
+## v0.78.446 — 防守操作不得在成员仍存活时判过期回收
+
+- 用户 2026-11-30：`shard2_78480838_9` 为什么没到场，死了还是怎么回事。
+- 历史记录 `outerInvaderHistory` 证据：`E57S29:78480796` 的 `until` 等于创建
+  tick，`units:[null]`（旧 profile 未能识别 body）；防守爬 78480838 孵化，
+  `ended:78480839`、`survivorsAtDecision:1` —— 孵化后仅 1 tick，operation
+  被 `settleAbsent` 判成 `expired-unconfirmed`，随后 `run` 见 `op.result`
+  把仍在路上的成员回收了。**不是被打死**。
+- `settleAbsent`：只要 `op.names` 中还有成员活着（含孵化中），就不做
+  expired/member-lost 结算；等成员真消失才由 member-lost 分支收尾。
+- 测试：outer-invader-operation 增加“成员存活期间 until 已过仍不结算；
+  成员真死后才标 member-lost”。
+
 ## v0.78.445 — Invader 防守操作未接敌过期后允许一次重试
 
 - 用户 2026-11-30：shard2/E57S29 为什么不派 defenser。

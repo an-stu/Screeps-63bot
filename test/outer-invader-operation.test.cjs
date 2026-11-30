@@ -202,6 +202,29 @@ function makeDefenseTask(call) { return call.tasks[0]; }
     assert.deepEqual(world.spawnCalls[0].body, [C.MOVE]);
 }
 
+// A live/incubating member must not be recycled just because the operation's
+// time window already passed (E57S29: survivorsAtDecision=1, ended 1 tick after spawn).
+{
+    const world = load();
+    const {ctx} = world;
+    const roomName = "E33S30";
+    const liveName = "def-live-1";
+    ctx.Memory.rooms[roomName] = {
+        outerInvaderOperation: {
+            id: roomName + ":1", roster: ["inv-z"], until: ctx.Game.time - 1,
+            names: [liveName], lastSpawn: ctx.Game.time - 10,
+        },
+    };
+    ctx.Game.creeps[liveName] = {name: liveName};
+    ctx.OuterInvaderDefense.settleAbsent(roomName);
+    assert.equal(ctx.Memory.rooms[roomName].outerInvaderOperation.result, undefined,
+        "a live member must keep the operation open even when until has passed");
+    delete ctx.Game.creeps[liveName];
+    ctx.OuterInvaderDefense.settleAbsent(roomName);
+    assert.equal(ctx.Memory.rooms[roomName].outerInvaderOperation.result, "member-lost",
+        "after the member is really gone, settle it instead of recycling future spawns");
+}
+
 // An operation that expired before contact (same roster still alive) gets exactly one retry.
 {
     const world = load();

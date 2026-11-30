@@ -140,9 +140,17 @@ function guardLegacy(roomName, room) {
 function settleAbsent(name) {
     const op = Memory.rooms[name]?.outerInvaderOperation;
     if (!op || op.result) return;
-    if (op.names.length && op.lastSpawn !== Game.time && !op.names.some(n => Game.creeps[n])) {
+    const anyAlive = op.names.some(n => Game.creeps[n]);
+    if (op.names.length && op.lastSpawn !== Game.time && !anyAlive) {
         finish(op,"member-lost");
-    } else if (op.until && op.until <= Game.time) finish(op,"expired-unconfirmed");
+    } else if (op.until && op.until <= Game.time && !anyAlive) {
+        // E57S29 现场：旧 operation 的 until 等于创建 tick（78480796），
+        // 防守爬 78480838 孵化后 1 tick，settleAbsent 就把 op 标成
+        // expired-unconfirmed；随后 run 见 op.result 把仍在路上的它回收了
+        // （history: survivorsAtDecision=1, ended=78480839）。成员还活着时
+        // 不做过期结算，让它继续行军/接战，死亡由 member-lost 分支处理。
+        finish(op,"expired-unconfirmed");
+    }
 }
 
 // handled:true suppresses the legacy count-based and capacity-scaled dispatch.
