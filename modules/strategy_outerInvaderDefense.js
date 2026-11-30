@@ -195,7 +195,9 @@ function dispatch(name, home, room, makeTasks) {
     // Choose once per stable encounter/capacity, and do not respawn a lost wave.
     const cap = home.getEnergyCapacityAvailable?.() ?? home.energyCapacityAvailable;
     const signature = home.name + "|" + cap + "|" + intel.signature;
-    if (!op.names.length && (!op.choice || op.choice.signature !== signature)) {
+    // plan=null 的旧 choice 可能是升级前算的（例如 E42S29 的 boosted hybrid
+    // 当时没有可用方案）；即使 signature 不变也要重新选型，否则永远 handled。
+    if (!op.names.length && (!op.choice || op.choice.signature !== signature || !op.choice.plan)) {
         const plan = OuterInvaderPlan.choose(live, cap);
         op.choice = {signature, plan, travel:plan ? travelTicks(home, name, data) : 0, rated:live};
         const row = report(op);

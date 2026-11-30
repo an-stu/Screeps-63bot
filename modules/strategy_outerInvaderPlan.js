@@ -201,6 +201,18 @@ function oipPlan(key, kind, parts, offense, allowContact) {
 }
 
 function oipSingleCandidate(profile) {
+    // E42S29 实测：单只 1A+1R hybrid 带 GO/KO/ZH/UH 强化，老逻辑所有
+    // `oipNoBoost` 分支都跳过，choose 返回 null，operation 就永远不派兵。
+    // 对这只已量化的目标，50 部件近战（M17/A22/H11，5,360 能量）在 RCL7
+    // 5,600 容量内可打：660 dps + 132 自奶，目标只有 80 接触输出。
+    if (profile.boosts.length) {
+        if (profile.a === 1 && profile.r === 1 && profile.h === 0 && profile.hp <= 1000) {
+            return oipPlan("single-boosted-hybrid", "melee", [
+                [OIP_PART.MOVE, 17], [OIP_PART.ATTACK, 22], [OIP_PART.HEAL, 11]
+            ], "attack", true);
+        }
+        return null;
+    }
     if (!oipNoBoost(profile) || profile.hp > 1000) return null;
 
     // Specific one-attack hybrid precedes the broader melee case.

@@ -13,10 +13,11 @@ function loadPlan() {
             work: 100, carry: 50, claim: 600,
         },
         BOOSTS: {
-            attack: {XUH2O: {attack: 4}},
+            attack: {UH: {attack: 2}, XUH2O: {attack: 4}},
             ranged_attack: {KO: {rangedAttack: 2}, XKHO2: {rangedAttack: 4}},
             heal: {XLHO2: {heal: 4}},
-            tough: {XGHO2: {damage: 0.3}},
+            tough: {GO: {damage: 0.7}, XGHO2: {damage: 0.3}},
+            work: {ZH: {harvest: 2}},
         },
         Game: {time: 1000},
         module: {exports: {}},
@@ -111,6 +112,23 @@ test("profile counts only living parts and applies KO ranged boost", () => {
     assert.equal(result.ranged, 20, "KO doubles the living RANGED_ATTACK; the destroyed XKHO2 part contributes nothing");
     assert.equal(result.heal, 48, "the living XLHO2 HEAL has 4x power");
     assert.ok(Object.hasOwn(result, "boosts"), "profile includes boost information for safe dispatch classification");
+});
+
+test("boosted single 1A+1R hybrid gets the 50-part melee answer", () => {
+    const {plan} = loadPlan();
+    const boosted = profile(plan, "boosted-hybrid", {attack: 1, ranged: 1}, {
+        tough: 2, move: 5, work: 1, toughBoost: "GO", attackBoost: "UH", rangedBoost: "KO",
+    });
+    assert.equal(boosted.attack, 60);
+    assert.equal(boosted.ranged, 20);
+    const choice = plan.choose([boosted], 5600);
+    assert.ok(choice, "a boosted 1A+1R hybrid must have a plan at RCL7 capacity");
+    assert.equal(choice.kind, "melee");
+    assert.equal(choice.allowContact, true);
+    assert.deepEqual(bodyCounts(choice.bodies[0]), {move: 17, attack: 22, heal: 11});
+    assert.equal(plan.cost(choice.bodies[0]), 5360);
+    assert.equal(plan.choose([boosted], 1300), null,
+        "low-capacity rooms must not pretend the 50-part answer is available");
 });
 
 test("cost uses Screeps body-part energy prices", () => {

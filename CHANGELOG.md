@@ -1,3 +1,18 @@
+## v0.78.447 — 带强化的单只 hybrid Invader 也派防守；plan=null 缓存重算
+
+- 用户 2026-11-30：shard2/E42S29 也没有正常发 defenser。
+- 根因 1：该 Invader 是 **1A+1R hybrid，带 GO/KO/ZH/UH**；
+  `OuterInvaderPlan.oipSingleCandidate` 所有未强化分支都跳过，boosted 单只
+  只认纯 KO 远程，`choose` 返回 null ⇒ dispatch 一直 handled。
+- 根因 2：operation 的 `choice` 已缓存 `plan:null`，dispatch 只在 signature
+  变化时重选；升级出可用方案后 signature 不变，永远不会重算。
+- 修复：
+  · 新增 `single-boosted-hybrid` 应对：M17/A22/H11（5,360 能量），RCL7
+    5,600 容量内可打 660 dps + 132 自奶；低容量房仍返回 null，不硬送。
+  · dispatch 的选型条件加入 `!op.choice.plan`，旧 null choice 会被重算。
+- 测试：outer-invader-plan 增加 boosted hybrid 选型/低容量拒绝；
+  outer-invader-operation 增加 plan=null 缓存重算并派出 defenser。
+
 ## v0.78.446 — 防守操作不得在成员仍存活时判过期回收
 
 - 用户 2026-11-30：`shard2_78480838_9` 为什么没到场，死了还是怎么回事。

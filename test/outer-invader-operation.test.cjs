@@ -254,6 +254,23 @@ function makeDefenseTask(call) { return call.tasks[0]; }
         "only one unconfirmed retry is allowed; no endless respawn waves");
 }
 
+// A stale choice with plan=null must be re-evaluated even if its signature matches
+// (E42S29: boosted hybrid had no plan before the new counter-body tier existed).
+{
+    const world = load();
+    const {ctx} = world;
+    const {home, room, roomName} = pairWorld(world);
+    const intel = ctx.OuterInvaderDefense.observe(room);
+    const op = ctx.Memory.rooms[roomName].outerInvaderOperation;
+    op.choice = {signature:intel.signature, plan:null, travel:0, rated:intel.units};
+    const makeTasks = (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
+        roomName, outerInvaderOrder:ops.outerInvaderOrder}];
+    const result = ctx.OuterInvaderDefense.dispatch(roomName, home, room, makeTasks);
+    assert.ok(result.name, "a cached plan=null choice must be re-selected");
+    assert.equal(world.spawnCalls.length, 1);
+    assert.equal(world.spawnCalls[0].role, "outerHarvestDefenser");
+}
+
 // No vision: an unconfirmed operation can restart from still-valid memory intel
 // and spawn a defender without waiting for the repeatedly-dying scout.
 {
