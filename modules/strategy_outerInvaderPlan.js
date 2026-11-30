@@ -203,12 +203,14 @@ function oipPlan(key, kind, parts, offense, allowContact) {
 function oipSingleCandidate(profile) {
     // E42S29 实测：单只 1A+1R hybrid 带 GO/KO/ZH/UH 强化，老逻辑所有
     // `oipNoBoost` 分支都跳过，choose 返回 null，operation 就永远不派兵。
-    // 对这只已量化的目标，50 部件近战（M17/A22/H11，5,360 能量）在 RCL7
-    // 5,600 容量内可打：660 dps + 132 自奶，目标只有 80 接触输出。
+    // 目标 1,000 血、接触输出 60+20=80/tick、0 自奶；10 ATTACK 有 300
+    // raw dps（GO tough 减伤后约 210），约 4~5 tick 打完；期间最多吃 400
+    // 伤害，10M/1H 的 2,100 血 + 12/tick 自奶足以站住。21 部件 / 1,550
+    // 能量，比 50 部件省一半以上，也更便宜。
     if (profile.boosts.length) {
         if (profile.a === 1 && profile.r === 1 && profile.h === 0 && profile.hp <= 1000) {
             return oipPlan("single-boosted-hybrid", "melee", [
-                [OIP_PART.MOVE, 17], [OIP_PART.ATTACK, 22], [OIP_PART.HEAL, 11]
+                [OIP_PART.MOVE, 10], [OIP_PART.ATTACK, 10], [OIP_PART.HEAL, 1]
             ], "attack", true);
         }
         return null;

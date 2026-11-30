@@ -271,6 +271,27 @@ function makeDefenseTask(call) { return call.tasks[0]; }
     assert.equal(world.spawnCalls[0].role, "outerHarvestDefenser");
 }
 
+// No vision + cached plan=null: still request a scout, but also re-select from
+// valid memory intel and spawn (E42S29 boosted hybrid before the new plan existed).
+{
+    const world = load();
+    const {ctx} = world;
+    const {home, room, roomName} = pairWorld(world);
+    const intel = ctx.OuterInvaderDefense.observe(room);
+    const op = ctx.Memory.rooms[roomName].outerInvaderOperation;
+    op.choice = {signature:intel.signature, plan:null, travel:0, rated:intel.units};
+    delete ctx.Game.rooms[roomName];       // no vision
+    nextTick(ctx, 200);                    // intel is stale -> needsScout also fires
+    const makeTasks = (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
+        roomName, outerInvaderOrder:ops.outerInvaderOrder}];
+    const result = ctx.OuterInvaderDefense.dispatch(roomName, home, undefined, makeTasks);
+    assert.ok(result.name, "plan-null operation must re-select from memory intel without vision");
+    assert.ok(world.spawnCalls.some(c => c.role === "outerInvaderScout"),
+        "visibility scouting must still be requested");
+    assert.ok(world.spawnCalls.some(c => c.role === "outerHarvestDefenser"),
+        "the defender must not wait for the scout to return");
+}
+
 // No vision: an unconfirmed operation can restart from still-valid memory intel
 // and spawn a defender without waiting for the repeatedly-dying scout.
 {

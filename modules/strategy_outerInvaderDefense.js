@@ -182,8 +182,14 @@ function dispatch(name, home, room, makeTasks) {
         }
     }
     if (!restarted && needsScout(name, room)) {
+        // E42S29：operation 已存在、intel 仍有效，但 choice.plan 是升级前缓存的
+        // null。这里仍然派 scout 刷新视野，但不要因此 return —— 允许基于内存
+        // intel 先重新选型并出兵，否则 scout 循环会继续把救援拖死。
+        const canDecideWithoutVision = !room && intel && op && !op.result
+            && intel.until > Game.time && !intel.unknown && !intel.mixed
+            && !op.names.length && (!op.choice || !op.choice.plan);
         scout(name, home);
-        return handled;
+        if (!canDecideWithoutVision) return handled;
     }
     if (!intel || !guardLegacy(name, room)) return {handled:false};
     if (!op || op.result || intel.mixed || intel.unknown || intel.until <= Game.time) return handled;

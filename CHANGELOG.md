@@ -1,3 +1,19 @@
+## v0.78.448 — boosted hybrid 防守改用 10A 小体型，plan=null 无视野也能出兵
+
+- 用户 2026-11-30：哪里需要 50 部件？10 个 ATTACK 就够了，按最小体型确保打赢。
+- 战斗估算（E42S29 目标：1,000 血、GO/KO/ZH/UH 强化、1A+1R、
+  接触 60+20=80/tick、0 自奶）：
+  · 10 ATTACK = 300 raw dps；GO tough 30% 减伤后约 210，4~5 tick 打完；
+  · 期间最多吃 ~400 伤害；10MOVE/1HEAL 体型 2,100 血 + 12/tick 自奶，
+    稳定剩余 >1,600 血。
+- `single-boosted-hybrid` 体型从 M17/A22/H11（50 部件，5,360）缩到
+  **M10/A10/H1（21 部件，1,550）**；低容量房付不起仍返回 null，不送死。
+- dispatch：无视野但 operation 有有效 intel、plan 还是升级前缓存的 null 时，
+  仍会请求 scout 刷新，但**不再 return**，而是先按内存 intel 重选方案并出兵，
+  避免 E42S29 那种“plan=null + scout 循环”永远不派。
+- 测试：outer-invader-plan 更新小体型/成本；outer-invader-operation 增加
+  无视野 plan-null 时既派 scout 又派 defenser。
+
 ## v0.78.447 — 带强化的单只 hybrid Invader 也派防守；plan=null 缓存重算
 
 - 用户 2026-11-30：shard2/E42S29 也没有正常发 defenser。

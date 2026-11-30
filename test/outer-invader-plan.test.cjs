@@ -114,7 +114,7 @@ test("profile counts only living parts and applies KO ranged boost", () => {
     assert.ok(Object.hasOwn(result, "boosts"), "profile includes boost information for safe dispatch classification");
 });
 
-test("boosted single 1A+1R hybrid gets the 50-part melee answer", () => {
+test("boosted single 1A+1R hybrid gets a small 10A melee answer", () => {
     const {plan} = loadPlan();
     const boosted = profile(plan, "boosted-hybrid", {attack: 1, ranged: 1}, {
         tough: 2, move: 5, work: 1, toughBoost: "GO", attackBoost: "UH", rangedBoost: "KO",
@@ -125,10 +125,10 @@ test("boosted single 1A+1R hybrid gets the 50-part melee answer", () => {
     assert.ok(choice, "a boosted 1A+1R hybrid must have a plan at RCL7 capacity");
     assert.equal(choice.kind, "melee");
     assert.equal(choice.allowContact, true);
-    assert.deepEqual(bodyCounts(choice.bodies[0]), {move: 17, attack: 22, heal: 11});
-    assert.equal(plan.cost(choice.bodies[0]), 5360);
+    assert.deepEqual(bodyCounts(choice.bodies[0]), {move: 10, attack: 10, heal: 1});
+    assert.equal(plan.cost(choice.bodies[0]), 1550);
     assert.equal(plan.choose([boosted], 1300), null,
-        "low-capacity rooms must not pretend the 50-part answer is available");
+        "below 1,550 energy the small answer does not fit; do not send a losing body");
 });
 
 test("cost uses Screeps body-part energy prices", () => {
