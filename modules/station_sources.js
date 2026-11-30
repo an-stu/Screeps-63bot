@@ -1480,7 +1480,11 @@ Creep.prototype.registerStationSourcesDefenseOutRoom = function () {
 Creep.prototype.harvestEnergyOuterCarryRoadBuilder = function () {
     let task = this.lastTask();
     // 路线维修爬同样在矿房里干活 → 撤退政策一视同仁（任务里矿房叫 mineRoom）。
-    if (task && task.mineRoom && pro.outerRetreatCheck(task.mineRoom)) return pro.outerRetreatMove(this, false);
+    // 例外：已经在矿房外、且正在回主房（roadDir=1）的爬只是路过安全区，
+    // 不能拦着它回主房卸货；只有「还要进矿」的才继续撤退。
+    if (task && task.mineRoom && pro.outerRetreatCheck(task.mineRoom)
+        && !pro.outerCarrierReturningDuringRetreat(this, task))
+        return pro.outerRetreatMove(this, false);
     let target = this.lastTaskObj();
     // Migrate an active legacy edge-link task in place. Preserve its task stack,
     // payload, and cached-path index; only restore the source-to-storage endpoint.
@@ -3721,6 +3725,17 @@ let pro = {
             if (d == 4) return Math.max(49 - pos.x, 49 - pos.y);
         }
         return -2; // 不与该矿区房相邻
+    },
+    /**
+     * 撤退期间允许「已经在矿区外、且正在回主房」的搬运爬继续走完回程。
+     *
+     * 用户 2026-11-30 shard2/E48S30：两只满载 carrier 被撤退政策钉在矿区
+     * 外一格，既不能进矿也不能回主房卸货。撤退只禁止进入被侵矿房，不禁止
+     * 回主房；roadDir=1 的返程任务本来就只会往主房走。
+     */
+    outerCarrierReturningDuringRetreat(creep, task) {
+        return !!(creep && task && task.mineRoom && creep.room
+            && creep.room.name !== task.mineRoom && task.roadDir !== -1);
     },
     /**
      * 缓存路前方一小段是否有敌对爬。撤退优先走回主房路线，但不能把

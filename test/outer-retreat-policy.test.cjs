@@ -53,14 +53,18 @@ for (const name of RETREAT_TASKS) {
 }
 assert.ok(!/if \(pro\.outerRetreatCheck\(task\.roomName\)\)/.test(code),
     "撤退检查必须先判 task 存在");
-assert.ok(/if \(task && task\.mineRoom && pro\.outerRetreatCheck\(task\.mineRoom\)\)/.test(code),
-    "路线维修爬用 mineRoom 判撤退");
+assert.ok(/if \(task && task\.mineRoom && pro\.outerRetreatCheck\(task\.mineRoom\)[\s\S]{0,180}?outerCarrierReturningDuringRetreat/.test(code),
+    "路线维修爬用 mineRoom 判撤退，但矿房外回程（roadDir=1）放行");
 const move = /outerRetreatMove\(creep, dropEnergy\) \{[\s\S]*?\n    \},/.exec(code)[0];
 assert.ok(move.includes("Math.max(1, Math.min(48, x))") && move.includes("maxRooms:1"),
     "撤退后待命点停在矿区边界外一格，走位必须限在本房");
 assert.ok(move.includes("moveOuterCarrierOnRoad(creep, task, data, 1)")
     && !move.includes("moveOuterCarrierOnRoad(creep, task, data, -1)"),
     "撤退走主房方向，房外不得反向折返");
+assert.ok(/outerCarrierReturningDuringRetreat\(creep, task\) \{[\s\S]*?creep\.room\.name !== task\.mineRoom && task\.roadDir !== -1/.test(code),
+    "撤退出矿房后必须放行回主房卸货的 carrier（roadDir=1）");
+assert.ok(/outerRetreatCheck\(task\.mineRoom\)[\s\S]{0,180}?!pro\.outerCarrierReturningDuringRetreat\(this, task\)/.test(code),
+    "roadBuilder 的撤退闸必须带「回程放行」例外");
 
 // ②b 高优先级 reserver 补员也必须服从撤退：Invader 在场时连 claimer/reserver
 // 都不许生（用户 2026-11-29 的 shard2_78439166_2 白跑案例）。

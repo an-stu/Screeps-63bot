@@ -378,6 +378,20 @@ function makeStore(contents, capacity) {
     assert.ok(moves.length, "路线被堵时仍必须移动");
     assert.equal(moves[0].x === 10 && moves[0].y === 10, false,
         "路线前方 4 格内有敌对爬时，不能继续沿路线走");
+
+    // 撤退只禁止进被侵矿房；已经在矿房外、roadDir=1 回主房的 carrier 放行。
+    assert.equal(S.outerCarrierReturningDuringRetreat(
+        {room: {name: "E48S30"}}, {mineRoom: "E48S29", roadDir: 1}), true,
+        "矿房外回主房的 carrier 必须能继续回去卸货");
+    assert.equal(S.outerCarrierReturningDuringRetreat(
+        {room: {name: "E48S29"}}, {mineRoom: "E48S29", roadDir: 1}), false,
+        "还在被侵矿房内，即使 roadDir=1 也必须先撤退");
+    assert.equal(S.outerCarrierReturningDuringRetreat(
+        {room: {name: "E48S30"}}, {mineRoom: "E48S29", roadDir: -1}), false,
+        "矿房外但还要进矿（roadDir=-1）的不能放行");
+    assert.equal(S.outerCarrierReturningDuringRetreat(
+        {room: {name: "E48S30"}}, {roadDir: 1}), false,
+        "没有 mineRoom 的任务不走这条豁免");
 }
 
 // ── 1c) Invader 撤退：有视野直接清零，无视野按最后目击 TTL 到期解除 ──────
