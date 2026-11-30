@@ -925,7 +925,9 @@ const garrisonPro = {
         });
         ManagerCrossShard.addCrossShardRequest(cfg.originShard,{
             func:"crossShardGarrisonPlan",data:{roomName:cfg.roomName,targetShard:cfg.targetShard,
-                observedAt:Date.now(),open:safe<=lead,members,scoutTtl},
+                // 用户 2026-12-01：只有仍被攻击才开闸。之前只看 safe mode
+                // 剩余，敌人已经走了也会在 sf 快结束时白派一队 T3。
+                observedAt:Date.now(),open:hostiles.length>0&&safe<=lead,members,scoutTtl},
         },"garrison-plan:"+cfg.roomName+":"+Game.time);
     },
     covered(cfg,slot,units) {
@@ -1156,11 +1158,17 @@ const garrisonPro = {
         const incoming=new Map(crew.map(c=>[c.name,garrisonDamageAfterTough(c,garrisonIncoming(c,armed))]));
         const projected=new Map(crew.map(c=>[c.name,c.hitsMax-c.hits+incoming.get(c.name)]));
         const heal=new Map();
+        // 集中治疗：先选本 tick 最危险的伤员，所有能覆盖它的 healer 都奶同一只；
+        // 覆盖不到的 healer 再退而求其次。原来每只 healer 各自选“最危险”，
+        // 两个伤员时会被拆成两路，前线容易被各个击破。
+        const primaryPatient=crew.filter(c=>projected.get(c.name)>0)
+            .sort((a,b)=>(projected.get(b.name)-b.hits*0.15)-(projected.get(a.name)-a.hits*0.15)
+                ||a.name.localeCompare(b.name))[0];
         for(const c of crew){
             if(c.getActiveBodyparts(HEAL)<=0)continue;
             const patients=crew.filter(e=>garrisonRange(c,e)<=3&&projected.get(e.name)>0)
                 .sort((a,b)=>(projected.get(b.name)-b.hits*0.15)-(projected.get(a.name)-a.hits*0.15)||a.name.localeCompare(b.name));
-            const patient=patients[0];
+            const patient=primaryPatient&&garrisonRange(c,primaryPatient)<=3?primaryPatient:patients[0];
             if(!patient)continue;
             const direct=garrisonRange(c,patient)<=1;
             heal.set(c.name,{patient,direct});
@@ -1235,9 +1243,14 @@ const garrisonPro = {
         }
         const heal=f.heal.get(creep.name);
         if(heal)creep[heal.direct?"heal":"rangedHeal"](heal.patient);
-        // Keep the full direct-heal + ranged volley in formation. If an
-        // unformed unit needs ranged rescue, reserve this creep's action.
-        if(heal?.direct!==false&&f.focus&&garrisonRange(creep,f.focus)<=3)creep.rangedAttack(f.focus);
+        // heal/rangedHeal 与 rangedAttack 属于不同 pipeline，可以同一 tick 执行。
+        // 贴脸时用 rangedMassAttack（10/part，和单点相同但命中全部敌人）；
+        // 2~3 格用 rangedAttack 集火 f.focus。塔也通过 towerFocus 打同一只。
+        if(f.focus&&creep.getActiveBodyparts(RANGED_ATTACK)>0){
+            const range=garrisonRange(creep,f.focus);
+            if(range<=1)creep.rangedMassAttack();
+            else if(range<=3)creep.rangedAttack(f.focus);
+        }
         if(f.transfer)garrisonNavigateSquare(f.slots,f.transfer.pivot,[{pos:f.transfer.post,range:0}],task.roomName+":post-transfer");
         else if(f.formed)garrisonMoveSquare(f.slots,f.direction,task.roomName+":combat");
         else if(post&&garrisonRange(creep,post)>0) {

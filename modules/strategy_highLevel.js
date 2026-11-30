@@ -138,13 +138,16 @@ let pro = {
      * 没 storage 的早期房不设此闸，保留原有 bootstrap 行为。
      */
     workerStorageCap(room) {
-        if (!room || !room.storage) return Infinity;
-        let energy = room.storage.store[RESOURCE_ENERGY] || 0;
-        if (energy < 50000) return 1;
-        if (energy < 100000) return 2;
-        if (energy < 150000) return 3;
-        if (energy < 200000) return 4;
-        return 5;
+        let cap;
+        if (!room || !room.storage) cap = Infinity;
+        else {
+            let energy = room.storage.store[RESOURCE_ENERGY] || 0;
+            cap = energy < 50000 ? 1 : energy < 100000 ? 2
+                : energy < 150000 ? 3 : energy < 200000 ? 4 : 5;
+        }
+        // 特殊防守房（W31N51）在敌情下需要更多修墙工；storage 阶梯不覆盖。
+        let special = global.StationDefense?.repairWorkerCap?.(room) || 0;
+        return Math.max(cap, special);
     },
     workerManager(room) {
         // 空 hive 保护：hive 缺口大且可用能量很低时不再生 worker，
@@ -190,8 +193,11 @@ let pro = {
             let body = StationWork.getMiddleLevelWorkerBodyConfig(room);
             if (Utils.getBodyEnergyNeed(body) > pro.spawnTickBudget(room)) return;
             let partCnt = body.filter(e => e == WORK).length;
-            let boostLevel = noBoost ? -1 : (global.StationLab ? StationLab.boostAbleLevel(room, "build", partCnt, 1) : -1);
-            let isBoost = !noBoost && room.creeps("carrier").length && boostLevel >= 0;
+            let specialBoost = global.StationDefense?.repairWorkerBoost?.(room) === true;
+            // 普通房修墙不 boost（用户 11-03）；W31N51 特殊房允许 T3 build boost。
+            let boostLevel = noBoost ? -1 : (global.StationLab
+                ? StationLab.boostAbleLevel(room, "build", partCnt, specialBoost ? 2 : 1) : -1);
+            let isBoost = !noBoost && (specialBoost || room.creeps("carrier").length) && boostLevel >= 0;
             if (LOCAL_SHARD_NAME == "6g3y-station") isBoost = false
             // 全灭房：先解除本 tick 的粘滞标记（同 pass 里 keeper 大概率刚因付不起
             // 置真），否则这只唯一的救命 worker 会被静默吞掉。
@@ -240,11 +246,12 @@ let pro = {
             // 修墙是后台的「无限下沉」：RCL6 的修墙 worker 体型（33 部件 / 2,200 能量）
             // 会把 2,300 的 hive 一次抽到 100，并占住 spawn 99 tick。所以
             // 「本房一只 upgrader 都没有」时先不派它（见 `upgraderStarved` 的实测）。
+            let wallNoBoost = !global.StationDefense?.repairWorkerBoost?.(room);
             if (room.level < 8 && (noWorker || EnergyOver)) { // 8前优先修墙，但受维修编制上限约束
-                spawnWorker(true); // 修墙不强化（CPU 足够时用非 boost 爬）
+                spawnWorker(wallNoBoost); // 普通房修墙不强化；W31N51 特殊房允许 boost
             } else if (((room.storage.store[RESOURCE_ENERGY] > 180000) && noWorker) || EnergyOver) {
                 if (isSaveCpu) spawnHighLevelWorker();
-                else spawnWorker(true); // 修墙不强化
+                else spawnWorker(wallNoBoost);
             }
         }
 

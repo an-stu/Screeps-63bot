@@ -132,21 +132,22 @@ function makeRoom(ctx, { name = "E53S21", level = 8, storageEnergy = 50000, hasS
     assert.ok(!fn.includes("repairWallAffordable"), "needBuildWallWorkerFree 不得再挂能量闸");
 }
 
-// ⑧ 特殊防守房 shard2/W31N51（用户 2026-11-30）：RCL6 目标 29M、放宽能量闸、
-//    修墙编制 4 只；其它房/其它 shard 不受影响。
+// ⑧ 特殊防守房 shard2/W31N51（用户 2026-11-30/12-01）：RCL6 目标 29M、
+//    能量闸放宽、修墙编制 6 只并允许 worker boost；其它房/其它 shard 不受影响。
 {
     const ctx = load({ shard: "shard2", wallHits: 160000 });
     const S = ctx.StationDefense;
     S.needRepairWallMap["W31N51"] = ["wall1"];
     const room = makeRoom(ctx, { name: "W31N51", level: 6, storageEnergy: 86401 });
     assert.equal(S.wallHitsTarget(room), 29000000, "W31N51 RCL6 rampart 目标 29M");
-    assert.equal(S.repairWallAffordable(room), true, "特殊房能量闸放宽到 5 万（现场 storage 8.6 万）");
-    assert.equal(S.getRepairWorkerLimit(room), 4, "特殊房缺口大时修墙编制 4 只");
+    assert.equal(S.repairWallAffordable(room), true, "特殊房能量闸放宽到 3 万");
+    assert.equal(S.getRepairWorkerLimit(room), 6, "特殊房缺口大时修墙编制 6 只");
+    assert.equal(S.repairWorkerBoost(room), true, "特殊房允许 worker boost");
     assert.equal(S.needBuildWall(room), true);
     assert.equal(S.needBuildWallWorkerFree(room), true);
 
-    const poor = makeRoom(ctx, { name: "W31N51", level: 6, storageEnergy: 49000 });
-    assert.equal(S.repairWallAffordable(poor), false, "低于特殊房 5 万门槛仍不派");
+    const poor = makeRoom(ctx, { name: "W31N51", level: 6, storageEnergy: 29000 });
+    assert.equal(S.repairWallAffordable(poor), false, "低于特殊房 3 万门槛仍不派");
     assert.equal(S.getRepairWorkerLimit(poor), 0);
 
     const normal = makeRoom(ctx, { name: "E53S21", level: 6, storageEnergy: 86401 });

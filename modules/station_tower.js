@@ -8,7 +8,11 @@ Creep.prototype.registerTowerCarryInRoom=function () {
 };
 
 StructureTower.prototype.getDamageTo = function (target){
-    return global.WarDamageCal ? WarDamageCal.calTowerDamage(this.pos.getRangeTo(target)) : 0
+    let range = this.pos.getRangeTo(target);
+    // 塔的攻击距离是 20；calTowerDamage 对 >20 仍返回 150 会高估，
+    // 让 towerDmgOn 误判“打得穿”。超出射程按 0 计。
+    if (range > 20) return 0;
+    return global.WarDamageCal ? WarDamageCal.calTowerDamage(range) : 0
 }
 
 let lastAttackCreepMap={}
@@ -20,6 +24,10 @@ const TOWER_SCAN_INTERVAL=10;
 const SAFE_MODE_CHECK_INTERVAL=3;
 // 敌情消失后还要保持多久的「受伤扫描」。见 exec 里的说明。
 const PEACEFUL_HEAL_WINDOW=400;
+// 全目标都打不穿时，玩家部队每 10 tick 轮换一次目标试探（利用对方治疗
+// 目标切换不完美）；塔电低于此值不再试探，优先留给真正能破防的目标。
+const TOWER_PROBE_INTERVAL=10;
+const TOWER_PROBE_ENERGY_FLOOR=300;
 
 let pro={
     stationName:"stationTower",
@@ -60,7 +68,6 @@ let pro={
         if (scanTick) {
             if (maintenanceTick) pro.lastUpdateMap[room.name]=TOWER_SCAN_INTERVAL
             if (global.WarDefenseCore && isCpuFeatureEnabled("combat")) WarDefenseCore.checkNeedDefense(room, hostiles);
-            let randomAttack = undefined;
             if(hostiles.length){
                 pro.lastUpdateMap[room.name] = 0;
                 hostiles = hostiles.slice().sort((a,b)=>a.hits/a.hitsMax!=b.hits/b.hitsMax?(a.hits/a.hitsMax-b.hits/b.hitsMax):a.hits-b.hits)
@@ -92,7 +99,6 @@ let pro={
             }
 
             if(!lastAttackCreepMap[room.name])lastAttackCreepMap[room.name] = {}
-            let lastAttack = lastAttackCreepMap[room.name]
             // 优先打奶妈：奶妈不死，坦克被奶住永远打不掉。对整个房间只找一次，
             // 避免每座塔重复 find。
             //
@@ -103,19 +109,28 @@ let pro={
             // 旁边 2-ATTACK+3-RANGED 的小队成员一滴血不掉，把本房 4 只爬打到带伤
             //（一只 2,400→400，另一只 1,000→400）。先在「打得死」的目标里选，
             // 一个都没有才退回老逻辑（此时乱打与专打奶妈等价）。
-            const towerDmgOn = (creep) => room.tower.reduce((s, t) => s + (t.getDamageTo ? t.getDamageTo(creep) : 0), 0);
+            // 只统计**本 tick 真的能开火**的塔：塔里至少 10 能量，且没有在本
+            // tick 被别的逻辑占用。空塔的 getDamageTo 会把“打得穿”算成假。
+            const towerReady = (tower) => !tower._used && (!tower.store
+                || (tower.store[RESOURCE_ENERGY] || 0) >= 10);
+            const towerDmgOn = (creep) => room.tower.reduce((sum, tower) =>
+                sum + (towerReady(tower) && tower.getDamageTo ? tower.getDamageTo(creep) : 0), 0);
             const selfHealOf = (creep) => creep.getActiveBodyparts(HEAL) > 0
                 ? (creep.possibleHealDamage ? creep.possibleHealDamage(1, false) : creep.getActiveBodyparts(HEAL) * 12)
                 : 0;
-            // 有效自愈 = 自己的 HEAL + **贴身的敌对奶妈**（HEAL 只能奶 1 格内的目标）。
-            // 只算自己的 HEAL 是不够的：E56S29 那只攻击手自己 0 HEAL，但 25-HEAL 的
-            // 奶妈贴着它奶 300/tick ⇒ 单塔 150 伤照样打不动，塔却会把 1,000 电打空
-            // （实测 100 tick 内 730→0，全被奶回去），整房彻底失去防御。
+            const healRange = (a, b) => Math.max(Math.abs(a.pos.x - b.pos.x), Math.abs(a.pos.y - b.pos.y));
+            // 有效自愈 = 自己的 HEAL + 敌对奶妈能提供的上限治疗：
+            //   贴身 = direct heal（12/part），2~3 格 = ranged heal（4/part）。
+            // 之前只算贴身的奶妈，3 格外的 ranged heal 被漏掉；五只 hydralisk
+            // 互相贴身奶时，单塔 570 伤看似 > 自愈，实际每 tick 被奶回去 576。
             const effectiveHeal = (creep) => {
                 let heal = selfHealOf(creep);
                 for (let h of hostiles) {
                     if (h === creep || h.getActiveBodyparts(HEAL) <= 0) continue;
-                    if (h.pos && h.pos.isNearTo && h.pos.isNearTo(creep.pos)) heal += selfHealOf(h);
+                    let range = healRange(h, creep);
+                    if (range <= 1) heal += selfHealOf(h);
+                    else if (range <= 3) heal += h.possibleHealDamage
+                        ? h.possibleHealDamage(3, true) : h.getActiveBodyparts(HEAL) * 4;
                 }
                 return heal;
             };
@@ -123,24 +138,49 @@ let pro={
             const threatOf = (creep) => creep.possibleDamage
                 ? creep.possibleDamage(false, 3, true)
                 : creep.getActiveBodyparts(ATTACK) + creep.getActiveBodyparts(RANGED_ATTACK);
-            // NPC（Invader / Source Keeper）的奶是**免费且无限**的：打不穿就是纯烧电。
-            // 玩家部队不同，削血能逼对方奶妈贴身、压缩其机动，保留老的削血逻辑。
             const isNpc = (creep) => {
                 let owner = creep.owner && creep.owner.username;
                 return owner == "Invader" || owner == "Source Keeper";
             };
+            const totalTowerEnergy = room.tower.reduce((sum, tower) =>
+                sum + (tower.store ? (tower.store[RESOURCE_ENERGY] || 0) : Infinity), 0);
+            const safeMode = room.controller && room.controller.safeMode > 0;
             let healer = hostiles.length ? hostiles.find(e => e.getActiveBodyparts(HEAL) > 0) : undefined;
             let focus = undefined;
             let holdFire = false;
-            if (healer && !canBreak(healer)) healer = undefined;  // 打不穿的奶妈不是目标
-            if (healer) {
+            if (safeMode) {
+                // Safe Mode 期间敌人打不动我们，塔也不必烧电；
+                // 等 sf 结束/我方小队接战后再恢复。
+                holdFire = true;
+            } else if (healer && !canBreak(healer)) {
+                healer = undefined;  // 打不穿的奶妈不是目标
+            }
+            if (!holdFire && healer) {
                 focus = healer;
-            } else if (hostiles.length) {
+            } else if (!holdFire && hostiles.length) {
                 // 没有（可击穿的）奶妈：先打「正在伤害我们」的那只，威胁相同时先补刀残血的。
                 focus = hostiles.filter(canBreak)
                     .sort((a, b) => (threatOf(b) - threatOf(a)) || (a.hits - b.hits)).head();
-                // 一只都打不穿、且全是 NPC ⇒ 这一 tick 不开火（省下电等它们走近再打）
-                holdFire = !focus && hostiles.every(isNpc);
+                if (!focus) {
+                    // 全目标都打不穿：
+                    // · NPC 治疗免费可预测 ⇒ 停火省电；
+                    // · 玩家部队的治疗目标切换不一定完美 ⇒ 每 10 tick 换一个
+                    //   目标试探；如果上次试探的目标确实掉了血，下一 tick 继续
+                    //   追打（说明治疗没跟上），否则回到轮换。
+                    const last = lastAttackCreepMap[room.name];
+                    const lastTarget = last && hostiles.find(h => h.id === last.id);
+                    if (lastTarget && last.hits > lastTarget.hits) {
+                        focus = lastTarget;
+                    } else if (!hostiles.every(isNpc)
+                        && hostiles.length > 1
+                        && totalTowerEnergy >= TOWER_PROBE_ENERGY_FLOOR
+                        && Game.time % TOWER_PROBE_INTERVAL === 0) {
+                        const ordered = hostiles.slice().sort((a, b) =>
+                            effectiveHeal(a) - effectiveHeal(b) || a.hits - b.hits);
+                        focus = ordered[Math.floor(Game.time / TOWER_PROBE_INTERVAL) % ordered.length];
+                    }
+                    holdFire = !focus;
+                }
             }
 
             // The opt-in cross-shard garrison scores the same target for all
@@ -164,19 +204,8 @@ let pro={
                         tower.attack(focus)
                         lastAttackCreepMap[room.name] = focus
                     } else if (holdFire) {
-                        // 打不死的 NPC：留着电，等它们走进 ≤5 格（600 伤）或者奶妈离开再打
-                    } else {
-                        let headHostiles = hostiles.head()
-                        let lastTickHealAble = headHostiles.id==lastAttack.id&&lastAttack.hits<=headHostiles.hits// 上一秒奶不回去
-                        if(!lastTickHealAble&&headHostiles.hits!=headHostiles.hitsMax){
-                            tower.attack(headHostiles)
-                            lastAttackCreepMap[room.name] = headHostiles
-                        }else{
-                            if(Game.time%15==0 || Game.time%15==7){
-                                randomAttack = randomAttack || Utils.randomGet(hostiles);
-                                tower.attack(randomAttack)
-                            }
-                        }
+                        // 打不穿：留着电，等目标走进 ≤5 格、奶妈离开，
+                        // 或 garrison 的 squadFocus 把多只爬的火力合起来。
                     }
                     return;
                 }

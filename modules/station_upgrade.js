@@ -744,6 +744,8 @@ let pro = {
         return true;
     },
     trySpawnUpgrader(room) {
+        // 特殊防守房被武装敌人入侵时，暂停往危险区补 upgrader。
+        if (global.StationDefense?.civilianSpawnPaused?.(room)) return;
         // 体型必须**本 tick 真付得起**，否则 `StationHive.trySpawn` 只会静默
         // `return undefined`（顺带把 `spawnFailure` 置真）—— 表现是「闸门层层放行、
         // 就是不生」，从外面看和「闸门没通过」一模一样。

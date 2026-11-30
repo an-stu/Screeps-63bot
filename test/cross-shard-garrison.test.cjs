@@ -332,7 +332,11 @@ function memberRecords(names, ttls, wave = 0) {
         name: "W31N51",
         controller: {my: true, safeMode: 2500, safeModeAvailable: 3},
         tower: [],
-        getHostileCreeps() { return []; },
+        getHostileCreeps() { return [{
+            name: "hydra", owner: {username: "Enemy"}, hits: 5000,
+            pos: {x: 40, y: 25}, body: [{type: "ranged_attack", hits: 100}],
+            getActiveBodyparts: type => type === "ranged_attack" ? 1 : 0,
+        }]; },
     };
     ctx.Game.rooms.W31N51 = room;
     const targetMember = fullMember(ctx, "wave-member", 0);
@@ -671,6 +675,7 @@ function combatCreep(ctx, room, name, slot, pos, {heal = false, hits = 1000, hit
         heal(target) { actions.push(["heal", target.name]); },
         rangedHeal(target) { actions.push(["rangedHeal", target.name]); },
         rangedAttack(target) { actions.push(["rangedAttack", target.name]); },
+        rangedMassAttack() { actions.push(["rangedMassAttack"]); },
         moveTo(target, options) { actions.push(["moveTo", target.x, target.y, options]); },
     };
 }
@@ -693,8 +698,8 @@ function installCombatCrew(ctx, room, members) {
 }
 
 // 9. A single cached combat frame gives all members the same in-range focus;
-// paired healers split two comparable patients, and members do not chase a
-// hostile outside the covered firing area.
+// both healers concentrate on the most endangered patient, and members do not
+// chase a hostile outside the covered firing area.
 {
     const ctx = load({shard: "shard2"});
     cfg(ctx, {anchor: {x: 25, y: 25}, squad: 6});
@@ -716,16 +721,18 @@ function installCombatCrew(ctx, room, members) {
     assert.equal(frame.focus, enemy);
     assert.equal(ctx.CrossShardGarrison.towerFocus(room), enemy, "tower and member focus share the same frame");
     assert.equal(frame.heal.get("g0").patient.name, "g2");
-    assert.equal(frame.heal.get("g1").patient.name, "g3");
+    assert.equal(frame.heal.get("g1").patient.name, "g2", "all healers focus the most endangered patient");
     assert.equal(frame.heal.get("g0").direct, true);
     assert.equal(frame.heal.get("g1").direct, true);
 
     for (const member of members) ctx.CrossShardGarrison.defend(member, member.task);
-    const shots = members.flatMap(c => c.actions.filter(a => a[0] === "rangedAttack"));
-    assert.equal(shots.length, 4);
-    assert.ok(shots.every(a => a[1] === enemy.name), "all four slots concentrate on the one shared focus");
+    const shots = members.flatMap(c => c.actions.filter(a =>
+        a[0] === "rangedAttack" || a[0] === "rangedMassAttack"));
+    assert.equal(shots.length, 4, "every slot fires, adjacent slots with mass RA");
+    assert.ok(members.flatMap(c => c.actions.filter(a => a[0] === "rangedAttack"))
+        .every(a => a[1] === enemy.name), "2~3 range slots concentrate on the one shared focus");
     assert.ok(members[0].actions.some(a => a[0] === "heal" && a[1] === "g2"));
-    assert.ok(members[1].actions.some(a => a[0] === "heal" && a[1] === "g3"));
+    assert.ok(members[1].actions.some(a => a[0] === "heal" && a[1] === "g2"));
 
     const distant = hostile(ctx, "distant", 40, 40);
     const tower = {my: true, pos: {x: 25, y: 25, roomName: "W31N51"}, store: {energy: 1000}};

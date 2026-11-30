@@ -4580,6 +4580,8 @@ let pro = {
         // before calling this. Here, protect the actual spawn budget rather
         // than delaying an already due replacement until after the gap.
         pro.cleanupDuplicateKeepers(roomName);
+        // 特殊防守房被武装敌人入侵时，暂停 keeper 补员；在岗的按 safeZone 回撤。
+        if (global.StationDefense?.civilianSpawnPaused?.(spawnRoom)) return;
         // **不再用 `spawnRoom.spawnFailure` 早返回**（2026-10-30 实测 W26N59：5 只搬运、
         // 0 只 keeper —— 矿房没人挖、容器清零）。这个标记只是「本 tick 有过一次孵化尝试
         // 失败」，本房 keeper 付不起体型 / spawn 正忙都会置真，而 keeper 是外矿**唯一的
@@ -4755,6 +4757,7 @@ let pro = {
      *     harvestMineralOuterKeeper 就是这么来的（W34N55 的 35000 H 一直没人动）。
      */
     trySpawnOuterMineralKeeper(roomName, spawnRoom) {
+        if (global.StationDefense?.civilianSpawnPaused?.(spawnRoom)) return null;
         if (spawnRoom.spawnFailure) return null;
         // 出兵主房能量储备过少 → 整条外矿矿物链暂停（用户 2026-11-29）：
         // 容器工地/建造爬/矿爬/矿物搬运全都不派（外矿房没有 storage，真正出

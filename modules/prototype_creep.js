@@ -306,6 +306,11 @@ Creep.prototype.execLastTask = function () {
     }
     this._taskExecDepth = depth;
     try {
+        // Special-defense rooms (shard2/W31N51): during an armed incursion,
+        // keep civilian creeps inside the rampart core and let workers repair
+        // the ramparts there instead of walking into the attackers.
+        if (depth === 1 && global.StationDefense
+            && StationDefense.safeZoneTick && StationDefense.safeZoneTick(this)) return this;
         // One nearby creep re-signs each owned controller after a sign-set update.
         // StationUpgrade caches the selected signer per room, so the other creeps
         // only pay for a couple of property checks after the room is signed.

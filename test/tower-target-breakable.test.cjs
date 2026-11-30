@@ -60,8 +60,9 @@ function hostile(o) {
         owner: o.owner === null ? null : { username: o.owner || "SomePlayer" },
         pos,
         getActiveBodyparts: t => counts[t] || 0,
-        // 自愈：12 血/tick × HEAL 部件
-        possibleHealDamage: () => (counts[HEAL] || 0) * 12,
+        // 贴身 12/part，ranged heal 4/part（≤3 格）
+        possibleHealDamage: (dis = 1, rangeHeal = true) =>
+            (counts[HEAL] || 0) * (dis <= 1 ? 12 : dis <= 3 && rangeHeal ? 4 : 0),
         // 威胁：近战 30 + 远程（mass, 距离 3）每部件 4
         possibleDamage: () => (counts[ATTACK] || 0) * 30 + (counts[RANGED_ATTACK] || 0) * 4,
     };
@@ -78,6 +79,7 @@ function runTower(o) {
         towers.push({
             id: "t" + i,
             _used: false,
+            ...(o.towerEnergy === undefined ? {} : {store: {energy: o.towerEnergy}}),
             heal: () => {},
             repair: () => {},
             attack: c => { attacked.push(c.id); return 0; },
@@ -107,6 +109,7 @@ function runTower(o) {
         STRUCTURE_WALL: "constructedWall",
         STRUCTURE_RAMPART: "rampart",
         STRUCTURE_ROAD: "road",
+        RESOURCE_ENERGY: "energy",
         HEAL, ATTACK,
         isCpuFeatureEnabled: () => false,
         StationDefense: { checkSafeMode: () => {} },
@@ -148,14 +151,11 @@ Array.prototype.minBy = function (fn) {
     assert.equal(attacked[0], "healer", "打得穿的奶妈仍是第一目标（奶妈不死，坦克被奶住永远打不掉）");
 }
 
-// ── 3. 全场只有打不死的目标 ⇒ 退回老逻辑（不许因为闸门新增而一个目标都不选、更不许抛错） ──
+// ── 3. 全场只有打不死的目标 ⇒ 停火省电（用户 2026-12-01 政策） ──
 {
-    // 带伤（4,850/5,000）才走得到老逻辑的「补刀 head」分支；满血的打不死目标
-    // 原本就只落在每 15 tick 一次的随机扫射里 —— 那是既有行为，本改动不碰。
     const healer = hostile({ id: "healer", hits: 4850, hitsMax: 5000, heal: 25 });
     const attacked = runTower({ towers: 1, towerDamage: 150, hostiles: [healer] });
-    assert.equal(attacked.length, 1, "没有能打死的目标时也必须开火（旧逻辑保留）");
-    assert.equal(attacked[0], "healer", "唯一的敌人就是那只奶妈，只能打它");
+    assert.equal(attacked.length, 0, "没有能破防的目标时不开火，留着电等它进入射程/奶妈离开");
 }
 
 // ── 4. 无奶妈、两只攻击手 ⇒ 先打威胁大的那只 ──
@@ -177,12 +177,19 @@ Array.prototype.minBy = function (fn) {
     assert.equal(attacked.length, 0, "NPC 全体打不穿时必须停火，不许把电打空（旧代码这里每 tick 都在打 healer）");
 }
 
-// ── 6. 打不穿的是**玩家**部队 ⇒ 保留削血（逼奶妈贴身、压缩机动），不许停火 ──
+// ── 6. 打不穿的玩家部队 ⇒ 不持续烧电，但每 10 tick 换目标试探 ──
 {
     const healer = hostile({ id: "healer", hits: 4850, hitsMax: 5000, heal: 25, owner: "EnemyPlayer", x: 10, y: 10 });
     const attacker = hostile({ id: "attacker", hits: 5000, hitsMax: 5000, attack: 2, ranged: 3, owner: "EnemyPlayer", x: 11, y: 10 });
     const attacked = runTower({ towers: 1, towerDamage: 150, hostiles: [healer, attacker] });
-    assert.equal(attacked.length, 1, "玩家部队打不穿也照打（削血有意义）");
+    assert.equal(attacked.length, 1, "玩家目标打不穿时按 probe 周期换目标试探，而不是每 tick 烧电");
+}
+
+// ── 7. 空塔不能把目标算成「打得穿」 ──
+{
+    const attacker = hostile({ id: "attacker", hits: 1000, hitsMax: 1000, attack: 2, owner: "EnemyPlayer" });
+    const attacked = runTower({ towers: 1, towerDamage: 600, towerEnergy: 0, hostiles: [attacker] });
+    assert.equal(attacked.length, 0, "塔没有 10 能量时不应开火/不应被算进可破防伤害");
 }
 
 console.log("tower target breakable checks passed");

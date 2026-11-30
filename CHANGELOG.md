@@ -1,3 +1,40 @@
+## v0.78.452 — 驻军只在仍被攻击时开闸，避免敌人走了还派 T3
+
+- 用户 2026-12-01：每隔一段时间检查，如果还被打再派小队。
+- 原 `CrossShardGarrison.audit` 只看 safe mode 剩余 ≤ lead 就开闸；W31N51
+  敌人已清空、sf 剩 20k tick 时，等 sf 快结束仍会白派一队 T3。
+- 改为 `open = hostiles.length > 0 && safe <= lead`；目标房当前没有武装敌对爬
+  时 origin 不派兵，下一波攻击出现后 audit 会自动重新开闸。
+- 测试：garrison 第 1 节加入武装敌人，验证 lead 封顶/arm 条件；全量通过。
+
+## v0.78.451 — W31N51 城防：tower 精确破防/换目标、safe zone、worker boost、驻军战斗
+
+- 用户 2026-12-01：W31N51 一直在被打，增加修墙速度、worker 可 boost；
+  tower 打不穿不要一直烧电，可以尝试切换目标；入侵时 carrier/worker 不离开
+  rampart 安全区；每小时检查，仍被打就从 shard3 派 2R2H T3 小队；其他爬不要
+  随便靠近敌人、不要被打还一直补员。
+- 现场：shard2/W31N51 出现 zGeneral 的 **6 只 50 部件 XGHO2/XKHO2 hydralisk**
+  （33 RA + 4 HEAL + 10 MOVE + 3 TOUGH），塔合计约 960 伤 vs 互奶 1,152，
+  旧逻辑对玩家目标持续“削血”，把塔电烧空。已开 safe mode（20k tick，剩 3 次），
+  并在两个 shard 写入 `Memory.crossShardGarrisons.W31N51`（W31N55 → W30N50 虫洞，
+  4 人 R2H2 T3，anchor 41,35 / entry 45,18 / gate 0,18）。
+- Tower：`getDamageTo` 超过 20 格按 0；只统计本 tick 有 ≥10 能量且未被占用的塔；
+  有效治疗包含 2~3 格 ranged heal。任何 owner 的目标，只要本 tick 打不穿：
+  · NPC：停火省电；
+  · 玩家：每 10 tick 轮换目标试探（利用对方治疗切换不完美），若上次试探目标
+    确实掉血则下一 tick 继续追打；塔电低于 300 不再试探。Safe Mode 期间停火。
+- W31N51 `SPECIAL_DEFENSE`：修墙能量闸 5 万 → 3 万，编制 4 → 6，workerCap 6，
+  允许 repair worker 走 T3/T2/T1 build boost（XLH2O/LH2O/LH 有货时）。
+- Safe zone：武装敌人进房时，worker/carrier/upgrader/keeper 留在
+  `{x:31..45,y:28..39}` 核心区；worker 空仓先回 storage 取能，然后修区内
+  rampart；区外目标一律不追。`civilianSpawnPaused` 暂停 keeper/upgrader/
+  mineral keeper 补员（worker/carrier 保留用于城防）。
+- 驻军战斗：heal/rangedHeal 与 RA 同 tick 执行；目标贴身用 rangedMassAttack，
+  2~3 格 rangedAttack；所有 healer 集中治疗同一位最危险伤员；塔通过
+  `towerFocus` 与小队集火同一只。
+- 测试：tower 新策略（空塔不破防、玩家 probe、NPC 停火）、W31N51 safe-zone、
+  garrison 集中治疗/massRA、repair-wall 新编制；全量通过。
+
 ## v0.78.450 — 纯 RA Invader 一律远程 kiter；外矿形态分类纠正为 Light
 
 - 用户 2026-12-01：宗旨是 hybrid 派近战进战，纯 RA 派远程，带很少治疗、

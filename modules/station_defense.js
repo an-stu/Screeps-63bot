@@ -33,8 +33,16 @@ const SPECIAL_DEFENSE = {
     shard2: {
         W31N51: {
             minWallHits: 29000000,
-            repairEnergyFloor: 50000,
-            repairWorkerLimit: 4,
+            // 用户 2026-12-01：持续被打，修墙提速。storage 会随修复消耗下降，
+            // 不能再用 5 万当硬闸；同时把修墙编制从 4 提到 6，允许 worker boost。
+            repairEnergyFloor: 30000,
+            repairWorkerLimit: 6,
+            workerCap: 6,
+            repairWorkerBoost: true,
+            // rampart/核心区：北侧 y=31 一排 rampart、东侧 (45,28)，
+            // 存储/终端/塔/控制器都在矩形内。入侵时 worker/carrier 等
+            // 不离开这个区域，worker 只修区内 rampart。
+            safeZone: {minX: 31, maxX: 45, minY: 28, maxY: 39},
         },
     },
 };
@@ -44,6 +52,91 @@ function specialDefense(room) {
 
 let pro = {
     stationName: "stationDefense",
+    specialConfig(room) {
+        return specialDefense(room);
+    },
+    repairWorkerBoost(room) {
+        let cfg = specialDefense(room);
+        return !!(cfg && cfg.repairWorkerBoost);
+    },
+    repairWorkerCap(room) {
+        let cfg = specialDefense(room);
+        return (cfg && cfg.workerCap) || 0;
+    },
+    /** 本 tick 房间内是否有带武装的敌对爬（safe zone / 暂停民用补员用）。 */
+    armedHostiles(room) {
+        if (!room) return [];
+        if (room._stationArmedHostiles && room._stationArmedHostiles.tick === Game.time)
+            return room._stationArmedHostiles.list;
+        let hostiles = room.getHostileCreeps ? room.getHostileCreeps() : room.find(FIND_HOSTILE_CREEPS);
+        let list = (hostiles || []).filter(c => c && (
+            c.getActiveBodyparts(ATTACK) > 0 || c.getActiveBodyparts(RANGED_ATTACK) > 0));
+        room._stationArmedHostiles = {tick: Game.time, list};
+        return list;
+    },
+    inSafeZone(room, pos) {
+        let cfg = specialDefense(room), zone = cfg && cfg.safeZone;
+        if (!zone || !pos) return false;
+        return pos.x >= zone.minX && pos.x <= zone.maxX
+            && pos.y >= zone.minY && pos.y <= zone.maxY;
+    },
+    /**
+     * 特殊房被武装敌人入侵时：
+     *   · worker/carrier/upgrader/keeper 不离开 safeZone；
+     *   · worker 优先修 zone 内受损 rampart；
+     *   · 目标在 zone 外时留在 storage 附近，不出去送。
+     * 返回 true 表示本 tick 已接管动作，不再执行原任务（任务链保留，敌情解除后恢复）。
+     */
+    safeZoneTick(creep) {
+        if (!creep || !creep.room || creep.spawning) return false;
+        let room = creep.room;
+        let cfg = specialDefense(room);
+        if (!cfg || !cfg.safeZone || !room.my) return false;
+        let role = creep.memory && creep.memory.role;
+        if (!["worker", "carrier", "upgrader", "harvester",
+            "harvestEnergyKeeper", "harvestMineralKeeper", "harvestMineralOuterKeeper"].includes(role)) return false;
+        if (!pro.armedHostiles(room).length) return false;
+        let inside = pos => pro.inSafeZone(room, pos);
+        let anchor = room.storage ? room.storage.pos
+            : new RoomPosition(Math.round((cfg.safeZone.minX + cfg.safeZone.maxX) / 2),
+                Math.round((cfg.safeZone.minY + cfg.safeZone.maxY) / 2), room.name);
+        if (!inside(creep.pos)) {
+            creep.moveTo(anchor, {range: 1, reusePath: 10});
+            return true;
+        }
+        if (role === "worker") {
+            // 修墙工空仓时先回核心 storage 取能，避免站在 rampart 边空转。
+            if (creep.store && !(creep.store[RESOURCE_ENERGY] > 0)
+                && room.storage && room.storage.store[RESOURCE_ENERGY] > 0) {
+                if (creep.pos.isNearTo(room.storage.pos)) creep.withdraw(room.storage, RESOURCE_ENERGY);
+                else creep.moveTo(room.storage, {range: 1, reusePath: 10});
+                return true;
+            }
+            let rampart = room.find(FIND_MY_STRUCTURES, {filter: s =>
+                s.structureType === STRUCTURE_RAMPART && s.hits < s.hitsMax && inside(s.pos)})
+                .sort((a, b) => a.hits - b.hits)[0];
+            if (rampart) {
+                if (creep.pos.getRangeTo(rampart.pos) <= 3) creep.repair(rampart);
+                else creep.moveTo(rampart, {range: 3, reusePath: 10});
+                return true;
+            }
+        }
+        let task = creep.lastTask && creep.lastTask();
+        let obj = creep.lastTaskObj && creep.lastTaskObj();
+        if (obj && obj.pos && !inside(obj.pos)) {
+            creep.moveTo(anchor, {range: 1, reusePath: 10});
+            return true;
+        }
+        if (task && task.roomName && task.roomName !== room.name) {
+            creep.moveTo(anchor, {range: 1, reusePath: 10});
+            return true;
+        }
+        return false;
+    },
+    /** 特殊房被武装敌人入侵时暂停 energykeeper / upgrader 等民用补员。 */
+    civilianSpawnPaused(room) {
+        return !!(specialDefense(room) && pro.armedHostiles(room).length);
+    },
     /**
      * 「本房能量够不够养一只修墙 worker」的门槛（只看 storage）。
      *
