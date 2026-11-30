@@ -220,6 +220,13 @@ Creep.prototype.upgradeKeeper = function () {
         unboostLead = (ms.pathTime || 0) * 1.5;
     }
     if (!this.memory.unboostCheck && this.ticksToLive < unboostLead) {
+        // 用户 2026-11-30：回 lab 前先把身上能量**升级用完**（很快），不要 drop
+        // 浪费。能量未空时不置 unboostCheck，继续在本 tick 升级；下一 tick 再判。
+        if (this.memory.needUnboost && this.store && this.store[RESOURCE_ENERGY] > 0 && obj) {
+            if (this.pos.inRangeTo(obj, 3)) this.upgradeController(obj);
+            else this.moveTo(obj, {range:3});
+            return;
+        }
         // An unboost attempt is once per creep. Mark it before handing off:
         // the handler can synchronously resume upgrading if its lab is missing.
         this.memory.unboostCheck = true;
@@ -227,7 +234,8 @@ Creep.prototype.upgradeKeeper = function () {
             this.memory.needUnboost = this.body.filter(part => part.boost).length;
             let tasks = this.memory.needUnboost ? StationLab.generatorUnboostTask(mainRoom) : [];
             if (tasks.length) {
-                this.drop(RESOURCE_ENERGY)
+                // 正常情况下上面已把能量升级到 0；升级被控制器阻止等异常时兜底清空。
+                if (this.store && this.store[RESOURCE_ENERGY] > 0) this.drop(RESOURCE_ENERGY);
                 this.unregisterStationUpgrade();
                 this.popTask().addTask(tasks).execLastTask();
                 return;

@@ -1,3 +1,13 @@
+## v0.78.430 — 卸强化前先升级完手中能量
+
+- 用户 2026-11-30：回 lab 卸强化前，先把 upgrader 手里能量 upgrade 掉（很快），
+  不再直接 drop 浪费。
+- 到阈值且 `needUnboost` 时：若 store 有能量，优先 `upgradeController`（不在 3 格
+  内则先走过去），本 tick 不安排 unboost、不置 `unboostCheck`；能量清空后下一
+  tick 再走 `路程×1.5` 的卸强化流程。
+- 升级被控制器阻止等异常时仍 `drop` 兜底；卸完强化后继续按 v0.78.429 自杀。
+- 回归：`upgrader-unboost-retask` 增加「有能量先升级、不安排 unboost」用例。
+
 ## v0.78.429 — upgrader 卸强化：路程×1.5、完成后自杀
 
 - 用户 2026-11-30 定稿：回程阈值按到 unboost 容器的**路程×1.5**（ceil，

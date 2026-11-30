@@ -171,6 +171,23 @@ retaskCalls = 0;
     assert.equal(scheduled,1,"missing container can abort the one scheduled attempt without a loop");
     assert.equal(lostContainer.memory.needUnboost,1,"absence of the container is not successful unboost");
     assert.equal(lostContainer.memory.tasks.at(-1).taskName,"upgradeKeeper");
+
+    // 到阈值但身上还有能量：先 upgrade 消耗，不马上安排 unboost。
+    ctx.Game.getObjectById = id => id === "cnt9"
+        ? {id:"cnt9", pos:{x:5, y:5, roomName:"W26N58"}} : null;
+    const spend = prepare([{taskName:"upgradeKeeper"}], [{type:"work", boost:"GH"}]);
+    spend.room.memory.stationLab = {unboostContainer:"cnt9"};
+    spend.pos = {x:5, y:5, roomName:"W26N58", inRangeTo:()=>true, getRangeTo:()=>32};
+    spend.lastTaskObj = () => ({id:"ctrl", pos:{x:5, y:5, roomName:"W26N58"}});
+    spend.store = {energy:50, getUsedCapacity:()=>0};
+    let upgraded = 0;
+    spend.upgradeController = () => { upgraded++; };
+    spend.ticksToLive = 40;                       // lead = ceil(32×1.5)=48
+    scheduled = 0;
+    spend.execLastTask();
+    assert.equal(upgraded, 1, "到阈值时应先把手里能量 upgrade 掉");
+    assert.equal(scheduled, 0, "能量未空时不能安排 unboost");
+    assert.equal(spend.memory.unboostCheck, undefined, "能量未空时不能标记 unboostCheck");
 }
 
 // ② 负对照：carrier 不加任务（它有自己的 manager）
