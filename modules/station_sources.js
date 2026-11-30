@@ -1062,9 +1062,21 @@ Creep.prototype.coreBuster = function () {
 
 Creep.prototype.outerDefense = function () {
     let task = this.headTask();
-    if (task && task.rangedKiter) return pro.outerDefenseRangedKiter(this, task);
+    const raid = global.OuterInvaderDefense;
+    if (task?.outerInvaderOrder && raid) return raid.run(this, task);
     let retreat = task && pro.outerRetreatCheck(task.roomName);
     const atMine = task && this.room.name === task.roomName;
+    if (task && raid && (retreat || task.rangedKiter || task.invaderDuoSpawn)) {
+        if (raid.guardLegacy(task.roomName, Game.rooms[task.roomName])) {
+            if (this.hits < this.hitsMax && this.getActiveBodyparts(HEAL)) this.heal(this);
+            return raid.retireLegacy(this, task, true);
+        }
+        if (task.rangedKiter || task.invaderDuoSpawn) {
+            if (atMine && !retreat && pro.healOuterAfterInvader(this)) return;
+            return raid.retireLegacy(this, task, false);
+        }
+    }
+    if (task && task.rangedKiter) return pro.outerDefenseRangedKiter(this, task);
     if (retreat && atMine) this.memory.outerHealAfterInvader = true;
     if (!retreat && atMine && this.memory.outerHealAfterInvader
         && !pro.defenseHostiles(this.room).some(h => pro.outerHostileIsThreat(h))) {
@@ -3510,6 +3522,7 @@ let pro = {
         let hit = cache[room.name];
         if (hit && hit.t === Game.time) return hit.n;
         let hostiles = room.getHostileCreeps ? room.getHostileCreeps() : room.find(FIND_HOSTILE_CREEPS);
+        global.OuterInvaderDefense?.observe(room, hostiles);
         let invaders = hostiles.filter(e => e.owner && e.owner.username == "Invader");
         let aggressive = invaders.filter(pro.outerInvaderIsAggressive);
         let n = invaders.length;                 // 总数：双怪判定仍要含 healer
@@ -6273,6 +6286,10 @@ let pro = {
         let targetName = roomName.name || roomName;
         let harRoom = Game.rooms[targetName];
         let retreat = pro.outerRetreatState(targetName);
+        if (global.OuterInvaderDefense) {
+            const result = OuterInvaderDefense.dispatch(targetName, spawnRoom, harRoom, pro.generatorOuterHarDefenseTask);
+            if (result.handled) return result.name;
+        }
         if (retreat?.count >= 2 || (harRoom && pro.outerInvaderCount(harRoom) >= 2)) {
             const state = harRoom ? pro.outerRetreatCheck(harRoom) : retreat;
             if (state?.count >= 2) {

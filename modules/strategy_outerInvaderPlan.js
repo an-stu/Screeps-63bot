@@ -1,0 +1,384 @@
+/**
+ * Conservative plans for the supported outer-invader compositions.
+ *
+ * This module deliberately does not guess at unfamiliar body compositions or
+ * boosts. The caller remains responsible for dispatch-time/RCL validation.
+ */
+const OIP_PART = {
+    MOVE: globalThis.MOVE || "move",
+    ATTACK: globalThis.ATTACK || "attack",
+    RANGED_ATTACK: globalThis.RANGED_ATTACK || "ranged_attack",
+    HEAL: globalThis.HEAL || "heal",
+    TOUGH: globalThis.TOUGH || "tough",
+    WORK: globalThis.WORK || "work",
+    CARRY: globalThis.CARRY || "carry",
+    CLAIM: globalThis.CLAIM || "claim"
+};
+
+const OIP_FALLBACK_COST = {
+    move: 50,
+    work: 100,
+    attack: 80,
+    carry: 50,
+    ranged_attack: 150,
+    heal: 250,
+    claim: 600,
+    tough: 10
+};
+
+const OIP_PART_STATS = {
+    [OIP_PART.ATTACK]: { count: "a", stat: "attack", base: 30, boostStat: "attack" },
+    [OIP_PART.RANGED_ATTACK]: { count: "r", stat: "ranged", base: 10, boostStat: "rangedAttack" },
+    [OIP_PART.HEAL]: { count: "h", stat: "heal", base: 12, boostStat: "heal" }
+};
+
+// WORK is recorded because it is present on the known E53S22 hybrid, but it
+// has no creep-vs-creep damage and does not change the combat classification.
+const OIP_SUPPORTED_ROLE_TYPES = new Set([
+    OIP_PART.MOVE,
+    OIP_PART.ATTACK,
+    OIP_PART.RANGED_ATTACK,
+    OIP_PART.HEAL,
+    OIP_PART.TOUGH,
+    OIP_PART.WORK
+]);
+
+function oipFinite(value) {
+    return typeof value === "number" && Number.isFinite(value);
+}
+
+function oipPartCostMap() {
+    const gameCosts = globalThis.BODYPART_COST;
+    if (gameCosts && typeof gameCosts === "object") return gameCosts;
+    return OIP_FALLBACK_COST;
+}
+
+function oipBody(parts) {
+    const body = [];
+    for (const [part, count] of parts) {
+        for (let i = 0; i < count; i++) body.push(part);
+    }
+    return body;
+}
+
+function oipProfile(creep) {
+    if (!creep || typeof creep !== "object" || typeof creep.id !== "string" ||
+        !Array.isArray(creep.body) || creep.body.length === 0 ||
+        !oipFinite(creep.ticksToLive) || creep.ticksToLive < 0 ||
+        !globalThis.Game || !oipFinite(globalThis.Game.time)) return null;
+
+    const counts = { a: 0, r: 0, h: 0, m: 0, workCount: 0 };
+    const effective = { attack: 0, ranged: 0, heal: 0 };
+    const boosts = new Set();
+    const boostProvenance = [];
+    const unsupported = new Set();
+    let hp = 0;
+
+    for (const part of creep.body) {
+        if (!part || typeof part.type !== "string" || part.type.length === 0 ||
+            !oipFinite(part.hits) || part.hits < 0) return null;
+
+        // Dead body parts do not contribute to role, combat power, or boosts.
+        if (part.hits === 0) continue;
+        hp += part.hits;
+        if (!OIP_SUPPORTED_ROLE_TYPES.has(part.type)) unsupported.add(part.type);
+
+        if (part.type === OIP_PART.MOVE) counts.m++;
+        if (part.type === OIP_PART.WORK) counts.workCount++;
+        const stat = OIP_PART_STATS[part.type];
+        if (stat) counts[stat.count]++;
+
+        let multiplier = 1;
+        if (part.boost !== undefined && part.boost !== null && part.boost !== "") {
+            if (typeof part.boost !== "string") return null;
+            const boostsTable = globalThis.BOOSTS;
+            const boostData = boostsTable && boostsTable[part.type] && boostsTable[part.type][part.boost];
+            if (!boostData || typeof boostData !== "object") return null;
+            boosts.add(part.boost);
+            boostProvenance.push({ type: part.type, mineral: part.boost });
+            if (stat) {
+                const value = boostData[stat.boostStat];
+                if (!oipFinite(value) || value <= 0) return null;
+                multiplier = value;
+            }
+        }
+        if (stat) effective[stat.stat] += stat.base * multiplier;
+    }
+
+    const profile = {
+        id: creep.id,
+        hp,
+        until: globalThis.Game.time + creep.ticksToLive,
+        a: counts.a,
+        r: counts.r,
+        h: counts.h,
+        m: counts.m,
+        workCount: counts.workCount,
+        attack: effective.attack,
+        ranged: effective.ranged,
+        heal: effective.heal,
+        boosts: Array.from(boosts),
+        boostProvenance,
+        unsupported: Array.from(unsupported)
+    };
+    return profile;
+}
+
+function oipProfileIsValid(profile) {
+    if (!profile || typeof profile !== "object" || typeof profile.id !== "string" ||
+        !oipFinite(profile.hp) || profile.hp < 0 || !oipFinite(profile.until) ||
+        !["a", "r", "h", "m", "workCount"].every(key =>
+            Number.isInteger(profile[key]) && profile[key] >= 0) ||
+        !["attack", "ranged", "heal"].every(key =>
+            oipFinite(profile[key]) && profile[key] >= 0) ||
+        !Array.isArray(profile.boosts) || !profile.boosts.every(value => typeof value === "string") ||
+        !Array.isArray(profile.boostProvenance) || !profile.boostProvenance.every(use =>
+            use && typeof use.type === "string" && typeof use.mineral === "string") ||
+        !Array.isArray(profile.unsupported) || !profile.unsupported.every(value => typeof value === "string")) {
+        return false;
+    }
+
+    const provenanceBoosts = Array.from(new Set(profile.boostProvenance.map(use => use.mineral)));
+    if (provenanceBoosts.length !== profile.boosts.length ||
+        provenanceBoosts.some(boost => !profile.boosts.includes(boost)) ||
+        profile.boosts.some(boost => !provenanceBoosts.includes(boost))) return false;
+
+    const expected = { attack: 0, ranged: 0, heal: 0 };
+    for (const [countKey, statKey, partType, property, base] of [
+        ["a", "attack", OIP_PART.ATTACK, "attack", 30],
+        ["r", "ranged", OIP_PART.RANGED_ATTACK, "rangedAttack", 10],
+        ["h", "heal", OIP_PART.HEAL, "heal", 12]
+    ]) {
+        const uses = profile.boostProvenance.filter(use => use.type === partType);
+        if (uses.length > profile[countKey]) return false;
+        expected[statKey] = (profile[countKey] - uses.length) * base;
+        for (const use of uses) {
+            const data = globalThis.BOOSTS && globalThis.BOOSTS[partType] &&
+                globalThis.BOOSTS[partType][use.mineral];
+            const multiplier = data && data[property];
+            if (!oipFinite(multiplier) || multiplier <= 0) return false;
+            expected[statKey] += base * multiplier;
+        }
+    }
+    return ["attack", "ranged", "heal"].every(key => Math.abs(expected[key] - profile[key]) < 1e-9);
+}
+
+function oipNormalize(unit) {
+    if (!unit || typeof unit !== "object") return null;
+    if (Array.isArray(unit.body)) {
+        const profile = oipProfile(unit);
+        return profile && oipProfileIsValid(profile) ? profile : null;
+    }
+
+    // Profiles are plain data and may have crossed Memory's JSON boundary.
+    return oipProfileIsValid(unit) ? unit : null;
+}
+
+function oipNoBoost(profile) {
+    return profile.boosts.length === 0;
+}
+
+function oipPureRanged(profile) {
+    return profile.a === 0 && profile.h === 0 && profile.r >= 1 && profile.r <= 3;
+}
+
+function oipPureMelee(profile) {
+    return profile.a >= 1 && profile.a <= 3 && profile.r === 0 && profile.h === 0;
+}
+
+function oipPureHealer(profile) {
+    return profile.a === 0 && profile.r === 0 && profile.h >= 1 && profile.h <= 5;
+}
+
+function oipPlan(key, kind, parts, offense, allowContact) {
+    return {
+        key,
+        kind,
+        bodies: [oipBody(parts)],
+        offense,
+        allowContact
+    };
+}
+
+function oipSingleCandidate(profile) {
+    if (!oipNoBoost(profile) || profile.hp > 1000) return null;
+
+    // Specific one-attack hybrid precedes the broader melee case.
+    if (profile.a === 1 && profile.r <= 1 && profile.h === 0) {
+        return oipPlan("single-hybrid", "melee", [
+            [OIP_PART.MOVE, 7], [OIP_PART.ATTACK, 6], [OIP_PART.HEAL, 1]
+        ], "attack", true);
+    }
+    if (profile.a >= 1 && profile.a <= 3 && profile.r <= 1 && profile.h === 0) {
+        return oipPlan("single-melee", "melee", [
+            [OIP_PART.MOVE, 8], [OIP_PART.ATTACK, 7], [OIP_PART.HEAL, 1]
+        ], "attack", true);
+    }
+    if (profile.a === 0 && profile.h === 0 && profile.r >= 1 && profile.r <= 2) {
+        return oipPlan("single-ranged-1-2", "ranged", [
+            [OIP_PART.HEAL, 2], [OIP_PART.MOVE, 4], [OIP_PART.RANGED_ATTACK, 2]
+        ], "ranged", false);
+    }
+    if (profile.a === 0 && profile.h === 0 && profile.r === 3) {
+        return oipPlan("single-ranged-3", "ranged", [
+            [OIP_PART.HEAL, 3], [OIP_PART.MOVE, 5], [OIP_PART.RANGED_ATTACK, 2]
+        ], "ranged", false);
+    }
+    return null;
+}
+
+function oipTwoCandidate(profiles) {
+    if (!profiles.every(oipNoBoost)) return null;
+    const [left, right] = profiles;
+
+    if (oipPureMelee(left) && oipPureMelee(right)) {
+        return oipPlan("two-melee", "melee", [
+            [OIP_PART.MOVE, 13], [OIP_PART.ATTACK, 12], [OIP_PART.HEAL, 1]
+        ], "attack", true);
+    }
+
+    for (const [melee, healer] of [[left, right], [right, left]]) {
+        if (melee.a >= 1 && melee.a <= 3 && melee.r <= 1 && melee.h === 0 &&
+            oipPureHealer(healer)) {
+            return oipPlan("melee-plus-healer", "melee", [
+                [OIP_PART.MOVE, 11], [OIP_PART.ATTACK, 10], [OIP_PART.HEAL, 1]
+            ], "attack", true);
+        }
+    }
+
+    for (const [ranged, hybrid] of [[left, right], [right, left]]) {
+        if (oipPureRanged(ranged) && hybrid.a === 1 && hybrid.r === 1 && hybrid.h === 0) {
+            return oipPlan("ranged-plus-hybrid", "ranged", [
+                [OIP_PART.CARRY, 6], [OIP_PART.HEAL, 4], [OIP_PART.MOVE, 8],
+                [OIP_PART.RANGED_ATTACK, 4]
+            ], "ranged", true);
+        }
+    }
+
+    if (oipPureRanged(left) && oipPureRanged(right) && left.ranged + right.ranged <= 60) {
+        return oipPlan("two-ranged", "ranged", [
+            [OIP_PART.HEAL, 6], [OIP_PART.MOVE, 10], [OIP_PART.RANGED_ATTACK, 4]
+        ], "ranged", false);
+    }
+
+    for (const [ranged, healer] of [[left, right], [right, left]]) {
+        if (oipPureRanged(ranged) && oipPureHealer(healer)) {
+            return oipPlan("ranged-plus-healer", "ranged", [
+                [OIP_PART.HEAL, 3], [OIP_PART.MOVE, 11], [OIP_PART.RANGED_ATTACK, 8]
+            ], "ranged", false);
+        }
+    }
+    return null;
+}
+
+function oipBoostedKoRanged(profile) {
+    return profile.a === 0 && profile.h === 0 && profile.r >= 1 && profile.r <= 3 &&
+        profile.boosts.length === 1 && profile.boosts[0] === "KO" &&
+        profile.ranged <= 60 && profile.boostProvenance.length > 0 &&
+        profile.boostProvenance.every(use => use.type === OIP_PART.RANGED_ATTACK && use.mineral === "KO");
+}
+
+function oipRounds(profiles, grossDamage) {
+    const totalHeal = profiles.reduce((sum, profile) => sum + profile.heal, 0);
+    const netDamage = grossDamage - totalHeal;
+    if (netDamage <= 0) return null;
+    return profiles.reduce((sum, profile) => sum + Math.ceil(profile.hp / netDamage), 0);
+}
+
+function oipFallbackPair(profiles, capacity) {
+    const enemyIncoming = profiles.reduce((sum, profile) => sum + profile.attack + profile.ranged, 0);
+    const enemyHeal = profiles.reduce((sum, profile) => sum + profile.heal, 0);
+    const specs = [
+        { r: 2, h: 3, m: 5, cost: 1300 },
+        { r: 2, h: 2, m: 4, cost: 1000 },
+        { r: 1, h: 2, m: 3, cost: 800 },
+        { r: 1, h: 1, m: 2, cost: 500 }
+    ].sort((a, b) => a.cost - b.cost);
+
+    for (const spec of specs) {
+        if (spec.cost > capacity) continue;
+        const selfHeal = 2 * spec.h * 12;
+        const oneFrontlinerDamage = spec.r * 10;
+        if (selfHeal <= enemyIncoming || oneFrontlinerDamage <= enemyHeal) continue;
+        const rounds = oipRounds(profiles, oneFrontlinerDamage);
+        if (!oipFinite(rounds) || rounds < 1) continue;
+
+        const body = oipBody([
+            [OIP_PART.HEAL, spec.h],
+            [OIP_PART.MOVE, spec.m],
+            [OIP_PART.RANGED_ATTACK, spec.r]
+        ]);
+        return {
+            key: `ranged-pair-r${spec.r}h${spec.h}m${spec.m}`,
+            kind: "pair",
+            bodies: [body.slice(), body.slice()],
+            rounds,
+            allowContact: false
+        };
+    }
+    return null;
+}
+
+function oipCost(body) {
+    if (!Array.isArray(body) || body.length === 0) return null;
+    const costs = oipPartCostMap();
+    let total = 0;
+    for (const part of body) {
+        if (typeof part !== "string") return null;
+        const value = costs[part];
+        if (!oipFinite(value) || value < 0) return null;
+        total += value;
+    }
+    return total;
+}
+
+function oipChoose(units, capacity) {
+    if (!Array.isArray(units) || units.length < 1 || units.length > 2 ||
+        !oipFinite(capacity) || capacity < 0 || !globalThis.Game ||
+        !oipFinite(globalThis.Game.time)) return null;
+    const normalized = units.map(oipNormalize);
+    if (normalized.some(profile => !profile || profile.unsupported.length > 0 || profile.hp <= 0 ||
+        profile.hp > 1000 || profile.until <= globalThis.Game.time)) return null;
+    const profiles = normalized;
+
+    let candidate;
+    if (profiles.length === 1) {
+        const profile = profiles[0];
+        if (profile.attack <= 0 && profile.ranged <= 0) return null;
+        candidate = oipSingleCandidate(profile);
+        if (!candidate && oipBoostedKoRanged(profile)) {
+            candidate = oipPlan("single-ko-ranged", "ranged", [
+                [OIP_PART.HEAL, 6], [OIP_PART.MOVE, 10], [OIP_PART.RANGED_ATTACK, 4]
+            ], "ranged", false);
+        }
+    } else {
+        if (profiles.every(profile => profile.attack <= 0 && profile.ranged <= 0)) return null;
+        candidate = oipTwoCandidate(profiles);
+    }
+    if (!candidate) return null;
+
+    const recommended = candidate.bodies[0];
+    const bodyCost = oipCost(recommended);
+    if (bodyCost === null) return null;
+    if (bodyCost > capacity) return oipFallbackPair(profiles, capacity);
+
+    const offense = candidate.offense === "attack"
+        ? recommended.filter(part => part === OIP_PART.ATTACK).length * 30
+        : recommended.filter(part => part === OIP_PART.RANGED_ATTACK).length * 10;
+    const rounds = oipRounds(profiles, offense);
+    if (!oipFinite(rounds) || rounds < 1) return null;
+
+    return {
+        key: candidate.key,
+        kind: candidate.kind,
+        bodies: candidate.bodies,
+        rounds,
+        allowContact: candidate.allowContact
+    };
+}
+
+global.OuterInvaderPlan = {
+    profile: oipProfile,
+    choose: oipChoose,
+    cost: oipCost
+};

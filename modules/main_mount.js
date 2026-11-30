@@ -39,8 +39,8 @@ global.isCpuFeatureEnabled = name => {
 // the online cross-shard feature gate is temporarily disabled.
 global.LOCAL_SHARD_NAME = Game.shard.name
 global.RUNTIME_PROFILE = {
-    version: "0.78.439",
-    uploadedModules: 77,
+    version: "0.78.440",
+    uploadedModules: 79,
     restoredSnapshotModules: 69,
     intentionallyExcluded: []
 }
@@ -112,6 +112,8 @@ require('strategy_minSizeRoom');
 require('strategy_factoryPowerCreep');
 require('strategy_resourceBalance');
 require('strategy_outerHarvest');
+require('strategy_outerInvaderPlan');
+require('strategy_outerInvaderDefense');
 require('strategy_scouter');
 require('strategy_marketPrice');
 require('strategy_market');

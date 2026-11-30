@@ -1,0 +1,448 @@
+// Ordinary external-mine raids. Source Keepers, cores and player defense use
+// their own strategies; do not substitute this controller for those fights.
+const MAX_HISTORY = 40;
+const INTEL_REFRESH = 40;
+const SCOUT_WAIT = 220;
+const FIGHT_MARGIN = 35;
+const ROLE = "outerHarvestDefenser";
+const SCOUT = "outerInvaderScout";
+const dangerous = u => u && (u.a > 0 || u.r > 0);
+const hostileCreeps = room => room.getHostileCreeps?.() ?? room.find(FIND_HOSTILE_CREEPS);
+const isInvader = creep => creep.owner?.username === "Invader";
+const roomMemory = name => Memory.rooms[name] || (Memory.rooms[name] = {});
+
+function history(room, intel) {
+    const id = room + ":" + Game.time;
+    const records = Memory.outerInvaderHistory || (Memory.outerInvaderHistory = []);
+    const record = {id, room, at:Game.time, until:intel.until, units:intel.units.map(u => u && {...u})};
+    records.push(record);
+    if (records.length > MAX_HISTORY) records.splice(0, records.length - MAX_HISTORY);
+    return record;
+}
+
+function report(op) {
+    return Memory.outerInvaderHistory?.find(row => row.id === op.id);
+}
+
+function finish(op, result) {
+    if (!op || op.result) return;
+    op.result = result;
+    const row = report(op);
+    if (!row) return;
+    row.result = result;
+    row.ended = Game.time;
+    row.engaged = op.engaged || undefined;
+    if (op.names?.length) {
+        row.survivorsAtDecision = op.names.filter(name => Game.creeps[name]).length;
+        row.lowestHits = op.lowest;
+    }
+}
+
+function observe(room, hostiles = hostileCreeps(room)) {
+    const cache = Game._outerInvaderDefenseIntel || (Game._outerInvaderDefenseIntel = {});
+    if (Object.prototype.hasOwnProperty.call(cache, room.name)) return cache[room.name];
+    const invaders = hostiles.filter(isInvader);
+    const mem = roomMemory(room.name);
+    const op = mem.outerInvaderOperation;
+    if (!hostiles.length && !mem.outerInvaderIntel?.units?.length && (!op || op.result)) return cache[room.name] = null;
+    if (!invaders.length && !mem.outerInvaderIntel && !op) return cache[room.name] = null;
+    const units = invaders.map(OuterInvaderPlan.profile).sort((a,b) => (a?.id || "").localeCompare(b?.id || ""));
+    const active = units.some(dangerous);
+    const unknown = units.some(u => !u);
+    let mixed = hostiles.length > invaders.length || !!room.controller?.owner && !room.controller.my;
+    if ((active || unknown) && !mixed) mixed = room.find(FIND_HOSTILE_STRUCTURES).some(s =>
+        s.structureType === STRUCTURE_TOWER || s.structureType === STRUCTURE_RAMPART
+        || s.structureType === STRUCTURE_INVADER_CORE || s.structureType === STRUCTURE_KEEPER_LAIR);
+    // Signature includes per-individual active parts and boosts, not just totals.
+    const signature = units.map(u => u ? [u.id,u.a,u.r,u.h,u.m,u.boosts.join("+")].join(":") : "?").join("|");
+    const intel = {at:Game.time, signature, units, mixed, unknown,
+        until: Math.max(Game.time, ...units.filter(dangerous).map(u => u.until))};
+    const old = mem.outerInvaderIntel;
+    if (!old || old.signature !== signature || old.mixed !== mixed || Game.time - old.at >= INTEL_REFRESH
+        || units.some((u,i) => u && Math.abs(u.hp - (old.units[i]?.hp ?? u.hp)) >= 100)) {
+        mem.outerInvaderIntel = intel;
+    }
+    if (active || unknown) {
+        const roster = invaders.map(c => c.id);
+        const started = !op || (op.result && (!op.roster.length || roster.some(id => !op.roster.includes(id))));
+        if (started || !op.result && roster.some(id => !op.roster.includes(id))) {
+            if (op && !op.result) finish(op, "enemy-reinforced");
+            const row = history(room.name, intel);
+            mem.outerInvaderOperation = {id:row.id, roster, until:intel.until, names:[]};
+        }
+    } else if (!mixed && op) {
+        finish(op, op.engaged ? "clear-after-contact" : "clear-observed");
+    }
+    return cache[room.name] = intel;
+}
+
+function needsScout(name, room) {
+    if (room) return false;
+    const mem = Memory.rooms[name];
+    if (mem?.outerInvaderIntel) {
+        const intel = mem.outerInvaderIntel;
+        return intel.unknown || (intel.until > Game.time && Game.time - intel.at > INTEL_REFRESH * 3);
+    }
+    const old = mem?.outerInvaderSeen;
+    return !old || (old.n > 0 && (!Number.isFinite(old.expireAt) || old.expireAt > Game.time));
+}
+
+function scout(name, home) {
+    const tr = roomMemory(name);
+    const last = tr.outerInvaderScout;
+    const own = home.memory || roomMemory(home.name);
+    if (last && Game.time < last.retryAt || own.outerInvaderScout && Game.creeps[own.outerInvaderScout]) return;
+    home.spawnFailure = false;
+    const arriveBy = Game.time + Math.max(125, 50 + Game.map.getRoomLinearDistance(home.name,name) * 60);
+    const creep = StationHive.trySpawn(home, home.name, [MOVE], SCOUT,
+        [{taskName:SCOUT, roomName:name, home:home.name, arriveBy}]);
+    if (creep) {
+        tr.outerInvaderScout = {name:creep, retryAt:Game.time + SCOUT_WAIT};
+        own.outerInvaderScout = creep;
+    }
+}
+
+function travelTicks(home, target, data) {
+    let length = data?.keeperTravelTime || data?.pathTime;
+    if (Number.isFinite(length) && length > 0 && data?.pathOriginRoom === home.name) return Math.ceil(length * 1.5) + 15;
+    const route = Game.map.findRoute(home.name, target, {routeCallback: name => {
+        const room = Game.rooms[name];
+        return room?.controller?.owner && !room.controller.my ? Infinity : 1;
+    }});
+    return Array.isArray(route) ? Math.max(1, route.length) * 55 + 25 : Infinity;
+}
+
+function guardLegacy(roomName, room) {
+    const mem = Memory.rooms[roomName];
+    const intel = room ? observe(room) : mem?.outerInvaderIntel;
+    if (mem?.outerLairCount || (mem?.invaderCore?.lastSeen && Game.time - mem.invaderCore.lastSeen <= 3000)
+        || (room && intel?.mixed && room.find(FIND_HOSTILE_STRUCTURES)
+            .some(s => s.structureType === STRUCTURE_KEEPER_LAIR || s.structureType === STRUCTURE_INVADER_CORE))) return false;
+    if (intel) return intel.units.some(dangerous) || intel.unknown;
+    return !!mem?.outerInvaderSeen?.n && (mem.outerInvaderSeen.expireAt ?? Infinity) > Game.time;
+}
+
+function settleAbsent(name) {
+    const op = Memory.rooms[name]?.outerInvaderOperation;
+    if (!op || op.result) return;
+    if (op.names.length && op.lastSpawn !== Game.time && !op.names.some(n => Game.creeps[n])) {
+        finish(op,"member-lost");
+    } else if (op.until && op.until <= Game.time) finish(op,"expired-unconfirmed");
+}
+
+// handled:true suppresses the legacy count-based and capacity-scaled dispatch.
+function dispatch(name, home, room, makeTasks) {
+    const handled = {handled:true};
+    const mem = roomMemory(name);
+    const intel = room ? observe(room) : mem.outerInvaderIntel;
+    const op = mem.outerInvaderOperation;
+    if (!room) settleAbsent(name);
+    if (needsScout(name, room)) {
+        scout(name, home);
+        return handled;
+    }
+    if (!intel || !guardLegacy(name, room)) return {handled:false};
+    if (!op || op.result || intel.mixed || intel.unknown || intel.until <= Game.time) return handled;
+    if (!mem.stationSources && room) global.StationSources?.update?.(room);
+    const data = Object.values(mem.stationSources || {}).find(s => s?.id);
+    if (!data) return handled;
+    const live = intel.units.filter(u => u && u.until > Game.time);
+    if (!live.some(dangerous)) return handled;
+    // Choose once per stable encounter/capacity, and do not respawn a lost wave.
+    const cap = home.getEnergyCapacityAvailable?.() ?? home.energyCapacityAvailable;
+    const signature = home.name + "|" + cap + "|" + intel.signature;
+    if (!op.names.length && (!op.choice || op.choice.signature !== signature)) {
+        const plan = OuterInvaderPlan.choose(live, cap);
+        op.choice = {signature, plan, travel:plan ? travelTicks(home, name, data) : 0, rated:live};
+        const row = report(op);
+        if (row) row.plan = plan?.key ?? "hold";
+    }
+    const {plan, travel} = op.choice || {};
+    if (!plan || !Number.isFinite(travel)) return handled;
+    if (op.home && op.home !== home.name) return handled;
+    if (op.names.length && !op.names.every(n => Game.creeps[n] || op.lastSpawn === Game.time)) {
+        finish(op, "member-lost");
+        return handled;
+    }
+    if (op.names.length >= plan.bodies.length) return handled;
+    const remaining = plan.bodies.slice(op.names.length).reduce((n,body) => n + body.length * 3, 0);
+    if (Game.time + remaining + travel + Math.ceil(plan.rounds * 1.4) + FIGHT_MARGIN >= intel.until) {
+        if (op.names.length) finish(op, "late-to-assemble");
+        return handled;
+    }
+    const body = plan.bodies[op.names.length];
+    if ((home.currentEnergyAvailable ?? home.energyAvailable) < OuterInvaderPlan.cost(body)) return handled;
+    home.spawnFailure = false;
+    const order = {id:op.id, home:home.name, slot:op.names.length, size:plan.bodies.length};
+    const nameSpawned = StationHive.trySpawn(home, home.name, body, ROLE, makeTasks(data, {outerInvaderOrder:order}));
+    if (nameSpawned) {
+        op.lastSpawn = Game.time;
+        op.home = home.name;
+        op.names.push(nameSpawned);
+        const row = report(op);
+        if (row) {
+            row.home = home.name;
+            row.sent = op.names.length;
+            row.energy = plan.bodies.reduce((n,b) => n + OuterInvaderPlan.cost(b), 0);
+        }
+    }
+    return {handled:true, name:nameSpawned};
+}
+
+const range = (pos, other) => Math.max(Math.abs(pos.x - other.x), Math.abs(pos.y - other.y));
+const healParts = creep => creep.getActiveBodyparts(HEAL);
+const sameRoom = (a,b) => a.room.name === b.room.name;
+
+function moveRoom(creep, room) {
+    return creep.moveTo(new RoomPosition(25,25,room), {range:20, reusePath:10});
+}
+
+function recycle(creep, task, retreat) {
+    if (retreat && creep.room.name === task.roomName && global.StationSources?.outerRetreatMove) {
+        if (healParts(creep)) creep.heal(creep);
+        return StationSources.outerRetreatMove(creep, false);
+    }
+    creep.popTask().addTask(UtilsTask.taskData("recycleCreep"));
+}
+
+function nearbyTiles(creep, peer) {
+    const options = [creep.pos];
+    if (creep.fatigue) return options;
+    const {x,y,roomName} = creep.pos;
+    for (let dx=-1; dx<=1; dx++) for (let dy=-1; dy<=1; dy++) {
+        if ((!dx && !dy) || x+dx<1 || x+dx>48 || y+dy<1 || y+dy>48) continue;
+        const pos = new RoomPosition(x+dx,y+dy,roomName);
+        if (pos.walkable(!peer || range(pos,peer.pos) !== 0)) options.push(pos);
+    }
+    return options;
+}
+
+function moveOne(creep, position) {
+    if (position && range(creep.pos, position)) creep.move(creep.pos.getDirectionTo(position));
+}
+
+function incomingAt(pos, enemies) {
+    return enemies.reduce((n, e) => {
+        const dist = range(pos, e.creep.pos);
+        return n + (dist <= 3 ? e.unit.ranged : 0) + (dist <= 1 ? e.unit.attack : 0);
+    },0);
+}
+
+function focus(op, front, enemies) {
+    const live = enemies.find(e => e.creep.id === op.focus);
+    // Keep damage on one target once contact is made; don't waste it by
+    // retargeting on every position change. Reacquire if it kites out of reach.
+    if (live && range(front.pos,live.creep.pos) <= 3) return live.creep;
+    const aim = enemies.slice().sort((a,b) => range(front.pos,a.creep.pos) - range(front.pos,b.creep.pos)
+        || b.unit.ranged + b.unit.attack - a.unit.ranged - a.unit.attack)[0]?.creep;
+    if (aim) op.focus = aim.id;
+    return aim;
+}
+
+function contact(op, target) {
+    if (!op.engaged) {
+        op.engaged = Game.time;
+        op.lastProgress = Game.time;
+    }
+    if (op.lastTarget === target.id && target.hits < op.lastEnemyHits) op.lastProgress = Game.time;
+    op.lastTarget = target.id;
+    op.lastEnemyHits = target.hits;
+}
+
+function stalled(op, rounds) {
+    if (!op.engaged) return op.arrived && Game.time - op.arrived > 75;
+    return Game.time - op.lastProgress > Math.max(25, rounds + 10)
+        || Game.time - op.engaged > rounds * 2 + 30;
+}
+
+function fightSingle(creep, task, op, plan, enemies) {
+    const target = focus(op, creep, enemies);
+    const maxRange = plan.kind === "melee" ? 1 : 3;
+    const d = range(creep.pos,target.pos);
+    if (op.lowest < 0.35 || !creep.getActiveBodyparts(plan.kind === "melee" ? ATTACK : RANGED_ATTACK)
+        || stalled(op,plan.rounds)) {
+        finish(op,"retreated");
+        return recycle(creep,task,true);
+    }
+    if (plan.kind === "melee") {
+        if (!enemies.some(e => e.unit.a)) {
+            finish(op,"target-now-kites");
+            return recycle(creep,task,true);
+        }
+        const adjacent = d === 1 ? target : enemies.find(e => range(creep.pos,e.creep.pos) === 1)?.creep;
+        if (adjacent) {
+            if (creep.attack(adjacent) === OK) contact(op,adjacent);
+            return; // ATTACK conflicts with HEAL.
+        }
+        if (healParts(creep) && creep.hits < creep.hitsMax) creep.heal(creep);
+        creep.moveTo(target, {range:1, maxRooms:1, reusePath:4});
+        return;
+    }
+    if (healParts(creep)) creep.heal(creep); // RA and direct HEAL are independent.
+    if (d <= maxRange && creep.rangedAttack(target) === OK) contact(op,target);
+    let meleeNear = enemies.some(e => e.unit.a && range(creep.pos,e.creep.pos) <= 2);
+    if (meleeNear) {
+        const safer = nearbyTiles(creep).sort((a,b) => incomingAt(a,enemies)-incomingAt(b,enemies)
+            || range(b,target.pos)-range(a,target.pos))[0];
+        if (safer && incomingAt(safer,enemies) < incomingAt(creep.pos,enemies)) moveOne(creep,safer);
+        else if (!plan.allowContact) {
+            finish(op,"melee-reached");
+            return recycle(creep,task,true);
+        }
+    } else if (d > maxRange) creep.moveTo(target,{range:3,maxRooms:1,reusePath:4});
+}
+
+function pairMotion(op, front, rear, enemies, target) {
+    const cache = Game._outerInvaderPairMotion || (Game._outerInvaderPairMotion = {});
+    if (Object.prototype.hasOwnProperty.call(cache,op.id)) return cache[op.id];
+    const cover = 12 * (healParts(front) + healParts(rear));
+    // Rear stays outside damage range; both can use their full direct HEAL
+    // for the front. Retreat when a corner, fatigue, or damage breaks it.
+    // An attacker with MOVE can advance one square on the same tick. Leave
+    // that extra square before it follows; a pure ranger doesn't charge.
+    const safeRear = pos => enemies.every(e => {
+        const minimum = e.unit.r ? 4 : e.unit.a ? 3 : 1;
+        return range(pos,e.creep.pos) >= minimum + (e.unit.a && e.unit.m ? 1 : 0);
+    });
+    const safeFront = pos => enemies.every(e => !e.unit.a || range(pos,e.creep.pos) >= (e.unit.m ? 4 : 3))
+        && incomingAt(pos,enemies) < cover;
+    const atShot = range(front.pos,target.pos) === 3;
+    if (atShot && safeFront(front.pos) && safeRear(rear.pos)
+        && !enemies.some(e => e.unit.a && range(front.pos,e.creep.pos) <= 3)) {
+        return cache[op.id] = [front.pos,rear.pos];
+    }
+    let best, score = Infinity;
+    const terrain = Game.map.getRoomTerrain?.(front.room.name);
+    const swamp = pos => terrain?.get(pos.x,pos.y) === 2 ? 3 : 0;
+    const frontTiles = nearbyTiles(front,rear), rearTiles = nearbyTiles(rear,front);
+    for (const a of frontTiles) for (const b of rearTiles) {
+        if (range(a,b) !== 1 || !safeRear(b) || !safeFront(a)) continue;
+        if (range(a,rear.pos) === 0 && range(b,front.pos) === 0) continue;
+        const shot = range(a,target.pos);
+        const pressure = enemies.some(e => e.unit.a && range(a,e.creep.pos) <= 3);
+        const value = Math.abs(shot-3)*10 + (pressure ? 4 : 0)
+            + range(a,front.pos)*(1+swamp(a)) + range(b,rear.pos)*(1+swamp(b));
+        if (value < score) { score = value; best = [a,b]; }
+    }
+    return cache[op.id] = best || null;
+}
+
+function fightPair(creep, task, op, mates, enemies) {
+    const [front,rear] = mates;
+    const target = focus(op,front,enemies);
+    const touching = range(front.pos,rear.pos) === 1;
+    const currentIn = incomingAt(front.pos,enemies);
+    const rearIn = incomingAt(rear.pos,enemies);
+    // Usable HEAL can decline as the front takes damage. Do not continue if
+    // standing next to each other no longer covers it before the next volley.
+    const frontHeal = 12*healParts(front), rearHeal = 12*healParts(rear);
+    const cover = frontHeal + rearHeal;
+    if (op.lowest < 0.60 || Math.max(currentIn,rearIn) >= cover
+        || (rearIn && currentIn && (rearIn > rearHeal || currentIn > frontHeal))
+        || stalled(op,op.choice.plan.rounds)) {
+        finish(op,"formation-broken");
+        return recycle(creep,task,true);
+    }
+    const order = touching && pairMotion(op,front,rear,enemies,target);
+    if (!order) {
+        if (currentIn || rearIn || (op.engaged && touching)) {
+            finish(op,"no-safe-formation");
+            return recycle(creep,task,true);
+        }
+        // Regroup in safety. Never let the rear chase into hostile range.
+        if (creep === rear && !touching && range(rear.pos,front.pos)>1)
+            return rear.moveTo(front,{range:1,maxRooms:1,reusePath:4});
+        if (creep === front && touching && !op.engaged) {
+            op.waitFormation ??= Game.time;
+            if (Game.time - op.waitFormation > 10) finish(op,"no-safe-formation");
+        }
+        return;
+    }
+    delete op.waitFormation;
+    const patient = currentIn && rearIn ? creep
+        : rearIn || rear.hits < rear.hitsMax && !currentIn ? rear : front;
+    if (healParts(creep)) creep.heal(patient);
+    if (range(creep.pos,target.pos) <= 3 && creep.rangedAttack(target) === OK) contact(op,target);
+    moveOne(creep,order[creep === front ? 0 : 1]);
+}
+
+function approach(creep, task, mates) {
+    if (mates.length < 2) return moveRoom(creep,task.roomName);
+    const [front,rear] = mates;
+    if (!sameRoom(front,rear)) {
+        if (creep === rear) return moveRoom(rear,front.room.name);
+        if (creep.pos.x === 0 || creep.pos.x === 49 || creep.pos.y === 0 || creep.pos.y === 49)
+            return creep.moveTo(new RoomPosition(Math.max(1,Math.min(48,creep.pos.x)),
+                Math.max(1,Math.min(48,creep.pos.y)),creep.room.name),{range:0,maxRooms:1});
+        return;
+    }
+    if (creep === front && range(front.pos,rear.pos) === 1) return moveRoom(front,task.roomName);
+    if (creep === rear) return rear.moveTo(front,{range:front.fatigue ? 1 : 0,reusePath:3});
+}
+
+function run(creep,task) {
+    const op = Memory.rooms[task.roomName]?.outerInvaderOperation;
+    const order = task.outerInvaderOrder;
+    const atMine = creep.room.name === task.roomName;
+    const intel = atMine ? observe(creep.room) : Memory.rooms[task.roomName]?.outerInvaderIntel;
+    if (!op || op.id !== order.id) return recycle(creep,task,true);
+    if (atMine && (!intel || !intel.unknown && !intel.mixed && !intel.units.some(dangerous))) {
+        if (StationSources.healOuterAfterInvader(creep)) return;
+        return recycle(creep,task,false);
+    }
+    if (op.result) return recycle(creep,task,true);
+    if (!intel || intel.mixed || intel.unknown || (op.until && Game.time >= op.until)) {
+        finish(op,"intel-expired-or-mixed");
+        return recycle(creep,task,true);
+    }
+    const plan = op.choice?.plan;
+    if (!plan) return recycle(creep,task,true);
+    if (atMine && op.choice.rated && intel.units.some(u => u && op.choice.rated.some(r =>
+        r.id === u.id && (u.attack > r.attack || u.ranged > r.ranged || u.heal > r.heal
+            || u.boosts.some(boost => !r.boosts.includes(boost)))))) {
+        finish(op,"enemy-recovered");
+        return recycle(creep,task,true);
+    }
+    const mates = op.names.map(n => Game.creeps[n]);
+    if (mates.some(c => !c)) {
+        if (op.lastSpawn === Game.time) return;
+        finish(op,"member-lost");
+        return recycle(creep,task,true);
+    }
+    if (mates.length < order.size || mates.some(c => c.spawning)) return;
+    if (!atMine) return approach(creep,task,mates);
+    if (mates.some(c => c.room.name !== task.roomName)) {
+        if (incomingAt(creep.pos,hostileCreeps(creep.room).filter(isInvader).map(c => ({creep:c,unit:OuterInvaderPlan.profile(c)}))
+            .filter(e => dangerous(e.unit)))) {
+            finish(op,"contact-before-assembly");
+            return recycle(creep,task,true);
+        }
+        return approach(creep,task,mates);
+    }
+    op.arrived ??= Game.time;
+    op.lowest = Math.min(op.lowest ?? 1,...mates.map(c => c.hits / c.hitsMax));
+    const units = new Map(intel.units.filter(dangerous).map(u => [u.id,u]));
+    const enemies = hostileCreeps(creep.room).filter(c => units.has(c.id)).map(c => ({creep:c,unit:units.get(c.id)}));
+    if (!enemies.length) return;
+    return plan.kind === "pair" ? fightPair(creep,task,op,mates,enemies) : fightSingle(creep,task,op,plan,enemies);
+}
+
+Creep.prototype.outerInvaderScout = function () {
+    const task = this.lastTask();
+    const room = Game.rooms[task.roomName];
+    if (room || Game.time >= task.arriveBy) {
+        let danger = false;
+        if (room) {
+            if (!Memory.rooms[room.name]?.stationSources) global.ManagerRooms?.refreshRoom?.(room);
+            StationSources.outerInvaderCount(room);
+            const intel = observe(room);
+            danger = !!intel && (intel.unknown || intel.mixed || intel.units.some(dangerous));
+        }
+        const home = Memory.rooms[task.home];
+        if (home?.outerInvaderScout === this.name) delete home.outerInvaderScout;
+        return recycle(this,task,danger);
+    }
+    return moveRoom(this,task.roomName);
+};
+
+global.OuterInvaderDefense = {observe, needsScout, settleAbsent, dispatch, guardLegacy, run, retireLegacy:recycle};

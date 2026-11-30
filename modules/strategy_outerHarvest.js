@@ -314,11 +314,13 @@ let pro = {
                 if (home) flag.memory.spawnRoom = home.name;
             }
             if (!home?.storage || home.name !== room.name) continue;
+            if (!Game.rooms[target]) global.OuterInvaderDefense?.settleAbsent(target);
             const retreat = StationSources.outerRetreatCheck?.(target);
             const needsDefense = pro.roomNeedsDefense(Game.rooms[target], flag);
+            const needsScout = global.OuterInvaderDefense?.needsScout(target, Game.rooms[target]);
             const sources = Memory.rooms[target]?.[StationSources.stationName];
             let rank = 0;
-            if (canSpawn && !retreat && !needsDefense && !(Memory.outerPaused?.[target] > Game.time) && sources) {
+            if (canSpawn && !retreat && !needsDefense && !needsScout && !(Memory.outerPaused?.[target] > Game.time) && sources) {
                 const mines = Object.values(sources).filter(d => d?.id);
                 if (mines.length) {
                     if (!indexed) index();
@@ -332,7 +334,7 @@ let pro = {
                     })) rank = 1;
                 }
             }
-            rows.push({flag, rank, retreat, needsDefense,
+            rows.push({flag, rank, retreat, needsDefense, needsScout,
                 distance:Game.map.getRoomLinearDistance(room.name, target)});
         }
         return rows.sort((a,b) => b.rank - a.rank || a.distance - b.distance);
@@ -413,9 +415,9 @@ let pro = {
         // trySpawnHarKeeper / trySpawnCarrier 之后，因此不会挤占主房核心；
         // homeCoreReady 不满足时更是在入口就返回。
         for (const row of rows) {
-            if (!row.needsDefense && !row.retreat) continue;
+            if (!row.needsDefense && !row.retreat && !row.needsScout) continue;
             const targetRoomName = row.flag.pos.roomName;
-            if (!Memory.rooms[targetRoomName]) continue;       // 没 source 记忆派不了兵
+            if (!Memory.rooms[targetRoomName] && !row.needsScout) continue;
             if (Memory.outerPaused && Memory.outerPaused[targetRoomName] > Game.time) continue;
             // 前面的经济孵化可能已置 spawnFailure（本 tick 某次失败），
             // defense 是外矿最高优先，必须给它一次尝试机会；只解标记不动能量缓存。
@@ -424,7 +426,8 @@ let pro = {
                 row.needsDefense || !!row.retreat);
         }
         let reserved = false;
-        for (const {flag, rank, retreat:outerRetreat, needsDefense:isInvader} of rows) {
+        for (const {flag, rank, retreat:outerRetreat, needsDefense:isInvader, needsScout} of rows) {
+            if (needsScout) continue; // Unknown combat intel: scout before sending economic creeps.
             // Don’t let an optional reserve take the only spawn slot from
             // an urgent recovery. When nothing is urgent, reserve as usual.
             if (!rank && !reserved) {

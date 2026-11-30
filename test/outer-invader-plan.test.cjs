@@ -1,0 +1,251 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const vm = require("node:vm");
+
+const sourcePath = path.join(__dirname, "..", "modules", "strategy_outerInvaderPlan.js");
+
+function loadPlan() {
+    const context = {
+        BODYPART_COST: {
+            move: 50, attack: 80, ranged_attack: 150, heal: 250, tough: 10,
+            work: 100, carry: 50, claim: 600,
+        },
+        BOOSTS: {
+            attack: {XUH2O: {attack: 4}},
+            ranged_attack: {KO: {rangedAttack: 2}, XKHO2: {rangedAttack: 4}},
+            heal: {XLHO2: {heal: 4}},
+            tough: {XGHO2: {damage: 0.3}},
+        },
+        Game: {time: 1000},
+        module: {exports: {}},
+    };
+    context.global = context;
+    vm.runInNewContext(fs.readFileSync(sourcePath, "utf8"), context, {
+        filename: "strategy_outerInvaderPlan.js",
+    });
+    const plan = context.OuterInvaderPlan || context.module.exports;
+    assert.ok(plan, "module should expose OuterInvaderPlan in the VM context");
+    return {context, plan};
+}
+
+function hostile(id, parts, options = {}) {
+    const body = [];
+    const add = (type, count, boost) => {
+        for (let i = 0; i < count; i++) body.push({type, hits: 100, ...(boost ? {boost} : {})});
+    };
+    add("tough", options.tough || 0, options.toughBoost);
+    add("move", options.move ?? Math.max(1,
+        (parts.attack || 0) + (parts.ranged || 0) + (parts.heal || 0)));
+    add("attack", parts.attack || 0, options.attackBoost);
+    add("ranged_attack", parts.ranged || 0, options.rangedBoost);
+    add("heal", parts.heal || 0, options.healBoost);
+    add("work", options.work || 0);
+    return {
+        id,
+        hits: body.length * 100,
+        ticksToLive: options.ttl ?? 1200,
+        body,
+    };
+}
+
+function profile(plan, id, parts, options) {
+    return plan.profile(hostile(id, parts, options));
+}
+
+function bodyCounts(body) {
+    const counts = {};
+    for (const part of body) counts[part] = (counts[part] || 0) + 1;
+    return counts;
+}
+
+function bodiesOf(choice) {
+    assert.ok(Array.isArray(choice.bodies), "choice.bodies should be an array");
+    if (!choice.bodies.length) return [];
+    return Array.isArray(choice.bodies[0]) ? Array.from(choice.bodies, body => Array.from(body))
+        : [Array.from(choice.bodies)];
+}
+
+function assertBodyPlan(plan, units, capacity, expected) {
+    const choice = plan.choose(units, capacity);
+    assert.ok(choice, `expected a ${expected.kind} plan for ${units.map(unit => unit.id).join(",")}`);
+    assert.equal(choice.kind, expected.kind);
+    const bodies = bodiesOf(choice);
+    assert.equal(bodies.length, expected.bodies.length, "unexpected number of assigned bodies");
+    for (let i = 0; i < bodies.length; i++) {
+        assert.deepEqual(bodyCounts(bodies[i]), expected.bodies[i]);
+        assert.equal(plan.cost(bodies[i]), expected.costs[i]);
+    }
+    assert.ok(Number.isFinite(choice.rounds) && choice.rounds > 0, "a selected plan needs a finite positive fight estimate");
+    assert.equal(typeof choice.allowContact, "boolean");
+    return choice;
+}
+
+test("profile counts only living parts and applies KO ranged boost", () => {
+    const {context, plan} = loadPlan();
+    const creep = {
+        id: "boosted",
+        hits: 401,
+        ticksToLive: 400,
+        body: [
+            {type: "attack", hits: 100, boost: "XUH2O"},
+            {type: "attack", hits: 0, boost: "XUH2O"},
+            {type: "ranged_attack", hits: 100, boost: "KO"},
+            {type: "ranged_attack", hits: 0, boost: "XKHO2"},
+            {type: "heal", hits: 100, boost: "XLHO2"},
+            {type: "move", hits: 1},
+            {type: "tough", hits: 100, boost: "XGHO2"},
+        ],
+    };
+
+    const result = plan.profile(creep);
+    assert.equal(result.id, "boosted");
+    assert.equal(result.hp, 401, "profile HP is the sum of remaining active body-part hits");
+    assert.equal(result.until, context.Game.time + creep.ticksToLive);
+    assert.equal(result.a, 1, "destroyed ATTACK parts must not count");
+    assert.equal(result.r, 1, "destroyed RANGED_ATTACK parts must not count");
+    assert.equal(result.h, 1);
+    assert.equal(result.m, 1);
+    assert.equal(result.attack, 120, "the living XUH2O ATTACK has 4x power");
+    assert.equal(result.ranged, 20, "KO doubles the living RANGED_ATTACK; the destroyed XKHO2 part contributes nothing");
+    assert.equal(result.heal, 48, "the living XLHO2 HEAL has 4x power");
+    assert.ok(Object.hasOwn(result, "boosts"), "profile includes boost information for safe dispatch classification");
+});
+
+test("cost uses Screeps body-part energy prices", () => {
+    const {plan} = loadPlan();
+    assert.equal(plan.cost(["attack", "move", "heal"]), 380);
+    assert.equal(plan.cost(["tough", "ranged_attack", "move"]), 210);
+});
+
+test("chooses the documented minimum knockback body tiers", () => {
+    const {plan} = loadPlan();
+    const p = (id, parts, options) => profile(plan, id, parts, options);
+    const cases = [
+        {
+            name: "single 1A+1RA",
+            units: [p("small-mixed", {attack: 1, ranged: 1})], capacity: 1300,
+            expected: {kind: "melee", bodies: [{attack: 6, move: 7, heal: 1}], costs: [1080]},
+        },
+        {
+            name: "single 3A",
+            units: [p("three-melee", {attack: 3})], capacity: 1300,
+            expected: {kind: "melee", bodies: [{attack: 7, move: 8, heal: 1}], costs: [1210]},
+        },
+        {
+            name: "single 3RA",
+            units: [p("three-ranged", {ranged: 3})], capacity: 1300,
+            expected: {kind: "ranged", bodies: [{ranged_attack: 2, heal: 3, move: 5}], costs: [1300]},
+        },
+        {
+            name: "double 3A",
+            units: [p("melee-a", {attack: 3}), p("melee-b", {attack: 3})], capacity: 2500,
+            expected: {kind: "melee", bodies: [{attack: 12, move: 13, heal: 1}], costs: [1860]},
+        },
+        {
+            name: "3A+5H",
+            units: [p("melee", {attack: 3}), p("healer", {heal: 5})], capacity: 2000,
+            expected: {kind: "melee", bodies: [{attack: 10, move: 11, heal: 1}], costs: [1600]},
+        },
+        {
+            name: "3RA plus 1A+1RA",
+            units: [p("ranged-a", {ranged: 3}), p("mixed-b", {attack: 1, ranged: 1})], capacity: 2600,
+            expected: {kind: "ranged", bodies: [{carry: 6, heal: 4, move: 8, ranged_attack: 4}], costs: [2300]},
+        },
+        {
+            name: "double 3RA",
+            units: [p("ranged-a", {ranged: 3}), p("ranged-b", {ranged: 3})], capacity: 3000,
+            expected: {kind: "ranged", bodies: [{ranged_attack: 4, heal: 6, move: 10}], costs: [2600]},
+        },
+        {
+            name: "single 3KO-RA",
+            units: [p("boosted-ranged", {ranged: 3}, {rangedBoost: "KO"})], capacity: 3000,
+            expected: {kind: "ranged", bodies: [{ranged_attack: 4, heal: 6, move: 10}], costs: [2600]},
+        },
+        {
+            name: "3RA+5H",
+            units: [p("ranged", {ranged: 3}), p("healer", {heal: 5})], capacity: 3000,
+            expected: {kind: "ranged", bodies: [{ranged_attack: 8, heal: 3, move: 11}], costs: [2500]},
+        },
+    ];
+
+    for (const example of cases) {
+        assertBodyPlan(plan, example.units, example.capacity, example.expected);
+    }
+
+    const frontlineUnits = [p("frontline-target", {attack: 3}), p("enemy-healer", {heal: 5})];
+    const frontline = plan.choose(frontlineUnits, 2000);
+    assert.ok(frontline && frontline.allowContact, "a rated frontliner may make contact only with a valid melee plan");
+    const frontlineBody = bodiesOf(frontline)[0];
+    const frontlineAttack = (bodyCounts(frontlineBody).attack || 0) * 30;
+    const enemyHealing = frontlineUnits.reduce((sum, unit) => sum + unit.heal, 0);
+    assert.ok(frontlineAttack > enemyHealing, "a required frontliner must beat the enemy healer's output");
+});
+
+test("E53S22 can dispatch two capped pure-ranged self-healers", () => {
+    const {plan} = loadPlan();
+    const units = [
+        profile(plan, "e53-3ra", {ranged: 3}, {tough: 2, move: 5}),
+        profile(plan, "e53-mixed", {attack: 1, ranged: 1}, {tough: 2, move: 5, work: 1}),
+    ];
+    const choice = plan.choose(units, 1300);
+    assert.ok(choice, "the known E53S22 pair is a supported plan");
+    assert.equal(choice.kind, "pair");
+    assert.equal(choice.allowContact, false, "the pair must remain outside the mixed Invader's melee range");
+    const bodies = bodiesOf(choice);
+    assert.equal(bodies.length, 2, "dispatch both defenders instead of falling back to one unsuitable body");
+    let selfHeal = 0;
+    for (const body of bodies) {
+        assert.ok(plan.cost(body) <= 1300, "each defender must fit the RCL4 spawn capacity");
+        assert.ok(body.includes("ranged_attack") && body.includes("heal"), "both defenders need ranged damage and self-heal");
+        assert.ok(!body.includes("attack"), "the E53S22 answer is a pure-ranged kite pair");
+        assert.ok(body.includes("move"), "both ranged defenders need movement");
+        assert.ok(body.indexOf("heal") < body.indexOf("move")
+            && body.indexOf("move") < body.indexOf("ranged_attack"),
+        "HEAL → MOVE → RANGED_ATTACK keeps healing and movement in front of ranged output");
+        selfHeal += body.filter(part => part === "heal").length * 12;
+    }
+    const incoming = units.reduce((sum, unit) => sum + unit.ranged, 0);
+    assert.ok(selfHeal > incoming, "combined self-heal must exceed the pair's modeled incoming damage");
+});
+
+test("does not downgrade unsupported, mixed, over-capacity, or oversized threats", () => {
+    const {plan} = loadPlan();
+    const p = (id, parts, options) => profile(plan, id, parts, options);
+    const supportedSingle = p("supported", {ranged: 3});
+
+    assert.equal(plan.choose([p("too-strong-heal-a", {attack: 3, heal: 5}),
+        p("too-strong-heal-b", {attack: 3, heal: 5})], 5000), null,
+    "a healer combination beyond the rated tiers must wait instead of receiving a weakened dispatch");
+    assert.equal(plan.choose([supportedSingle], 499), null,
+        "do not dispatch when even the smallest safe fallback exceeds capacity");
+    assert.equal(plan.choose([supportedSingle, p("boosted-mate", {ranged: 1}, {rangedBoost: "KO"})], 5000), null,
+        "a mixed boosted/unboosted pair is not equivalent to the known unboosted pair");
+    assert.equal(plan.choose([supportedSingle, p("other-a", {ranged: 1}), p("other-b", {attack: 1})], 5000), null,
+        "three Invaders must not fall through to an arbitrary smaller squad");
+    assert.equal(plan.choose([{id: "unknown", hp: 500, until: 2000}], 5000), null,
+        "an incomplete/unknown profile must not be guessed into a combat dispatch");
+});
+
+test("serialized profiles remain selectable, while empty and expired records do not", () => {
+    const {context, plan} = loadPlan();
+    const single = profile(plan, "serialized-single", {attack: 1, ranged: 1});
+    const singleCopy = JSON.parse(JSON.stringify(single));
+    assert.ok(plan.choose([singleCopy], 1300), "a JSON-round-tripped single profile remains usable");
+
+    const pair = [
+        profile(plan, "serialized-a", {attack: 3}),
+        profile(plan, "serialized-b", {attack: 3}),
+    ];
+    const pairCopy = JSON.parse(JSON.stringify(pair));
+    assert.ok(plan.choose(pairCopy, 2500), "JSON-round-tripped pair profiles remain usable");
+
+    assert.equal(plan.profile({id: "empty", ticksToLive: 100, body: []}), null,
+        "an empty body is not a usable observation");
+    assert.equal(plan.choose([], 1300), null, "an empty profile list is not a usable observation");
+    const expired = profile(plan, "expired", {attack: 1}, {ttl: 0});
+    expired.until = context.Game.time - 1;
+    assert.equal(plan.choose([expired], 1300), null,
+        "a profile that expired before the current tick is not a usable combat record");
+});
