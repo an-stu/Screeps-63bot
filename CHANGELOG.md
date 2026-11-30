@@ -1,3 +1,14 @@
+## v0.78.437 — 单只小 Invader 不再产 31 部件防守爬
+
+- 用户 2026-11-30：E51S29 为 E52S29 派了 15A/15M/1H 的大防守爬，浪费能量。
+- 现场 E52S29 只有 1 只未强化小 Invader（profile：ranged 1 / attack 1 /
+  heal 0 / no boost）；无视野时旧 fallback 用 50 部件近战模板，再按 RCL6
+  容量缩到 31 部件，确实过大。
+- 现在无视野且有最后目击画像时：单只未强化、无 heal、`ranged+attack<=2`
+  → **6 ATTACK + 6 MOVE + 1 HEAL**（1030 能量）；只有 invader 体型更大/
+  强化/成对 RA 时才升级到对应体型。已在生成的旧大爬不追溯，下一只按新规则。
+- 回归：`outer-defense` 覆盖单只小 Invader 的小体型选择。
+
 ## v0.78.436 — kiter 默认针对最近的 Invader 风筝
 
 - 用户 2026-11-30：kiter 之前固定先打 3RA，会站在两只 Invader 的 3 格交集里

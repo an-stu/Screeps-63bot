@@ -2214,6 +2214,15 @@ let pro = {
             body: ManagerCreeps.calcBodyPart({[MOVE]: 17, [ATTACK]: 22, [HEAL]: 11}), boostRes: {}});
         const smallBody = () => ({body: ManagerCreeps.calcBodyPart({[MOVE]: 10, [ATTACK]: 9, [HEAL]: 1}), boostRes: {}});
         if (!harRoom) {
+            // 无视野：优先按最后目击画像选体型，不要动不动就回 50 部件近战。
+            let seen = roomName && Memory.rooms && Memory.rooms[roomName] && Memory.rooms[roomName].outerInvaderSeen;
+            let profile = seen && seen.profile;
+            if (isInvader && profile && profile.n === 1 && profile.heal === 0 && !profile.boosted
+                && (profile.ranged + profile.attack) <= 2) {
+                // 单只小 Invader（如 E52S29：1RA+1A、未强化）：6A/6M/1H 足够，
+                // 不再按 50 部件近战模板放大（15A/15M/1H = 2200 能量）。
+                return {body: ManagerCreeps.calcBodyPart({[MOVE]:6, [ATTACK]:6, [HEAL]:1}), boostRes:{}};
+            }
             if (isInvader && pro.isUnboostedRangedPairMemory(roomName)) {
                 return {kind:"rangedKiter", body: ManagerCreeps.calcBodyPart({[MOVE]:6, [HEAL]:1, [RANGED_ATTACK]:5}), boostRes:{}};
             }

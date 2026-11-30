@@ -763,6 +763,17 @@ assert.ok(!/defenseLairIds === undefined && cnt\[g\] > least/.test(stationSource
         && /isUnboostedRangedPairMemory\(targetName\)/.test(stationSource),
         "纯 RA 组合（无 duo）不能被 duo 早退挡住，必须继续走 rangedKiter");
 
+    // 无视野、单只未强化小 Invader（E52S29：1RA+1A）→ 小型 6A/6M/1H，
+    // 不能按 50 部件近战模板放大成 15A/15M/1H。
+    ctx.Memory.rooms.E52S29 = {outerInvaderSeen: {n: 1, t: 100000,
+        profile: {n: 1, ranged: 1, attack: 1, heal: 0, boosted: false}}};
+    const smallCfg = ctx.StationSources.getOuterHarDefenseBodyConfig(true, undefined, "E52S29");
+    assert.equal(smallCfg.kind, undefined, "单只小 Invader 不走 kiter");
+    assert.equal(smallCfg.body.filter(p => p === "attack").length, 6, "单只小 Invader 用 6 ATTACK");
+    assert.equal(smallCfg.body.filter(p => p === "move").length, 6, "配 6 MOVE");
+    assert.equal(smallCfg.body.filter(p => p === "heal").length, 1, "配 1 HEAL");
+    assert.ok(smallCfg.body.length < 20, "不能回退到 31 部件大体型");
+
     // Kiter：3 格外保持距离，优先打 3RA 的 a；每 tick 自奶。
     const creep = makeCreep(ctx, {x:45, y:31, hits:1000, hitsMax:1200,
         body:[...parts("move",6),{type:"heal",hits:100},{...parts("ranged_attack",5)}]});
