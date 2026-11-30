@@ -197,19 +197,16 @@ Creep.prototype.UnboostCreepBodyPart = function () {
             // boosts still on the body must not be counted as recovered.
             this.memory.needUnboost = needUnboost;
             this.memory.unboostCheck = true;
+            // 用户 2026-11-30：卸强化完成后直接自杀，不再回控制器继续升级。
+            // 只有 needUnboost === 0 才是真正卸干净；没有容器/ lab 时仍按
+            // 原逻辑保留升级任务，避免「卸不了还自尽」。
+            if (needUnboost === 0 && container) {
+                this.suicide();
+                return;
+            }
         }
-        // 卸强化会把 upgrader 的**唯一一条**任务（`upgradeKeeper`）弹掉，而全仓库
-        // 没有任何地方给「任务栈空了的在职 upgrader」补任务 —— 它就带着 0 能量
-        // （`station_upgrade.js` 那条链会先 `drop(RESOURCE_ENERGY)`）站在 lab 旁边
-        // 把剩余寿命站完，控制器进度原地不动。
-        //
-        // 2026-11-02 实测 W26N58：`shard3_84014505_1` 停在 (41,7)（紧邻 lab (41,6)、
-        // 距控制器 (9,7) 32 格）、`store` 0、`memory.tasks` 恒 []、ttl 4 后老死；
-        // 同期控制器 586,826 连续 ~330 tick 不变，卸强化容器 (41,5) 存在。
-        // 用户 2026-10-19 明确「在位的爬必须干活」⇒ 卸完必须把升级任务还回去。
-        //
-        // 同时覆盖另一条同源路径：`!container`（本房没有卸强化容器 / 容器被拆）时
-        // 也会走到这里 —— 那种情况下这个爬**根本卸不了**，更不该把升级任务丢掉。
+        // 没有卸强化容器 / 容器被拆时这个爬根本卸不了，保留升级任务继续干活；
+        // 卸干净的情况上面已经自杀返回。
         let mainRoom = this.mainRoom();
         if (this.memory.role == "upgrader"
             && this.ticksToLive > 0

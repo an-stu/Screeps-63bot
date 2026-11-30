@@ -114,21 +114,22 @@ function mkCreep(opts) {
     };
     creep.registerStationUpgrade = function () { this.registered = true; return this; };
     creep.execLastTask = function () { this.executed++; return this; };
+    creep.suicide = function () { this.dead = true; };
     return creep;
 }
 
 const unboostTask = { taskName: "UnboostCreepBodyPart", id: "cnt1" };
 
-// ① upgrader 卸完强化 → 补回 upgradeKeeper
+// ① upgrader 卸完强化 → 直接自杀（用户 2026-11-30）
 retaskCalls = 0;
 {
-    const creep = mkCreep({ role: "upgrader", tasks: [unboostTask] });
+    const container = {id:"cnt1"};
+    const creep = mkCreep({ role: "upgrader", tasks: [unboostTask], container });
     creep.UnboostCreepBodyPart();
-    assert.equal(creep.memory.tasks.length, 1, "卸完强化后任务栈必须非空（否则站着等死）");
-    assert.equal(creep.memory.tasks[0].taskName, "upgradeKeeper", "补回的必须是 upgradeKeeper");
-    assert.equal(creep.registered, true, "必须重新登记到 stationUpgrade（数量/卸强化时长都读它）");
-    assert.equal(creep.executed, 1, "补完任务要立刻 execLastTask 一次");
-    assert.equal(retaskCalls, 1);
+    assert.equal(creep.dead, true, "卸干净后 upgrader 必须自杀");
+    assert.equal(creep.memory.tasks.length, 0, "自杀前弹出卸强化任务");
+    assert.equal(creep.registered, false);
+    assert.equal(retaskCalls, 0);
 }
 
 // Re-enter the real upgrade handler, not the existing execLastTask stub.
@@ -324,7 +325,7 @@ retaskCalls = 0;
     const upRaw = fs.readFileSync(path.join(root, "modules", "station_upgrade.js"), "utf8")
         .replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
     assert.ok(upRaw.includes("StationLab.getUnboostContainer"), "必须读取 unboost 容器位置");
-    assert.ok(/range \* 2 \+ 30/.test(upRaw), "提前量必须按到 lab 的距离（2×格数+30）");
+    assert.ok(/range \* 1\.5/.test(upRaw), "提前量必须按到 lab 的路程×1.5");
     assert.ok(upRaw.includes("this.ticksToLive < unboostLead"), "门槛必须使用 unboostLead");
     assert.ok(!/ticksToLive < \(ms\.pathTime \|\| 0\) \* 1\.5/.test(upRaw),
         "负对照：不得再用 pathTime×1.5 作为卸强化门槛");
