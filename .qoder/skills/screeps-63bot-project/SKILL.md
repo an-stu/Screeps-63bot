@@ -54,6 +54,8 @@ description: Screeps-63bot 项目开发与线上运维指南。用于修改 modu
   - `Memory.crossShardGarrisons`（跨 shard 驻守配置；`active:false` 或删除 key 即停派/停审计）；
   - `Memory.crossShardHauls`（出发 shard，跨 shard 资源运输任务）。
 - **外矿**：`station_sources.js` 是核心。派兵/派车前核对路线、keeper 数、容器存量、`pathTime`；长途路线不得经过其他玩家**控制中**的房间（用 `/game/map-stats` 的 `owner0` 核对；user `"2"` 是 Invader NPC）。Invader 撤退、TTL、容器异物巡检等策略都在源码注释里有现场依据。
+  Invader 各形态（含 raid/stronghold 强化倍率）与针对性 defenser、胜负判断见
+  [references/invader-counters.md](references/invader-counters.md)。
 - **跨 shard**：
   - 每 shard `Memory` 隔离；creep 过虫洞**不会自动携带 memory**，由 `moveCrossShardByPath` / `submitCrossShardCreepMemory` 通过 InterShardMemory 传递。
   - 路径 waypoint 是**出发侧虫洞格**；回程必须在目标 shard 动态找 `STRUCTURE_PORTAL`（按 `destination.shard`/`destination.room` 过滤）。虫洞 `destination` 只有 `{shard, room}`，没有坐标。
