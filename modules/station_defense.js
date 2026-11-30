@@ -12,7 +12,8 @@ Creep.prototype.repairWall = function () {
         return this.popTask();
     }
     if (code == ERR_NOT_IN_RANGE) {
-        this.moveTo(obj, { visualizePathStyle: { stroke: '#fffa00' } });
+        // repair 的作用距离是 3：走到 3 格内即可，不需要贴到目标格上。
+        this.moveTo(obj, { range: 3, reusePath: 20, visualizePathStyle: { stroke: '#fffa00' } });
     }
     if (this.ticksToLive % 3) {
         this.memory.dontPullMe = false;

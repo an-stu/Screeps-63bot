@@ -1,3 +1,12 @@
+## v0.78.431 — 修墙 worker 移动到 3 格内即可
+
+- 用户 2026-11-30：build/repair 有作用距离（3 格），worker 不需要贴到目标格。
+  W31N51 (45,31) 修 (45,28) 的 rampart 就是 range=3。
+- `station_defense.repairWall` 的 `moveTo` 原来没有 range（默认走到目标格），
+  现改为 `{range:3, reusePath:20}`；已在 3 格内时 `repair` 返回 OK，不会再移动。
+- `buildConst` / `repairFreshRampart` 本来就有 range:3，测试里加负对照防回退。
+- 回归：新增 `worker-repair-range.test.cjs`。
+
 ## v0.78.430 — 卸强化前先升级完手中能量
 
 - 用户 2026-11-30：回 lab 卸强化前，先把 upgrader 手里能量 upgrade 掉（很快），
