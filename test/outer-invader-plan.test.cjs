@@ -125,10 +125,33 @@ test("boosted single 1A+1R hybrid gets a small 10A melee answer", () => {
     assert.ok(choice, "a boosted 1A+1R hybrid must have a plan at RCL7 capacity");
     assert.equal(choice.kind, "melee");
     assert.equal(choice.allowContact, true);
-    assert.deepEqual(bodyCounts(choice.bodies[0]), {move: 10, attack: 10, heal: 1});
-    assert.equal(plan.cost(choice.bodies[0]), 1550);
+    assert.deepEqual(bodyCounts(choice.bodies[0]), {move: 6, attack: 10, heal: 1});
+    assert.equal(plan.cost(choice.bodies[0]), 1350);
     assert.equal(plan.choose([boosted], 1300), null,
-        "below 1,550 energy the small answer does not fit; do not send a losing body");
+        "below 1,350 energy the small answer does not fit; do not send a losing body");
+});
+
+test("generic boosted single counters cover melee/ranged/hybrid and reject unwinnable", () => {
+    const {plan} = loadPlan();
+    const p = (id, parts, options) => profile(plan, id, parts, options);
+    const cases = [
+        p("boosted-melee", {attack: 3}, {attackBoost: "UH", tough: 2, toughBoost: "GO"}),
+        p("boosted-ranged", {ranged: 2}, {rangedBoost: "XKHO2", tough: 1, toughBoost: "GO"}),
+        p("boosted-hybrid", {attack: 2, ranged: 1}, {attackBoost: "UH", rangedBoost: "KO"}),
+    ];
+    for (const unit of cases) {
+        const choice = plan.choose([unit], 5600);
+        assert.ok(choice, `boosted ${unit.id} must get a counter plan`);
+        assert.equal(choice.kind, "melee");
+        const body = choice.bodies[0];
+        const counts = bodyCounts(body);
+        assert.ok(counts.attack >= 10, "counter body starts at 10 ATTACK");
+        assert.ok(counts.heal >= 1 && counts.move >= 1);
+        assert.ok(plan.cost(body) <= 5600);
+    }
+    const unwinnable = p("boosted-nuke", {attack: 10}, {attackBoost: "XUH2O"});
+    assert.equal(plan.choose([unwinnable], 5600), null,
+        "if no 50-part body has a stable win, hold instead of feeding the invader");
 });
 
 test("cost uses Screeps body-part energy prices", () => {

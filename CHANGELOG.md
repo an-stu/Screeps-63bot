@@ -1,3 +1,25 @@
+## v0.78.449 — 通用「强化单只 Invader」反制体型，不再逐类型漏
+
+- 用户 2026-11-30：外矿爬各种问题，其他类型的 boost invader 会不会也有问题。
+- 审计结果：`oipSingleCandidate` 只覆盖未强化体型 + 纯 KO 远程 + E42 的
+  1A+1R hybrid；其他带 boost 的单只（XKHO2 远程、强化近战、2A+1R 等）都会
+  `choose=null`，operation 就永远不出兵。
+- 新增 `oipBoostedSingleCandidate`：不枚举 boost 类型，直接按 profile 的
+  实际 attack/ranged/heal/hp + TOUGH 减伤，搜索 10..30 ATTACK、
+  1..15 HEAL、1..25 MOVE 的最小可胜近战体型：
+  · 至少 10 ATTACK（用户定稿：10A 打 1,000 血足够）；
+  · 行军配速 MOVE ≥ ceil((A+H)/2)；
+  · 生存余量要求 HP > 2×承伤 + 500；
+  · >50 部件、>60 tick 或打不过 → 返回 null，保持撤退不送死。
+- 现有 KO 纯远程风筝方案保留；其余单只强化目标统一走通用计算。
+  E42 的 1A+1R hybrid 从 50 部件 5,360 能量缩到 **M10/A10/H1 21 部件
+  1,550**（通用搜索在道路配速下可到 M6 17 部件 1,350），仍有 2,100 血、
+  132 自奶，10A 300 raw dps 约 4~5 tick 打完。
+- 多只强化 Invader（>1 只）仍维持“没有验证过的胜算就 hold”，不自动送兵；
+  这是有意保守，不是漏判。
+- 测试：outer-invader-plan 增加强化近战/XKHO2 远程/2A+1R 均有方案，
+  以及过高强化目标仍返回 null；E42 小体型更新。
+
 ## v0.78.448 — boosted hybrid 防守改用 10A 小体型，plan=null 无视野也能出兵
 
 - 用户 2026-11-30：哪里需要 50 部件？10 个 ATTACK 就够了，按最小体型确保打赢。

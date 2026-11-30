@@ -201,20 +201,7 @@ function oipPlan(key, kind, parts, offense, allowContact) {
 }
 
 function oipSingleCandidate(profile) {
-    // E42S29 实测：单只 1A+1R hybrid 带 GO/KO/ZH/UH 强化，老逻辑所有
-    // `oipNoBoost` 分支都跳过，choose 返回 null，operation 就永远不派兵。
-    // 目标 1,000 血、接触输出 60+20=80/tick、0 自奶；10 ATTACK 有 300
-    // raw dps（GO tough 减伤后约 210），约 4~5 tick 打完；期间最多吃 400
-    // 伤害，10M/1H 的 2,100 血 + 12/tick 自奶足以站住。21 部件 / 1,550
-    // 能量，比 50 部件省一半以上，也更便宜。
-    if (profile.boosts.length) {
-        if (profile.a === 1 && profile.r === 1 && profile.h === 0 && profile.hp <= 1000) {
-            return oipPlan("single-boosted-hybrid", "melee", [
-                [OIP_PART.MOVE, 10], [OIP_PART.ATTACK, 10], [OIP_PART.HEAL, 1]
-            ], "attack", true);
-        }
-        return null;
-    }
+    if (profile.boosts.length) return null; // 强化目标走 oipBoostedSingleCandidate
     if (!oipNoBoost(profile) || profile.hp > 1000) return null;
 
     // Specific one-attack hybrid precedes the broader melee case.
@@ -283,6 +270,55 @@ function oipTwoCandidate(profiles) {
         }
     }
     return null;
+}
+
+/**
+ * 通用「单只强化 Invader」近战反制：不枚举 boost 类型，按 profile 的实际
+ * 攻/远程/治疗/血量 + TOUGH 减伤计算最小可胜体型（至少 10 ATTACK）。
+ * 目标是保证能打过，不是把已知类型一个个打补丁；算不出稳定胜算就返回 null，
+ * 让上层保持撤退，而不是送一只必死的爬。
+ */
+function oipBoostedSingleCandidate(profile) {
+    if (!profile || !profile.boosts.length || profile.hp <= 0 || profile.hp > 1000) return null;
+    const incoming = Math.max(0, profile.attack + profile.ranged);
+    const enemyHeal = Math.max(0, profile.heal);
+    let armor = 1;
+    for (const use of profile.boostProvenance || []) {
+        if (use.type !== OIP_PART.TOUGH) continue;
+        const data = globalThis.BOOSTS && globalThis.BOOSTS[OIP_PART.TOUGH]
+            && globalThis.BOOSTS[OIP_PART.TOUGH][use.mineral];
+        if (data && oipFinite(data.damage) && data.damage > 0) armor = Math.min(armor, data.damage);
+    }
+    let best = null;
+    // 攻击从 10 起：低于 10 打 1,000 血 + 治疗目标太慢，容易被磨死。
+    for (let attack = 10; attack <= 30; attack++) {
+        for (let heal = 1; heal <= 15; heal++) {
+            for (let move = 1; move <= 25; move++) {
+                const parts = attack + heal + move;
+                if (parts > 50) continue;
+                // 道路上的常规配速：2 非 MOVE 配 1 MOVE；更少会在行军途中拖死。
+                if (move < Math.ceil((attack + heal) / 2)) continue;
+                const dps = attack * 30 * armor - enemyHeal;
+                if (!(dps > 0)) continue;
+                const rounds = Math.ceil(profile.hp / dps);
+                if (!oipFinite(rounds) || rounds < 1 || rounds > 60) continue;
+                const damageTaken = Math.max(0, incoming - heal * 12) * rounds;
+                const hp = (attack + heal + move) * 100;
+                // 留至少 100% + 500 的余量：模型不考虑走位/疲劳/对方 AI 变化。
+                if (hp <= damageTaken * 2 + 500) continue;
+                const cost = attack * 80 + heal * 250 + move * 50;
+                const key = [cost, parts, attack, heal, move];
+                if (!best || key[0] < best.key[0]
+                    || key[0] === best.key[0] && key[1] < best.key[1]) {
+                    best = {key, attack, heal, move};
+                }
+            }
+        }
+    }
+    if (!best) return null;
+    return oipPlan("single-boosted-counter", "melee", [
+        [OIP_PART.MOVE, best.move], [OIP_PART.ATTACK, best.attack], [OIP_PART.HEAL, best.heal]
+    ], "attack", true);
 }
 
 function oipBoostedKoRanged(profile) {
@@ -360,10 +396,14 @@ function oipChoose(units, capacity) {
         const profile = profiles[0];
         if (profile.attack <= 0 && profile.ranged <= 0) return null;
         candidate = oipSingleCandidate(profile);
-        if (!candidate && oipBoostedKoRanged(profile)) {
-            candidate = oipPlan("single-ko-ranged", "ranged", [
-                [OIP_PART.HEAL, 6], [OIP_PART.MOVE, 10], [OIP_PART.RANGED_ATTACK, 4]
-            ], "ranged", false);
+        if (!candidate && profile.boosts.length) {
+            // KO 纯远程仍用风筝方案（先手、少挨打）；其余强化类型按实际
+            // 攻/远/奶/血/TOUGH 减伤算一个最小可胜近战体型。
+            candidate = oipBoostedKoRanged(profile)
+                ? oipPlan("single-ko-ranged", "ranged", [
+                    [OIP_PART.HEAL, 6], [OIP_PART.MOVE, 10], [OIP_PART.RANGED_ATTACK, 4]
+                ], "ranged", false)
+                : oipBoostedSingleCandidate(profile);
         }
     } else {
         if (profiles.every(profile => profile.attack <= 0 && profile.ranged <= 0)) return null;
