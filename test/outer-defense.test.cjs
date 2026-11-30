@@ -747,9 +747,10 @@ assert.ok(!/defenseLairIds === undefined && cnt\[g\] > least/.test(stationSource
     const cfg = ctx.StationSources.getOuterHarDefenseBodyConfig(true, room);
     assert.equal(cfg.kind, "rangedKiter", "两只未强化 RA Invader 必须走 kiter 体型");
     const count = type => cfg.body.filter(p => p === type).length;
-    assert.equal(count("ranged_attack"), 5);
-    assert.equal(count("heal"), 1);
-    assert.equal(count("move"), 6);
+    assert.equal(count("ranged_attack"), 2);
+    assert.equal(count("heal"), 3);
+    assert.equal(count("move"), 5);
+    assert.equal(cfg.body[0], "heal", "HEAL 放最前，先吸收伤害保护 MOVE/RA");
     assert.equal(cfg.body.reduce((n,p)=>n+({move:50,heal:250,ranged_attack:150}[p]||0),0), 1300,
         "RCL4 1300 能量内满配 kiter");
 
@@ -758,7 +759,8 @@ assert.ok(!/defenseLairIds === undefined && cnt\[g\] > least/.test(stationSource
         profile: {n: 2, ranged: 4, attack: 1, heal: 0, boosted: false}}};
     const memCfg = ctx.StationSources.getOuterHarDefenseBodyConfig(true, undefined, "E53S22");
     assert.equal(memCfg.kind, "rangedKiter", "无视野也必须按最后目击画像选 kiter");
-    assert.equal(memCfg.body.filter(p => p === "ranged_attack").length, 5);
+    assert.equal(memCfg.body.filter(p => p === "ranged_attack").length, 2);
+    assert.equal(memCfg.body.filter(p => p === "heal").length, 3);
     assert.ok(/state\?\.count >= 2/.test(stationSource)
         && /isUnboostedRangedPairMemory\(targetName\)/.test(stationSource),
         "纯 RA 组合（无 duo）不能被 duo 早退挡住，必须继续走 rangedKiter");
@@ -775,8 +777,8 @@ assert.ok(!/defenseLairIds === undefined && cnt\[g\] > least/.test(stationSource
     assert.ok(smallCfg.body.length < 20, "不能回退到 31 部件大体型");
 
     // Kiter：3 格外保持距离，优先打 3RA 的 a；每 tick 自奶。
-    const creep = makeCreep(ctx, {x:45, y:31, hits:1000, hitsMax:1200,
-        body:[...parts("move",6),{type:"heal",hits:100},{...parts("ranged_attack",5)}]});
+    const creep = makeCreep(ctx, {x:45, y:31, hits:1000, hitsMax:1000,
+        body:[...parts("heal",3),...parts("move",5),...parts("ranged_attack",2)]});
     creep.pos.roomName = "E53S22";
     creep.room = {name:"E53S22", getHostileCreeps:()=>hostiles};
     const kiterTask = {taskName:"outerDefense", roomName:"E53S22", id:"src", rangedKiter:true};
@@ -788,8 +790,8 @@ assert.ok(!/defenseLairIds === undefined && cnt\[g\] > least/.test(stationSource
     assert.ok(!creep.calls.some(c=>c[0]==="rangedAttack" && c[1]==="b"), "3RA 未死前不打 b");
 
     // 满血、尚未挨打时，只要有 Invader 也必须按 heal。
-    const full = makeCreep(ctx, {x:45, y:31, hits:1200, hitsMax:1200,
-        body:[...parts("move",6),{type:"heal",hits:100},...parts("ranged_attack",5)]});
+    const full = makeCreep(ctx, {x:45, y:31, hits:1000, hitsMax:1000,
+        body:[...parts("heal",3),...parts("move",5),...parts("ranged_attack",2)]});
     full.pos.roomName = "E53S22";
     full.room = {name:"E53S22", getHostileCreeps:()=>hostiles};
     full.memory = {role:"outerHarvestDefenser", tasks:[kiterTask]};

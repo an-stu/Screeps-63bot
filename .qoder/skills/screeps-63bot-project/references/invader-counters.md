@@ -97,18 +97,16 @@ Stronghold 按 bunker 等级的 population（`stronghold.js`）：
 
 ### 3.2 两只未强化 RA 组合（n=2, heal=0, boosted=false，两只都带 RA）
 
-已实现（v0.78.432~436）：**5 RA + 1 HEAL + 6 MOVE = 1300 能量**，kiter 逻辑：
+当前方案（v0.78.438）：**2 RA + 3 HEAL + 5 MOVE = 1300 能量，10 部件**，body 顺序 `HEAL×3 → MOVE×5 → RA×2`。
 
-- 目标默认**最近**的 Invader；同距离按 RA 威胁；
-- 有 Invader 就每 tick `heal(self)`；
-- 目标 3 格外靠到 3 格；能攻击时选一个同时拉开所有 Invader 距离的相邻格后撤。
+- 目标默认**最近**的 Invader；同距离按 RA 威胁；有 Invader 就每 tick `heal(self)`；
+- 目标 3 格外靠到 3 格；能攻击时选同时拉开所有 Invader 距离的相邻格后撤；
+- HEAL 放最前：两只 RA 的 40 伤先打 HEAL 而不是 MOVE；3 HEAL =36 自奶，净 4 伤/tick；
+- 先杀 3RA：约 50 tick，承受 200 伤（只消耗 2 个 HEAL，MOVE/RA 完好）；
+- 之后只剩 B 的 10 伤，自奶 36，净回血；B 即使追也追不上满速 5 MOVE。
+- 理论总伤害约 200~300，1000 hits + 36 自奶，**能稳赢**；代价是 DPS 只有 20，战斗约 100 tick。
 
-理论账（两只 10 部件/1000 hits，未强化；3RA+1RA 组合）：
-
-- DPS 50，先杀最近目标；打 3RA 约 20 tick，承受 `(40-12)×20=560`；
-- 之后 1RA 约 10 伤/tick，自奶 12，净回血；总 hits 1200，理论能赢。
-
-**当前实测状态：没有打过。** 实测 `shard2_78476236_2` 阵亡。关键原因是 body 顺序：`6 MOVE` 放在最前面，被两只 RA 打掉后失去 1 tick/格，B 的 1 ATTACK 贴近后变成 40~70 伤/tick，自奶 12 不够。结论：体型/目标逻辑不是全部，**必须保护 MOVE 或改成不会被破坏的站位**；在修好 body 顺序/走位前，不要把 5RA/1H/6M kiter 当成已验证方案。
+对比：旧 **5RA/1H/6M** 实测 `shard2_78476236_2` 阵亡——6 MOVE 在最前，被打光后无法 1 tick/格，B 的 1 ATTACK 贴近，自奶 12 不够。新 body 用“HEAL 前置吸伤 + 高自奶 + MOVE 完整”解决这个问题；仍要求开阔地形能维持 3 格，房间被堵角时需换位/第二只。
 
 ### 3.3 近战 + healer 双怪（duo）
 
@@ -128,7 +126,7 @@ Stronghold 按 bunker 等级的 population（`stronghold.js`）：
 
 1. 读 `Memory.rooms[room].outerInvaderSeen.profile`：`n / ranged / attack / heal / boosted`；有视野时直接扫 body 并核对 `part.boost`。
 2. 单只、无 heal、无 boost、`ranged+attack≤2` → 6A/6M/1H。
-3. 两只、无 heal、无 boost、都有 RA → 5RA/1H/6M（但先修 MOVE 保护；当前未验证）。
+3. 两只、无 heal、无 boost、都有 RA → 2RA/3H/5M（HEAL 前置；理论稳赢，待线上复验）。
 4. 有 healer / boosted / n≥3 → 不派普通 defenser；撤退等 TTL 或调 T3 小队。
 5. 任何方案计算：`hits = parts×100`、`dps = 10×RA (+30×A 若贴身)`、`heal = 12×H`，并检查 body 前部被破坏后 MOVE 是否仍 ≥ 非 MOVE；不满足就不能承诺“打过”。
 
@@ -144,7 +142,7 @@ Stronghold 按 bunker 等级的 population（`stronghold.js`）：
 
 待办：
 
-- [ ] 修 RA kiter 的 MOVE 保护（当前 6 MOVE 在前，被打光后失去 1 tick/格）；修好前 5RA/1H/6M 不算已验证方案。
+- [ ] 线上复验新 2RA/3H/5M kiter（HEAL 前置、MOVE 在后）是否稳定打过两只未强化 RA。
 - [ ] 按 profile 自动选择 body（单小怪已实现；duo/healer/boosted 还要补）。
 - [ ] 用引擎规则做离线战斗模拟，把每种形态的 defenser 胜负固化成测试/表格。
 - [ ] 更新 Light Invader 的精确 body（当前无公开数组，需要现场扫描）。

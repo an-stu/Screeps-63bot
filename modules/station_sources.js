@@ -2224,7 +2224,7 @@ let pro = {
                 return {body: ManagerCreeps.calcBodyPart({[MOVE]:6, [ATTACK]:6, [HEAL]:1}), boostRes:{}};
             }
             if (isInvader && pro.isUnboostedRangedPairMemory(roomName)) {
-                return {kind:"rangedKiter", body: ManagerCreeps.calcBodyPart({[MOVE]:6, [HEAL]:1, [RANGED_ATTACK]:5}), boostRes:{}};
+                return {kind:"rangedKiter", body: ManagerCreeps.calcBodyPart({[HEAL]:3, [MOVE]:5, [RANGED_ATTACK]:2}), boostRes:{}};
             }
             return isInvader ? meleeBody() : smallBody();
         }
@@ -2253,7 +2253,7 @@ let pro = {
             // E53S22 实测：2T5M3RA + 2T5M1RA1W1A，两只未强化 RA 怪。
             // 它们会把纯近战/大 squad 风筝死；RCL4 出兵房只有 1300 能量，
             // 用 5RA+1HEAL+6MOVE = 1300：50 dps + 12 自奶、满速风筝。
-            return {kind:"rangedKiter", body: ManagerCreeps.calcBodyPart({[MOVE]:6, [HEAL]:1, [RANGED_ATTACK]:5}), boostRes:{}};
+            return {kind:"rangedKiter", body: ManagerCreeps.calcBodyPart({[HEAL]:3, [MOVE]:5, [RANGED_ATTACK]:2}), boostRes:{}};
         }
         if (isInvader && hostiles.filter(e => e.owner.username == "Invader").length >= 2) {
             return squadBody();
@@ -6342,12 +6342,13 @@ let pro = {
         if (defenseCost > defenseCapacity) {
             if (cfg.kind == "rangedKiter") {
                 // 低容量出兵房也保持 RA kiter 比例，缩到付得起的规模。
-                let ra = 5, move = 6, heal = 1;
+                let ra = 2, move = 5, heal = 3;
                 let cost = () => ra * BODYPART_COST[RANGED_ATTACK] + move * BODYPART_COST[MOVE] + heal * BODYPART_COST[HEAL];
-                while (cost() > defenseCapacity && move > 1) move--;
                 while (cost() > defenseCapacity && ra > 1) ra--;
-                cfg = cost() <= defenseCapacity && ra >= 2
-                    ? {kind:"rangedKiter", body: ManagerCreeps.calcBodyPart({[MOVE]:move, [HEAL]:heal, [RANGED_ATTACK]:ra}), boostRes:{}}
+                while (cost() > defenseCapacity && move > 3) move--;
+                while (cost() > defenseCapacity && heal > 1) heal--;
+                cfg = cost() <= defenseCapacity && ra >= 1
+                    ? {kind:"rangedKiter", body: ManagerCreeps.calcBodyPart({[HEAL]:heal, [MOVE]:move, [RANGED_ATTACK]:ra}), boostRes:{}}
                     : null;
             } else {
                 let pairs = Math.max(1, Math.floor((defenseCapacity - BODYPART_COST[HEAL])
