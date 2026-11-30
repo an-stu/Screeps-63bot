@@ -131,6 +131,21 @@ let pro = {
             keeper: room.creeps("harvestEnergyKeeper", false).length,
         };
     },
+    /**
+     * storage 能量阶梯限制 worker 总编制（用户 2026-11-30）：
+     *   <5 万 → 1 只（含 <2 万硬上限），5 万 → 2，10 万 → 3，15 万 → 4，20 万+ → 5。
+     * 规则凌驾于 constructionSite 数量之上：哪怕工地很多，storage 不够也只派一只。
+     * 没 storage 的早期房不设此闸，保留原有 bootstrap 行为。
+     */
+    workerStorageCap(room) {
+        if (!room || !room.storage) return Infinity;
+        let energy = room.storage.store[RESOURCE_ENERGY] || 0;
+        if (energy < 50000) return 1;
+        if (energy < 100000) return 2;
+        if (energy < 150000) return 3;
+        if (energy < 200000) return 4;
+        return 5;
+    },
     workerManager(room) {
         // 空 hive 保护：hive 缺口大且可用能量很低时不再生 worker，
         // 把 spawn 能量留给 keeper 和 bootstrap carrier（E53S21 教训）。
@@ -168,6 +183,7 @@ let pro = {
         let holdWorkerForCarrier = localCarrierCnt > 0 && !hasNormalCarrier;
         let spawnWorker = (noBoost) => {
             if (holdWorkerForCarrier) return;
+            if (room.creeps("worker", false).length >= pro.workerStorageCap(room)) return;
             // 体型按「本 tick 付得起」定（见 spawnTickBudget）：按满容量算的体型在
             // hive 未满时会被 trySpawn 静默吞掉，还会把 spawnFailure 置真挡住后面的
             // carrier / 外矿补员。
@@ -186,6 +202,7 @@ let pro = {
         }
         let spawnHighLevelWorker = () => {
             if (holdWorkerForCarrier) return;
+            if (room.creeps("worker", false).length >= pro.workerStorageCap(room)) return;
             if (!global.StationLab) return spawnWorker();
             let body = StationWork.getHighLevelWorkerBodyConfig(room);
             if (Utils.getBodyEnergyNeed(body) > pro.spawnTickBudget(room)) return;
@@ -205,6 +222,7 @@ let pro = {
             // sites. Small incremental planner sites stay with one Worker.
             ? Math.min(3, 1 + Math.floor((room.constructionSite.length - 1) / 5))
             : StationDefense.getRepairWorkerLimit(room);
+        workerLimit = Math.min(workerLimit, pro.workerStorageCap(room));
         let EnergyOver = workerCount < workerLimit;
         let noWorker = workerCount < 1;
 

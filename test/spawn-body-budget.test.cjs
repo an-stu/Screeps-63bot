@@ -245,4 +245,37 @@ function mkRoom({ level = 6, cap = 2300, avail = 1500, storageEnergy = 49066, si
         "正常 worker 不得再按临时预算缩体型");
 }
 
+// ── ⑤ worker 总编制按 storage 阶梯封顶（用户 2026-11-30）──────────────────
+// <5万→1，5万→2，10万→3，15万→4，20万+→5；没 storage 不设闸。
+{
+    const spawned = [];
+    const ctx = loadModules(makeCtx(spawned), ["station_carry.js", "station_work.js", "strategy_highLevel.js"]);
+    const High = ctx.StrategyHighLevel;
+    const capAt = e => High.workerStorageCap(mkRoom({ storageEnergy: e }));
+    assert.equal(capAt(0), 1);
+    assert.equal(capAt(19999), 1, "<2万最多 1 只");
+    assert.equal(capAt(49999), 1, "不到 5 万仍只 1 只");
+    assert.equal(capAt(50000), 2, "5万升到 2 只");
+    assert.equal(capAt(99999), 2);
+    assert.equal(capAt(100000), 3, "10万升到 3 只");
+    assert.equal(capAt(150000), 4, "15万升到 4 只");
+    assert.equal(capAt(200000), 5, "20万升到 5 只");
+    assert.equal(High.workerStorageCap({ name: "R", level: 3, creeps: () => [] }), Infinity,
+        "没有 storage 的早期房保留 bootstrap 行为");
+
+    const run = opts => {
+        spawned.length = 0;
+        High.workerManager(mkRoom({ sites: 20, avail: 2300, cap: 2300, ...opts }));
+        return spawned.filter(s => s.role == "worker").length;
+    };
+    assert.equal(run({ storageEnergy: 19999, workers: 0 }), 1, "穷房首只 worker 仍可出");
+    assert.equal(run({ storageEnergy: 19999, workers: 1 }), 0,
+        "storage<2万时哪怕 20 个工地，也只能有 1 只 worker");
+    assert.equal(run({ storageEnergy: 49999, workers: 1 }), 0, "不到 5 万仍不得出第 2 只");
+    assert.equal(run({ storageEnergy: 50000, workers: 1 }), 1, "5万允许第 2 只");
+    assert.equal(run({ storageEnergy: 50000, workers: 2 }), 0, "5万封顶 2 只");
+    assert.equal(run({ storageEnergy: 100000, workers: 2 }), 1, "10万允许第 3 只");
+    assert.equal(run({ storageEnergy: 100000, workers: 3 }), 0, "10万封顶 3 只");
+}
+
 console.log("spawn-body-budget: passed");

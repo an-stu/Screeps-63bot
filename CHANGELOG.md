@@ -1,3 +1,17 @@
+## v0.78.423 — worker 总编制按 storage 能量阶梯封顶
+
+- 用户 2026-11-30：worker 有点多了，给 worker 加限制；storage < 2 万最多
+  1 只，哪怕 constructionSite 很多；可以按阶梯 5 万 2 只以此类推。
+- `StrategyHighLevel.workerStorageCap`：
+  · storage < 5 万（含 <2 万硬线）→ 1 只
+  · 5 万 → 2 只；10 万 → 3 只；15 万 → 4 只；20 万+ → 5 只
+  · 没有 storage 的早期房不设闸，保留 bootstrap 行为。
+- 闸门凌驾于 constructionSite 数量之上：`workerManager` 的 workerLimit 与
+  `spawnWorker`/`spawnHighLevelWorker` 两个孵化入口都取 `min(原编制, 阶梯上限)`，
+  工地再多也不会突破。
+- 只限制新派 worker，不强制回收现有超编 worker（让它们自然老死）。
+- 测试：spawn-body-budget 增加各阶梯边界与「<2 万 + 20 工地最多 1 只」用例。
+
 ## v0.78.422 — shard2/W31N51 特殊防守：RCL6 rampart 29M、放宽能量闸、4 修墙工
 
 - 用户 2026-11-30：shard2/W31N51 被攻击过，特殊处理，多修墙；
