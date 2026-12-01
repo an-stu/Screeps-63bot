@@ -3836,18 +3836,18 @@ let pro = {
             }
         }
         if (outside) {
-            // 用户 2026-11-29：出去以后停在**紧贴矿区边界外一格**（相邻房里离
-            // 边界 1 格），不要停在两格、也不要来回折返。只把已经在边界 0~2 格内
-            // 的爬归位；已经逃得更远的爬不往回走（避免重复跨门/堵出口）。
+            // 用户 2026-11-30：撤进相邻房后要**多跑两格**再停，不能贴着矿区
+            // 边界待命；E52S29 的爬停在 E51S29 边界外一格，和后续撤退爬挤在
+            // 门口。只把已经在边界 0~2 格内的爬归位到 2 格；更远的不折返。
             let side = pro.outerRetreatMineSide(roomName, mineRoom);
             let edge = side ? pro.outerRetreatEdgeDistance(creep.pos, mineRoom) : -2;
             if (!side || edge < 0 || edge > 2) return; // 不相邻或已经足够远：原地
             let holdX = Math.max(1, Math.min(48, x)), holdY = Math.max(1, Math.min(48, y));
-            if (side == 1) holdY = 1;        // 矿区在北
-            else if (side == 5) holdY = 48;  // 矿区在南
-            else if (side == 7) holdX = 1;   // 矿区在西
-            else if (side == 3) holdX = 48;  // 矿区在东
-            if (x === holdX && y === holdY) return; // 已在边界外一格：稳定待命
+            if (side == 1) holdY = 2;        // 矿区在北
+            else if (side == 5) holdY = 47;  // 矿区在南
+            else if (side == 7) holdX = 2;   // 矿区在西
+            else if (side == 3) holdX = 47;  // 矿区在东
+            if (x === holdX && y === holdY) return; // 已在矿区边界内两格：稳定待命
             const terrain = Game.map?.getRoomTerrain?.(roomName);
             for (let r = 0; r <= 2; r++) {
                 for (let tx = Math.max(1, holdX-r); tx <= Math.min(48, holdX+r); tx++) {

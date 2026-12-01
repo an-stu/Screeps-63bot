@@ -272,6 +272,25 @@ test("E53S22 can dispatch two capped pure-ranged self-healers", () => {
     assert.ok(selfHeal > incoming, "combined self-heal must exceed the pair's modeled incoming damage");
 });
 
+test("boosted hybrid + pure RA pair gets a ranged kiter instead of holding forever", () => {
+    const {plan} = loadPlan();
+    const units = [
+        profile(plan, "e52-3ra", {ranged: 3}, {tough: 2, move: 5}),
+        profile(plan, "e52-hybrid", {attack: 1, ranged: 1}, {
+            tough: 2, move: 5, work: 1,
+            toughBoost: "GO", attackBoost: "UH", rangedBoost: "KO",
+        }),
+    ];
+    const choice = plan.choose(units, 2300);
+    assert.ok(choice, "E52S29's boosted hybrid + pure RA pair must get a plan");
+    assert.equal(choice.kind, "ranged");
+    assert.equal(choice.allowContact, false, "the kiter must not enter the hybrid's melee range");
+    const body = bodiesOf(choice)[0];
+    assert.ok(body.includes("ranged_attack") && body.includes("heal") && body.includes("move"));
+    assert.ok(!body.includes("attack"), "pure ranged kiter, not a melee suicide run");
+    assert.ok(plan.cost(body) <= 2300, "the answer must fit the RCL6 spawn capacity");
+});
+
 test("does not downgrade unsupported, mixed, over-capacity, or oversized threats", () => {
     const {plan} = loadPlan();
     const p = (id, parts, options) => profile(plan, id, parts, options);

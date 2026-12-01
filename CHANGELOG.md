@@ -1,3 +1,17 @@
+## v0.78.460 — E52S29 撤退退深两格 + 强化 hybrid 双怪出兵
+
+- 用户 2026-11-30：shard2/E52S29 的爬撤到相邻房后仍贴着矿区边界，
+  在 E51S29 (48,24) 和后续撤退爬挤门口。`outerRetreatMove` 的房外待命点
+  从「边界外 1 格」改为「相邻房内 2 格」（矿区在东时 49-2=47），
+  仍在 0~2 格内的爬归位；更远的不折返。
+- 为什么没派防守爬：E52S29 是 3RA 纯远程 + GO/KO/ZH/UH 1A+1RA hybrid
+  的两只强化组合，`OuterInvaderPlan` 对任何 boosted 双怪直接返回 null。
+  现在对「带 ATTACK 的 hybrid + 带 RA 的搭档」增加远程 kiter 方案：
+  按两只的远程总伤、有效血量和 TOUGH 减伤选最小可胜体型，本次线上选出
+  4 HEAL + 6 MOVE + 2 RA（1,600 能量，RCL6 容量内），`allowContact:false`。
+- 回归：`edge-link` 更新两格待命；`outer-invader-plan` 覆盖该 hybrid 双怪
+  不再返回 null，且仍保持纯远程/不入贴身。
+
 ## v0.78.459 — W31N51 修墙工编制回落并分散目标
 
 - 用户 2026-11-30：W31N51 worker 太多、会互相堵路。`shard2_78492280_5`

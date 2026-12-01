@@ -271,8 +271,63 @@ function oipRangedCandidate(profile) {
     ], "ranged", false);
 }
 
+/**
+ * 两只里带一只「会贴身的强化 hybrid」（例如 E52S29 的 3RA + GO/KO/ZH/UH
+ * 1A+1RA）时，纯近战会被 RA 风筝、纯远程对拼又可能被贴身。这里算一个
+ * 只远程输出、带足够 HEAL 的 kiter：按两只的远程总伤、有效血量和 TOUGH
+ * 减伤选最小可胜体型，避免旧逻辑因为 profiles.some(boosted) 直接 null。
+ */
+function oipBoostedHybridPairCandidate(profiles) {
+    if (!profiles.some(p => p.boosts.length)) return null;
+    if (!profiles.some(p => p.a > 0) || !profiles.some(p => p.r > 0)) return null;
+    const incoming = profiles.reduce((sum, p) => sum + p.ranged, 0);
+    const enemyHeal = profiles.reduce((sum, p) => sum + p.heal, 0);
+    let effectiveHp = 0;
+    for (const p of profiles) {
+        let toughHp = 0, armor = 1;
+        for (const use of p.boostProvenance || []) {
+            if (use.type !== OIP_PART.TOUGH) continue;
+            toughHp += 100;
+            const data = globalThis.BOOSTS && globalThis.BOOSTS[OIP_PART.TOUGH]
+                && globalThis.BOOSTS[OIP_PART.TOUGH][use.mineral];
+            if (data && oipFinite(data.damage) && data.damage > 0) armor = Math.min(armor, data.damage);
+        }
+        effectiveHp += p.hp + (armor < 1 ? toughHp * (1 / armor - 1) : 0);
+    }
+    const minMove = Math.max(5, ...profiles.map(p => p.m));
+    let best = null;
+    for (let ranged = 2; ranged <= OIP_KITER_MAX_RA; ranged++) {
+        const dps = ranged * 10 - enemyHeal;
+        if (!(dps > 0)) continue;
+        const rounds = Math.ceil(effectiveHp / dps);
+        if (!oipFinite(rounds) || rounds < 1 || rounds > 120) continue;
+        for (let heal = 1; heal <= OIP_KITER_MAX_HEAL + 2; heal++) {
+            const damageTaken = Math.max(0, incoming - heal * 12) * rounds;
+            for (let move = minMove; move <= 20; move++) {
+                const parts = ranged + heal + move;
+                if (parts > 50 || move < ranged + heal) continue;
+                const hp = parts * 100;
+                if (hp <= damageTaken * 2 + 500) continue;
+                const cost = ranged * 150 + heal * 250 + move * 50;
+                const key = [cost, parts, ranged, heal, move];
+                if (!best || key[0] < best.key[0]
+                    || key[0] === best.key[0] && key[1] < best.key[1]) {
+                    best = {key, ranged, heal, move};
+                }
+            }
+        }
+    }
+    if (!best) return null;
+    return oipPlan("boosted-hybrid-pair-kiter", "ranged", [
+        [OIP_PART.HEAL, best.heal], [OIP_PART.MOVE, best.move],
+        [OIP_PART.RANGED_ATTACK, best.ranged]
+    ], "ranged", false);
+}
+
 function oipTwoCandidate(profiles) {
-    if (!profiles.every(oipNoBoost)) return null;
+    if (!profiles.every(oipNoBoost)) {
+        return oipBoostedHybridPairCandidate(profiles);
+    }
     const [left, right] = profiles;
 
     if (oipPureMelee(left) && oipPureMelee(right)) {
