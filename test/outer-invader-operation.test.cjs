@@ -77,7 +77,8 @@ function load() {
         ...C,
         Game: {
             time: 1000, rooms: {}, creeps: {},
-            map: {findRoute: () => [{room: "middle"}], getRoomLinearDistance: () => 1},
+            map: {findRoute: () => [{room: "middle"}], getRoomLinearDistance: () => 1,
+                describeExits: () => ({})},
         },
         Memory: {rooms: {}},
         Creep: function () {},
@@ -161,6 +162,32 @@ function pairWorld(world, roomName = "E11S10") {
     const room = makeRoom(roomName, hostiles);
     ctx.Game.rooms[roomName] = room;
     return {home, room, hostiles, roomName};
+}
+
+function soloContactWorld({homeExit = true, openExit = true} = {}) {
+    const world = load();
+    const {ctx} = world;
+    const home = makeHome(ctx);
+    const roomName = "E11S10";
+    addSourceMemory(ctx, roomName, home.name);
+    const room = makeRoom(roomName, [invader("melee", 2, 25,
+        {a:1, r:0, h:0, m:2, attack:30, hp:1000, boosts:[], until:ctx.Game.time + 2000}, roomName)]);
+    ctx.Game.rooms[roomName] = room;
+    ctx.Game.map.describeExits = () => homeExit ? {7:home.name} : {1:"E11S9"};
+    ctx.OuterInvaderPlan.choose = () => ({key:"solo-ranged-no-contact", kind:"ranged",
+        allowContact:false, rounds:8, bodies:[[C.MOVE, C.HEAL, C.RANGED_ATTACK]]});
+    const makeTasks = (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
+        roomName, outerInvaderOrder:ops.outerInvaderOrder}];
+    const spawned = ctx.OuterInvaderDefense.dispatch(roomName, home, room, makeTasks);
+    const creep = ctx.Game.creeps[spawned.name];
+    creep.spawning = false;
+    creep.room = room;
+    creep.pos = makePos(1, 25, roomName);
+    if (!openExit) ctx.RoomPosition = function (x, y, name) {
+        return {...makePos(x, y, name), walkable:() => false};
+    };
+    ctx.OuterInvaderDefense.run(creep, makeDefenseTask(world.spawnCalls[0]));
+    return {ctx, creep, roomName, retreatCalls:world.retreatCalls};
 }
 
 function makeDefenseTask(call) { return call.tasks[0]; }
@@ -622,6 +649,28 @@ function makeDefenseTask(call) { return call.tasks[0]; }
     assert.ok(front.calls.some(c => c[0] === "heal" && c[1] === "self"), "front directly heals itself");
     assert.ok(rear.calls.some(c => c[0] === "heal" && c[1] === front.name), "rear directly heals the front");
     assert.ok(front.calls.some(c => c[0] === "rangedAttack"), "front keeps ranged attacking while under pressure");
+}
+
+// A no-contact solo ranger at actual melee distance should stop firing and
+// take the adjacent open exit toward home; without a usable home exit it falls
+// back to the ordinary retreat planner immediately.
+{
+    const exiting = soloContactWorld();
+    const op = exiting.ctx.Memory.rooms[exiting.roomName].outerInvaderOperation;
+    assert.equal(op.result, "melee-reached");
+    assert.ok(!exiting.creep.calls.some(c => c[0] === "rangedAttack"), "do not shoot at direct melee contact");
+    assert.ok(exiting.creep.calls.some(c => c[0] === "heal" && c[1] === "self"), "self-heal while leaving contact");
+    assert.ok(exiting.creep.calls.some(c => c[0] === "move" && [6,7,8].includes(c[1])),
+        "step west or diagonally onto the west exit");
+    assert.equal(exiting.retreatCalls.length, 0, "use the adjacent home exit instead of generic retreat routing");
+
+    for (const fallback of [soloContactWorld({homeExit:false}), soloContactWorld({openExit:false})]) {
+        const fallbackOp = fallback.ctx.Memory.rooms[fallback.roomName].outerInvaderOperation;
+        assert.equal(fallbackOp.result, "melee-reached");
+        assert.ok(!fallback.creep.calls.some(c => c[0] === "rangedAttack"), "fallback also stops shooting at contact");
+        assert.ok(fallback.retreatCalls.includes(fallback.creep.name),
+            "without an adjacent open home exit, use the normal retreat planner immediately");
+    }
 }
 
 // Unsafe formation and a missing member both retreat and leave an operation result in history.

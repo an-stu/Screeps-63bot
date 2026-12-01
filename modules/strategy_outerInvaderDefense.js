@@ -299,6 +299,34 @@ function incomingAt(pos, enemies) {
     },0);
 }
 
+function retreatNoContact(creep, task, op, enemies = []) {
+    // The general retreat planner may choose a distant exit and send a
+    // cornered kiter back inland. Prefer an immediate step into its own
+    // adjacent home; never guess a destination or walk into another room.
+    const home=op.home||task.home;
+    const exits=home&&Game.map.describeExits?.(creep.room.name);
+    const side=Number(Object.keys(exits||{}).find(dir=>exits[dir]===home));
+    const {x,y,roomName}=creep.pos;
+    const horizontal=side===3||side===7;
+    const edge=side===1||side===7?0:49;
+    if(!creep.fatigue && side && Math.abs((horizontal?x:y)-edge)===1) {
+        let best, pressure=Infinity;
+        for(const delta of [0,-1,1]) {
+            const along=(horizontal?y:x)+delta;
+            if(along<1||along>48) continue; // corners could exit the wrong side
+            const pos=new RoomPosition(horizontal?edge:along,horizontal?along:edge,roomName);
+            if(!pos.walkable(true)) continue;
+            const risk=incomingAt(pos,enemies);
+            if(risk<pressure){best=pos;pressure=risk;}
+        }
+        if(best) {
+            if(healParts(creep)) creep.heal(creep);
+            return moveOne(creep,best);
+        }
+    }
+    return recycle(creep,task,true);
+}
+
 function focus(op, front, enemies) {
     const live = enemies.find(e => e.creep.id === op.focus);
     // Keep damage on one target once contact is made; don't waste it by
@@ -327,6 +355,13 @@ function stalled(op, rounds) {
 }
 
 function fightSingle(creep, task, op, plan, enemies) {
+    if(plan.kind==="ranged" && plan.allowContact===false
+        && enemies.some(e=>e.unit.a && range(creep.pos,e.creep.pos)<=1)) {
+        // At actual melee contact, taking one lateral step doesn't buy
+        // distance if the hostile follows us on the same tick.
+        finish(op,"melee-reached");
+        return retreatNoContact(creep,task,op,enemies);
+    }
     const target = focus(op, creep, enemies);
     const maxRange = plan.kind === "melee" ? 1 : 3;
     const d = range(creep.pos,target.pos);
@@ -358,7 +393,7 @@ function fightSingle(creep, task, op, plan, enemies) {
         if (safer && incomingAt(safer,enemies) < incomingAt(creep.pos,enemies)) moveOne(creep,safer);
         else if (!plan.allowContact) {
             finish(op,"melee-reached");
-            return recycle(creep,task,true);
+            return retreatNoContact(creep,task,op,enemies);
         }
     } else if (d > maxRange) creep.moveTo(target,{range:3,maxRooms:1,reusePath:4});
 }
@@ -461,7 +496,11 @@ function run(creep,task) {
         if (StationSources.healOuterAfterInvader(creep)) return;
         return recycle(creep,task,false);
     }
-    if (op.result) return recycle(creep,task,true);
+    if (op.result) {
+        if(atMine && op.result==="melee-reached" && op.choice?.plan?.kind==="ranged"
+            && op.choice.plan.allowContact===false) return retreatNoContact(creep,task,op);
+        return recycle(creep,task,true);
+    }
     const until = refreshDeadline(op, intel);
     if (until === null || Game.time >= until) {
         finish(op,intel?.mixed ? "mixed-threat" : until === null ? "intel-unavailable" : "intel-expired");
