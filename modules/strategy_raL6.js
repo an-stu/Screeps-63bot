@@ -1,5 +1,4 @@
-// Manual two-post keeper; never send or fight the first member alone.
-// No flags are ever created here.
+// Two-post keeper; never send or fight the first member alone.
 const CONTROL = "W31N51";
 const SOURCE_SHARD = "shard3";
 const TARGET_SHARD = "shard2";
@@ -18,6 +17,7 @@ const TASK = "raL6Keeper";
 const FRESH_MS = 90000; // wall time: shard2 and shard3 tick counters are unrelated
 const LEAD = 650;
 const TRANSFER_GRACE = 220;
+const FLAG_ATTEMPT_LIMIT = 12;
 
 const range = (a,b) => Math.max(Math.abs(a.x-b.x),Math.abs(a.y-b.y));
 const owned = room => (room?.controller?.my ?? room?.my) === true;
@@ -76,6 +76,44 @@ const goPost = (c,p) => c.moveTo(position(POST,p.x,p.y),{range:0,maxRooms:1,reus
 
 const pro = {
     parseFlag,
+    // One explicitly armed shard2 job. An integer or its decimal API
+    // representation arms it; terminal receipts never recreate removed flags.
+    placeFlagsOnce() {
+        if(Game.shard.name!==TARGET_SHARD) return;
+        const value=Memory.raL6FlagOnce;
+        if(value==null) return;
+        const tick=typeof value==="number" || typeof value==="string"&&/^\d+$/.test(value)
+            ? Number(value) : undefined;
+        const job=tick===undefined?value:{notBefore:tick,state:"pending",attempts:0};
+        if(job.state!=="pending"||!Number.isSafeInteger(job.notBefore)||job.notBefore<=0
+            ||Game.time<job.notBefore||!goalOpen()) return;
+        const missing=[];
+        for(const slot of [1,2]) {
+            const name=NAME+slot, flag=Game.flags[name];
+            if(flag && parseFlag(flag)!==slot) {
+                Memory.raL6FlagOnce={notBefore:job.notBefore,state:"blocked",at:Game.time,conflict:name};
+                return; // never move or delete the user's existing flag
+            }
+            if(!flag) missing.push([slot,name]);
+        }
+        if(!missing.length) {
+            Memory.raL6FlagOnce={notBefore:job.notBefore,state:"done",at:Game.time};
+            return; // require Game.flags readback, not only createFlag return codes
+        }
+        if(Game.time<(job.retryAt||0)) return;
+        if((job.attempts||0)>=FLAG_ATTEMPT_LIMIT) {
+            Memory.raL6FlagOnce={...job,state:"failed",at:Game.time};
+            return;
+        }
+        const results={};
+        for(const [slot,name] of missing) {
+            const [x,y]=POSTS[slot];
+            const result=position(POST,x,y).createFlag(name,COLOR_RED,COLOR_WHITE);
+            results[slot]=result===name?"accepted":result;
+        }
+        Memory.raL6FlagOnce={...job,attempts:(job.attempts||0)+1,
+            retryAt:Game.time+25,results};
+    },
     destinationView() {
         if(Game._raL6View) return Game._raL6View;
         const flags={}, members={}, groups={1:[],2:[]};
@@ -157,6 +195,8 @@ const pro = {
         }
     },
     exec() {
+        if(Game.shard.name===TARGET_SHARD && Memory.raL6FlagOnce!=null)
+            this.placeFlagsOnce();
         if(Game.time%5!==0) return;
         if(Game.shard.name===TARGET_SHARD && (Memory.raL6KeeperHadPlan||Game.flags[NAME+"1"]||Game.flags[NAME+"2"]))
             this.publishPlan();
