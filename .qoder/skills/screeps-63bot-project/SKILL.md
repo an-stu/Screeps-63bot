@@ -28,6 +28,11 @@ description: Screeps-63bot 项目开发与线上运维指南。用于修改 modu
 - 工作区规则：`/mnt/d/Codes/Screeps/AGENTS.md`（WSL 命令、临时 python 脚本、token 位置、长途路线避开他人控制房）。
 - 凭据由当前环境提供：WSL 使用 `~/.screeps_token`、`~/.git-credentials`，Codex 优先使用已配置的 MCP。不要输出凭据、把它复制进源码，或提交凭据文件。
 
+### 定时巡检：先看受击
+
+- 通过已授权的邮件客户端查最新 Screeps 官方通知（`contact@screeps.com`，标题 `Screeps game notifications`）；从上次成功检查接续，重叠去重。不转发、不回复、不删除，不保存邮箱地址、正文或凭据。现有有界巡检快照只存时间、shard、房间、事件和核实结果。邮箱/桌面不可用则明确标记，并继续游戏巡检。
+- 通知是线索，按通知来源 shard 查同名房间的归属、受击单位和任务；用最新有效视野、回放或有时间戳的 Memory 核实。区分玩家袭击、NPC、过路单位和陈旧邮件；空快照或过期样本不代表安全。优先检查受威胁自有房间的破口、关键建筑、安全模式、塔补给、维修和民用退避。确认问题立即按 §0 修复并复查。四小时是巡检周期，不是实时响应承诺。
+
 ## 2. 开发流程（按顺序）
 
 1. **同步**：先核对 GitHub `main` 和游戏实际版本。用户开发会话会并行提交/部署；保留本地改动，需隔离时从已核对的远端提交开 worktree，不强推。
@@ -60,6 +65,7 @@ description: Screeps-63bot 项目开发与线上运维指南。用于修改 modu
 - **外矿**：`station_sources.js` 是核心。派兵/派车前核对路线、keeper 数、容器存量、`pathTime`；长途路线不得经过其他玩家**控制中**的房间（用 `/game/map-stats` 的 `owner0` 核对；user `"2"` 是 Invader NPC）。Invader 撤退、TTL、容器异物巡检等策略都在源码注释里有现场依据。
   Invader 各形态（含 raid/stronghold 强化倍率）与针对性 defenser、胜负判断见
   [references/invader-counters.md](references/invader-counters.md)。
+- **侦察退役**：一次性 scout 确认情报已保存（跨 shard 交付则等相符回执）后就地退役，不专程回 Spawn。明确负责持续视野的虫洞 watcher、`moveto` 和防守前哨不套用；有后续任务、货物或强化的爬也不按 scout 强杀。
 - **跨 shard**：
   - 每 shard `Memory` 隔离；creep 过虫洞**不会自动携带 memory**，由 `moveCrossShardByPath` / `submitCrossShardCreepMemory` 通过 InterShardMemory 传递。
   - 同名房间在不同 shard 上地形可以不同。由目标 shard 验旗位、地形和本地安全状态；出兵侧只验证新鲜授权与固定目的地标识，不能用自己的 `Game.map.getRoomTerrain(roomName)` 代验目标。在虫洞前仍校验实际 destination。

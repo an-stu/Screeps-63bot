@@ -221,6 +221,12 @@ function soloContactWorld({homeExit = true, openExit = true} = {}) {
 
 function makeDefenseTask(call) { return call.tasks[0]; }
 
+function runScout(ctx, creep, task) {
+    creep.lastTask = () => task;
+    creep.suicide = function () { this.calls.push(["suicide"]); return C.OK; };
+    return ctx.Creep.prototype.outerInvaderScout.call(creep);
+}
+
 // Observation preserves each Invader's own active parts and mixed status; the audit log is bounded.
 {
     const {ctx} = load();
@@ -864,6 +870,120 @@ function makeDefenseTask(call) { return call.tasks[0]; }
     assert.equal(chooseCalls, 1, "temporary energy must not rerate the capacity-selected plan");
     assert.equal(f.ctx.Memory.rooms[f.roomName].outerInvaderOperation.choice.plan, plan);
     assert.equal(f.world.spawnCalls.length, 0);
+}
+
+// Ordinary scouts retire in place once they have vision, including when that
+// vision confirms danger. Home ownership is cleared, but the target retry
+// record remains available to suppress another scout until its retry time.
+{
+    const world = load();
+    const {ctx} = world;
+    const home = makeHome(ctx);
+    const roomName = "E70S70";
+    const scoutName = "ordinary-scout-danger";
+    const retryRecord = {name:scoutName, retryAt:ctx.Game.time + 220};
+    ctx.Memory.rooms[home.name] = {outerInvaderScout:scoutName};
+    ctx.Memory.rooms[roomName] = {stationSources:{}};
+    ctx.Memory.rooms[roomName].outerInvaderScout = retryRecord;
+    const room = makeRoom(roomName, [invader("danger", 13, 10,
+        {a:0, r:1, h:0, m:2, ranged:10, hp:1000, boosts:[], until:ctx.Game.time + 1000}, roomName)]);
+    ctx.Game.rooms[roomName] = room;
+    const creep = makeCreep(ctx, scoutName, room, 24, 25, [C.MOVE]);
+    const task = {taskName:"outerInvaderScout", roomName, home:home.name,
+        arriveBy:ctx.Game.time + 100};
+
+    runScout(ctx, creep, task);
+
+    assert.deepEqual(creep.calls, [["suicide"]], "visible danger is recorded before the scout suicides in place");
+    assert.deepEqual(world.retreatCalls, [], "an ordinary scout must not use the outer-mine retreat planner");
+    assert.equal(ctx.Memory.rooms[home.name].outerInvaderScout, undefined,
+        "only the matching home pointer is cleared");
+    assert.strictEqual(ctx.Memory.rooms[roomName].outerInvaderScout, retryRecord,
+        "successful intel must preserve the target retry record");
+    assert.equal(ctx.Memory.rooms[roomName].outerInvaderScout.retryAt, retryRecord.retryAt);
+    assert.equal(ctx.Memory.rooms[roomName].outerInvaderIntel.units[0].r, 1,
+        "dangerous intel is still observed before retirement");
+}
+
+// A scout that cannot arrive by its deadline also suicides where it is; it is
+// neither sent to recycle nor moved through the mine-retreat logic.
+{
+    const world = load();
+    const {ctx} = world;
+    const home = makeHome(ctx);
+    const roomName = "E70S71";
+    const scoutName = "ordinary-scout-timeout";
+    const retryRecord = {name:scoutName, retryAt:ctx.Game.time + 220};
+    ctx.Memory.rooms[home.name] = {outerInvaderScout:scoutName};
+    ctx.Memory.rooms[roomName] = {outerInvaderScout:retryRecord};
+    const creep = makeCreep(ctx, scoutName, ctx.Game.rooms[home.name], 25, 25, [C.MOVE]);
+    const task = {taskName:"outerInvaderScout", roomName, home:home.name,
+        arriveBy:ctx.Game.time};
+
+    runScout(ctx, creep, task);
+
+    assert.deepEqual(creep.calls, [["suicide"]], "arrival timeout retires the scout without another task");
+    assert.deepEqual(world.retreatCalls, []);
+    assert.equal(ctx.Memory.rooms[home.name].outerInvaderScout, undefined);
+    assert.strictEqual(ctx.Memory.rooms[roomName].outerInvaderScout, retryRecord,
+        "timeout must preserve the target retry record too");
+}
+
+// Before its deadline and without target vision, an ordinary scout still
+// travels toward the target instead of retiring early.
+{
+    const world = load();
+    const {ctx} = world;
+    const home = makeHome(ctx);
+    const roomName = "E70S72";
+    const scoutName = "ordinary-scout-enroute";
+    const retryRecord = {name:scoutName, retryAt:ctx.Game.time + 220};
+    ctx.Memory.rooms[home.name] = {outerInvaderScout:scoutName};
+    ctx.Memory.rooms[roomName] = {outerInvaderScout:retryRecord};
+    const creep = makeCreep(ctx, scoutName, ctx.Game.rooms[home.name], 25, 25, [C.MOVE]);
+    const task = {taskName:"outerInvaderScout", roomName, home:home.name,
+        arriveBy:ctx.Game.time + 100};
+
+    runScout(ctx, creep, task);
+
+    assert.equal(creep.calls[0][0], "moveTo", "the scout should continue toward its assigned room");
+    assert.equal(creep.calls.length, 1);
+    assert.equal(ctx.Memory.rooms[home.name].outerInvaderScout, scoutName);
+    assert.strictEqual(ctx.Memory.rooms[roomName].outerInvaderScout, retryRecord);
+    assert.deepEqual(world.retreatCalls, []);
+}
+
+// A garrison tripwire with continuing target vision reports in place and
+// remains alive; the ordinary scout retirement rule does not apply to it.
+{
+    const world = load();
+    const {ctx} = world;
+    const home = makeHome(ctx);
+    const roomName = "E70S73";
+    const room = makeRoom(roomName);
+    ctx.Game.rooms[roomName] = room;
+    let reports = 0;
+    ctx.CrossShardGarrison = {
+        config(name) {
+            assert.equal(name, home.name);
+            return {active:true};
+        },
+        reportTripwire(seenRoom, name) {
+            assert.equal(seenRoom, room);
+            assert.equal(name, home.name);
+            reports++;
+            return {enemies:[]};
+        },
+    };
+    const creep = makeCreep(ctx, "garrison-tripwire", room, 10, 10, [C.MOVE]);
+    const task = {taskName:"outerInvaderScout", roomName, home:home.name,
+        arriveBy:ctx.Game.time + 100, garrisonTripwire:true};
+
+    runScout(ctx, creep, task);
+
+    assert.equal(reports, 1, "visible tripwire must report each tick");
+    assert.deepEqual(creep.calls, [], "an in-position tripwire should remain stationary and alive");
+    assert.deepEqual(world.retreatCalls, []);
 }
 
 console.log("outer Invader operation regressions passed");

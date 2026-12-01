@@ -565,16 +565,16 @@ Creep.prototype.outerInvaderScout = function () {
         return;
     }
     if (room || Game.time >= task.arriveBy) {
-        let danger = false;
         if (room) {
             if (!Memory.rooms[room.name]?.stationSources) global.ManagerRooms?.refreshRoom?.(room);
             StationSources.outerInvaderCount(room);
-            const intel = observe(room);
-            danger = !!intel && (intel.unknown || intel.mixed || intel.units.some(dangerous));
+            observe(room);
         }
         const home = Memory.rooms[task.home];
         if (home?.outerInvaderScout === this.name) delete home.outerInvaderScout;
-        return recycle(this,task,danger);
+        // One-shot intel is already recorded (or the arrival window expired).
+        // No cargo to return; keep the target's retry timer and retire here.
+        return this.suicide();
     }
     return moveRoom(this,task.roomName);
 };

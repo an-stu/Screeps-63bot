@@ -408,22 +408,22 @@ Creep.prototype.goTo = function (obj) {
 
 
 Creep.prototype.scouterToRoom = function () {
-    let obj = this.memory.tasks.last();
-    let position = new RoomPosition(25, 25, obj.roomName);
-    if (this.room.name == obj.roomName) {
+    const target = this.lastTask().roomName;
+    const room = this.room;
+    const needsIntel = !Memory.rooms[room.name]?.[StationSources.stationName];
+    if (room.name === target) {
+        if (needsIntel) ManagerRooms.refreshRoom(room);
         // 撤退探头到场：用当前视野确认 Invader 是否已完全消失；只有在已有
         // 撤退状态时才回写，避免普通侦察任务无端创建外矿撤退标记。
         if (global.StationSources && StationSources.outerRetreatState
-            && StationSources.outerRetreatState(this.room.name)
+            && StationSources.outerRetreatState(room.name)
             && StationSources.outerRetreatCheck) {
-            StationSources.outerRetreatCheck(this.room);
+            StationSources.outerRetreatCheck(room);
         }
-        this.suicide();//自杀！
+        return this.suicide();
     }
-    if (!Memory.rooms[this.room.name] || !Memory.rooms[this.room.name][StationSources.stationName]) {
-        ManagerRooms.refreshRoom(this.room)
-    }
-    else this.goTo(position, { visualizePathStyle: { stroke: '#67ffed' } })
+    if (needsIntel) return ManagerRooms.refreshRoom(room);
+    return this.goTo(new RoomPosition(25, 25, target));
 };
 
 Creep.prototype.claimRoom = function () {
