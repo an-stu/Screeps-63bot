@@ -21,7 +21,10 @@ const ctx = {
     console,
     RESOURCE_ENERGY: "energy",
     ERR_NOT_IN_RANGE: -9,
+    ERR_NO_PATH: -2,
     Creep: { prototype: {} },
+    // 这个测试只验 fallback：靠墙一侧的站位由 repair-wall 的专项测试覆盖。
+    pro: { repairWallApproachPos: () => null },
 };
 ctx.global = ctx;
 vm.runInNewContext(src.slice(start, end), ctx, { filename: "station_defense.js:repairWall" });
@@ -47,6 +50,29 @@ assert.ok(moved, "不在范围内时必须移动");
 assert.equal(moved.options.range, 3, "repair 只要到 3 格内，moveTo 必须带 range:3");
 assert.equal(moved.options.reusePath, 20);
 assert.equal(runRepair(0), null, "已在 repair 范围内不得再移动");
+
+// 墙外侧的 worker：repairWall 必须改用「主房侧」站位，而不是继续停在墙外。
+{
+    const stand = {x: 44, y: 31, roomName: "W31N51"};
+    const ctx2 = {
+        console, RESOURCE_ENERGY: "energy", ERR_NOT_IN_RANGE: -9, ERR_NO_PATH: -2,
+        Creep: {prototype: {}}, pro: {repairWallApproachPos: () => stand},
+    };
+    ctx2.global = ctx2;
+    vm.runInNewContext(src.slice(start, end), ctx2, {filename: "station_defense.js:repairWall"});
+    let moved = null;
+    const creep = {
+        store: {energy: 100}, ticksToLive: 500, memory: {},
+        pos: {isEqualTo: () => false},
+        lastTaskObj: () => ({hits: 100, hitsMax: 1000, pos: {x: 45, y: 28}}),
+        repair: () => 0,          // 已经能修到，但人还在墙外
+        moveTo: (target, options) => { moved = {target, options}; return 0; },
+        popTask: () => { throw new Error("should not pop"); },
+    };
+    ctx2.Creep.prototype.repairWall.call(creep);
+    assert.equal(moved && moved.target, stand, "墙外 worker 必须改走主房侧站位");
+    assert.equal(moved.options.range, 0, "站位是精确格，不再用 range:3 停在墙外");
+}
 
 // buildConst / repairFreshRampart 的既有 range:3 不许被回退。
 const proto = fs.readFileSync(path.join(root, "modules", "prototype_creep.js"), "utf8");

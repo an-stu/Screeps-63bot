@@ -11,6 +11,17 @@ Creep.prototype.repairWall = function () {
     if (!obj || obj.hits >= obj.hitsMax) {
         return this.popTask();
     }
+    // repair 的作用距离是 3；如果从矿房外绕过来，moveTo(obj,{range:3}) 会停在
+    // 墙外侧。这里优先选一个「朝主房一侧」的站位，避免修墙工跑到墙外。
+    let stand = pro.repairWallApproachPos(this, obj);
+    if (stand && (code == ERR_NOT_IN_RANGE || !this.pos.isEqualTo(stand))) {
+        let ret = this.moveTo(stand, { range: 0, reusePath: 20, visualizePathStyle: { stroke: '#fffa00' } });
+        if (typeof ERR_NO_PATH == "undefined" || ret !== ERR_NO_PATH) {
+            if (this.ticksToLive % 3) this.memory.dontPullMe = false;
+            return;
+        }
+        delete this.memory.repairWallStand;
+    }
     if (code == ERR_NOT_IN_RANGE) {
         // repair 的作用距离是 3：走到 3 格内即可，不需要贴到目标格上。
         this.moveTo(obj, { range: 3, reusePath: 20, visualizePathStyle: { stroke: '#fffa00' } });
@@ -229,6 +240,47 @@ let pro = {
         if (!pro.needRepairWallMap[room.name]) return false;
         let wall = Game.getObjectById(pro.needRepairWallMap[room.name].head());
         return wall && wall.hits < pro.wallHitsTarget(room);
+    },
+    /**
+     * 修墙站位：优先选 rampart **朝主房一侧**、且在 repair 范围 3 内的格子。
+     *
+     * 用户 2026-11-30：W31N51 的修墙工从北侧外围绕到 (45,28) 的 rampart，
+     * 停在墙外修。`moveTo(obj,{range:3})` 只保证距离，不保证方向；这里用
+     * storage/controller 作为「主房侧」参照，已经在主房侧的爬不再折腾。
+     */
+    repairWallApproachPos(creep, obj) {
+        if (!creep || !creep.pos || !obj || !obj.pos) return null;
+        if (obj.structureType !== STRUCTURE_RAMPART) return null;
+        let room = obj.room;
+        let base = room && (room.storage && room.storage.pos ? room.storage : room.controller);
+        if (!base || !base.pos) return null;
+        let objDist = obj.pos.getRangeTo(base.pos);
+        // 已经比墙更靠近主房：就在这一侧修，不再为「换边」乱走。
+        if (creep.pos.getRangeTo(base.pos) < objDist) return null;
+        let key = obj.id || (obj.pos.roomName + ":" + obj.pos.x + ":" + obj.pos.y);
+        let cached = creep.memory && creep.memory.repairWallStand;
+        if (cached && cached.key === key) {
+            return new RoomPosition(cached.x, cached.y, obj.pos.roomName);
+        }
+        let best, bestScore = Infinity;
+        for (let dx = -3; dx <= 3; dx++) {
+            for (let dy = -3; dy <= 3; dy++) {
+                if ((!dx && !dy) || Math.max(Math.abs(dx), Math.abs(dy)) > 3) continue;
+                let x = obj.pos.x + dx, y = obj.pos.y + dy;
+                if (x < 1 || x > 48 || y < 1 || y > 48) continue;
+                let pos = new RoomPosition(x, y, obj.pos.roomName);
+                if (pos.getRangeTo(base.pos) >= objDist) continue;
+                if (typeof pos.walkable == "function" && !pos.walkable()) continue;
+                let score = pos.getRangeTo(base.pos) * 10 + creep.pos.getRangeTo(pos);
+                if (score < bestScore) {
+                    bestScore = score;
+                    best = pos;
+                }
+            }
+        }
+        if (!best) return null;
+        if (creep.memory) creep.memory.repairWallStand = {key: key, x: best.x, y: best.y};
+        return best;
     },
     generatorRepairTask(room) {
         if (!pro.needRepairWallMap[room.name]) return [];

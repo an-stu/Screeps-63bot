@@ -1,3 +1,15 @@
+## v0.78.457 — 修墙工不再从墙外侧贴墙修
+
+- 用户 2026-11-30：shard2/W31N51 的修墙 worker 仍在往外面走。`repairWall`
+  虽然已经用 `moveTo(range:3)`，但范围只保证距离、不保证方向；从北侧绕到
+  (45,28) rampart 的爬会停在墙外修。
+- 现在 `repairWallApproachPos` 以 storage/controller 为主房参照：如果爬比
+  rampart 更远离主房，就先选一个「更靠近主房、且在 repair 范围 3 内」的
+  站位（每个目标缓存一次），走到主房侧再修；已经在主房侧的爬不再被动走动。
+- 只作用于 rampart；道路维修（`repairWall` 的旧道路入口）不受影响。
+- 回归：`repair-wall` 覆盖主房侧站位/缓存/已在内侧不走/道路不触发；
+  `worker-repair-range` 覆盖墙外 worker 改用主房侧站位。
+
 ## v0.78.456 — W31N52 前哨不登记外矿，避免误触发采集
 
 - `outerInvaderScout` 的 tripwire 模式只写 `garrisonScout` 视野报告，跳过

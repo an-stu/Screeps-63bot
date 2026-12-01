@@ -36,6 +36,13 @@ function load({ storage = undefined, wallHits = undefined, marketSettings = {}, 
         STRUCTURE_RAMPART: "rampart",
         FIND_MY_STRUCTURES: 105,
         RESOURCE_ENERGY: "energy",
+        RoomPosition: function (x, y, roomName) {
+            this.x = x; this.y = y; this.roomName = roomName;
+            this.getRangeTo = t => {
+                let o = t.pos || t;
+                return Math.max(Math.abs(this.x - o.x), Math.abs(this.y - o.y));
+            };
+        },
         Game: {
             time: 1000, cpu: { bucket: 10000 },
             shard: { name: shard },
@@ -164,6 +171,32 @@ function makeRoom(ctx, { name = "E53S21", level = 8, storageEnergy = 50000, hasS
         "RCL7 不回落");
     assert.equal(S.wallHitsTarget(makeRoom(ctx, { name: "W31N51", level: 8 })), 150000000,
         "RCL8 默认 150M 更高，保持 150M");
+}
+
+// ⑨ 修墙站位在主房侧（用户 2026-11-30 W31N51）：从北侧绕到 rampart 的
+//    worker 不能再停在墙外修；要走到 storage/controller 一侧、range≤3 的格子。
+{
+    const ctx = load();
+    const S = ctx.StationDefense;
+    const p = (x, y) => new ctx.RoomPosition(x, y, "W31N51");
+    const base = {pos: p(38, 37)};
+    const room = {name: "W31N51", storage: base};
+    const obj = {id: "r1", structureType: "rampart", room, pos: p(45, 28)};
+    const outside = {pos: p(46, 26), memory: {}};
+    const stand = S.repairWallApproachPos(outside, obj);
+    assert.ok(stand, "墙外方向的 worker 必须得到一个主房侧站位");
+    assert.ok(stand.getRangeTo(obj.pos) <= 3, "站位必须在 repair 范围 3 内");
+    assert.ok(stand.getRangeTo(base.pos) < obj.pos.getRangeTo(base.pos),
+        "站位必须比 rampart 更靠近主房（不能停在墙外）");
+    assert.deepEqual(outside.memory.repairWallStand && {
+        x: outside.memory.repairWallStand.x, y: outside.memory.repairWallStand.y,
+    }, {x: stand.x, y: stand.y}, "站位应缓存，避免每 tick 扫 7×7");
+
+    assert.equal(S.repairWallApproachPos({pos: p(44, 31), memory: {}}, obj), null,
+        "已经在主房一侧（range 内）不折腾");
+    assert.equal(S.repairWallApproachPos({pos: p(46, 26), memory: {}},
+        {id: "road1", structureType: "road", room, pos: p(45, 28)}), null,
+        "道路维修不受修墙侧位逻辑影响");
 }
 
 console.log("rampart repair energy-floor checks passed");
