@@ -330,6 +330,11 @@ Creep.prototype.execLastTask = function () {
         // task without recursing. A completed delivery can step aside this
         // tick, while the next real task's movement must take precedence.
         if (depth === 1) {
+            // Ordinary in-zone tasks may toggle dontPullMe themselves. Reassert
+            // the W31 civilian lock after the whole task chain, before another
+            // creep's BetterMove pass can try to push/pull this one.
+            if (global.StationDefense && StationDefense.safeZoneForCreep)
+                StationDefense.safeZoneForCreep(this);
             const idle = this.memory.tasks.length === 0;
             if ((idle || this.memory.dontPullMe)
                 && (this.memory.role === "carrier" || this.memory.role === "outerHarvestEnergyCarrier")

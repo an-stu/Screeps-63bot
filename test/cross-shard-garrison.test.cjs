@@ -271,13 +271,13 @@ function cfg(ctx, overrides = {}) {
         path: {path: [{shard: "shard3", roomName: "W30N50", x: 30, y: 8}]},
         landingRoute: ["W30N50", "W30N51", "W31N51"],
     }, overrides);
-    ctx.Memory.crossShardGarrisons = {W31N51: value};
+    ctx.Memory.crossShardGarrisons = {[value.roomName]: value};
     ctx.Game.rooms.W31N55 = makeSpawnRoom(ctx);
     return value;
 }
 
-function freshRemote({open = true, members = [], scoutTtl = 0, observedAt = Date.now()} = {}) {
-    return {open, members, scoutTtl, observedAt};
+function freshRemote({open = true, prepare = false, members = [], scoutTtl = 0, observedAt = Date.now()} = {}) {
+    return {open, prepare, members, scoutTtl, observedAt};
 }
 
 function roleBody(ctx, slot) {
@@ -323,13 +323,13 @@ function memberRecords(names, ttls, wave = 0) {
     return names.map((name, slot) => [slot, name, ttls[slot], true, wave]);
 }
 
-// 1. A configured 2500-tick lead is capped at 1000: closed at 2500 and 1001,
-// open at 1000. The target reports its decision as a cross-shard plan frame.
+// 1. Generic (non-W31 tripwire) garrisons retain the capped Safe Mode lead:
+// closed at 2500 and 1001, open at 1000.
 {
     const ctx = load({shard: "shard2"});
-    const c = cfg(ctx, {leadTicks: 2500});
+    const c = cfg(ctx, {roomName: "W31N50", leadTicks: 2500});
     const room = {
-        name: "W31N51",
+        name: "W31N50",
         controller: {my: true, safeMode: 2500, safeModeAvailable: 3},
         tower: [],
         getHostileCreeps() { return [{
@@ -338,9 +338,11 @@ function memberRecords(names, ttls, wave = 0) {
             getActiveBodyparts: type => type === "ranged_attack" ? 1 : 0,
         }]; },
     };
-    ctx.Game.rooms.W31N51 = room;
+    ctx.Game.rooms.W31N50 = room;
     const targetMember = fullMember(ctx, "wave-member", 0);
-    targetMember.room = {name: "W31N51"};
+    targetMember.room = {name: "W31N50"};
+    targetMember.memory.tasks[0].roomName = "W31N50";
+    targetMember.memory.tasks[0].garrisonRoom = "W31N50";
     targetMember.ticksToLive = 1000;
     targetMember.memory.tasks[0].wave = 9;
     ctx.Game.creeps[targetMember.name] = targetMember;
@@ -369,9 +371,9 @@ function memberRecords(names, ttls, wave = 0) {
 // current-but-closed remote state.
 {
     const ctx = load({shard: "shard3"});
-    const c = cfg(ctx, {remote: freshRemote({open: true, observedAt: Date.now() - 200000})});
+    const c = cfg(ctx, {roomName: "W31N50", remote: freshRemote({open: true, observedAt: Date.now() - 200000})});
     const stale = {
-        roomName: "W31N51", targetShard: "shard2", observedAt: Date.now() - 200000,
+        roomName: c.roomName, targetShard: "shard2", observedAt: Date.now() - 200000,
         open: false, members: [], scoutTtl: 0,
     };
     assert.equal(ctx.CrossShardGarrison.receivePlan(stale), false, "stale plan must be rejected");
@@ -381,7 +383,7 @@ function memberRecords(names, ttls, wave = 0) {
     assert.equal(ctx.acceptedSpawns.length, 0, "stale open state must fail closed");
 
     const closed = {
-        roomName: "W31N51", targetShard: "shard2", observedAt: Date.now(),
+        roomName: c.roomName, targetShard: "shard2", observedAt: Date.now(),
         open: false, members: [], scoutTtl: 0,
     };
     assert.equal(ctx.CrossShardGarrison.receivePlan(closed), true);
@@ -390,7 +392,7 @@ function memberRecords(names, ttls, wave = 0) {
     delete ctx.Game._crossGarrisonUnits;
     ctx.CrossShardGarrison.exec();
     assert.equal(ctx.acceptedSpawns.length, 0, "fresh closed plan must not spawn a scout or member");
-    assert.equal(c.dispatchError, "waiting safe-mode window");
+    assert.equal(c.dispatchError, "waiting observed spawn or assembly");
 }
 
 // 3. A six-unit request is capped to the four all-in-one slots. The initial
@@ -492,11 +494,13 @@ function makePortalContext(options = {}) {
         ? options.landing
         : {observedAt: Date.now(), room: "W30N50", clear: true};
     const ctx = load({shard: "shard3"});
-    const c = cfg(ctx, {remote, landing, wave: 1});
+    // Keep these portal-validation cases generic; the separate W31-specific
+    // regression below exercises its four-name release gate explicitly.
+    const c = cfg(ctx, {remote, landing, wave: 1, targetShard: "shard1"});
     const portal = {
         id: "portal-1",
         pos: {roomName: "W30N50", x: 30, y: 8},
-        destination: {shard: "shard2", room: "W30N50"},
+        destination: {shard: "shard1", room: "W30N50"},
     };
     return {ctx, c, portal};
 }
@@ -548,7 +552,7 @@ function fullMember(ctx, name, slot = 0) {
     const {ctx, portal} = makePortalContext();
     const wrongRoom = {...portal, destination: {...portal.destination, room: "W31N51"}};
     assert.equal(ctx.CrossShardGarrison.canEnterPortal(fullMember(ctx, "wrong-portal-room"), portalTask(), wrongRoom), false);
-    const wrongShard = {...portal, destination: {...portal.destination, shard: "shard1"}};
+    const wrongShard = {...portal, destination: {...portal.destination, shard: "shard2"}};
     assert.equal(ctx.CrossShardGarrison.canEnterPortal(fullMember(ctx, "wrong-portal-shard"), portalTask(), wrongShard), false);
     const partial = {name: "partial", body: [{type: ctx.MOVE, boost: "XZHO2", hits: 100}]};
     assert.equal(ctx.CrossShardGarrison.canEnterPortal(partial, portalTask(), portal), false);
@@ -614,7 +618,7 @@ function fullMember(ctx, name, slot = 0) {
     assert.equal(ctx.CrossShardGarrison.canEnterPortal(scout, portalTask("W31N51", "scout"), portal), true);
     const wrongRoom = {...portal, destination: {...portal.destination, room: "W31N51"}};
     assert.equal(ctx.CrossShardGarrison.canEnterPortal(scout, portalTask("W31N51", "scout"), wrongRoom), false);
-    const wrongShard = {...portal, destination: {...portal.destination, shard: "shard1"}};
+    const wrongShard = {...portal, destination: {...portal.destination, shard: "shard2"}};
     assert.equal(ctx.CrossShardGarrison.canEnterPortal(scout, portalTask("W31N51", "scout"), wrongShard), false);
     const stale = {...portal};
     ctx.Memory.crossShardGarrisons.W31N51.remote = freshRemote({
@@ -639,11 +643,11 @@ function fullMember(ctx, name, slot = 0) {
         "portal can accept the next tick");
 }
 
-function combatRoom(ctx, {safeMode = 0, hostiles = []} = {}) {
+function combatRoom(ctx, {safeMode = 0, hostiles = [], name = "W31N51"} = {}) {
     const exits = [{x: 49, y: 25, roomName: "W31N55"}];
     return {
-        name: "W31N51",
-        controller: {my: true, safeMode, pos: {x: 10, y: 10, roomName: "W31N51"}},
+        name,
+        controller: {my: true, safeMode, pos: {x: 10, y: 10, roomName: name}},
         tower: [],
         getHostileCreeps() { return hostiles; },
         find(type) {
@@ -661,7 +665,7 @@ function combatCreep(ctx, room, name, slot, pos, {heal = false, hits = 1000, hit
     if (heal) body.push({type: ctx.HEAL, boost: "XLHO2", hits: 100});
     const actions = [];
     const task = {
-        taskName: "crossShardGarrison", roomName: "W31N51", garrisonRoom: "W31N51",
+        taskName: "crossShardGarrison", roomName: room.name, garrisonRoom: room.name,
         slot, originShard: "shard3", targetShard: "shard2",
     };
     return {
@@ -677,15 +681,16 @@ function combatCreep(ctx, room, name, slot, pos, {heal = false, hits = 1000, hit
         rangedAttack(target) { actions.push(["rangedAttack", target.name]); },
         rangedMassAttack() { actions.push(["rangedMassAttack"]); },
         moveTo(target, options) { actions.push(["moveTo", target.x, target.y, options]); },
+        move(direction) { actions.push(["move", direction]); },
     };
 }
 
-function hostile(ctx, name, x, y, {heal = false, hits = 5000, hitsMax = 5000} = {}) {
+function hostile(ctx, name, x, y, {heal = false, hits = 5000, hitsMax = 5000, roomName = "W31N51"} = {}) {
     const body = [{type: ctx.RANGED_ATTACK, hits: 100}];
     if (heal) body.push({type: ctx.HEAL, boost: "XLHO2", hits: 100});
     return {
         name, id: name, hits, hitsMax, body,
-        pos: {x, y, roomName: "W31N51"},
+        pos: {x, y, roomName},
         getActiveBodyparts(type) {
             return body.filter(p => p.type === type && p.hits > 0).length;
         },
@@ -693,7 +698,7 @@ function hostile(ctx, name, x, y, {heal = false, hits = 5000, hitsMax = 5000} = 
 }
 
 function installCombatCrew(ctx, room, members) {
-    ctx.Game.rooms.W31N51 = room;
+    ctx.Game.rooms[room.name] = room;
     ctx.Game.creeps = Object.fromEntries(members.map(c => [c.name, c]));
 }
 
@@ -702,9 +707,9 @@ function installCombatCrew(ctx, room, members) {
 // chase a hostile outside the covered firing area.
 {
     const ctx = load({shard: "shard2"});
-    cfg(ctx, {anchor: {x: 25, y: 25}, squad: 6});
-    const enemy = hostile(ctx, "enemy", 27, 25);
-    const room = combatRoom(ctx, {hostiles: [enemy]});
+    cfg(ctx, {roomName: "W31N50", anchor: {x: 25, y: 25}, squad: 6});
+    const enemy = hostile(ctx, "enemy", 27, 25, {roomName: "W31N50"});
+    const room = combatRoom(ctx, {name: "W31N50", hostiles: [enemy]});
     const posts = [[25, 25], [25, 26], [26, 25], [26, 26]];
     const members = [
         combatCreep(ctx, room, "g0", 0, posts[0], {heal: true}),
@@ -734,9 +739,9 @@ function installCombatCrew(ctx, room, members) {
     assert.ok(members[0].actions.some(a => a[0] === "heal" && a[1] === "g2"));
     assert.ok(members[1].actions.some(a => a[0] === "heal" && a[1] === "g2"));
 
-    const distant = hostile(ctx, "distant", 40, 40);
+    const distant = hostile(ctx, "distant", 40, 40, {roomName: "W31N50"});
     const tower = {my: true, pos: {x: 25, y: 25, roomName: "W31N51"}, store: {energy: 1000}};
-    const noChaseRoom = combatRoom(ctx, {hostiles: [distant]});
+    const noChaseRoom = combatRoom(ctx, {name: "W31N50", hostiles: [distant]});
     noChaseRoom.tower = [tower];
     const noChase = posts.map((pos, slot) => combatCreep(ctx, noChaseRoom, "still" + slot, slot,
         slot === 0 ? [20, 20] : pos));
@@ -759,9 +764,9 @@ function installCombatCrew(ctx, room, members) {
 // post, while armed visible hostiles are suppressed from focus/attack actions.
 {
     const ctx = load({shard: "shard2"});
-    cfg(ctx, {anchor: {x: 25, y: 25}, squad: 4});
-    const enemy = hostile(ctx, "safe-mode-hostile", 26, 25);
-    const room = combatRoom(ctx, {safeMode: 500, hostiles: [enemy]});
+    cfg(ctx, {roomName: "W31N50", anchor: {x: 25, y: 25}, squad: 4});
+    const enemy = hostile(ctx, "safe-mode-hostile", 26, 25, {roomName: "W31N50"});
+    const room = combatRoom(ctx, {name: "W31N50", safeMode: 500, hostiles: [enemy]});
     const members = [
         combatCreep(ctx, room, "g0", 0, [20, 20]),
         combatCreep(ctx, room, "g1", 1, [20, 21]),
@@ -869,27 +874,29 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
     "coordinated route step does not fall back to independent creep movement");
 }
 
-// 12. The preferred anchor is only a hint: all four posts should fire on
-// the mirrored gate even if the nearest square (or road-free one) cannot.
+// 12. W31N51 stationing stays in the defended interior. The old external
+// entry anchor (45,18) is not a legal post or combat destination.
 {
     const ctx = load({shard: "shard2"});
-    cfg(ctx, {entryGate: {x: 0, y: 18}, entryAnchor: {x: 45, y: 18}});
+    cfg(ctx, {anchor: {x: 41, y: 35}, entryGate: {x: 0, y: 18}, entryAnchor: {x: 45, y: 18}});
     const enemy = hostile(ctx, "at-the-border", 49, 18);
     const room = combatRoom(ctx, {hostiles: [enemy]});
     const tower = {my: true, pos: {x: 43, y: 33, roomName: room.name}, store: {energy: 600},
         getDamageTo() { return 300; }};
     room.tower = [tower];
-    const members = [[46,18],[46,19],[47,18],[47,19]]
+    const members = [[41,35],[41,36],[42,35],[42,36]]
         .map((pos, slot) => combatCreep(ctx, room, "entry" + slot, slot, pos));
     installCombatCrew(ctx, room, members);
     const frame = ctx.CrossShardGarrison.combatFrame(room);
-    assert.ok(frame.posts.every(p => Math.max(49 - p.x, Math.abs(18 - p.y)) <= 3),
-        "stationary posts prefer a full volley at the entry, not a specific side of the anchor");
-    assert.equal(frame.focus, enemy);
-    assert.equal(ctx.CrossShardGarrison.towerFocus(room), enemy);
+    assert.ok(frame.posts.slice(0, 4).every(p => p && p.x >= 31 && p.x <= 45 && p.y >= 28 && p.y <= 39),
+        "every assigned W31N51 post is inside x31..45/y28..39");
+    assert.ok(frame.posts.every(p => !p || !(p.x === 45 && p.y === 18)),
+        "the historic exterior anchor is never treated as a W31 stationing post");
+    assert.equal(frame.focus, undefined, "a border hostile outside the interior is not selected for pursuit");
+    assert.equal(ctx.CrossShardGarrison.towerFocus(room), undefined);
     members.forEach(c => ctx.CrossShardGarrison.defend(c, c.task));
-    assert.ok(members.every(c => c.actions.some(a => a[0] === "rangedAttack" && a[1] === enemy.name)),
-        "all four members can fire as soon as the creep appears on the entry tile");
+    assert.ok(members.every(c => !c.actions.some(a => a[0] === "rangedAttack" || a[0] === "rangedMassAttack")),
+        "the four-member square holds its interior instead of attacking/chasing from the old entry post");
 }
 
 // 13. Do not file into a neutral post-portal leg without current vision,
@@ -1182,7 +1189,7 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
 // (41,35) — no maneuver tile and no transfer, so nothing ever moved them.
 {
     const ctx = load({shard: "shard2"});
-    cfg(ctx, {anchor: {x: 25, y: 25}, squad: 4});
+    cfg(ctx, {anchor: {x: 41, y: 35}, squad: 4});
     const room = combatRoom(ctx, {hostiles: []});
     const members = [[46, 17], [47, 17], [46, 18], [47, 18]].map(([x, y], slot) =>
         combatCreep(ctx, room, "far" + slot, slot, [x, y]));
@@ -1208,32 +1215,253 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
     assert.equal(ctx.PathFinder.calls.length, 1, "the whole square shares one path");
 }
 
-// 21. W31N52 tripwire: only a fresh hydralisk report opens dispatch; a clear
-// scout report or a stale one does not. Safe mode still keeps the gate closed.
+// 21. The W31 activation marker is a target-shard absolute tick. Safe Mode
+// must be visibly zero at that exact tick before the target arms the config;
+// only a fresh source receipt with the matching marker can re-enable it.
+{
+    const activationTick = 100020;
+    const target = load({time: 100000, shard: "shard2"});
+    const targetCfg = cfg(target, {active: false, armAfterSafeMode: activationTick});
+    const room = combatRoom(target, {safeMode: 25, hostiles: []});
+    target.Game.rooms.W31N51 = room;
+    target.CrossShardGarrison.exec();
+    assert.equal(targetCfg.active, false, "pending config remains inert before its absolute arm tick");
+    assert.equal(target.ManagerCrossShard.calls.length, 0, "pending config sends no pre-arm plan");
+
+    target.Game.time = activationTick;
+    target.CrossShardGarrison.exec();
+    assert.equal(targetCfg.active, false, "nonzero Safe Mode blocks arming at the marker tick");
+    assert.equal(target.ManagerCrossShard.calls.length, 0, "Safe Mode prevents an arm receipt");
+
+    room.controller.safeMode = 0;
+    target.CrossShardGarrison.exec();
+    assert.equal(targetCfg.active, true, "target arms once Safe Mode is confirmed at zero");
+    assert.equal(targetCfg.armedFor, activationTick);
+    assert.equal(targetCfg.armAfterSafeMode, undefined, "consumed pending marker is removed");
+    const armedFrame = target.ManagerCrossShard.calls.at(-1).mission.data;
+    assert.equal(armedFrame.armedFor, activationTick, "target receipt carries its activation marker");
+
+    const source = load({shard: "shard3"});
+    const sourceCfg = cfg(source, {active: false, armAfterSafeMode: activationTick});
+    const frame = {...armedFrame, roomName: sourceCfg.roomName, observedAt: Date.now(), members: []};
+    assert.equal(source.CrossShardGarrison.receivePlan({...frame, armedFor: activationTick - 10}), false,
+        "a receipt for a different activation is rejected");
+    assert.equal(source.CrossShardGarrison.receivePlan({...frame, observedAt: Date.now() - 200000}), false,
+        "a stale arm receipt cannot activate the origin config");
+    assert.equal(sourceCfg.active, false, "bad receipts leave the source pending");
+    assert.equal(source.CrossShardGarrison.receivePlan(frame), true, "matching fresh receipt activates the source");
+    assert.equal(sourceCfg.active, true);
+    assert.equal(sourceCfg.armedFor, activationTick);
+    assert.equal(sourceCfg.remote.open, false, "arming does not imply dispatch readiness");
+}
+
+// 22. An observed hydralisk spawn in W31N52 prepares at the source but does
+// not open the portal. Current visible spawn state outranks remembered hints.
 {
     const ctx = load({shard: "shard2"});
-    cfg(ctx, {leadTicks: 1000});
-    const room = combatRoom(ctx, {hostiles: []});
-    room.controller.safeMode = 0;
-    ctx.Game.rooms.W31N51 = room;
-    ctx.Memory.rooms = ctx.Memory.rooms || {};
+    cfg(ctx);
+    const targetRoom = combatRoom(ctx, {safeMode: 0, hostiles: []});
+    ctx.Game.rooms.W31N51 = targetRoom;
+    const spawn = {owner: {username: "Enemy"}, structureType: "spawn",
+        spawning: {name: "hydralisk_1", remainingTime: 50}};
+    ctx.Game.rooms.W31N52 = {
+        name: "W31N52",
+        getHostileCreeps() { return []; },
+        find(type) { return type === ctx.FIND_HOSTILE_STRUCTURES ? [spawn] : []; },
+    };
+    ctx.Memory.rooms = {};
+    ctx.Memory.rooms = {W31N52: {garrisonScout: {tick: ctx.Game.time, hydralisk: false}}};
 
-    ctx.Memory.rooms.W31N52 = {garrisonScout: {tick: ctx.Game.time, hydralisk: true, enemies: []}};
+    ctx.CrossShardGarrison.exec();
+    const plan = ctx.ManagerCrossShard.calls.at(-1).mission.data;
+    assert.equal(plan.prepare, true, "visible hydralisk hatch schedules source-side preparation");
+    assert.equal(plan.open, false, "a single preparing hydralisk does not open W31 dispatch");
+    assert.equal(ctx.Memory.rooms.W31N52.garrisonScout.preparing, true,
+        "visible ordinary spawn inspection replaces the stale remembered clear hint");
+
+    const source = load({shard: "shard3"});
+    const sourceCfg = cfg(source, {remote: freshRemote({open: false, prepare: true, scoutTtl: 500})});
+    source.CrossShardGarrison.ensure(sourceCfg);
+    assert.equal(sourceCfg.remote.open, false);
+    assert.ok(source.acceptedSpawns.some(call => !call.isScout),
+        "source may build the four-person wave during prepare without portal authorization");
+}
+
+// 23. A live assembled pair in either watched room opens the W31 dispatch;
+// armed hostiles visible inside W31N51 are an independent immediate trigger.
+{
+    const ctx = load({shard: "shard2"});
+    cfg(ctx);
+    const targetRoom = combatRoom(ctx, {safeMode: 0, hostiles: []});
+    ctx.Game.rooms.W31N51 = targetRoom;
+    const makeThreat = (name, x) => {
+        const body = [ctx.RANGED_ATTACK, ctx.RANGED_ATTACK, ctx.RANGED_ATTACK, ctx.HEAL]
+            .map(type => ({type, hits: 100}));
+        return {name, owner: {username: "Enemy"}, spawning: false, body,
+            pos: {x, y: 34, roomName: "W31N52"},
+            getActiveBodyparts(type) { return body.filter(p => p.type === type && p.hits > 0).length; }};
+    };
+    const pair = [makeThreat("raider-a", 40), makeThreat("raider-b", 44)];
+    ctx.Game.rooms.W31N52 = {
+        name: "W31N52",
+        getHostileCreeps() { return pair; },
+        find(type) { return type === ctx.FIND_HOSTILE_STRUCTURES ? [] : []; },
+    };
+    ctx.Memory.rooms = {};
     ctx.CrossShardGarrison.exec();
     let plan = ctx.ManagerCrossShard.calls.at(-1).mission.data;
-    assert.equal(plan.open, true, "hydralisk in W31N52 opens the response window");
+    assert.equal(plan.prepare, true);
+    assert.equal(plan.open, true, "two nearby live threat bodies count as assembled");
 
     ctx.Game.time += 20;
-    ctx.Memory.rooms.W31N52.garrisonScout = {tick: ctx.Game.time, hydralisk: false, enemies: []};
+    ctx.Game.rooms.W31N52.getHostileCreeps = () => [];
+    targetRoom.getHostileCreeps = () => [hostile(ctx, "inside-armed", 40, 35)];
     ctx.CrossShardGarrison.exec();
     plan = ctx.ManagerCrossShard.calls.at(-1).mission.data;
-    assert.equal(plan.open, false, "clear scout report keeps the squad home");
+    assert.equal(plan.prepare, true);
+    assert.equal(plan.open, true, "an armed hostile visibly in W31N51 opens immediately");
 
     ctx.Game.time += 20;
-    ctx.Memory.rooms.W31N52.garrisonScout = {tick: ctx.Game.time - 181, hydralisk: true, enemies: []};
+    targetRoom.getHostileCreeps = () => [];
+    ctx.Game.rooms.W31N52.getHostileCreeps = () => [];
     ctx.CrossShardGarrison.exec();
     plan = ctx.ManagerCrossShard.calls.at(-1).mission.data;
-    assert.equal(plan.open, false, "stale hydralisk report does not open dispatch");
+    assert.equal(plan.prepare, false);
+    assert.equal(plan.open, false, "clear current rooms close both preparation and dispatch");
+}
+
+// 24. A W31 member cannot use the generic entry alone: release requires a
+// fresh open frame, clear landing, a matching wave, and all four named current
+// boosted members at the portal for the first hop.
+{
+    const ctx = load({shard: "shard3"});
+    const c = cfg(ctx, {
+        wave: 8,
+        remote: freshRemote({open: false, prepare: true}),
+        landing: {observedAt: Date.now(), room: "W30N50", clear: true},
+    });
+    const portal = {id: "w31-portal", pos: {roomName: "W30N50", x: 30, y: 8},
+        destination: {shard: "shard2", room: "W30N50"}};
+    const names = ["w31-g0", "w31-g1", "w31-g2", "w31-g3"];
+    const crew = names.map((name, slot) => {
+        const member = fullMember(ctx, name, slot);
+        member.memory.tasks[0].wave = c.wave;
+        member.pos = {x: 28 + slot % 3, y: 8, roomName: "W30N50"};
+        return member;
+    });
+    c.portalCrew = {wave: c.wave, names};
+    ctx.Game.creeps = Object.fromEntries(crew.map(member => [member.name, member]));
+    const firstTask = portalTask("W31N51", "member", 0, c.wave);
+    assert.equal(ctx.CrossShardGarrison.canEnterPortal(crew[0], firstTask, portal), false,
+        "prepare-only frame does not authorize transit");
+
+    c.remote = freshRemote({open: true});
+    c.landing.clear = false;
+    assert.equal(ctx.CrossShardGarrison.canEnterPortal(crew[0], firstTask, portal), false,
+        "an armed landing report still blocks the first hop");
+    c.landing.clear = true;
+    const release = c.portalCrew;
+    delete c.portalCrew;
+    assert.equal(ctx.CrossShardGarrison.canEnterPortal(crew[0], firstTask, portal), false,
+        "a W31 member without a four-name portal release stays home");
+    c.portalCrew = release;
+    assert.equal(ctx.CrossShardGarrison.canEnterPortal(crew[0], portalTask("W31N51", "member", 0, c.wave - 1), portal), false,
+        "a task from an older deployment wave cannot enter");
+
+    delete ctx.Game.creeps[names[3]];
+    assert.equal(ctx.CrossShardGarrison.canEnterPortal(crew[0], firstTask, portal), false,
+        "three current names are not enough for the first hop");
+    ctx.Game.creeps[names[3]] = crew[3];
+    crew[3].pos = {x: 40, y: 8, roomName: "W30N50"};
+    assert.equal(ctx.CrossShardGarrison.canEnterPortal(crew[0], firstTask, portal), false,
+        "all four named members must actually muster within four tiles of the portal");
+    crew[3].pos = {x: 31, y: 8, roomName: "W30N50"};
+
+    assert.equal(ctx.CrossShardGarrison.canEnterPortal(crew[0], firstTask, portal), true,
+        "first member may enter only after the exact four-person release is present");
+    assert.equal(c.portalCrew.startedAt, ctx.Game.time, "the first accepted hop starts a bounded release window");
+    for (let slot = 1; slot < 4; slot++) {
+        ctx.Game.time++;
+        ctx.Game._garrisonPortalUsed = {};
+        assert.equal(ctx.CrossShardGarrison.canEnterPortal(crew[slot],
+            portalTask("W31N51", "member", slot, c.wave), portal), true,
+        "remaining named member " + slot + " may follow the same release");
+    }
+    ctx.Game.time = c.portalCrew.startedAt + 31;
+    ctx.Game._garrisonPortalUsed = {};
+    assert.equal(ctx.CrossShardGarrison.canEnterPortal(crew[0], firstTask, portal), false,
+        "a partial crossing release expires after its short window");
+}
+
+// 25. W31 stationing and square steps remain inside x31..45/y28..39. The
+// old external entry anchor cannot pull a post outward; paths and 2x2 steps
+// are both checked at the boundary.
+{
+    const ctx = load({shard: "shard2"});
+    cfg(ctx, {anchor: {x: 41, y: 35}, entryGate: {x: 0, y: 18}, entryAnchor: {x: 45, y: 18}});
+    const room = combatRoom(ctx, {hostiles: []});
+    const members = [[44,35],[44,36],[45,35],[45,36]].map((pos, slot) => {
+        const member = combatCreep(ctx, room, "edge" + slot, slot, pos);
+        member.body.push({type: ctx.MOVE, hits: 100});
+        return member;
+    });
+    installCombatCrew(ctx, room, members);
+    const frame = ctx.CrossShardGarrison.combatFrame(room);
+    assert.ok(frame.posts.slice(0, 4).every(p => p && p.x >= 31 && p.x <= 45 && p.y >= 28 && p.y <= 39));
+    assert.equal(frame.formed, true);
+
+    const issued = [];
+    ctx.WarTeamCore = {action: {
+        team4checkSquarePos() { return true; },
+        moveByDirection({ _direction }) { issued.push(_direction); return true; },
+    }};
+    frame.direction = 3; // right would move the two x=45 members beyond the defended zone.
+    members.forEach(member => ctx.CrossShardGarrison.defend(member, member.task));
+    assert.equal(issued.length, 0, "a shared step may not take any W31 member beyond x=45");
+
+    const solo = combatCreep(ctx, room, "bounded-path", 0, [31, 28]);
+    installCombatCrew(ctx, room, [solo]);
+    delete room._garrisonCombatFrame;
+    delete ctx.Game._crossGarrisonUnits;
+    const blocked = new Set();
+    solo.pos.findPathTo = (_post, options) => {
+        const matrix = {clone() { return this; }, set(x, y, cost) { if (cost === 255) blocked.add(x + "," + y); }};
+        options.costCallback(room.name, matrix);
+        return [{x: 30, y: 28, roomName: room.name}];
+    };
+    ctx.CrossShardGarrison.defend(solo, solo.task);
+    assert.ok(blocked.has("30,28"), "the local path matrix marks outside tiles impassable");
+    assert.ok(!solo.actions.some(action => action[0] === "move"),
+        "a path result outside x31..45/y28..39 is never issued");
+}
+
+// 26. A healer using rangedHeal does not issue rangedAttack in the same tick;
+// keep the two ranged intents from competing on a W31 cross-shard defender.
+{
+    const ctx = load({shard: "shard2"});
+    cfg(ctx, {anchor: {x: 41, y: 35}});
+    const enemy = hostile(ctx, "ranged-heal-target", 44, 35);
+    const room = combatRoom(ctx, {hostiles: [enemy]});
+    const healer = combatCreep(ctx, room, "ranged-healer", 0, [41, 35], {heal: true});
+    const members = [
+        healer,
+        combatCreep(ctx, room, "patient", 1, [43, 35], {hits: 700}),
+        combatCreep(ctx, room, "mate2", 2, [42, 36]),
+        combatCreep(ctx, room, "mate3", 3, [43, 36]),
+    ];
+    for (const member of members) {
+        member.pos.findPathTo = target => [{x: target.x, y: target.y, roomName: room.name}];
+        member.pos.getDirectionTo = (x, y) => x > member.pos.x ? 3 : x < member.pos.x ? 7
+            : y > member.pos.y ? 5 : y < member.pos.y ? 1 : 0;
+    }
+    installCombatCrew(ctx, room, members);
+    const frame = ctx.CrossShardGarrison.combatFrame(room);
+    assert.equal(frame.heal.get(healer.name).direct, false, "the injured patient is in ranged-heal range");
+    assert.equal(frame.focus, enemy, "other in-zone shooters retain a shared target");
+    ctx.CrossShardGarrison.defend(healer, healer.task);
+    assert.ok(healer.actions.some(action => action[0] === "rangedHeal"), "healer uses rangedHeal");
+    assert.ok(!healer.actions.some(action => action[0] === "rangedAttack" || action[0] === "rangedMassAttack"),
+        "no ranged-attack intent is issued when this creep used rangedHeal");
 }
 
 console.log("cross-shard garrison checks passed");

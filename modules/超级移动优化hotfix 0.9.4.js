@@ -596,6 +596,10 @@ function checkRoom(room, path, startIdx) {
  * @param {RoomPosition} pos
  * @param {boolean} bypassHostileCreeps
  */
+function lockedW31Civilian(creep) {
+    return creep.room?.name === "W31N51" && global.StationDefense?.isCivilianMoveRestricted?.(creep);
+}
+
 function trySwap(creep, pos, bypassHostileCreeps, ignoreCreeps) {     // ERR_NOT_FOUND开销0.00063，否则开销0.0066
     let obstacleCreeps = creep.room.lookForAt(LOOK_CREEPS, pos).concat(creep.room.lookForAt(LOOK_POWER_CREEPS, pos));
     if (obstacleCreeps.length) {
@@ -604,7 +608,9 @@ function trySwap(creep, pos, bypassHostileCreeps, ignoreCreeps) {     // ERR_NOT
         }
         for (let c of obstacleCreeps) {
             if (c.my) {
-                if (c.memory.dontPullMe) {    // 第1种不可穿情况：挡路的creep设置了不对穿
+                // originMove bypasses Creep's public guard. Do not push a
+                // defended civilian before it runs its own task this tick.
+                if (c.memory.dontPullMe || lockedW31Civilian(c)) {
                     return ERR_INVALID_TARGET;
                 }
                 if (creepMoveCache[c.name] != Game.time && originMove.call(c, getDirection(pos, creep.pos)) == ERR_NO_BODYPART && creep.pull) {
@@ -678,10 +684,10 @@ function routeReduce(temp, item) {
     return temp;
 }
 function bypassHostile(creep) {
-    return !creep.my || creep.memory.dontPullMe;
+    return !creep.my || creep.memory.dontPullMe || lockedW31Civilian(creep);
 }
 function bypassMy(creep) {
-    return creep.my && creep.memory.dontPullMe;
+    return creep.my && (creep.memory.dontPullMe || lockedW31Civilian(creep));
 }
 let bypassRoomName, bypassCostMat, bypassIgnoreCondition, userCostCallback, costMat, route;
 function bypassRoomCallback(roomName) {

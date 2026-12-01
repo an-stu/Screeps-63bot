@@ -35,12 +35,21 @@ function load({ storage = undefined, wallHits = undefined, marketSettings = {}, 
         Creep: function () {},
         STRUCTURE_RAMPART: "rampart",
         FIND_MY_STRUCTURES: 105,
+        FIND_HOSTILE_CREEPS: 106,
+        ATTACK: "attack",
+        RANGED_ATTACK: "ranged_attack",
         RESOURCE_ENERGY: "energy",
+        ERR_NOT_IN_RANGE: -9,
+        ERR_NO_PATH: -2,
         RoomPosition: function (x, y, roomName) {
             this.x = x; this.y = y; this.roomName = roomName;
             this.getRangeTo = t => {
                 let o = t.pos || t;
                 return Math.max(Math.abs(this.x - o.x), Math.abs(this.y - o.y));
+            };
+            this.isEqualTo = t => {
+                let o = t.pos || t;
+                return this.x === o.x && this.y === o.y && this.roomName === o.roomName;
             };
         },
         Game: {
@@ -48,7 +57,7 @@ function load({ storage = undefined, wallHits = undefined, marketSettings = {}, 
             shard: { name: shard },
             getObjectById: id => (id === "wall1" ? wall : null),
         },
-        Memory: { marketSettings },
+        Memory: { marketSettings, rooms: {} },
         UtilsTask: {task: (target, taskName) => ({taskName, id: target.id})},
         global: null,
     };
@@ -256,6 +265,40 @@ function makeRoom(ctx, { name = "E53S21", level = 8, storageEnergy = 50000, hasS
     assert.equal(S.repairWallApproachPos({pos: p(46, 26), memory: {}},
         {id: "road1", structureType: "road", room, pos: p(45, 28)}), null,
         "道路维修不受修墙侧位逻辑影响");
+}
+
+// ⑩ 警戒期间的 repairWall 任务必须实际 moveTo 一个区内核心侧 stand；
+//    旧 memory 中的墙外缓存坐标不可直接复用，且不能回退到普通 range:3。
+{
+    const ctx = load({ shard: "shard2" });
+    const S = ctx.StationDefense;
+    const p = (x, y) => new ctx.RoomPosition(x, y, "W31N51");
+    const base = {pos: p(38, 37), store: {energy: 60000}};
+    const armed = {getActiveBodyparts: type => type === "attack" ? 1 : 0};
+    const room = {
+        name: "W31N51", my: true, memory: {}, storage: base,
+        getHostileCreeps: () => [armed],
+    };
+    const wall = {id: "r1", structureType: "rampart", room, pos: p(45, 28), hits: 100, hitsMax: 30000000};
+    ctx.Game.rooms = {W31N51: room};
+    ctx.Memory.rooms.W31N51 = room.memory;
+    const creep = {
+        memory: {role: "worker", roomName: "W31N51", repairWallStand: {key: "r1", x: 46, y: 27}},
+        room, pos: p(46, 26), store: {energy: 100}, ticksToLive: 100,
+        lastTaskObj: () => wall,
+        repair: () => ctx.ERR_NOT_IN_RANGE,
+        moveToCalls: [],
+        moveTo(target, options) { this.moveToCalls.push({target, options}); return 0; },
+    };
+    ctx.Creep.prototype.repairWall.call(creep);
+    assert.equal(creep.moveToCalls.length, 1, "本 tick 只发一个内侧站位移动意图");
+    const intent = creep.moveToCalls[0];
+    assert.ok(S.inSafeZone(room, intent.target), "真实 moveTo 目标必须在安全区内");
+    assert.ok(intent.target.getRangeTo(base.pos) < wall.pos.getRangeTo(base.pos),
+        "真实 moveTo 目标必须在 storage 一侧");
+    assert.equal(intent.options.range, 0, "按所选内侧格子走，而非只按 rampart range=3");
+    assert.equal(creep.memory.repairWallStand.x, intent.target.x,
+        "墙外 cached stand 要替换成安全区内侧坐标");
 }
 
 console.log("rampart repair energy-floor checks passed");

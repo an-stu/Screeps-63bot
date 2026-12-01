@@ -502,45 +502,31 @@ function run(creep,task) {
 Creep.prototype.outerInvaderScout = function () {
     const task = this.lastTask();
     const room = Game.rooms[task.roomName];
+    if (task.garrisonTripwire) {
+        const cfg = global.CrossShardGarrison?.config(task.home);
+        const report = room && global.CrossShardGarrison?.reportTripwire(room,task.home);
+        if (!cfg || cfg.active === false || (!room && Game.time >= task.arriveBy)) task.tripwireReturning = true;
+        if (this.room.name===task.roomName && report?.enemies.some(e=>(e.attack||e.ranged)
+            && Math.max(Math.abs(this.pos.x-e.x),Math.abs(this.pos.y-e.y))<=6)) task.tripwireReturning = true;
+        if (task.tripwireReturning)
+            return this.room.name===task.home ? recycle(this,task,false) : moveRoom(this,task.home);
+        if (this.room.name!==task.roomName) return moveRoom(this,task.roomName);
+        // Retain vision near the entry, without pressing deeper on a contact.
+        // Tripwires are not economic scouts and never register this room as a mine.
+        const {x,y}=this.pos;
+        if (x===0||y===0||x===49||y===49) {
+            const inside=new RoomPosition(Math.max(1,Math.min(48,x)),Math.max(1,Math.min(48,y)),room.name);
+            this.moveTo(inside,{range:0,maxRooms:1,reusePath:2});
+        }
+        return;
+    }
     if (room || Game.time >= task.arriveBy) {
         let danger = false;
         if (room) {
-            // 前哨只取视野，不把 W31N52 登记成外矿：否则会创建 stationSources
-            // 并可能触发外矿采集/补员。普通 outer scout 保持原流程。
-            if (!task.garrisonTripwire) {
-                if (!Memory.rooms[room.name]?.stationSources) global.ManagerRooms?.refreshRoom?.(room);
-                StationSources.outerInvaderCount(room);
-            }
-            // 前哨报告：W31N52 等中立房只靠 1-MOVE scout 取视野。这里记录
-            // 所有玩家敌对爬（不只是 NPC Invader），供 CrossShardGarrison
-            // 判断“看到 hydralisk 才派跨 shard 四人小队”。
-            let hostilesNow = hostileCreeps(room);
-            let enemies = hostilesNow.map(c => {
-                let body = (c.body || []).filter(p => p.hits > 0);
-                let cnt = type => body.filter(p => p.type === type).length;
-                return {
-                    name: c.name,
-                    owner: c.owner && c.owner.username,
-                    x: c.pos && c.pos.x, y: c.pos && c.pos.y, hits: c.hits,
-                    attack: cnt(ATTACK), ranged: cnt(RANGED_ATTACK), heal: cnt(HEAL),
-                    boosts: Array.from(new Set(body.filter(p => p.boost).map(p => p.boost))),
-                };
-            });
-            roomMemory(room.name).garrisonScout = {
-                tick: Game.time,
-                hydralisk: enemies.some(e => e.owner && e.owner !== "Invader"
-                    && e.owner !== "Source Keeper" && e.ranged >= 3 && e.heal >= 1),
-                enemies,
-            };
+            if (!Memory.rooms[room.name]?.stationSources) global.ManagerRooms?.refreshRoom?.(room);
+            StationSources.outerInvaderCount(room);
             const intel = observe(room);
             danger = !!intel && (intel.unknown || intel.mixed || intel.units.some(dangerous));
-            if (!danger && task.garrisonTripwire) {
-                // 前哨常驻：无威胁时留在目标房持续提供视野/刷新报告，
-                // 而不是照普通 outer scout 一样立刻回收。
-                if (this.pos.getRangeTo(new RoomPosition(25, 25, room.name)) > 8)
-                    this.moveTo(new RoomPosition(25, 25, room.name), {range: 8, reusePath: 20});
-                return;
-            }
         }
         const home = Memory.rooms[task.home];
         if (home?.outerInvaderScout === this.name) delete home.outerInvaderScout;

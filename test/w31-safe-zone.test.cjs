@@ -1,4 +1,4 @@
-// W31N51 特殊防守：武装入侵时 civilian 不离开 rampart 核心区。
+// W31N51 armed alert: civilian move intents and repair stands stay in the core.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "..", "modules/station_defense.js"), "utf8");
 
-function load() {
+function load(shard = "shard2") {
     const ctx = {
         console: {log() {}},
         Creep: function () {},
@@ -16,77 +16,123 @@ function load() {
         ATTACK: "attack",
         RANGED_ATTACK: "ranged_attack",
         RESOURCE_ENERGY: "energy",
-        Game: {time: 1000, cpu: {bucket: 10000}, shard: {name: "shard2"}},
-        Memory: {marketSettings: {}},
+        ERR_NO_PATH: -2,
+        ERR_NOT_IN_RANGE: -9,
+        ERR_BUSY: -4,
+        RoomPosition: function (x, y, roomName) {
+            this.x = x; this.y = y; this.roomName = roomName;
+            this.getRangeTo = target => Math.max(Math.abs(this.x - (target.pos || target).x),
+                Math.abs(this.y - (target.pos || target).y));
+            this.isEqualTo = target => this.x === (target.pos || target).x
+                && this.y === (target.pos || target).y
+                && this.roomName === (target.pos || target).roomName;
+        },
+        PathFinder: {CostMatrix: class CostMatrix {
+            constructor() { this.values = new Map(); }
+            set(x, y, value) { this.values.set(`${x},${y}`, value); }
+            get(x, y) { return this.values.get(`${x},${y}`) || 0; }
+            clone() {
+                let copy = new this.constructor();
+                copy.values = new Map(this.values);
+                return copy;
+            }
+        }},
+        Game: {time: 1000, cpu: {bucket: 10000}, shard: {name: shard}, rooms: {}},
+        Memory: {marketSettings: {}, rooms: {}},
         global: null,
     };
     ctx.global = ctx;
-    vm.runInNewContext(`
-Array.prototype.head = function () { return this.length ? this[0] : undefined; };
-`, ctx);
+    ctx.RoomPosition.prototype.walkable = function () { return !ctx.noWalkable; };
+    ctx.Creep.prototype.originMoveTo = function (target, options) {
+        this.nativeMoveToCalls = this.nativeMoveToCalls || [];
+        this.nativeMoveToCalls.push({target, options});
+        if (this.testCachedDirection !== undefined) return this.move(this.testCachedDirection);
+        return 0;
+    };
+    // Stand-in for the cached BetterMove wrapper. Protected calls must bypass it.
+    ctx.Creep.prototype.moveTo = function (...args) {
+        this.optimizedMoveToCalls = (this.optimizedMoveToCalls || 0) + 1;
+        return this.originMoveTo(...args);
+    };
+    ctx.Creep.prototype.$moveTo = function (...args) {
+        this.cachedMoveToCalls = (this.cachedMoveToCalls || 0) + 1;
+        return this.originMoveTo(...args);
+    };
+    ctx.Creep.prototype.move = function (direction) {
+        this.nativeMoveCalls = this.nativeMoveCalls || [];
+        this.nativeMoveCalls.push(direction);
+        return 0;
+    };
+    ctx.Creep.prototype.pull = function (target) {
+        this.nativePullCalls = (this.nativePullCalls || 0) + 1;
+        return 0;
+    };
+    vm.runInNewContext(`Array.prototype.head = function () { return this.length ? this[0] : undefined; };`, ctx);
     vm.runInNewContext(source, ctx, {filename: "station_defense.js"});
     return ctx;
 }
 
-function pos(x, y) {
-    return {x, y, getRangeTo(o) { return Math.max(Math.abs(this.x - o.x), Math.abs(this.y - o.y)); }};
+function pos(x, y, roomName = "W31N51") {
+    return {x, y, roomName,
+        getRangeTo(target) { return Math.max(Math.abs(this.x - (target.pos || target).x),
+            Math.abs(this.y - (target.pos || target).y)); },
+        isEqualTo(target) { return this.x === (target.pos || target).x
+            && this.y === (target.pos || target).y
+            && this.roomName === (target.pos || target).roomName; }};
 }
 
-function makeRoom(hostiles = [], ramparts = [], workers = []) {
-    return {
-        name: "W31N51", my: true,
-        storage: {pos: pos(38, 37), store: {energy: 60000}},
+function makeRoom(ctx, hostiles = [], ramparts = [], name = "W31N51", workers = []) {
+    const room = {
+        name, my: true, memory: {},
+        storage: {pos: pos(38, 37, name), store: {energy: 60000}},
         getHostileCreeps: () => hostiles,
         creeps: () => workers,
         find(type, opts) {
-            if (type !== 105) return [];
+            if (type !== ctx.FIND_MY_STRUCTURES) return [];
             return opts && opts.filter ? ramparts.filter(opts.filter) : ramparts.slice();
         },
     };
+    ctx.Game.rooms[name] = room;
+    ctx.Memory.rooms[name] = room.memory;
+    return room;
 }
 
-function makeCreep(role, x, y, room, task, obj) {
-    return {
-        memory: {role}, room, spawning: false, pos: pos(x, y),
+function makeCreep(ctx, role, x, y, room, task, obj, roomName = room.name) {
+    const creep = new ctx.Creep();
+    Object.assign(creep, {
+        name: role + "-1", memory: {role, roomName, tasks: []}, room, spawning: false,
+        pos: pos(x, y, room.name), ticksToLive: 100,
         lastTask: () => task, lastTaskObj: () => obj,
-        moveToCalls: [], repairCalls: [],
-        moveTo(target) { this.moveToCalls.push(target); return 0; },
+        repairCalls: [], withdrawCalls: [],
         repair(target) { this.repairCalls.push(target); return 0; },
-    };
+        withdraw(target, resource) { this.withdrawCalls.push([target, resource]); return 0; },
+    });
+    return creep;
 }
 
-const armed = {getActiveBodyparts: t => (t === "attack" ? 1 : 0)};
+const armed = {getActiveBodyparts: type => type === "attack" ? 1 : 0};
+
+// An outside carrier is redirected to storage; its native moveTo gets a new,
+// zone-fenced route instead of the optimizer's cached route.
 {
     const ctx = load();
     const S = ctx.StationDefense;
-    const rampartPos = pos(45, 28);
-    const room = makeRoom([armed], [{structureType: "rampart", my: true,
-        pos: rampartPos, hits: 100, hitsMax: 30000000}]);
-    const outside = makeCreep("carrier", 20, 20, room, {roomName: "W31N51"}, {pos: pos(38, 37)});
+    const room = makeRoom(ctx, [armed]);
+    const outside = makeCreep(ctx, "carrier", 20, 20, room,
+        {roomName: "W31N51", x: 20, y: 20}, null);
     assert.equal(S.safeZoneTick(outside), true, "入侵时区外 carrier 应被接管");
-    assert.equal(outside.moveToCalls.length, 1, "区外 civilian 必须往 storage 核心移动");
-    assert.equal(outside.moveToCalls[0].x, 38);
-
-    const worker = makeCreep("worker", 44, 30, room,
-        {roomName: "W31N52", id: "source-outside"}, {pos: pos(35, 9)});
-    assert.equal(S.safeZoneTick(worker), true, "worker 应优先修区内 rampart");
-    assert.equal(worker.repairCalls.length, 1, "worker 在 rampart 3 格内应直接修");
-    assert.equal(worker.repairCalls[0].pos.x, 45);
-
-    const keeper = makeCreep("harvestEnergyKeeper", 38, 37, room,
-        {roomName: "W31N51", id: "source"}, {pos: pos(35, 9)});
-    assert.equal(S.safeZoneTick(keeper), true, "keeper 目标在区外时必须停下");
-    assert.equal(keeper.moveToCalls[0].x, 38, "keeper 应退回核心区");
-
-    const upgrader = makeCreep("upgrader", 44, 29, room,
-        {roomName: "W31N51", id: "controller"}, {pos: pos(44, 29)});
-    assert.equal(S.safeZoneTick(upgrader), false, "控制器在区内，upgrader 可以继续工作");
-
-    assert.equal(S.civilianSpawnPaused(room), true, "武装入侵时暂停 civilian 补员");
-    room._stationArmedHostiles = undefined;
-    room.getHostileCreeps = () => [];
-    assert.equal(S.safeZoneTick(worker), false, "敌情解除后恢复原任务");
-    assert.equal(S.civilianSpawnPaused(room), false, "敌情解除后恢复补员");
+    assert.equal(outside.nativeMoveToCalls.length, 1);
+    assert.equal(outside.nativeMoveToCalls[0].target.x, 38);
+    assert.equal(outside.nativeMoveToCalls[0].options.reusePath, 0,
+        "不能复用警戒前 BetterMove/native cached path");
+    assert.equal(outside.optimizedMoveToCalls || 0, 0,
+        "保护中的移动必须绕过 BetterMove 的旧缓存入口");
+    assert.equal(outside.memory.dontPullMe, true, "保护期间不允许被其他爬拉走");
+    const matrix = new ctx.PathFinder.CostMatrix();
+    matrix.set(38, 37, 7);
+    const fenced = outside.nativeMoveToCalls[0].options.costCallback("W31N51", matrix);
+    assert.equal(fenced.get(30, 30), 20, "同房区外回撤的绕障格可走但有代价");
+    assert.equal(fenced.get(38, 37), 7, "矩形内仍保留原始结构/道路代价");
 }
 
 // 多只 worker 不能全部挤在同一面 rampart（用户 2026-11-30：worker 太多互相堵路）。
@@ -97,19 +143,194 @@ const armed = {getActiveBodyparts: t => (t === "attack" ? 1 : 0)};
         hits: 100, hitsMax: 30000000};
     const rampartB = {id: "rB", structureType: "rampart", my: true, pos: pos(36, 31),
         hits: 200, hitsMax: 30000000};
-    const workerA = makeCreep("worker", 44, 30, null, {roomName: "W31N51"}, null);
-    const workerB = makeCreep("worker", 43, 30, null, {roomName: "W31N51"}, null);
+    const workers = [];
+    const room = makeRoom(ctx, [armed], [rampartA, rampartB], "W31N51", workers);
+    const workerA = makeCreep(ctx, "worker", 44, 30, room, {roomName: "W31N51"}, null);
+    const workerB = makeCreep(ctx, "worker", 43, 30, room, {roomName: "W31N51"}, null);
     workerA.name = "a";
     workerB.name = "b";
-    const room = makeRoom([armed], [rampartA, rampartB], [workerA, workerB]);
-    workerA.room = room;
-    workerB.room = room;
+    workers.push(workerA, workerB);
     S.safeZoneTick(workerA);
     S.safeZoneTick(workerB);
-    assert.ok(workerA.repairCalls.length + workerA.moveToCalls.length > 0);
-    assert.ok(workerB.repairCalls.length + workerB.moveToCalls.length > 0);
+    assert.ok(workerA.repairCalls.length + (workerA.nativeMoveToCalls?.length || 0) > 0);
+    assert.ok(workerB.repairCalls.length + (workerB.nativeMoveToCalls?.length || 0) > 0);
     assert.equal(workerA.memory.repairWallTarget !== workerB.memory.repairWallTarget, true,
         "两只 worker 必须分到不同的 rampart");
 }
 
-console.log("W31N51 safe-zone checks passed");
+// A worker repairs only from a core-facing position. A cached/blocked direct
+// step from the boundary and an optimizer detour are stopped at the move intent.
+{
+    const ctx = load();
+    const room = makeRoom(ctx, [armed], [{structureType: "rampart", my: true,
+        pos: pos(45, 28), hits: 100, hitsMax: 30000000}]);
+    const worker = makeCreep(ctx, "worker", 44, 30, room,
+        {roomName: "W31N51", id: "wall"}, {pos: pos(45, 28)});
+    assert.equal(ctx.StationDefense.safeZoneTick(worker), true);
+    assert.equal(worker.repairCalls.length, 1, "核心侧、3 格内可继续修墙");
+
+    const boundaryWorker = makeCreep(ctx, "worker", 45, 30, room,
+        {roomName: "W31N51", id: "wall"}, {pos: pos(45, 28)});
+    assert.equal(boundaryWorker.move(5), ctx.ERR_NO_PATH,
+        "直接 move 到矩形外必须被 move-intent guard 拒绝");
+    assert.equal(boundaryWorker.nativeMoveCalls, undefined);
+    assert.equal(boundaryWorker.move(4), 0, "边界向内的一步仍然允许");
+    assert.deepEqual(boundaryWorker.nativeMoveCalls, [4]);
+
+    const retreating = makeCreep(ctx, "carrier", 20, 20, room,
+        {roomName: "W31N51", x: 20, y: 20}, null);
+    assert.equal(retreating.move(2), ctx.ERR_NO_PATH,
+        "区外往远离核心方向一步被拒绝");
+    assert.equal(retreating.move(7), ctx.ERR_NO_PATH,
+        "区外等距横移也不算回核心");
+    assert.equal(retreating.move(5), 0, "区外朝矩形严格靠近的一步允许");
+
+    const cached = makeCreep(ctx, "carrier", 45, 30, room,
+        {roomName: "W31N51", x: 44, y: 30}, null);
+    assert.equal(ctx.StationDefense.safeZoneTick(cached), false,
+        "区内目标仍允许原任务执行");
+    cached.testCachedDirection = 5; // Simulate the old path's next step outside x=45.
+    const ret = cached.moveTo(44, 30, {range: 0, reusePath: 25});
+    assert.equal(ret, ctx.ERR_NO_PATH, "即使底层试图发出 cached step，也必须逐步拦截");
+    assert.equal(cached.nativeMoveCalls, undefined);
+    assert.equal(cached.nativeMoveToCalls[0].options.reusePath, 0);
+    assert.equal(cached.nativeMoveToCalls[0].target.x, 44,
+        "数字 x/y overload 必须规范化并保留 y，而不是把 options 当 y");
+    assert.equal(cached.nativeMoveToCalls[0].target.y, 30);
+    const moveOpts = cached.nativeMoveToCalls[0].options;
+    const outsideMatrix = moveOpts.costCallback("W31N51", new ctx.PathFinder.CostMatrix());
+    assert.equal(outsideMatrix.get(46, 30), 255, "绕路格也被 fencing 排除");
+
+    const cachedApi = makeCreep(ctx, "carrier", 45, 30, room,
+        {roomName: "W31N51", x: 44, y: 30}, null);
+    cachedApi.testCachedDirection = 5;
+    assert.equal(cachedApi.$moveTo(pos(44, 30), {range: 0}), ctx.ERR_NO_PATH,
+        "$moveTo 旧缓存别名也不能绕过安全闸");
+    assert.equal(cachedApi.cachedMoveToCalls || 0, 0,
+        "受保护民用的 $moveTo 必须切到受限入口");
+}
+
+// Being within repair range is not enough: a worker on the outward-facing side
+// must move to a core-side stand. If no walkable inside stand exists, it idles
+// at the core anchor instead of falling back to arbitrary range-3 repair.
+{
+    const ctx = load();
+    const rampart = {structureType: "rampart", my: true, pos: pos(40, 34), hits: 80, hitsMax: 30000000};
+    const room = makeRoom(ctx, [armed], [rampart]);
+    const outwardWorker = makeCreep(ctx, "worker", 40, 31, room,
+        {roomName: "W31N51", id: "internal-wall"}, rampart);
+    assert.equal(outwardWorker.pos.getRangeTo(rampart.pos), 3,
+        "回归场景：在 repair 距离内但在墙的外侧");
+    assert.equal(ctx.StationDefense.safeZoneTick(outwardWorker), true);
+    assert.equal(outwardWorker.repairCalls.length, 0,
+        "外侧 worker 不能因 range≤3 直接修墙");
+    const stand = outwardWorker.nativeMoveToCalls[0].target;
+    assert.ok(ctx.StationDefense.inSafeZone(room, stand), "实际 moveTo 目标必须在核心区内");
+    assert.ok(stand.getRangeTo(room.storage.pos) < rampart.pos.getRangeTo(room.storage.pos),
+        "实际 moveTo 目标必须朝 storage/核心一侧");
+
+    ctx.noWalkable = true;
+    const noStand = makeCreep(ctx, "worker", 40, 31, room,
+        {roomName: "W31N51", id: "internal-wall"}, rampart);
+    assert.equal(ctx.StationDefense.safeZoneTick(noStand), true);
+    assert.equal(noStand.repairCalls.length, 0, "没有内侧站位时不在任意侧修");
+    assert.equal(noStand.nativeMoveToCalls[0].target.x, 38,
+        "没有内侧候选站位时退回核心 anchor，不退回 range:3 到 wall");
+}
+
+// A task without a live object but with an outside coordinate cannot slip
+// through; external haulers/builders already in another room return to W31 core.
+{
+    const ctx = load();
+    const room = makeRoom(ctx, [armed]);
+    const noObject = makeCreep(ctx, "harvestEnergyKeeper", 38, 37, room,
+        {roomName: "W31N51", x: 35, y: 9}, null);
+    assert.equal(ctx.StationDefense.safeZoneTick(noObject), true);
+    assert.equal(noObject.nativeMoveToCalls[0].target.x, 38,
+        "没有 getObjectById 也要按任务坐标识别区外目标");
+
+    const outerRoom = makeRoom(ctx, [], [], "W31N52");
+    const outer = makeCreep(ctx, "outerHarvestEnergyCarrier", 25, 25, outerRoom,
+        {roomName: "W31N52", x: 25, y: 25}, null, "W31N51");
+    assert.equal(ctx.StationDefense.safeZoneTick(outer), true,
+        "外矿搬运在途时回主房核心，不继续执行外矿任务");
+    assert.equal(outer.nativeMoveToCalls[0].target.roomName, "W31N51");
+    const arrivalMatrix = outer.nativeMoveToCalls[0].options.costCallback(
+        "W31N51", new ctx.PathFinder.CostMatrix());
+    assert.equal(arrivalMatrix.get(30, 30), 0,
+        "还在邻房时不能把 W31 的房间入口边界全部封死");
+
+    const localReturn = makeCreep(ctx, "outerHarvestEnergyCarrier", 20, 20, room,
+        {roomName: "W31N52", x: 25, y: 25}, null, "W31N51");
+    assert.equal(ctx.StationDefense.safeZoneTick(localReturn), true);
+    assert.equal(localReturn.nativeMoveToCalls[0].target.x, 38,
+        "同房区外任务被改写为核心 anchor");
+    assert.equal(localReturn.nativeMoveToCalls[0].options.maxRooms, 1,
+        "可信回撤可以绕障碍但不能离开 W31 再绕回来");
+    const localReturnMatrix = localReturn.nativeMoveToCalls[0].options.costCallback(
+        "W31N51", new ctx.PathFinder.CostMatrix());
+    assert.equal(localReturnMatrix.get(20, 20), 0, "当前 outside tile 保留为寻路起点");
+    assert.equal(localReturnMatrix.get(19, 20), 20,
+        "同房 obstacle detour 保持可走但有外侧代价，不被硬 fence 卡死");
+
+    const arrivedOutside = makeCreep(ctx, "outerHarvestEnergyCarrier", 29, 30, room,
+        {roomName: "W31N52", x: 25, y: 25}, null, "W31N51");
+    assert.equal(ctx.StationDefense.safeZoneTick(arrivedOutside), true,
+        "进入 W31 但还在矩形外时继续受限回撤");
+    const retreatMatrix = arrivedOutside.nativeMoveToCalls[0].options.costCallback(
+        "W31N51", new ctx.PathFinder.CostMatrix());
+    assert.equal(retreatMatrix.get(29, 30), 0, "当前 outside 格保留为寻路起点");
+    assert.equal(retreatMatrix.get(30, 30), 20, "通向矩形的格可走并优先于外侧绕行");
+    assert.equal(retreatMatrix.get(28, 30), 20, "障碍绕行时更远侧仍可用但有惩罚");
+    assert.equal(retreatMatrix.get(29, 31), 20, "区外 lateral detour 不会被硬 fence 卡死");
+
+    const builder = makeCreep(ctx, "crossShardBuilder", 24, 24, outerRoom,
+        {roomName: "W31N52", x: 20, y: 20}, null, "W31N51");
+    assert.equal(ctx.StationDefense.safeZoneTick(builder), true,
+        "在途援建 worker 同样回核心");
+}
+
+// Alert persists for 50 ticks and restores the original pull setting afterward.
+{
+    const ctx = load();
+    const room = makeRoom(ctx, [armed]);
+    const worker = makeCreep(ctx, "worker", 38, 37, room,
+        {roomName: "W31N51", x: 44, y: 29}, {pos: pos(44, 29)});
+    worker.memory.dontPullMe = false;
+    assert.equal(ctx.StationDefense.safeZoneTick(worker), false,
+        "区内安全任务可以继续执行");
+    assert.equal(worker.memory.dontPullMe, true);
+    room.getHostileCreeps = () => [];
+    ctx.Game.time = 1005;
+    assert.equal(ctx.StationDefense.safeZoneTick(worker), false, "短警戒延續期间仍保护");
+    const puller = makeCreep(ctx, "carrier", 38, 37, room, null, null);
+    assert.equal(puller.pull(worker), ctx.ERR_BUSY, "其他爬不能 pull 受保护民用");
+    assert.equal(puller.nativePullCalls || 0, 0);
+
+    ctx.Game.time = 1051;
+    assert.equal(ctx.StationDefense.safeZoneTick(worker), false, "超过 50 tick 后恢复任务");
+    assert.equal(worker.memory.dontPullMe, false, "警戒解除后恢复 pull 配置");
+    assert.equal(worker.memory._w31SafeZonePullState, undefined);
+}
+
+// Combat/scout roles and other shards/rooms are not subject to this policy.
+{
+    const ctx = load();
+    const room = makeRoom(ctx, [armed]);
+    for (const role of ["scouter", "raL1", "team", "attacker"]) {
+        const combat = makeCreep(ctx, role, 45, 30, room, null, null);
+        assert.equal(ctx.StationDefense.safeZoneTick(combat), false, `${role} is exempt`);
+        assert.equal(combat.move(5), 0, `${role} movement is untouched`);
+    }
+    assert.equal(ctx.StationDefense.isCivilianMoveRestricted(
+        makeCreep(ctx, "worker", 38, 37, room, null, null)), true,
+    "movement engine policy hook sees current armed hostiles without requiring prior tick setup");
+
+    const shard3 = load("shard3");
+    const s3room = makeRoom(shard3, [armed]);
+    const ordinary = makeCreep(shard3, "carrier", 45, 30, s3room, null, null);
+    assert.equal(shard3.StationDefense.safeZoneTick(ordinary), false);
+    assert.equal(ordinary.move(5), 0, "same room name on another shard is unaffected");
+}
+
+console.log("W31N51 safe-zone movement checks passed");

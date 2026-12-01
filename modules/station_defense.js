@@ -69,7 +69,141 @@ const SPECIAL_DEFENSE = {
     },
 };
 function specialDefense(room) {
-    return room && SPECIAL_DEFENSE[Game.shard.name] && SPECIAL_DEFENSE[Game.shard.name][room.name];
+    let roomName = typeof room === "string" ? room : room && room.name;
+    return roomName && SPECIAL_DEFENSE[Game.shard.name] && SPECIAL_DEFENSE[Game.shard.name][roomName];
+}
+
+const SAFE_ZONE_ALERT_TICKS = 50;
+const SAFE_ZONE_ALERT_MEMORY = "_w31SafeZoneUntil";
+const SAFE_ZONE_PULL_MEMORY = "_w31SafeZonePullState";
+const SAFE_ZONE_CIVILIAN_ROLES = new Set([
+    "worker", "carrier", "upgrader", "harvester", "minRoomWorker",
+    "outerHarvestEnergyCarrier", "harvestEnergyKeeper", "harvestEnergyOuterKeeper",
+    "harvestMineralKeeper", "harvestMineralOuterKeeper", "reserver", "crossShardBuilder",
+]);
+
+function isCivilian(creep) {
+    return !!(creep && creep.memory && SAFE_ZONE_CIVILIAN_ROLES.has(creep.memory.role));
+}
+
+function roomMemory(roomName, room) {
+    return (room && room.memory)
+        || (Memory.rooms && Memory.rooms[roomName])
+        || (room && (room.memory = {}));
+}
+
+function safeZoneAlertActive(room, roomName) {
+    roomName = roomName || (room && room.name);
+    if (!specialDefense(roomName)) return false;
+    let memory = roomMemory(roomName, room);
+    if (room && pro.armedHostiles(room).length) {
+        memory[SAFE_ZONE_ALERT_MEMORY] = Game.time + SAFE_ZONE_ALERT_TICKS;
+    }
+    return !!(memory && memory[SAFE_ZONE_ALERT_MEMORY] >= Game.time);
+}
+
+function setPullProtection(creep, protect) {
+    if (!creep || !creep.memory) return;
+    let memory = creep.memory;
+    if (protect) {
+        if (!memory[SAFE_ZONE_PULL_MEMORY]) {
+            memory[SAFE_ZONE_PULL_MEMORY] = {
+                hadValue: Object.prototype.hasOwnProperty.call(memory, "dontPullMe"),
+                value: memory.dontPullMe,
+            };
+        }
+        if (memory.dontPullMe !== true) memory.dontPullMe = true;
+        return;
+    }
+    let previous = memory[SAFE_ZONE_PULL_MEMORY];
+    if (!previous) return;
+    if (previous.hadValue) memory.dontPullMe = previous.value;
+    else delete memory.dontPullMe;
+    delete memory[SAFE_ZONE_PULL_MEMORY];
+}
+
+function safeZoneForCreep(creep) {
+    if (!isCivilian(creep)) {
+        setPullProtection(creep, false);
+        return null;
+    }
+    let currentName = creep.room && creep.room.name || creep.pos && creep.pos.roomName;
+    let homeName = creep.memory.roomName;
+    let currentRoom = currentName && (Game.rooms && Game.rooms[currentName]
+        || (creep.room && creep.room.name === currentName ? creep.room : undefined));
+    let homeRoom = homeName && Game.rooms && Game.rooms[homeName];
+    let roomName = specialDefense(currentName) ? currentName
+        : (specialDefense(homeName) ? homeName : undefined);
+    if (!roomName || !safeZoneAlertActive(roomName === currentName ? currentRoom : homeRoom, roomName)) {
+        setPullProtection(creep, false);
+        return null;
+    }
+    setPullProtection(creep, true);
+    return {roomName, cfg: specialDefense(roomName), room: roomName === currentName ? currentRoom : homeRoom};
+}
+
+function civilianMoveRestricted(creep) {
+    if (!isCivilian(creep)) return false;
+    let currentName = creep.room && creep.room.name || creep.pos && creep.pos.roomName;
+    let homeName = creep.memory.roomName;
+    let roomName = specialDefense(currentName) ? currentName
+        : (specialDefense(homeName) ? homeName : undefined);
+    if (!roomName) return false;
+    let room = roomName === currentName
+        ? (creep.room || Game.rooms && Game.rooms[roomName])
+        : (Game.rooms && Game.rooms[roomName]);
+    let memory = room && room.memory || Memory.rooms && Memory.rooms[roomName];
+    if (memory && memory[SAFE_ZONE_ALERT_MEMORY] >= Game.time) return true;
+    if (!room) return false;
+    let hostiles = room._stationArmedHostiles && room._stationArmedHostiles.tick === Game.time
+        ? room._stationArmedHostiles.list
+        : (room.getHostileCreeps ? room.getHostileCreeps() : room.find(FIND_HOSTILE_CREEPS));
+    return !!(hostiles || []).some(hostile => hostile
+        && typeof hostile.getActiveBodyparts === "function"
+        && (hostile.getActiveBodyparts(ATTACK) > 0 || hostile.getActiveBodyparts(RANGED_ATTACK) > 0));
+}
+
+function safeZoneAnchor(info) {
+    let zone = info && info.cfg && info.cfg.safeZone;
+    if (!zone) return null;
+    let room = info.room;
+    if (room && room.storage && room.storage.pos
+        && info.cfg.safeZone.minX <= room.storage.pos.x && room.storage.pos.x <= info.cfg.safeZone.maxX
+        && info.cfg.safeZone.minY <= room.storage.pos.y && room.storage.pos.y <= info.cfg.safeZone.maxY) {
+        return room.storage.pos;
+    }
+    return new RoomPosition(Math.round((zone.minX + zone.maxX) / 2),
+        Math.round((zone.minY + zone.maxY) / 2), info.roomName);
+}
+
+function isInZone(info, pos) {
+    let zone = info && info.cfg && info.cfg.safeZone;
+    return !!(zone && pos && pos.roomName === info.roomName
+        && pos.x >= zone.minX && pos.x <= zone.maxX
+        && pos.y >= zone.minY && pos.y <= zone.maxY);
+}
+
+function distanceToZone(zone, pos) {
+    return Math.max(zone.minX - pos.x, 0, pos.x - zone.maxX,
+        zone.minY - pos.y, pos.y - zone.maxY);
+}
+
+function blockedMoveCode() {
+    return typeof ERR_NO_PATH === "undefined" ? -2 : ERR_NO_PATH;
+}
+
+function nextRoomPosition(pos, direction) {
+    const offsets = {
+        1: [-1, -1], 2: [0, -1], 3: [1, -1], 4: [-1, 0],
+        5: [1, 0], 6: [-1, 1], 7: [0, 1], 8: [1, 1],
+    };
+    let delta = offsets[direction];
+    if (!delta) return null;
+    let x = pos.x + delta[0], y = pos.y + delta[1];
+    // W31 safe-zone bounds are well inside the room; any border crossing is
+    // therefore always an unsafe step while a civilian is protected.
+    if (x < 0 || x > 49 || y < 0 || y > 49) return null;
+    return {x, y, roomName: pos.roomName};
 }
 
 let pro = {
@@ -91,10 +225,20 @@ let pro = {
         if (room._stationArmedHostiles && room._stationArmedHostiles.tick === Game.time)
             return room._stationArmedHostiles.list;
         let hostiles = room.getHostileCreeps ? room.getHostileCreeps() : room.find(FIND_HOSTILE_CREEPS);
-        let list = (hostiles || []).filter(c => c && (
+        let list = (hostiles || []).filter(c => c && typeof c.getActiveBodyparts === "function" && (
             c.getActiveBodyparts(ATTACK) > 0 || c.getActiveBodyparts(RANGED_ATTACK) > 0));
         room._stationArmedHostiles = {tick: Game.time, list};
         return list;
+    },
+    safeZoneActive(room) {
+        return safeZoneAlertActive(room, room && room.name);
+    },
+    safeZoneForCreep(creep) {
+        return safeZoneForCreep(creep);
+    },
+    /** Narrow, read-only policy check used by movement-engine push/pull paths. */
+    isCivilianMoveRestricted(creep) {
+        return civilianMoveRestricted(creep);
     },
     inSafeZone(room, pos) {
         let cfg = specialDefense(room), zone = cfg && cfg.safeZone;
@@ -103,27 +247,27 @@ let pro = {
             && pos.y >= zone.minY && pos.y <= zone.maxY;
     },
     /**
-     * 特殊房被武装敌人入侵时：
-     *   · worker/carrier/upgrader/keeper 不离开 safeZone；
-     *   · worker 优先修 zone 内受损 rampart；
-     *   · 目标在 zone 外时留在 storage 附近，不出去送。
-     * 返回 true 表示本 tick 已接管动作，不再执行原任务（任务链保留，敌情解除后恢复）。
+     * 特殊房遇武装入侵后，在 50 tick 短警戒窗口内保护民用爬。
+     * 外出中的本房民用回到核心；在区内时 worker 可修区内 rampart，
+     * 其余任务只要目标仍在区内就可继续。移动 API 另有逐步边界闸。
      */
     safeZoneTick(creep) {
         if (!creep || !creep.room || creep.spawning) return false;
-        let room = creep.room;
-        let cfg = specialDefense(room);
-        if (!cfg || !cfg.safeZone || !room.my) return false;
+        let info = safeZoneForCreep(creep);
+        if (!info || !info.cfg || !info.cfg.safeZone) return false;
+        let room = info.room;
         let role = creep.memory && creep.memory.role;
-        if (!["worker", "carrier", "upgrader", "harvester",
-            "harvestEnergyKeeper", "harvestMineralKeeper", "harvestMineralOuterKeeper"].includes(role)) return false;
-        if (!pro.armedHostiles(room).length) return false;
         let inside = pos => pro.inSafeZone(room, pos);
-        let anchor = room.storage ? room.storage.pos
-            : new RoomPosition(Math.round((cfg.safeZone.minX + cfg.safeZone.maxX) / 2),
-                Math.round((cfg.safeZone.minY + cfg.safeZone.maxY) / 2), room.name);
+        let anchor = safeZoneAnchor(info);
+        let currentRoomName = creep.room.name || creep.pos.roomName;
+        if (currentRoomName !== info.roomName) {
+            // Out-miners/haulers and builders already on the route return to
+            // their protected room; movement wrapper fences the destination room.
+            creep.moveTo(anchor, {range: 1, reusePath: 0});
+            return true;
+        }
         if (!inside(creep.pos)) {
-            creep.moveTo(anchor, {range: 1, reusePath: 10});
+            creep.moveTo(anchor, {range: 1, reusePath: 0});
             return true;
         }
         if (role === "worker") {
@@ -150,26 +294,38 @@ let pro = {
                 }
                 let rampart = ramparts[slot];
                 creep.memory.repairWallTarget = rampart.id;
-                if (creep.pos.getRangeTo(rampart.pos) <= 3) creep.repair(rampart);
-                else creep.moveTo(rampart, {range: 3, reusePath: 10});
+                let base = room.storage || room.controller;
+                let coreSide = !!(base && base.pos
+                    && creep.pos.getRangeTo(base.pos) < rampart.pos.getRangeTo(base.pos));
+                let inRepairRange = creep.pos.getRangeTo(rampart.pos) <= 3;
+                if (coreSide && inRepairRange) creep.repair(rampart);
+                else {
+                    let stand = pro.repairWallApproachPos(creep, rampart);
+                    if (stand) creep.moveTo(stand, {range: 0, reusePath: 0});
+                    else creep.moveTo(anchor, {range: 1, reusePath: 0});
+            }
                 return true;
             }
         }
         let task = creep.lastTask && creep.lastTask();
         let obj = creep.lastTaskObj && creep.lastTaskObj();
-        if (obj && obj.pos && !inside(obj.pos)) {
-            creep.moveTo(anchor, {range: 1, reusePath: 10});
+        let targetPos = obj && obj.pos;
+        if (!targetPos && task && typeof task.x === "number" && typeof task.y === "number") {
+            targetPos = {x: task.x, y: task.y, roomName: task.roomName || room.name};
+        }
+        if (targetPos && (targetPos.roomName && targetPos.roomName !== room.name || !inside(targetPos))) {
+            creep.moveTo(anchor, {range: 1, reusePath: 0});
             return true;
         }
         if (task && task.roomName && task.roomName !== room.name) {
-            creep.moveTo(anchor, {range: 1, reusePath: 10});
+            creep.moveTo(anchor, {range: 1, reusePath: 0});
             return true;
         }
         return false;
     },
     /** 特殊房被武装敌人入侵时暂停 energykeeper / upgrader 等民用补员。 */
     civilianSpawnPaused(room) {
-        return !!(specialDefense(room) && pro.armedHostiles(room).length);
+        return pro.safeZoneActive(room);
     },
     /**
      * 「本房能量够不够养一只修墙 worker」的门槛（只看 storage）。
@@ -277,13 +433,19 @@ let pro = {
         let room = obj.room;
         let base = room && (room.storage && room.storage.pos ? room.storage : room.controller);
         if (!base || !base.pos) return null;
+        let safeInfo = safeZoneForCreep(creep);
+        let useSafeZone = !!(safeInfo && safeInfo.roomName === obj.pos.roomName
+            && safeInfo.cfg && safeInfo.cfg.safeZone && pro.inSafeZone(room, obj.pos));
         let objDist = obj.pos.getRangeTo(base.pos);
         // 已经比墙更靠近主房：就在这一侧修，不再为「换边」乱走。
-        if (creep.pos.getRangeTo(base.pos) < objDist) return null;
+        if (creep.pos.getRangeTo(base.pos) < objDist
+            && (!useSafeZone || creep.pos.getRangeTo(obj.pos) <= 3)) return null;
         let key = obj.id || (obj.pos.roomName + ":" + obj.pos.x + ":" + obj.pos.y);
         let cached = creep.memory && creep.memory.repairWallStand;
         if (cached && cached.key === key) {
-            return new RoomPosition(cached.x, cached.y, obj.pos.roomName);
+            let cachedPos = new RoomPosition(cached.x, cached.y, obj.pos.roomName);
+            if (!useSafeZone || (pro.inSafeZone(room, cachedPos)
+                && cachedPos.getRangeTo(base.pos) < objDist)) return cachedPos;
         }
         let best, bestScore = Infinity;
         for (let dx = -3; dx <= 3; dx++) {
@@ -293,6 +455,7 @@ let pro = {
                 if (x < 1 || x > 48 || y < 1 || y > 48) continue;
                 let pos = new RoomPosition(x, y, obj.pos.roomName);
                 if (pos.getRangeTo(base.pos) >= objDist) continue;
+                if (useSafeZone && !pro.inSafeZone(room, pos)) continue;
                 if (typeof pos.walkable == "function" && !pos.walkable()) continue;
                 let score = pos.getRangeTo(base.pos) * 10 + creep.pos.getRangeTo(pos);
                 if (score < bestScore) {
@@ -485,3 +648,143 @@ let pro = {
 
 
 global.StationDefense = pro;
+
+// BetterMove (loaded before prototype_creep) normally serves its cached path and
+// calls the engine's captured move() internally. Install the narrow W31 guard
+// after it so in-zone civilians use native moveTo with a fresh fenced route, and
+// every public move intent is checked once more before it reaches the engine.
+if (!Creep.prototype._w31SafeZoneMoveWrapped) {
+    const optimizedMoveTo = Creep.prototype.moveTo;
+    const cachedMoveTo = Creep.prototype.$moveTo;
+    const nativeMoveTo = Creep.prototype.originMoveTo || optimizedMoveTo;
+    const nativeMove = Creep.prototype.move;
+    const nativePull = Creep.prototype.pull;
+
+    function targetPosition(first, second, third, creep) {
+        if (typeof first === "number") {
+            return {x: first, y: second, roomName: creep.room && creep.room.name};
+        }
+        return first && (first.pos || first);
+    }
+
+    function protectedOptions(options, info, currentRoomName, currentPos) {
+        let opts = Object.assign({}, options || {});
+        const userCostCallback = opts.costCallback;
+        opts.costCallback = function (roomName, matrix) {
+            let result = typeof userCostCallback === "function"
+                ? userCostCallback(roomName, matrix) : matrix;
+            if (roomName !== info.roomName || result === false
+                || currentRoomName !== info.roomName) return result;
+            let zone = info.cfg.safeZone;
+            let fenced = result && result.clone ? result.clone() : new PathFinder.CostMatrix();
+            let currentInside = isInZone(info, currentPos);
+            for (let y = 0; y < 50; y++) {
+                for (let x = 0; x < 50; x++) {
+                    let outside = x < zone.minX || x > zone.maxX || y < zone.minY || y > zone.maxY;
+                    if (!outside) continue;
+                    // Once inside, the whole exterior is forbidden. While
+                    // outside in W31, allow the freshly computed anchor route to
+                    // detour around obstacles, but price exterior tiles so the
+                    // pathfinder prefers inward progress. maxRooms=1 prevents
+                    // this trusted route from leaving the room.
+                    if (currentInside) fenced.set(x, y, 255);
+                    else if (x !== currentPos.x || y !== currentPos.y) {
+                        let existing = fenced.get(x, y);
+                        if (existing < 255) fenced.set(x, y, Math.max(existing, 20));
+                    }
+                }
+            }
+            return fenced;
+        };
+        opts.reusePath = 0;
+        return opts;
+    }
+
+    if (typeof nativeMoveTo === "function") {
+        Creep.prototype.moveTo = function (first, second, third) {
+            let info = safeZoneForCreep(this);
+            if (!info) return optimizedMoveTo.call(this, first, second, third);
+
+            let currentRoomName = this.pos && this.pos.roomName
+                || this.room && this.room.name;
+            let currentInside = currentRoomName === info.roomName && isInZone(info, this.pos);
+            let requestedPos = targetPosition(first, second, third, this);
+            let requestedInside = requestedPos
+                && (requestedPos.roomName || currentRoomName) === info.roomName
+                && requestedPos.x >= info.cfg.safeZone.minX && requestedPos.x <= info.cfg.safeZone.maxX
+                && requestedPos.y >= info.cfg.safeZone.minY && requestedPos.y <= info.cfg.safeZone.maxY;
+            let target = currentInside && requestedInside
+                ? (typeof first === "number" ? new RoomPosition(first, second, currentRoomName) : first)
+                : safeZoneAnchor(info);
+            let inputOptions = typeof first === "number" ? third : second;
+            let options = protectedOptions(inputOptions, info, currentRoomName, this.pos);
+            if (currentRoomName === info.roomName) options.maxRooms = 1;
+
+            // The prototype optimizer can reuse a cached path whose route was
+            // found before the alert. Use its original native entry point and
+            // also fence the emitted move() below as defense in depth.
+            if (!Creep.prototype.originMoveTo && global.BetterMove
+                && global.BetterMove.creepPathCache) {
+                let cache = global.BetterMove.creepPathCache[this.name];
+                if (cache) { cache.path = undefined; cache.idx = 0; }
+            }
+            let previousAuthorization = this._w31SafeMoveAuthorized;
+            this._w31SafeMoveAuthorized = true;
+            try {
+                return nativeMoveTo.call(this, target, options);
+            } finally {
+                this._w31SafeMoveAuthorized = previousAuthorization;
+            }
+        };
+    }
+
+    if (typeof cachedMoveTo === "function") {
+        // Combat modules intentionally call $moveTo to bypass the ordinary
+        // hotfix wrapper. Keep that behavior for them, but not for a civilian
+        // whose old cached route could leave W31's protected rectangle.
+        Creep.prototype.$moveTo = function (first, second, third) {
+            if (safeZoneForCreep(this)) return Creep.prototype.moveTo.call(this, first, second, third);
+            return cachedMoveTo.call(this, first, second, third);
+        };
+    }
+
+    if (typeof nativeMove === "function") {
+        Creep.prototype.move = function (direction) {
+            let info = safeZoneForCreep(this);
+            if (!info) return nativeMove.apply(this, arguments);
+            let currentRoomName = this.pos && this.pos.roomName
+                || this.room && this.room.name;
+            if (currentRoomName !== info.roomName) {
+                return this._w31SafeMoveAuthorized
+                    ? nativeMove.apply(this, arguments) : blockedMoveCode();
+            }
+            let next = nextRoomPosition(this.pos, direction);
+            if (!next) return blockedMoveCode();
+            if (isInZone(info, this.pos)) {
+                if (!isInZone(info, next)) return blockedMoveCode();
+            } else {
+                // Outside the box only the moveTo wrapper may authorize a
+                // route: it rewrites the goal to the core anchor and limits a
+                // same-room retreat to maxRooms=1. Bare direct move() intents
+                // must make strict inward progress instead of wandering.
+                if (!isInZone(info, next) && !this._w31SafeMoveAuthorized) {
+                    let zone = info.cfg.safeZone;
+                    let distance = distanceToZone(zone, this.pos);
+                    let nextDistance = distanceToZone(zone, next);
+                    if (nextDistance >= distance) return blockedMoveCode();
+                }
+            }
+            return nativeMove.apply(this, arguments);
+        };
+    }
+
+    if (typeof nativePull === "function") {
+        Creep.prototype.pull = function (target) {
+            let actorInfo = safeZoneForCreep(this);
+            let targetInfo = target && safeZoneForCreep(target);
+            if (actorInfo || targetInfo) return typeof ERR_BUSY === "undefined" ? -4 : ERR_BUSY;
+            return nativePull.call(this, target);
+        };
+    }
+    Creep.prototype._w31SafeZoneMoveWrapped = true;
+}

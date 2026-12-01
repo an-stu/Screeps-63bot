@@ -47,6 +47,7 @@ const RANGED_ATTACK = "ranged_attack";
  */
 function hostile(o) {
     const counts = { [HEAL]: o.heal || 0, [ATTACK]: o.attack || 0, [RANGED_ATTACK]: o.ranged || 0 };
+    const healBoost = o.healBoost || 1;
     const pos = {
         x: o.x || 0,
         y: o.y || 0,
@@ -56,13 +57,13 @@ function hostile(o) {
         id: o.id,
         hits: o.hits,
         hitsMax: o.hitsMax || 5000,
-        body: [],
+        body: o.body || [],
         owner: o.owner === null ? null : { username: o.owner || "SomePlayer" },
         pos,
         getActiveBodyparts: t => counts[t] || 0,
         // 贴身 12/part，ranged heal 4/part（≤3 格）
         possibleHealDamage: (dis = 1, rangeHeal = true) =>
-            (counts[HEAL] || 0) * (dis <= 1 ? 12 : dis <= 3 && rangeHeal ? 4 : 0),
+            (counts[HEAL] || 0) * healBoost * (dis <= 1 ? 12 : dis <= 3 && rangeHeal ? 4 : 0),
         // 威胁：近战 30 + 远程（mass, 距离 3）每部件 4
         possibleDamage: () => (counts[ATTACK] || 0) * 30 + (counts[RANGED_ATTACK] || 0) * 4,
     };
@@ -74,31 +75,42 @@ function hostile(o) {
  */
 function runTower(o) {
     const attacked = [];
+    const healed = [];
     const towers = [];
     for (let i = 0; i < (o.towers || 1); i++) {
         towers.push({
             id: "t" + i,
             _used: false,
             ...(o.towerEnergy === undefined ? {} : {store: {energy: o.towerEnergy}}),
-            heal: () => {},
+            heal: c => { healed.push(c.id); },
             repair: () => {},
             attack: c => { attacked.push(c.id); return 0; },
             getDamageTo: () => o.towerDamage,
         });
     }
     const room = {
-        name: "E56S29",
+        name: o.roomName || "E56S29",
         memory: {},
         tower: towers,
-        getHostileCreeps: () => o.hostiles,
+        getHostileCreeps: () => o.hostiles || [],
         getStructures: () => [],
         hashCode: () => 1,
-        find: () => [],
+        find: (type, opts) => {
+            if (o.injured && type === "FIND_MY_CREEPS" && (!opts || !opts.filter || opts.filter(o.injured))) {
+                return [o.injured];
+            }
+            return [];
+        },
     };
     const ctx = {
         console,
         global: null,
-        Game: { time: 100000, getObjectById: () => null, _injuredRoomTick: {} },
+        Game: {
+            time: o.time || 100000,
+            shard: {name: o.shard || "shard2"},
+            getObjectById: () => null,
+            _injuredRoomTick: o.injured ? {[o.roomName || "E56S29"]: o.time || 100000} : {},
+        },
         Memory: { rooms: { E56S29: {} } },
         Creep: function () {},
         StructureTower: function () {},
@@ -111,6 +123,7 @@ function runTower(o) {
         STRUCTURE_ROAD: "road",
         RESOURCE_ENERGY: "energy",
         HEAL, ATTACK,
+        BOOSTS: {tough:{XGHO2:{damage:0.3}}},
         isCpuFeatureEnabled: () => false,
         StationDefense: { checkSafeMode: () => {} },
         Utils: { decodePosArray: () => [], randomGet: a => a[0] },
@@ -118,6 +131,8 @@ function runTower(o) {
         _: { values: x => Object.values(x || {}), keys: x => Object.keys(x || {}) },
     };
     ctx.global = ctx;
+    if (o.garrisonFocus) ctx.CrossShardGarrison = {towerFocus: () => o.garrisonFocus,
+        towerFocusIsBreakable: () => o.combinedBreakable === true};
     vm.runInNewContext(`
 Array.prototype.head = function () { return this.length ? this[0] : undefined; };
 Array.prototype.minBy = function (fn) {
@@ -128,7 +143,15 @@ Array.prototype.minBy = function (fn) {
 `, ctx);
     vm.runInNewContext(source, ctx, { filename: "station_tower.js" });
     ctx.StationTower.update(room);
+    if (o.frames) return o.frames.map(f=>{
+        ctx.Game.time=f.tick;
+        for(const c of o.hostiles)if(Object.hasOwn(f.hits||{},c.id))c.hits=f.hits[c.id];
+        const before=attacked.length;
+        ctx.StationTower.exec(room);
+        return attacked.slice(before);
+    });
     ctx.StationTower.exec(room);
+    attacked.healed = healed;
     return attacked;
 }
 
@@ -190,6 +213,108 @@ Array.prototype.minBy = function (fn) {
     const attacker = hostile({ id: "attacker", hits: 1000, hitsMax: 1000, attack: 2, owner: "EnemyPlayer" });
     const attacked = runTower({ towers: 1, towerDamage: 600, towerEnergy: 0, hostiles: [attacker] });
     assert.equal(attacked.length, 0, "塔没有 10 能量时不应开火/不应被算进可破防伤害");
+}
+
+// ── 8. W31N51/shard2: 六只满血 T3 hydralisk 互奶时，garrison focus 不是开火许可 ──
+{
+    const hostiles = [];
+    for (let y = 20; y <= 22; y++) {
+        for (let x = 20; x <= 21; x++) {
+            hostiles.push(hostile({
+                id: `hydra-${x}-${y}`, hits: 5000, hitsMax: 5000,
+                ranged: 33, heal: 4, healBoost: 4, owner: "EnemyPlayer", x, y,
+            }));
+        }
+    }
+    // 六只挤成 2x3：即使边角目标只有 4 个贴身 healer + 2 个 ranged healer，
+    // 其 896 healing 仍高于 3×280 tower damage；中间目标可收满 1,152 healing。
+    const attacked = runTower({
+        roomName: "W31N51", shard: "shard2", towers: 3, towerDamage: 280,
+        towerEnergy: 600, hostiles, garrisonFocus: hostiles[0],
+    });
+    assert.equal(attacked.length, 0,
+        "驻军 focus 无法靠本轮塔火力破防时，W31N51 应停火，不以 focus 覆盖伤害判断/玩家 probe");
+    const coordinated = runTower({
+        roomName: "W31N51", shard: "shard2", towers: 3, towerDamage: 280,
+        towerEnergy: 600, hostiles, garrisonFocus: hostiles[0], combinedBreakable: true,
+    });
+    assert.deepEqual(Array.from(coordinated), Array(3).fill(hostiles[0].id),
+        "塔单独打不穿，但联合火力能破奶时应跟随驻军同目标");
+}
+
+// ── 9. 0/3 能量时，W31N51 的 unbreakable squad focus 也不触发空转 attack 调用 ──
+{
+    const hostiles = Array.from({length: 6}, (_, i) => hostile({
+        id: `empty-hydra-${i}`, hits: 5000, hitsMax: 5000,
+        ranged: 33, heal: 4, healBoost: 4, owner: "EnemyPlayer", x: 20 + (i % 2), y: 20 + Math.floor(i / 2),
+    }));
+    const attacked = runTower({
+        roomName: "W31N51", shard: "shard2", towers: 3, towerDamage: 320,
+        towerEnergy: 0, hostiles, garrisonFocus: hostiles[0],
+    });
+    assert.equal(attacked.length, 0, "三座空塔不能仅因为 garrison 有 focus 就发 attack intent");
+}
+
+// ── 10. W31N51: 可以破防时优先跟驻军 focus，不拆分集火 ──
+{
+    const highThreat = hostile({ id: "high-threat", hits: 5000, hitsMax: 5000, attack: 4, ranged: 3 });
+    const squadTarget = hostile({ id: "squad-target", hits: 5000, hitsMax: 5000, attack: 1 });
+    const attacked = runTower({
+        roomName: "W31N51", shard: "shard2", towerDamage: 150,
+        towerEnergy: 600, hostiles: [highThreat, squadTarget], garrisonFocus: squadTarget,
+    });
+    assert.equal(attacked[0], "squad-target", "可破防的驻军目标应优先于塔单独选出的高威胁目标");
+}
+
+// ── 11. W31N51: 不可破防的 squad focus 不覆盖已判定能破防的 tower focus ──
+{
+    const hydra = hostile({ id: "unbreakable-healer", hits: 5000, hitsMax: 5000, heal: 25, healBoost: 4, x: 10, y: 10 });
+    const attacker = hostile({ id: "breakable-attacker", hits: 5000, hitsMax: 5000, attack: 2, ranged: 3, x: 20, y: 20 });
+    const attacked = runTower({
+        roomName: "W31N51", shard: "shard2", towerDamage: 600,
+        towerEnergy: 600, hostiles: [hydra, attacker], garrisonFocus: hydra,
+    });
+    assert.equal(attacked[0], "breakable-attacker",
+        "一个不能破防的驻军目标不能抹掉另一个已确认可击穿的 tower focus");
+}
+
+// 两塔对有 T3 TOUGH 的 hydralisk 能破单奶，但总治疗上限仍太高：
+// 实测触发后只追实际掉血的目标；治疗恢复时停火，下个试探窗才换目标。
+{
+    const makeGroup=()=>Array.from({length:6},(_,i)=>hostile({id:"hydra-"+i,hits:5000,heal:4,healBoost:4,
+        ranged:33,x:47+i%2,y:24+Math.floor(i/2),body:Array.from({length:3},()=>({type:"tough",hits:100,boost:"XGHO2"}))}));
+    const frames=[{tick:100024},{tick:100025,hits:{"hydra-0":4904}},{tick:100026},{tick:100049}];
+    const measured=runTower({roomName:"W31N51",shard:"shard2",towers:2,towerDamage:480,
+        towerEnergy:700,hostiles:makeGroup(),frames});
+    assert.deepEqual(measured,[["hydra-0","hydra-0"],["hydra-0","hydra-0"],[],["hydra-1","hydra-1"]]);
+    const tired=runTower({roomName:"W31N51",shard:"shard2",towers:2,towerDamage:480,
+        towerEnergy:390,hostiles:makeGroup(),frames:[frames[0]]});
+    assert.deepEqual(tired,[[]],"不足 400 的塔优先留能，不能触发换目标试探");
+    const shield=runTower({roomName:"W31N51",shard:"shard2",towers:2,towerDamage:300,
+        towerEnergy:700,hostiles:makeGroup(),frames:[frames[0]]});
+    assert.deepEqual(shield,[[]],"实伤180不能破单体192治疗，不白打一轮");
+}
+
+// ── 12. 严格窗口只限 W31N51/shard2：其他房保留原 squadFocus 行为 ──
+{
+    const hostiles = Array.from({length: 6}, (_, i) => hostile({
+        id: `other-room-hydra-${i}`, hits: 5000, hitsMax: 5000,
+        ranged: 33, heal: 4, healBoost: 4, owner: "EnemyPlayer", x: 20 + (i % 2), y: 20 + Math.floor(i / 2),
+    }));
+    const attacked = runTower({
+        roomName: "E56S29", shard: "shard2", towers: 3, towerDamage: 320,
+        towerEnergy: 600, hostiles, garrisonFocus: hostiles[0],
+    });
+    assert.deepEqual(Array.from(attacked), Array(3).fill(hostiles[0].id),
+        "其他房的已有 garrison focus 覆盖策略保持不变");
+}
+
+// ── 13. W31N51 fire-window check does not preempt the existing urgent heal path ──
+{
+    const injured = {id: "injured-friend", hits: 500, hitsMax: 1000};
+    const attacked = runTower({roomName: "W31N51", shard: "shard2", injured});
+    assert.deepEqual(Array.from(attacked), []);
+    assert.deepEqual(Array.from(attacked.healed), [injured.id], "tower healing remains higher priority than combat");
 }
 
 console.log("tower target breakable checks passed");

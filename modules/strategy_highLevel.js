@@ -150,14 +150,12 @@ let pro = {
         return Math.max(cap, special);
     },
     workerManager(room) {
-        // W31N51：W31N52 前哨没视野且 scout 未派出时，先把 spawn 让给
-        // 50 能量的 1-MOVE tripwire；否则 6 只修墙 worker 会连续占满 spawn，
-        // scout 永远排不上（用户 2026-12-01 要求的前哨视野）。
-        if (room.name === "W31N51" && Game.shard.name === "shard2" && !Game.rooms.W31N52) {
+        // Let a due east/north tripwire use the spawn ahead of maintenance.
+        if (room.name === "W31N51" && Game.shard.name === "shard2") {
             let cfg = Memory.crossShardGarrisons && Memory.crossShardGarrisons.W31N51;
             if (cfg && cfg.active !== false && (room.currentEnergyAvailable === undefined
                 ? room.energyAvailable : room.currentEnergyAvailable) >= 50
-                && (!cfg.scoutSentAt || Game.time - cfg.scoutSentAt > 150)) return;
+                && global.CrossShardGarrison?.nextTripwire?.(cfg,room)) return;
         }
         // 空 hive 保护：hive 缺口大且可用能量很低时不再生 worker，
         // 把 spawn 能量留给 keeper 和 bootstrap carrier（E53S21 教训）。

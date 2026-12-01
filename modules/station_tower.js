@@ -28,6 +28,22 @@ const PEACEFUL_HEAL_WINDOW=400;
 // 目标切换不完美）；塔电低于此值不再试探，优先留给真正能破防的目标。
 const TOWER_PROBE_INTERVAL=10;
 const TOWER_PROBE_ENERGY_FLOOR=300;
+const W31_PROBE_INTERVAL=25;
+const W31_PROBE_RESERVE=400;
+const W31_FOLLOW_RESERVE=100;
+const w31Volley = {};
+
+function w31DamageAfterTough(creep, raw) {
+    let effective=0;
+    for(const p of creep.body||[]){
+        if(raw<=0 || !(p.hits>0)) continue;
+        const ratio=p.type==="tough" ? global.BOOSTS?.tough?.[p.boost]?.damage || 1 : 1;
+        const used=Math.min(raw,p.hits/ratio);
+        raw-=used;
+        effective+=used*ratio;
+    }
+    return effective+raw;
+}
 
 let pro={
     stationName:"stationTower",
@@ -113,8 +129,13 @@ let pro={
             // tick 被别的逻辑占用。空塔的 getDamageTo 会把“打得穿”算成假。
             const towerReady = (tower) => !tower._used && (!tower.store
                 || (tower.store[RESOURCE_ENERGY] || 0) >= 10);
-            const towerDmgOn = (creep) => room.tower.reduce((sum, tower) =>
-                sum + (towerReady(tower) && tower.getDamageTo ? tower.getDamageTo(creep) : 0), 0);
+            const strictW31TowerWindow = room.name === "W31N51"
+                && typeof Game !== "undefined" && Game.shard?.name === "shard2";
+            const towerDmgOn = (creep) => {
+                const raw=room.tower.reduce((sum,tower) =>
+                    sum+(towerReady(tower)&&tower.getDamageTo?tower.getDamageTo(creep):0),0);
+                return strictW31TowerWindow?w31DamageAfterTough(creep,raw):raw;
+            };
             const selfHealOf = (creep) => creep.getActiveBodyparts(HEAL) > 0
                 ? (creep.possibleHealDamage ? creep.possibleHealDamage(1, false) : creep.getActiveBodyparts(HEAL) * 12)
                 : 0;
@@ -183,12 +204,57 @@ let pro={
                 }
             }
 
+            // W31N51 uses its own measured window below, not the generic
+            // every-ten-tick guess. Urgent healing remains first.
+            if (strictW31TowerWindow && focus && !canBreak(focus)) {
+                focus = undefined;
+                holdFire = true;
+            }
+
             // The opt-in cross-shard garrison scores the same target for all
             // RA defenders. Join that volley instead of splitting tower fire.
             const squadFocus = hostiles.length && typeof global !== "undefined" && global.CrossShardGarrison?.towerFocus?.(room);
             if (squadFocus && hostiles.includes(squadFocus)) {
-                focus = squadFocus;
-                holdFire = false;
+                // A W31 garrison focus is a preference, not permission to
+                // override Safe Mode or a target the towers cannot break. If
+                // it is breakable, join the squad; otherwise retain any
+                // already-proven tower focus (or keep fire held).
+                if (!strictW31TowerWindow || (!safeMode && (canBreak(squadFocus)
+                    || (totalTowerEnergy >= 10 && global.CrossShardGarrison?.towerFocusIsBreakable?.(room,squadFocus))))) {
+                    focus = squadFocus;
+                    holdFire = false;
+                }
+            }
+
+            let probeMode, measuredShots=0;
+            if (strictW31TowerWindow) {
+                if (safeMode || !hostiles.length) delete w31Volley[room.name];
+                else if (!injured && !focus) {
+                    const state=w31Volley[room.name] ||= {};
+                    const readyWith=reserve=>room.tower.filter(t=>towerReady(t)
+                        && (t.store?.[RESOURCE_ENERGY]||0)>=reserve).length>=2;
+                    const last=state.lastShot;
+                    const observed=last?.tick===Game.time-1
+                        && hostiles.find(c=>c.id===last.id&&c.hits<last.hits);
+                    if (observed && readyWith(W31_FOLLOW_RESERVE)
+                        && (!squadFocus || observed===squadFocus) && towerDmgOn(observed)>selfHealOf(observed)) {
+                        focus=observed;
+                        probeMode="follow";
+                    } else if (readyWith(W31_PROBE_RESERVE)
+                        && (Game.time+room.hashCode())%W31_PROBE_INTERVAL===0) {
+                        // Probe only if a TOUGH-adjusted volley beats the
+                        // target's self-heal. Its neighbours may not help it.
+                        const possible=hostiles.filter(c=>!isNpc(c)&&towerDmgOn(c)>selfHealOf(c)
+                            && (!squadFocus||c===squadFocus))
+                            .sort((a,b)=>(towerDmgOn(b)-selfHealOf(b))-(towerDmgOn(a)-selfHealOf(a))
+                                || a.hits-b.hits || String(a.id).localeCompare(String(b.id)));
+                        const cursor=possible.findIndex(c=>c.id===state.previousProbe);
+                        if(possible.length){
+                            focus=possible[(cursor+1)%possible.length];
+                            probeMode="probe";
+                        }
+                    }
+                }
             }
 
             room.tower.filter(e=>!e._used).forEach(tower => {
@@ -200,8 +266,9 @@ let pro={
                 }
 
                 if(hostiles.length){
-                    if (focus) {
-                        tower.attack(focus)
+                    if (focus&&towerReady(tower)) {
+                        const ret=tower.attack(focus);
+                        if(probeMode&&ret===0)measuredShots++;
                         lastAttackCreepMap[room.name] = focus
                     } else if (holdFire) {
                         // 打不穿：留着电，等目标走进 ≤5 格、奶妈离开，
@@ -226,6 +293,11 @@ let pro={
                     pro.lastUpdateMap[room.name]=3
                 }
             })
+            if(probeMode&&measuredShots>=2){
+                const state=w31Volley[room.name];
+                state.lastShot={tick:Game.time,id:focus.id,hits:focus.hits};
+                if(probeMode==="probe")state.previousProbe=focus.id;
+            }
         }
         pro.lastUpdateMap[room.name] -= 1
     },
