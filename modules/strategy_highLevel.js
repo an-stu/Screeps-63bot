@@ -404,7 +404,7 @@ let pro = {
                     let buildRoom = (creep.mainRoom ? creep.mainRoom() : room) || room;
                     let wallRepairTask = !StationWork.constructionNeedBuild(buildRoom)
                         && StationDefense.needBuildWallWorkerFree(room) && !room.isDownGrade()
-                        ? StationDefense.generatorRepairTask(room) : [];
+                        ? StationDefense.generatorRepairTask(room, creep) : [];
                     if (wallRepairTask.length) creep.addTask(wallRepairTask);
                     creep.addTask(StorageCarryEnergyTasks)
                 } else if (lowEnergyCarry && lowEnergyCarry.length) {
@@ -435,7 +435,7 @@ let pro = {
                 } else if (StationWork.constructionNeedBuild(creep.mainRoom()) && !room.isDownGrade()) {
                     creep.addTask(StationWork.generatorBuildTask(creep))
                 } else if (StationDefense.needBuildWallWorkerFree(room) && !room.isDownGrade()) {
-                    creep.addTask(StationDefense.generatorRepairTask(room))
+                    creep.addTask(StationDefense.generatorRepairTask(room, creep))
                 }
                 else if (!StationDefense.needBuildWallWorkerFree(room) && room.level < 8) {
                     creep.addTask(StationUpgrade.generatorUpgradeTask(room));

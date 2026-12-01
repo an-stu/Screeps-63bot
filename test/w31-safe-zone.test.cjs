@@ -32,11 +32,12 @@ function pos(x, y) {
     return {x, y, getRangeTo(o) { return Math.max(Math.abs(this.x - o.x), Math.abs(this.y - o.y)); }};
 }
 
-function makeRoom(hostiles = [], ramparts = []) {
+function makeRoom(hostiles = [], ramparts = [], workers = []) {
     return {
         name: "W31N51", my: true,
         storage: {pos: pos(38, 37), store: {energy: 60000}},
         getHostileCreeps: () => hostiles,
+        creeps: () => workers,
         find(type, opts) {
             if (type !== 105) return [];
             return opts && opts.filter ? ramparts.filter(opts.filter) : ramparts.slice();
@@ -86,6 +87,29 @@ const armed = {getActiveBodyparts: t => (t === "attack" ? 1 : 0)};
     room.getHostileCreeps = () => [];
     assert.equal(S.safeZoneTick(worker), false, "敌情解除后恢复原任务");
     assert.equal(S.civilianSpawnPaused(room), false, "敌情解除后恢复补员");
+}
+
+// 多只 worker 不能全部挤在同一面 rampart（用户 2026-11-30：worker 太多互相堵路）。
+{
+    const ctx = load();
+    const S = ctx.StationDefense;
+    const rampartA = {id: "rA", structureType: "rampart", my: true, pos: pos(45, 28),
+        hits: 100, hitsMax: 30000000};
+    const rampartB = {id: "rB", structureType: "rampart", my: true, pos: pos(36, 31),
+        hits: 200, hitsMax: 30000000};
+    const workerA = makeCreep("worker", 44, 30, null, {roomName: "W31N51"}, null);
+    const workerB = makeCreep("worker", 43, 30, null, {roomName: "W31N51"}, null);
+    workerA.name = "a";
+    workerB.name = "b";
+    const room = makeRoom([armed], [rampartA, rampartB], [workerA, workerB]);
+    workerA.room = room;
+    workerB.room = room;
+    S.safeZoneTick(workerA);
+    S.safeZoneTick(workerB);
+    assert.ok(workerA.repairCalls.length + workerA.moveToCalls.length > 0);
+    assert.ok(workerB.repairCalls.length + workerB.moveToCalls.length > 0);
+    assert.equal(workerA.memory.repairWallTarget !== workerB.memory.repairWallTarget, true,
+        "两只 worker 必须分到不同的 rampart");
 }
 
 console.log("W31N51 safe-zone checks passed");

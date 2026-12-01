@@ -49,6 +49,7 @@ function load({ storage = undefined, wallHits = undefined, marketSettings = {}, 
             getObjectById: id => (id === "wall1" ? wall : null),
         },
         Memory: { marketSettings },
+        UtilsTask: {task: (target, taskName) => ({taskName, id: target.id})},
         global: null,
     };
     ctx.global = ctx;
@@ -134,7 +135,7 @@ function makeRoom(ctx, { name = "E53S21", level = 8, storageEnergy = 50000, hasS
         "只有生产侧 needBuildWall 挂能量闸；动作侧 needBuildWallWorkerFree 必须无闸（2026-11-07）");
     // 动作侧必须保留「墙低于目标」判据本身（不能把动作闸整个删成 true）
     const fn = codeOnly.slice(codeOnly.indexOf("needBuildWallWorkerFree(room)"),
-        codeOnly.indexOf("generatorRepairTask(room)"));
+        codeOnly.indexOf("generatorRepairTask(room, creep)"));
     assert.ok(fn.includes("wallHitsTarget"), "needBuildWallWorkerFree 仍要判断墙缺口（按房间目标）");
     assert.ok(!fn.includes("repairWallAffordable"), "needBuildWallWorkerFree 不得再挂能量闸");
 }
@@ -148,7 +149,7 @@ function makeRoom(ctx, { name = "E53S21", level = 8, storageEnergy = 50000, hasS
     const room = makeRoom(ctx, { name: "W31N51", level: 6, storageEnergy: 86401 });
     assert.equal(S.wallHitsTarget(room), 29000000, "W31N51 RCL6 rampart 目标 29M");
     assert.equal(S.repairWallAffordable(room), true, "特殊房能量闸放宽到 3 万");
-    assert.equal(S.getRepairWorkerLimit(room), 6, "特殊房缺口大时修墙编制 6 只");
+    assert.equal(S.getRepairWorkerLimit(room), 4, "特殊房缺口大时修墙编制 4 只（6 只会互相堵路）");
     assert.equal(S.repairWorkerBoost(room), true, "特殊房允许 worker boost");
     assert.equal(S.needBuildWall(room), true);
     assert.equal(S.needBuildWallWorkerFree(room), true);
@@ -171,6 +172,64 @@ function makeRoom(ctx, { name = "E53S21", level = 8, storageEnergy = 50000, hasS
         "RCL7 不回落");
     assert.equal(S.wallHitsTarget(makeRoom(ctx, { name: "W31N51", level: 8 })), 150000000,
         "RCL8 默认 150M 更高，保持 150M");
+}
+
+// ⑧b 修墙目标分配：多个 worker 不能同时拿同一面最低血 rampart。
+{
+    const ctx = load({shard: "shard2"});
+    const S = ctx.StationDefense;
+    const walls = {
+        w1: {id: "w1", hits: 100, hitsMax: 30000000},
+        w2: {id: "w2", hits: 200, hitsMax: 30000000},
+    };
+    ctx.Game.getObjectById = id => walls[id] || null;
+    const c1 = {name: "a", memory: {}, store: {energy: 100}};
+    const c2 = {name: "b", memory: {}, store: {energy: 100}};
+    const c3 = {name: "c", memory: {}, store: {energy: 100}};
+    const room = {
+        name: "W31N51", level: 6,
+        storage: {store: {energy: 60000}},
+        creeps: () => [c1, c2, c3],
+    };
+    S.needRepairWallMap["W31N51"] = ["w1", "w2"];
+    const t1 = S.generatorRepairTask(room, c1);
+    const t2 = S.generatorRepairTask(room, c2);
+    const t3 = S.generatorRepairTask(room, c3);
+    assert.equal(t1.length, 1);
+    assert.equal(t2.length, 1);
+    assert.notEqual(t1[0].id, t2[0].id, "前两只 worker 必须拿不同的 rampart");
+    assert.equal(t3.length, 0, "两面墙都已有主时，第三只不再派修墙（避免堆人）");
+    assert.equal(c1.memory.repairWallTarget, t1[0].id);
+    assert.equal(c2.memory.repairWallTarget, t2[0].id);
+}
+
+// ⑧c 已有 repairWall 任务撞同一面墙：后一名改到空闲 rampart；没有空墙则等待。
+{
+    const ctx = load({shard: "shard2"});
+    const S = ctx.StationDefense;
+    const p = (x, y) => new ctx.RoomPosition(x, y, "W31N51");
+    const w1 = {id: "w1", structureType: "rampart", hits: 100, hitsMax: 30000000, pos: p(35, 31)};
+    const w2 = {id: "w2", structureType: "rampart", hits: 200, hitsMax: 30000000, pos: p(36, 31)};
+    ctx.Game.getObjectById = id => ({w1, w2}[id] || null);
+    const t1 = {taskName: "repairWall", id: "w1", x: 35, y: 31};
+    const t2 = {taskName: "repairWall", id: "w1", x: 35, y: 31};
+    const c1 = {name: "a", room: null, memory: {tasks: [t1]}};
+    const c2 = {name: "b", room: null, memory: {tasks: [t2]}};
+    const room = {
+        name: "W31N51", level: 6, storage: {store: {energy: 60000}},
+        creeps: () => [c1, c2],
+    };
+    c1.room = room;
+    c2.room = room;
+    S.needRepairWallMap["W31N51"] = ["w1", "w2"];
+    assert.equal(S.repairWallClaim(c1, t1), true, "名字序第一只保留原目标");
+    assert.equal(S.repairWallClaim(c2, t2), true, "第二只应改到空闲 rampart");
+    assert.equal(t2.id, "w2", "第二只必须换墙，不能继续挤 w1");
+    assert.equal(t2.x, 36);
+    const t3 = {taskName: "repairWall", id: "w1", x: 35, y: 31};
+    c2.memory.tasks = [t3];
+    S.needRepairWallMap["W31N51"] = ["w1"];
+    assert.equal(S.repairWallClaim(c2, t3), false, "只剩一面墙且已被占时，后一名等待而不是硬挤");
 }
 
 // ⑨ 修墙站位在主房侧（用户 2026-11-30 W31N51）：从北侧绕到 rampart 的

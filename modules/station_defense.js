@@ -6,6 +6,15 @@ Creep.prototype.repairWall = function () {
     if (this.store[RESOURCE_ENERGY] == 0) {
         return this.popTask()
     }
+    let task = this.lastTask && this.lastTask();
+    if (task && task.taskName === "repairWall"
+        && pro.repairWallClaim && !pro.repairWallClaim(this, task)) {
+        // 同一面墙已有别人在修，且没有第二面可去：在 storage 附近等，
+        // 不要继续往同一格挤（用户 2026-11-30：worker 互相堵路）。
+        let home = this.room && (this.room.storage || this.room.controller);
+        if (home) this.moveTo(home, {range: 1, reusePath: 10});
+        return;
+    }
     let obj = this.lastTaskObj();
     let code = this.repair(obj);
     if (!obj || obj.hits >= obj.hitsMax) {
@@ -45,10 +54,12 @@ const SPECIAL_DEFENSE = {
         W31N51: {
             minWallHits: 29000000,
             // 用户 2026-12-01：持续被打，修墙提速。storage 会随修复消耗下降，
-            // 不能再用 5 万当硬闸；同时把修墙编制从 4 提到 6，允许 worker boost。
+            // 不能再用 5 万当硬闸；同时允许 worker boost。
+            // 用户 2026-11-30（后续）：6 只 worker 会互相堵路，回落编制到 4，
+            // 并让修墙目标按 worker 分配，不集中到同一面 rampart。
             repairEnergyFloor: 30000,
-            repairWorkerLimit: 6,
-            workerCap: 6,
+            repairWorkerLimit: 4,
+            workerCap: 4,
             repairWorkerBoost: true,
             // rampart/核心区：北侧 y=31 一排 rampart、东侧 (45,28)，
             // 存储/终端/塔/控制器都在矩形内。入侵时 worker/carrier 等
@@ -123,10 +134,22 @@ let pro = {
                 else creep.moveTo(room.storage, {range: 1, reusePath: 10});
                 return true;
             }
-            let rampart = room.find(FIND_MY_STRUCTURES, {filter: s =>
+            let ramparts = room.find(FIND_MY_STRUCTURES, {filter: s =>
                 s.structureType === STRUCTURE_RAMPART && s.hits < s.hitsMax && inside(s.pos)})
-                .sort((a, b) => a.hits - b.hits)[0];
-            if (rampart) {
+                .sort((a, b) => a.hits - b.hits);
+            if (ramparts.length) {
+                // 按 worker 名字序分配不同 rampart。旧逻辑每只都选
+                // hits 最低的那面，6 只修墙工会挤在同一格互相堵路；
+                // 多出来的 worker 在核心区等待，不参与同一面墙。
+                let mates = typeof room.creeps === "function"
+                    ? room.creeps("worker", false).map(c => c.name).sort() : [];
+                let slot = Math.max(0, mates.indexOf(creep.name));
+                if (slot >= ramparts.length) {
+                    creep.moveTo(anchor, {range: 1, reusePath: 10});
+                    return true;
+                }
+                let rampart = ramparts[slot];
+                creep.memory.repairWallTarget = rampart.id;
                 if (creep.pos.getRangeTo(rampart.pos) <= 3) creep.repair(rampart);
                 else creep.moveTo(rampart, {range: 3, reusePath: 10});
                 return true;
@@ -282,14 +305,75 @@ let pro = {
         if (creep.memory) creep.memory.repairWallStand = {key: key, x: best.x, y: best.y};
         return best;
     },
-    generatorRepairTask(room) {
-        if (!pro.needRepairWallMap[room.name]) return [];
-        let wall = undefined;
-        while (pro.needRepairWallMap[room.name].length && !wall) {
-            wall = Game.getObjectById(pro.needRepairWallMap[room.name].shift())
+    /**
+     * 给一只 worker 分配一面**未被其他工人占用**的 rampart。
+     *
+     * 旧实现每次从共享 map 头部 shift；map 每 tick 重建，不同 tick 来领活的
+     * worker 会反复拿到同一面最低血墙，最终一堆人挤在同一格。现在优先用
+     * worker 自己记住的目标，其次按 map 顺序找没被别人占用的目标；都占满
+     * 就不派修墙任务，让多余 worker 去做别的事（用户 2026-11-30：不要集中
+     * 修一面墙、互相堵路）。
+     */
+    /**
+     * 已有 repairWall 任务的目标去重：同墙多工只留名字序最靠前的一只，
+     * 其余改到没人占用的受损 rampart；没有第二面可去就返回 false 让其等待。
+     * 这是对旧任务（部署前已经生成）的在线纠偏，不依赖重新派工。
+     */
+    repairWallClaim(creep, task) {
+        if (!creep || !task || !task.id || !creep.room) return true;
+        let target = Game.getObjectById(task.id);
+        if (!target || target.structureType !== STRUCTURE_RAMPART) return true;
+        let room = creep.room;
+        let workers = typeof room.creeps === "function" ? room.creeps("worker", false) : [];
+        let same = workers.filter(c => c && c !== creep && c.memory
+            && (c.memory.tasks || []).some(t => t.taskName === "repairWall" && t.id === target.id));
+        if (!same.length) {
+            if (creep.memory) creep.memory.repairWallTarget = target.id;
+            return true;
         }
-        if (wall) return [UtilsTask.task(wall, "repairWall", "registerUsed")]
-        return []
+        let first = [creep.name].concat(same.map(c => c.name)).sort()[0];
+        if (first === creep.name) {
+            if (creep.memory) creep.memory.repairWallTarget = target.id;
+            return true;
+        }
+        let used = new Set();
+        for (let c of workers) {
+            if (!c || c === creep || !c.memory) continue;
+            for (let t of c.memory.tasks || []) {
+                if (t.taskName === "repairWall") used.add(t.id);
+            }
+        }
+        let candidate = (pro.needRepairWallMap[room.name] || [])
+            .map(id => Game.getObjectById(id))
+            .find(w => w && w.id !== target.id && w.hits < pro.wallHitsTarget(room) && !used.has(w.id));
+        if (!candidate) return false;
+        task.id = candidate.id;
+        task.x = candidate.pos.x;
+        task.y = candidate.pos.y;
+        if (creep.memory) {
+            creep.memory.repairWallTarget = candidate.id;
+            delete creep.memory.repairWallStand;
+        }
+        return true;
+    },
+    generatorRepairTask(room, creep) {
+        let map = pro.needRepairWallMap[room.name];
+        if (!map || !map.length) return [];
+        let target = pro.wallHitsTarget(room);
+        let candidates = map.map(Game.getObjectById).filter(w => w && w.hits < target);
+        if (!candidates.length) return [];
+        let mates = typeof room.creeps === "function" ? room.creeps("worker", false) : [];
+        let used = new Set();
+        for (let mate of mates) {
+            if (!mate || mate === creep || !mate.memory) continue;
+            if (mate.memory.repairWallTarget) used.add(mate.memory.repairWallTarget);
+        }
+        let current = creep && creep.memory && creep.memory.repairWallTarget;
+        let wall = current && candidates.find(w => w.id === current && !used.has(w.id));
+        if (!wall) wall = candidates.find(w => !used.has(w.id));
+        if (!wall) return [];
+        if (creep && creep.memory) creep.memory.repairWallTarget = wall.id;
+        return [UtilsTask.task(wall, "repairWall", "registerUsed")];
     },
     needRepairWallMap: {},
     update(room) {
