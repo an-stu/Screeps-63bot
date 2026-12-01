@@ -19,20 +19,21 @@ function extractMethod(source, header) {
 }
 
 const methods = [
-    "structMapPositions(value)",
-    "dc(c)",
-    "outerRoadStructureWalkable(s)",
-    "outerRoadTileWalkable(structures)",
-    "outerRoadReservedContainerTileSet(room)",
-    "outerRoadContainerTile(room, x, y)",
-    "outerRoadSourceContainerTileSet(room)",
-    "blueprintWalkableSet(room)",
-    "getOuterRoadPath(data)",
-    "ensureOuterRoadContainerSite(data, spawnRoom)",
-    "placeOuterRoadSites(data, spawnRoom)",
-    "cleanupOuterRoadSites(data, spawnRoom)",
-    "outerRoadComplete(data, force)",
-    "roadBlockedByBlueprint(pos)",
+    "structMapPositions(value) {",
+    "dc(c) {",
+    "outerRoadStructureWalkable(s) {",
+    "outerRoadCanShareTile(structures) {",
+    "outerRoadTileWalkable(structures) {",
+    "outerRoadReservedContainerTileSet(room) {",
+    "outerRoadContainerTile(room, x, y) {",
+    "outerRoadSourceContainerTileSet(room) {",
+    "blueprintWalkableSet(room) {",
+    "getOuterRoadPath(data) {",
+    "ensureOuterRoadContainerSite(data, spawnRoom) {",
+    "placeOuterRoadSites(data, spawnRoom) {",
+    "cleanupOuterRoadSites(data, spawnRoom) {",
+    "outerRoadComplete(data, force) {",
+    "roadBlockedByBlueprint(pos) {",
 ].map(header => extractMethod(src, header));
 
 const alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
