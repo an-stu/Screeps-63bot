@@ -73,6 +73,8 @@ let pro = {
         // 只写 audit（combat 开关在 shard2 可以是 false，但驻守爬的任务仍会执行）。
         if (global.CrossShardGarrison && isCpuFeatureEnabled("crossShard")
             && Memory.crossShardGarrisons) HelperError.catchError(() => CrossShardGarrison.exec());
+        if (global.RaL6Keeper && isCpuFeatureEnabled("crossShard"))
+            HelperError.catchError(() => RaL6Keeper.exec(), "raL6Keeper");
 
         // 配置资源
         let warTeamEnabled = global.WarTeamFlag && isCpuFeatureEnabled("combat")

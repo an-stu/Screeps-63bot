@@ -129,6 +129,30 @@ function makeCreep(Creep, shard, x, y, roomName, tasks, portal) {
     assert.equal(c.popped,1);
 }
 
+// raL6 has an independent, fail-closed portal gate and issues self-heal even
+// at full health; approval is rechecked if a movement intent fails.
+{
+    const portal={x:30,y:8,roomName:"W30N50",destinationShard:"shard2",destinationRoom:"W30N50"};
+    const world=makeWorld({shard:"shard3",portal});
+    const t={taskName:"moveCrossShardByPath",peaceful:true,raL6KeeperPortal:2,
+        expectedDestShard:"shard2",expectedDestRoom:"W30N50",
+        path:[{shard:"shard3",roomName:"W30N50",x:30,y:8}]};
+    const c=makeCreep(world.Creep,"shard3",30,9,"W30N50",[t],portal);
+    c.hits=c.hitsMax=5000;
+    c.autoHeal=c.rangedAttack=c.attack=()=>assert.fail("raL6 portal transit must be peaceful");
+    c.moveCrossShardByPath();
+    assert.equal(c.healed,c);
+    assert.equal(c.submitted,undefined);
+    assert.equal(c.goto,undefined);
+    world.sandbox.RaL6Keeper={canEnterPortal:(_creep,task)=>task.raL6KeeperPortal===2};
+    c.moveCrossShardByPath();
+    assert.deepEqual(c.submitted,["shard2"]);
+    assert.equal(c.goto.length,1);
+    world.sandbox.RaL6Keeper.canEnterPortal=()=>false;
+    c.moveCrossShardByPath();
+    assert.equal(c.goto.length,1,"revoked approval prevents retrying the pending hop");
+}
+
 // Garrison portal hops fail closed without explicit permission. A peaceful
 // garrison transit self-heals, but never takes combat or chase actions.
 {

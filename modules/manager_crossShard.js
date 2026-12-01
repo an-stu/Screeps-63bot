@@ -5,6 +5,7 @@ global.ALL_SHARD_NAME = ["shard0","shard1","shard2","shard3"]
 // 收件箱扫描间隔（tick）。见 init 内注释。
 const CROSS_SHARD_SCAN_INTERVAL = 5;
 const SUPPLY_INTEL_KEY = "_supplyIntel";
+const RAL6_PLAN_KEY = "_raL6Keeper";
 global.CORSS_SHARD_TIME_OUT = 5000 // 任务超过5000tick 自动删除，防止内存泄漏 如果没有时间默认删除 比如说我去S1，S1没有cpu，而且爬被吃了,可能我1天都不去,S1没有运行，所以内存泄漏了
 
 /**
@@ -66,7 +67,9 @@ Creep.prototype.testEnd = function(){
  */
 Creep.prototype.moveCrossShardByPath = function(){
     let task = this.lastTask()
-    if (task.garrisonPortal && task.peaceful) {
+    if (task.raL6KeeperPortal && task.peaceful) {
+        this.heal(this)
+    } else if (task.garrisonPortal && task.peaceful) {
         // Garrison portal transit is peaceful, but a damaged member should
         // spend its action healing itself rather than attacking or chasing.
         if (this.hits < this.hitsMax) this.heal(this)
@@ -81,8 +84,9 @@ Creep.prototype.moveCrossShardByPath = function(){
     task.index = Number.isFinite(task.index) ? Math.max(0, Math.floor(task.index)) : 0;
 
     let shard = Game.shard.name
-    let canEnterPortal = portal => !task.garrisonPortal
-        || global.CrossShardGarrison?.canEnterPortal?.(this, task, portal) === true
+    let canEnterPortal = portal => (!task.garrisonPortal
+        || global.CrossShardGarrison?.canEnterPortal?.(this, task, portal) === true)
+        && (!task.raL6KeeperPortal || global.RaL6Keeper?.canEnterPortal?.(this, task, portal) === true)
     let getPortal = waypoint => {
         if (Game.rooms && !Game.rooms[waypoint.roomName]) return undefined
         let pos = new RoomPosition(waypoint.x,waypoint.y,waypoint.roomName)
@@ -244,6 +248,11 @@ let pro={
         pro.localShardData[SUPPLY_INTEL_KEY] = intel;
         pro.dirty = true;
     },
+    publishRaL6Plan(plan) {
+        if (!pro.localShardData) return;
+        pro.localShardData[RAL6_PLAN_KEY] = plan;
+        pro.dirty = true;
+    },
     getTaskId (){
         Game._cross_shard_req_cnt = ( Game._cross_shard_req_cnt || 0 ) + 1;
         return Game.time +"_"+ Game._cross_shard_req_cnt;
@@ -342,7 +351,7 @@ let pro={
         })
 
         _.keys(pro.localShardData).forEach(id=>{ //删除任务
-            if (id === SUPPLY_INTEL_KEY) return; // one replaceable inventory snapshot, not a mailbox request
+            if (id === SUPPLY_INTEL_KEY || id === RAL6_PLAN_KEY) return; // replaceable snapshots, not mailbox requests
             if(id.startsWith(LOCAL_SHARD_NAME)){
                 if (!pro.shardData[pro.localShardData[id].from]||!pro.shardData[pro.localShardData[id].from][id] //如果任务已经不存在了
                     ||  pro.shardData[pro.localShardData[id].from][id].stat == CLOSE ) {//或者是close状态
