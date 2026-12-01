@@ -4,7 +4,7 @@ const MAX_HISTORY = 40;
 const INTEL_REFRESH = 40;
 const SCOUT_WAIT = 220;
 const FIGHT_MARGIN = 35;
-const BODY_POLICY_VERSION = "plain-1to1";
+const BODY_POLICY_VERSION = "plain-1to1-melee-budget";
 // 一次「没接触到敌人就过期」的进攻可以重试一次；再失败说明路线/敌情不适合
 // 继续填兵，停止，避免无限送防守爬。
 const MAX_UNCONFIRMED_RETRIES = 1;
@@ -219,7 +219,8 @@ function dispatch(name, home, room, makeTasks) {
     // 当时没有可用方案）；即使 signature 不变也要重新选型，否则永远 handled。
     if (!op.names.length && (!op.choice || op.choice.signature !== signature || !op.choice.plan)) {
         const plan = OuterInvaderPlan.choose(live, cap);
-        op.choice = {signature, plan, travel:plan ? travelTicks(home, name, data) : 0, rated:live};
+        op.choice = {signature, plan,
+            travel:plan ? travelTicks(home,name,data)*(plan.meleeBudget?.travelFactor||1) : 0, rated:live};
         const row = report(op);
         if (row) row.plan = plan?.key ?? "hold";
     }
@@ -237,7 +238,7 @@ function dispatch(name, home, room, makeTasks) {
         return handled;
     }
     const body = plan.bodies[op.names.length];
-    if (!OuterInvaderPlan.plainSpeed(body)) return handled; // stale, partially assembled plans cannot spawn a slow slot
+    if (!OuterInvaderPlan.plainSpeed(body) && !OuterInvaderPlan.supportsMeleeBudget(body,plan,cap)) return handled;
     if ((home.currentEnergyAvailable ?? home.energyAvailable) < OuterInvaderPlan.cost(body)) return handled;
     home.spawnFailure = false;
     const order = {id:op.id, home:home.name, slot:op.names.length, size:plan.bodies.length};

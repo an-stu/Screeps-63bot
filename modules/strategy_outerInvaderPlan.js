@@ -477,6 +477,67 @@ function oipPlainSpeed(body) {
         && body.filter(part => part === OIP_PART.MOVE).length * 2 >= body.length;
 }
 
+function oipReducedMelee(body, capacity, targets) {
+    const fullCost = oipCost(body);
+    if (!oipPlainSpeed(body) || !(fullCost > capacity) || !oipFinite(capacity)
+        || body.includes(OIP_PART.RANGED_ATTACK) || !body.includes(OIP_PART.ATTACK)
+        || !Array.isArray(targets) || !targets.length || targets.length > 2
+        || targets.some(t => !t || [t.hits,t.attack,t.ranged,t.heal,t.toughness,t.extraArmor].some(v => !oipFinite(v) || v < 0)
+            || !t.hits || !(t.toughness > 0 && t.toughness <= 1) || t.ranged > 0 && !t.attack)
+        || !targets.some(t => t.attack > 0)) return null;
+    const fixed = body.filter(p => p !== OIP_PART.MOVE);
+    const moveCost = oipPartCostMap()[OIP_PART.MOVE];
+    const moves = Math.floor((capacity - oipCost(fixed)) / moveCost);
+    // Keep even the budget body road-fast and at least one plain step per 2 ticks.
+    if (moves < Math.ceil(fixed.length / 2)) return null;
+    let left = moves;
+    const fitted = body.filter(p => p !== OIP_PART.MOVE || left-- > 0);
+    const travelFactor = Math.ceil(fixed.length / moves);
+    const attack = fixed.filter(p => p === OIP_PART.ATTACK).length * 30;
+    const margin = Math.min(fitted.length * 65, fitted.indexOf(OIP_PART.ATTACK) * 100 + 100);
+    let rounds = 0;
+    // The one creep can meet either opponent first. Keep attacks at full
+    // strength until each dies, include hit-back, and never credit our HEAL
+    // on ATTACK turns. Bound ranged approach exposure for the slower body.
+    for (const order of [targets,targets.slice().reverse()]) {
+        let damage = 3 * travelFactor * targets.reduce((n,t) => n+t.ranged,0), turns = 0;
+        for (const [i,t] of order.entries()) {
+            const live = order.slice(i);
+            const dps = attack - live.reduce((n,e) => n+e.heal,0) / t.toughness;
+            if (!(dps > 0)) return null;
+            const duration = Math.ceil((t.hits+t.extraArmor)/dps);
+            turns += duration;
+            damage += duration * live.reduce((n,e) => n+e.attack+e.ranged,t.attack);
+        }
+        if (damage >= margin || turns > 60) return null;
+        rounds = Math.max(rounds,turns);
+    }
+    return {body:fitted,rounds,meleeBudget:{fullCost,travelFactor}};
+}
+
+function oipMeleeTarget(profile) {
+    let toughness=1, extraArmor=0;
+    for (const part of profile.boostProvenance) if (part.type === OIP_PART.TOUGH) {
+        const ratio=globalThis.BOOSTS?.[OIP_PART.TOUGH]?.[part.mineral]?.damage;
+        if (!(ratio > 0 && ratio <= 1)) return null;
+        toughness=Math.min(ratio,toughness);
+        extraArmor+=100*(1/ratio-1); // live boosted part: 100 HP is a safe upper bound
+    }
+    const {attack,ranged,heal}=profile;
+    return {hits:profile.hp,attack,ranged,heal,toughness,extraArmor};
+}
+
+function oipSupportsMeleeBudget(body,plan,capacity) {
+    const budget=plan?.meleeBudget;
+    if (plan?.kind!=="melee" || plan.bodies?.length!==1 || !budget
+        || !oipFinite(budget.fullCost) || !(budget.fullCost>capacity) || budget.travelFactor!==2
+        || !Array.isArray(body) || !body.length || body.length>50 || body.includes(OIP_PART.RANGED_ATTACK)
+        || !body.includes(OIP_PART.ATTACK)) return false;
+    const moves=body.filter(part=>part===OIP_PART.MOVE).length;
+    const cost=oipCost(body);
+    return cost!==null && cost<=capacity && moves*2<body.length && moves*2>=body.length-moves;
+}
+
 function oipChoose(units, capacity) {
     if (!Array.isArray(units) || units.length < 1 || units.length > 2 ||
         !oipFinite(capacity) || capacity < 0 || !globalThis.Game ||
@@ -510,7 +571,15 @@ function oipChoose(units, capacity) {
     const recommended = candidate.bodies[0];
     const bodyCost = oipCost(recommended);
     if (bodyCost === null || !oipPlainSpeed(recommended)) return null;
-    if (bodyCost > capacity) return oipFallbackPair(profiles, capacity);
+    if (bodyCost > capacity) {
+        if (candidate.kind === "melee") {
+            const targets = profiles.map(oipMeleeTarget);
+            const fit = targets.every(Boolean) && oipReducedMelee(recommended,capacity,targets);
+            if (fit) return {key:candidate.key+"-budget",kind:"melee",bodies:[fit.body],
+                rounds:fit.rounds,allowContact:true,meleeBudget:fit.meleeBudget};
+        }
+        return oipFallbackPair(profiles, capacity);
+    }
 
     const offense = candidate.offense === "attack"
         ? recommended.filter(part => part === OIP_PART.ATTACK).length * 30
@@ -531,5 +600,7 @@ global.OuterInvaderPlan = {
     profile: oipProfile,
     choose: oipChoose,
     cost: oipCost,
-    plainSpeed: oipPlainSpeed
+    plainSpeed: oipPlainSpeed,
+    fitMelee: oipReducedMelee,
+    supportsMeleeBudget: oipSupportsMeleeBudget
 };

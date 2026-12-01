@@ -86,8 +86,21 @@ function load() {
         OuterInvaderPlan: {
             profile,
             choose: () => pairPlan,
-            cost: body => body.length * 50,
+            cost: body => body.reduce((total, part) => total + ({
+                [C.MOVE]: 50, [C.HEAL]: 250, [C.RANGED_ATTACK]: 150, [C.ATTACK]: 80,
+            }[part] || 0), 0),
             plainSpeed: body => body.filter(part=>part===C.MOVE).length*2>=body.length,
+            supportsMeleeBudget(body, plan, capacity) {
+                if (!Array.isArray(body)) return false;
+                const budget = plan?.meleeBudget;
+                const moves = body.filter(part => part === C.MOVE).length;
+                return plan?.kind === "melee" && plan.bodies?.length === 1 && budget
+                    && Number.isFinite(budget.fullCost) && budget.fullCost > capacity
+                    && budget.travelFactor === 2 && body.length > 0 && body.length <= 50
+                    && !body.includes(C.RANGED_ATTACK) && body.includes(C.ATTACK)
+                    && this.cost(body) <= capacity && moves * 2 < body.length
+                    && moves * 2 >= body.length - moves;
+            },
         },
         StationSources: {
             outerRetreatMove(creep) { retreatCalls.push(creep.name); return "retreat"; },
@@ -163,6 +176,21 @@ function pairWorld(world, roomName = "E11S10") {
     const room = makeRoom(roomName, hostiles);
     ctx.Game.rooms[roomName] = room;
     return {home, room, hostiles, roomName};
+}
+
+function singleMeleeDispatchWorld(capacity = 1350, untilOffset = 2000) {
+    const world = load();
+    const {ctx} = world;
+    const home = makeHome(ctx, "E10S10", capacity);
+    const roomName = "E11S10";
+    addSourceMemory(ctx, roomName, home.name);
+    const room = makeRoom(roomName, [invader("melee-budget-target", 13, 10,
+        {a:1, r:0, h:0, m:1, attack:30, hp:1000, boosts:[], until:ctx.Game.time + untilOffset}, roomName)]);
+    ctx.Game.rooms[roomName] = room;
+    return {world, ctx, home, room, roomName,
+        makeTasks: (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
+            roomName, outerInvaderOrder:ops.outerInvaderOrder}],
+    };
 }
 
 function soloContactWorld({homeExit = true, openExit = true} = {}) {
@@ -770,6 +798,72 @@ function makeDefenseTask(call) { return call.tasks[0]; }
     nextTick(ctx);
     assert.equal(ctx.OuterInvaderDefense.dispatch(f.roomName,f.home,f.room,makeTasks).name,undefined);
     assert.equal(w.spawnCalls.length,1,"do not spawn a stale slow second slot");
+}
+
+// Only a certified pure-melee capacity-fit may use the slower one-MOVE-per-two
+// parts body; its slower travel estimate also participates in the TTL gate.
+{
+    const body = [...Array(10).fill(C.ATTACK), C.HEAL, ...Array(6).fill(C.MOVE)];
+    const budgetPlan = {
+        key:"single-melee-budget", kind:"melee", bodies:[body], rounds:8,
+        meleeBudget:{fullCost:1600, travelFactor:2},
+    };
+    const fit = singleMeleeDispatchWorld(1350);
+    fit.ctx.OuterInvaderPlan.choose = (_units, capacity) => {
+        assert.equal(capacity, 1350);
+        return budgetPlan;
+    };
+    const spawned = fit.ctx.OuterInvaderDefense.dispatch(fit.roomName, fit.home, fit.room, fit.makeTasks);
+    assert.ok(spawned.name, "a certified melee budget body that fits capacity should dispatch");
+    assert.deepEqual(fit.world.spawnCalls[0].body, body);
+    assert.equal(fit.ctx.OuterInvaderPlan.cost(body), 1350);
+    const op = fit.ctx.Memory.rooms[fit.roomName].outerInvaderOperation;
+    const normalTravel = Math.ceil(10 * 1.5) + 15;
+    assert.equal(op.choice.travel, normalTravel * 2, "the budget body's slower travel is doubled");
+
+    const short = singleMeleeDispatchWorld(1350, 145);
+    short.ctx.OuterInvaderPlan.choose = () => budgetPlan;
+    short.ctx.OuterInvaderDefense.dispatch(short.roomName, short.home, short.room, short.makeTasks);
+    assert.equal(short.world.spawnCalls.length, 0,
+        "a deadline that fits normal travel but not doubled budget travel must block dispatch");
+    assert.equal(short.ctx.Memory.rooms[short.roomName].outerInvaderOperation.choice.travel, normalTravel * 2);
+}
+
+// Plan labels and legacy metadata are not authorization to violate 1:1 MOVE.
+{
+    const body = [...Array(10).fill(C.ATTACK), C.HEAL, ...Array(6).fill(C.MOVE)];
+    for (const plan of [
+        {key:"mislabelled-budget", kind:"ranged", bodies:[body], rounds:8,
+            meleeBudget:{fullCost:1600, travelFactor:2}},
+        {key:"stale-slow-melee", kind:"melee", bodies:[body], rounds:8},
+    ]) {
+        const f = singleMeleeDispatchWorld(1350);
+        f.ctx.OuterInvaderPlan.choose = () => plan;
+        f.ctx.OuterInvaderDefense.dispatch(f.roomName, f.home, f.room, f.makeTasks);
+        assert.equal(f.world.spawnCalls.length, 0, `${plan.key} must not bypass the plain-speed gate`);
+    }
+}
+
+// Capacity selects and caches a normal plan; transient energy shortage waits
+// for regeneration instead of treating current energy as a new capacity.
+{
+    const f = singleMeleeDispatchWorld(2000);
+    const body = [...Array(10).fill(C.ATTACK), C.HEAL, ...Array(11).fill(C.MOVE)];
+    const plan = {key:"normal-melee", kind:"melee", bodies:[body], rounds:8};
+    let chooseCalls = 0;
+    f.ctx.OuterInvaderPlan.choose = (_units, capacity) => {
+        chooseCalls++;
+        assert.equal(capacity, 2000);
+        return plan;
+    };
+    f.home.currentEnergyAvailable = f.home.energyAvailable = 1500;
+    f.ctx.OuterInvaderDefense.dispatch(f.roomName, f.home, f.room, f.makeTasks);
+    assert.equal(f.world.spawnCalls.length, 0, "temporary energy below body cost should wait");
+    nextTick(f.ctx);
+    f.ctx.OuterInvaderDefense.dispatch(f.roomName, f.home, f.room, f.makeTasks);
+    assert.equal(chooseCalls, 1, "temporary energy must not rerate the capacity-selected plan");
+    assert.equal(f.ctx.Memory.rooms[f.roomName].outerInvaderOperation.choice.plan, plan);
+    assert.equal(f.world.spawnCalls.length, 0);
 }
 
 console.log("outer Invader operation regressions passed");

@@ -1826,6 +1826,19 @@ function defenceGateFixture(defenders) {
     mover.memory.role = "harvestEnergyKeeper";
     S.defenseStep(mover, {}, 1);
     assert.equal(steps,1,"the shared worker retreat still uses the original throttle");
+
+    vm.runInNewContext(read("strategy_outerInvaderPlan.js"),ctx);
+    const fullMelee=Array(11).fill(CONSTANTS.MOVE).concat(Array(10).fill(CONSTANTS.ATTACK),CONSTANTS.HEAL);
+    const matchup=[{hits:1000,attack:60,ranged:20,heal:0,toughness:0.7,extraArmor:86}];
+    const fast=S.fitOuterDefenseBody({body:fullMelee},1600,()=>matchup);
+    const budget=S.fitOuterDefenseBody({body:fullMelee},1350,()=>matchup);
+    assert.equal(fast.meleeBudget,undefined,"full room capacity fits the undowngraded defender");
+    assert.equal(count(budget.body,CONSTANTS.MOVE),6);
+    assert.equal(count(budget.body,CONSTANTS.ATTACK),10);
+    assert.equal(count(budget.body,CONSTANTS.HEAL),1);
+    const unseen=S.fitOuterDefenseBody({body:fullMelee},1350);
+    assert.equal(unseen.meleeBudget,undefined,"unknown enemies never authorize the slow body");
+    assertMobileCapped(unseen.body,1350,"unseen budget fallback");
 }
 
 console.log("outer hauler body / defence gate checks passed");

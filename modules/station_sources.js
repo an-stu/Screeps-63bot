@@ -1716,9 +1716,9 @@ Creep.prototype.harvestEnergyOuterCarryRoadBuilder = function () {
         });
         if (canBuild && onRoadPath && !this.pos.isBorder()
             && !pro.outerRoadContainerTile(this.room, this.pos.x, this.pos.y)) {
-            let blocked = this.pos.lookFor(LOOK_STRUCTURES).find(s => s.structureType != STRUCTURE_ROAD);
-            if (!blocked) {
-                let road = this.pos.lookFor(LOOK_STRUCTURES).filter(e => e.structureType == STRUCTURE_ROAD).head();
+            const structures = this.pos.lookFor(LOOK_STRUCTURES);
+            if (pro.outerRoadCanShareTile(structures)) {
+                let road = structures.find(e => e.structureType == STRUCTURE_ROAD);
                 if (road) {
                     if (road.hits < road.hitsMax / 10 * 9) {
                         this.$repair(road)
@@ -2295,7 +2295,7 @@ let pro = {
         // 中间九房的 source keeper 是满配 50 部件（约 5000 血，贴身时近战+远程
         // 合计约 400/发）。上面是按「当前看得见的那几只、且按 dis=2 只算远程」
         // 估的体型，实战一贴身就会奶量不足被反杀 —— 实测算出来只有
-        // 16 ATTACK + 5 HEAL，而满血打赢 keeper 的是 22 ATTACK + 11 HEAL。
+        // 16 ATTACK + 5 HEAL，常驻模板保留了 22 ATTACK 作为贴身输出底线。
         // 所以入侵房（isInvader）一律不低于手工调好的 bigBody。
         if (isInvader) {
             let big = meleeBody().body;
@@ -2303,12 +2303,16 @@ let pro = {
         }
         return {body: body, boostRes: boostRes};
     },
-    fitOuterDefenseBody(cfg, capacity) {
+    fitOuterDefenseBody(cfg, capacity, meleeTargets) {
         const body = cfg?.body;
         if (!body?.length || body.length > 50 || body.filter(type => type === MOVE).length * 2 < body.length) return null;
         if (!Number.isFinite(capacity)) return cfg;
         const cost = parts => parts.reduce((total,type) => total + (BODYPART_COST[type] ?? Infinity),0);
         if (cost(body) <= capacity) return cfg;
+        if (meleeTargets && !body.includes(RANGED_ATTACK) && !Object.keys(cfg.boostRes||{}).length) {
+            const fit=global.OuterInvaderPlan?.fitMelee?.(body,capacity,meleeTargets());
+            if (fit) return {...cfg,...fit};
+        }
         if (cfg.kind === "rangedKiter") {
             let ra = 2, heal = 3;
             const price = () => ra * (BODYPART_COST[RANGED_ATTACK] + BODYPART_COST[MOVE])
@@ -2469,6 +2473,12 @@ let pro = {
         return s.structureType == STRUCTURE_ROAD
             || s.structureType == STRUCTURE_CONTAINER
             || (s.structureType == STRUCTURE_RAMPART && s.my);
+    },
+    // A road can be built and repaired under our own rampart. Containers
+    // and every other built structure retain their original exclusions.
+    outerRoadCanShareTile(structures) {
+        return structures.every(s => s.structureType === STRUCTURE_ROAD
+            || s.structureType === STRUCTURE_RAMPART && s.my);
     },
     outerRoadTileWalkable(structures) {
         // 判据就一句：**把可走的建筑滤掉，只要还剩东西，这格就站不上人**。
@@ -3252,7 +3262,8 @@ let pro = {
                 roomSites[p.roomName] = room.find(FIND_MY_CONSTRUCTION_SITES).length;
             }
             if (roomSites[p.roomName] >= OUTER_ROAD_SITE_ROOM_LIMIT) continue;
-            if (room.lookForAt(LOOK_STRUCTURES, p.x, p.y).length) continue;          // 已有建筑（含路）
+            const structures = room.lookForAt(LOOK_STRUCTURES,p.x,p.y);
+            if (!pro.outerRoadCanShareTile(structures) || structures.some(s=>s.structureType===STRUCTURE_ROAD)) continue;
             if (room.lookForAt(LOOK_CONSTRUCTION_SITES, p.x, p.y).length) continue;
             if (pro.roadBlockedByBlueprint({ roomName: p.roomName, x: p.x, y: p.y })) continue;
             if (room.createConstructionSite(p.x, p.y, STRUCTURE_ROAD) == OK) {
@@ -3293,6 +3304,20 @@ let pro = {
                     });
                 }
             });
+        }
+        // Other mines can share this home room or corridor. They are not
+        // siblings in Memory.rooms; whitelist their routes on the rooms we
+        // are about to clean, without widening the cleanup itself.
+        for (const [mine,mem] of Object.entries(Memory.rooms||{})) {
+            if (mine===data.roomName || !mem?.[pro.stationName]) continue;
+            for (const station of Object.values(mem[pro.stationName])) {
+                const str=station?.roadPathStr;
+                const sep=typeof str==="string" ? str.indexOf(";") : -1;
+                if (sep<0 || !str.slice(0,sep).split(",").some(name=>rooms[name])) continue;
+                for (const p of pro.getOuterRoadPath(station)||[]) {
+                    if (rooms[p.roomName]) route[p.roomName+":"+p.x+":"+p.y]=true;
+                }
+            }
         }
         Object.keys(rooms).forEach(roomName => {
             let room = Game.rooms[roomName];
@@ -3517,13 +3542,17 @@ let pro = {
             || pro.outerInvaderDuoFighter(roomName,state)) return null;
         const data = Object.values(Memory.rooms[roomName]?.[pro.stationName] || {}).find(e => e?.id);
         if (!data) return null;
-        const body = ManagerCreeps.calcBodyPart([[MOVE,11],[ATTACK,10],[HEAL,1]]);
-        const rounds = pro.outerInvaderDuoFightTicks(duo.targets, body.map(type => ({type,hits:100})), body.length * 100);
-        const travel = data.keeperTravelTime || data.pathTime || Game.map.getRoomLinearDistance(spawnRoom.name,roomName) * 50;
+        const fullBody = ManagerCreeps.calcBodyPart([[MOVE,11],[ATTACK,10],[HEAL,1]]);
+        const capacity = spawnRoom.getEnergyCapacityAvailable?.() ?? spawnRoom.energyCapacityAvailable;
+        const fit = global.OuterInvaderPlan?.fitMelee?.(fullBody,capacity,duo.targets);
+        const body = fit?.body || fullBody;
+        const rounds = fit?.rounds || pro.outerInvaderDuoFightTicks(duo.targets, body.map(type => ({type,hits:100})), body.length * 100);
+        const travel = (data.keeperTravelTime || data.pathTime || Game.map.getRoomLinearDistance(spawnRoom.name,roomName) * 50)
+            * (fit?.meleeBudget.travelFactor || 1);
         if (!rounds || Game.time + body.length * 3 + travel + rounds + 10 >= duo.until) return null;
         const cost = body.reduce((n,p) => n + BODYPART_COST[p], 0);
         const budget = spawnRoom.currentEnergyAvailable ?? spawnRoom.energyAvailable;
-        if (!(budget >= cost)) return null;
+        if (Number.isFinite(capacity) && capacity < cost || !(budget >= cost)) return null;
         const tasks = pro.generatorOuterHarDefenseTask(data,{invaderDuoSpawn:true,invaderDuoKey:duo.key});
         const name = StationHive.trySpawn(spawnRoom,spawnRoom.name,body,"outerHarvestDefenser",tasks);
         if (name) state.duoSent = name;
@@ -4188,9 +4217,7 @@ let pro = {
             // 提前补回来，而不是等它烂到 0 消失（那时这一格是真的"没有路"）。
             if (road && road.hits >= road.hitsMax * OUTER_ROAD_KEEP_HITS) continue; // 已有健康的路
             if (road) { data.roadComplete = false; return false; }
-            // 被「可走建筑」（容器 / 己方 rampart）占位：不需要也不该再铺路
-            // （rampart 上不能盖路）。判定与代价矩阵同一份，见 outerRoadTileWalkable。
-            if (structures.length && pro.outerRoadTileWalkable(structures)) continue;
+            // 容器在上面已跳过；单独的己方 rampart 可以叠路，不能算完工。
             if (pro.outerRoadSourceContainerTileSet(room).has(p.x + ":" + p.y)) continue;
             data.roadComplete = false;
             return false;
@@ -4223,7 +4250,7 @@ let pro = {
         }
         return cnt;
     },
-    /** 蓝图保护：该位置规划了非道路建筑则不修路 */
+    /** 蓝图保护：排除冲突建筑。保护用 rampart 可叠加在道路上。 */
     roadBlockedByBlueprint(pos) {
         let room = Game.rooms[pos.roomName];
         if (!room) return false;
@@ -4232,7 +4259,7 @@ let pro = {
         if (!room._plannedBlockedSet) {
             room._plannedBlockedSet = new Set();
             for (let type in room.memory.structMap) {
-                if (type == 'road' || type == 'container') continue;
+                if (type == 'road' || type == 'container' || type == 'rampart') continue;
                 pro.structMapPositions(room.memory.structMap[type]).forEach(p => {
                     room._plannedBlockedSet.add((p.x != undefined ? p.x : p[0]) + ":" + (p.y != undefined ? p.y : p[1]));
                 });
@@ -6403,11 +6430,28 @@ let pro = {
             front.memory.replaceRequestAt = Game.time;
         }
 
-        // Read the true energy capacity, then fit combat parts without
-        // ever selling off the MOVE needed for full speed on plain tiles.
+        // This is max room capacity, not a temporary partly filled hive.
+        // Only a current, bounded NPC matchup may authorize a slower melee body.
         const defenseCapacity = spawnRoom.getEnergyCapacityAvailable?.() ?? spawnRoom.energyCapacityAvailable;
-        const cfg = pro.fitOuterDefenseBody(pro.getOuterHarDefenseBodyConfig(isInvader,harRoom,targetName),defenseCapacity);
+        let melee;
+        const meleeTargets = harRoom && (() => {
+            const live=pro.defenseHostiles(harRoom);
+            if(live.some(c=>!["Invader","Source Keeper"].includes(c.owner?.username)||!c.body?.length)
+                || pro.defenseHostileStructures(harRoom).some(s=>
+                    [STRUCTURE_TOWER,STRUCTURE_RAMPART,STRUCTURE_INVADER_CORE].includes(s.structureType))) return null;
+            melee=live;
+            return live.map(pro.outerInvaderDuoStats);
+        });
+        const cfg = pro.fitOuterDefenseBody(pro.getOuterHarDefenseBodyConfig(isInvader,harRoom,targetName),
+            defenseCapacity,meleeTargets);
         if (!cfg) return;
+        if(cfg.meleeBudget) {
+            const ttl=Math.min(...melee.filter(c=>c.owner.username==="Invader")
+                .map(c=>Number.isFinite(c.ticksToLive)?c.ticksToLive:0));
+            const travel=(data.keeperTravelTime||data.pathTime
+                || Game.map.getRoomLinearDistance(spawnRoom.name,targetName)*50+25)*cfg.meleeBudget.travelFactor;
+            if(!(cfg.body.length*3+travel+cfg.rounds+35<ttl)) return;
+        }
         // 出生即定岗：接替兵**继承**被接替者的岗位（它接的就是这个岗），补员兵挑
         // 当时人最少的那组。岗位连同「离这组窝最近的矿点」一起写进任务，见
         // outerDefenseAssignmentForSpawn / generatorOuterHarDefenseTask。

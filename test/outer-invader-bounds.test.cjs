@@ -70,3 +70,15 @@ test("dual melee and melee with maximum documented support survive hit-back with
         assert.ok(result.low > validated.bodies[0].length*35);
     }
 });
+
+test("a 930-energy melee fallback keeps all attack through hit-back without self-healing",()=>{
+    const enemies=[{[A]:1,[R]:1}];
+    const validated=plan(enemies,930);
+    assert.ok(validated?.meleeBudget);
+    assert.equal(ctx.OuterInvaderPlan.cost(validated.bodies[0]),930);
+    assert.equal(validated.bodies[0].filter(p=>p===M).length,4);
+    assert.equal(validated.bodies[0].filter(p=>p===A).length,6);
+    const result=fight(validated.bodies[0],enemies,{melee:true});
+    assert.equal(result.won,true);
+    assert.ok(result.low>validated.bodies[0].length*35,"still above the retreat threshold");
+});
