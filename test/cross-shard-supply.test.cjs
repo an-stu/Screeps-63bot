@@ -45,6 +45,7 @@ function load({shard = "shard3", time = 100, now = NOW, routes = {}, intel = nul
             shardData:{shard2:{[INTEL_KEY]:intel}},
             publishSupplyIntel(snapshot) { world.published.push(snapshot); },
         },
+        StationDefense: {repairWorkerBoost(room) { return room.repairBoost === true; }},
         StrategyResourceBalance: {freightBudget(_from, _to, _resource, amount) { return amount; }},
     };
     ctx.global = ctx;
@@ -52,7 +53,7 @@ function load({shard = "shard3", time = 100, now = NOW, routes = {}, intel = nul
     return {ctx, world};
 }
 
-function makeRoom(name, {terminal = {}, storage = {}, spawn = true} = {}) {
+function makeRoom(name, {terminal = {}, storage = {}, spawn = true, factory = false, repairBoost = false} = {}) {
     const termStore = Object.assign({}, terminal);
     termStore.getFreeCapacity = function () {
         const used = Object.values(termStore).reduce((sum, value) => sum + (typeof value === "number" ? value : 0), 0);
@@ -71,6 +72,8 @@ function makeRoom(name, {terminal = {}, storage = {}, spawn = true} = {}) {
         my:true,
         terminal:terminalObject,
         storage:{store},
+        factory:factory ? {my:true, isActive() { return true; }} : undefined,
+        repairBoost,
         spawn:spawn ? [{}] : [],
         find() { return []; },
     };
@@ -92,7 +95,106 @@ function intel(demand, gateways, at = NOW) {
 
     assert.equal(world.published.length, 1, "shard 2 publishes its scheduled supply snapshot");
     assert.ok(!world.published[0].demand.some(row => row.resource === "XGH2O"),
-        "combined XGH2O inventory exactly covers both rooms' combined target");
+        "combined XGH2O inventory exceeds both rooms' 900-unit targets");
+}
+
+// Common boost demand leads the published priorities: LH2O/GH2O are priority
+// 6, everyday LH/GH are priority 5, and XGH2O remains a 900-unit T3 policy.
+{
+    const room = makeRoom("E41S31", {factory:true});
+    const {ctx, world} = load({shard:"shard2", terminals:[room]});
+    ctx.StrategyCrossShardSupply.exec();
+
+    const demand = world.published[0].demand;
+    const byResource = Object.fromEntries(demand.map(row => [row.resource, row]));
+    assert.deepEqual([byResource.LH2O.shortage, byResource.LH2O.score], [1200, 6],
+        "one developed room publishes the 1200 LH2O target at priority 6");
+    assert.deepEqual([byResource.GH2O.shortage, byResource.GH2O.score], [1500, 6],
+        "one developed room publishes the 1500 GH2O target at priority 6");
+    assert.deepEqual([byResource.LH.shortage, byResource.LH.score], [1200, 5],
+        "LH keeps its 1200 target at priority 5");
+    assert.deepEqual([byResource.GH.shortage, byResource.GH.score], [2500, 5],
+        "GH keeps its 2500 target at priority 5");
+    assert.deepEqual([byResource.XGH2O.shortage, byResource.XGH2O.score], [900, 3],
+        "XGH2O remains a supported 900-unit destination policy");
+    for (const resource of ["L", "alloy", "XLH2O", "XGH2O"]) {
+        assert.ok(demand.findIndex(row => row.resource === "LH2O") < demand.findIndex(row => row.resource === resource),
+            `LH2O demand ranks ahead of ${resource}`);
+        assert.ok(demand.findIndex(row => row.resource === "GH2O") < demand.findIndex(row => row.resource === resource),
+            `GH2O demand ranks ahead of ${resource}`);
+    }
+}
+
+// Factory buffers are opportunistic: even an empty factory cannot overtake a
+// barely actionable compound shortage (the 250 minimum batch).
+{
+    const room = makeRoom("E41S31", {terminal:{LH2O:950}, factory:true});
+    const {ctx, world} = load({shard:"shard2", terminals:[room]});
+    ctx.StrategyCrossShardSupply.exec();
+    const demand = world.published[0].demand;
+    const lh2o = demand.findIndex(row => row.resource === "LH2O");
+    const alloy = demand.findIndex(row => row.resource === "alloy");
+    assert.equal(demand[lh2o].shortage, 250, "LH2O is just actionable at the minimum batch");
+    assert.ok(lh2o >= 0 && alloy > lh2o, "zero-stock factory demand stays below LH2O");
+}
+
+// Shard 2 can redistribute globally sufficient everyday boosts locally. It
+// sends one batch at most, and each donor retains its own per-room target.
+{
+    const targets = {LH:1200, LH2O:1200, GH2O:1500, GH:2500};
+    for (const [resource, target] of Object.entries(targets)) {
+        const donor = makeRoom("E41S31", {terminal:{[resource]:2 * target}});
+        const receiver = makeRoom("E42S31");
+        const {ctx, world} = load({shard:"shard2", time:100, terminals:[donor, receiver]});
+        ctx.StrategyCrossShardSupply.exec();
+
+        assert.equal(world.sends.length, 1, `${resource} balance is one local send per scheduled tick`);
+        assert.equal(world.sends[0].resource, resource);
+        assert.ok(world.sends[0].amount <= 1250 && world.sends[0].amount >= 250,
+            `${resource} balancing stays within the 250–1250 batch bounds`);
+        assert.equal(world.sends[0].from, donor.name);
+        assert.equal(world.sends[0].to, receiver.name);
+        assert.ok(donor.terminal.store[resource] >= target,
+            `${resource} donor retains its ${target}-unit per-room target`);
+        assert.ok(!world.published[0].demand.some(row => row.resource === resource),
+            `global ${resource} sufficiency creates no import demand`);
+    }
+
+    const donor = makeRoom("E41S31", {terminal:{LH:2450, LH2O:2450, GH2O:3000, GH:5000}});
+    const receiver = makeRoom("E42S31");
+    const {ctx, world} = load({shard:"shard2", time:100, terminals:[donor, receiver]});
+    ctx.StrategyCrossShardSupply.exec();
+    assert.equal(world.sends.length, 1, "multiple eligible boosts still produce at most one local send");
+    assert.equal(world.sends[0].resource, "LH", "local balancing follows its fixed boost order");
+    assert.ok(world.sends[0].amount <= 1250);
+
+    const offCadence = makeRoom("E41S31", {terminal:{LH:2450}});
+    const offCadenceTarget = makeRoom("E42S31");
+    const offCadenceRun = load({shard:"shard2", time:120, terminals:[offCadence, offCadenceTarget]});
+    offCadenceRun.ctx.StrategyCrossShardSupply.exec();
+    assert.equal(offCadenceRun.world.sends.length, 0, "local balancing waits for the 100-tick cadence");
+
+    const originDonor = makeRoom("E41S31", {terminal:{LH:2450}});
+    const originTarget = makeRoom("E42S31");
+    const originRun = load({shard:"shard3", time:100, terminals:[originDonor, originTarget]});
+    originRun.ctx.StrategyCrossShardSupply.exec();
+    assert.equal(originRun.world.sends.length, 0, "local boost balancing is shard-2-only");
+}
+
+// The special shard-2 repair room wins the LH balancing queue even when a
+// different room has less LH and therefore a larger raw deficit.
+{
+    const donor = makeRoom("E41S31", {terminal:{LH:2500}});
+    const boosted = makeRoom("E42S31", {terminal:{LH:800}, repairBoost:true});
+    const lower = makeRoom("E43S31");
+    const {ctx, world} = load({shard:"shard2", time:100, terminals:[donor, boosted, lower]});
+    ctx.StrategyCrossShardSupply.exec();
+
+    assert.equal(world.sends.length, 1);
+    assert.equal(world.sends[0].resource, "LH");
+    assert.equal(world.sends[0].to, boosted.name,
+        "repair-boost room ranks ahead of a room with less LH");
+    assert.equal(lower.terminal.store.LH || 0, 0, "the lower-stock ordinary room does not jump the boosted room");
 }
 
 // On shard 3, route selection uses the nearest portal pair, then stages stock
@@ -142,6 +244,41 @@ function intel(demand, gateways, at = NOW) {
     assert.deepEqual(jobs.map(job => job.resource).sort(), ["L", "XGH2O"], "highest-priority deficits are selected first");
     assert.ok(jobs.every(job => job.lifetime === true), "automatic jobs are replenished over one courier lifetime");
     assert.ok(jobs.every(job => !Object.hasOwn(job, "amount")), "automatic lifetime jobs have no fixed total amount");
+}
+
+// Existing in-flight lifetime jobs are not replaced by newly ranked boost
+// demand. With one slot free, the first resource in the snapshot order opens.
+{
+    const portal = "E40S30";
+    const remoteDemand = [
+        {resource:"GH2O", shortage:1500}, {resource:"LH2O", shortage:1200},
+        {resource:"L", shortage:3000}, {resource:"alloy", shortage:1000},
+    ];
+    const makeLifetime = resource => ({supply:true, lifetime:true, originShard:"shard3",
+        sourceRoom:"E41S31", targetRoom:"E42S31", returnRoom:portal, resource,
+        enabled:true, done:false, inFlight:{hauler:{loaded:1}}, path:[{x:14,y:8}]});
+    const remote = intel(remoteDemand, {E40S30:{room:"E42S31", distance:1, free:10000}});
+
+    const hub = makeRoom("E41S31", {terminal:{LH2O:5000, GH2O:5000}});
+    const full = load({terminals:[hub], intel:remote});
+    const oh = makeLifetime("OH"), gh = makeLifetime("GH");
+    full.ctx.Memory.crossShardHauls = {"supply:OH":oh, "supply:GH":gh};
+    full.ctx.StrategyCrossShardSupply.exec();
+    assert.strictEqual(full.ctx.Memory.crossShardHauls["supply:OH"], oh,
+        "the first active lifetime remains untouched");
+    assert.strictEqual(full.ctx.Memory.crossShardHauls["supply:GH"], gh,
+        "the second active lifetime remains untouched");
+    assert.equal(Object.keys(full.ctx.Memory.crossShardHauls).length, 2,
+        "newly higher-ranked demand cannot replace a full pair of active lifetimes");
+
+    const oneHub = makeRoom("E41S31", {terminal:{LH2O:5000, GH2O:5000}});
+    const open = load({terminals:[oneHub], intel:remote});
+    open.ctx.Memory.crossShardHauls = {"supply:OH":makeLifetime("OH")};
+    open.ctx.StrategyCrossShardSupply.exec();
+    assert.ok(open.ctx.Memory.crossShardHauls["supply:GH2O"]?.lifetime,
+        "the empty slot opens the first new-tier resource in actual snapshot order");
+    assert.equal(open.ctx.Memory.crossShardHauls["supply:LH2O"], undefined,
+        "the next resource waits when the remaining slot has been filled");
 }
 
 // Actual receipts newer than a snapshot reduce that snapshot's quote once;
@@ -223,21 +360,23 @@ function intel(demand, gateways, at = NOW) {
 }
 
 // Import receipts add a bounded terminal quota. Distribution spends only that
-// quota from the hub terminal (never from storage), and cannot send it twice.
+// quota from the hub terminal (never from storage), takes precedence over a
+// scheduled LH rebalance, and cannot send the quota twice.
 {
-    const hub = makeRoom("E41S31", {terminal:{XGH2O:4000}, storage:{XGH2O:5000}});
+    const hub = makeRoom("E41S31", {terminal:{GH:4000, LH:2450}, storage:{GH:5000}});
     const target = makeRoom("E42S31");
-    const {ctx, world} = load({shard:"shard2", terminals:[hub, target]});
-    ctx.StrategyCrossShardSupply.recordDelivery(hub.name, "XGH2O", 1250);
-    assert.equal(ctx.Memory.crossShardSupply.incoming[hub.name].XGH2O.amount, 1250);
+    const {ctx, world} = load({shard:"shard2", time:100, terminals:[hub, target]});
+    ctx.StrategyCrossShardSupply.recordDelivery(hub.name, "GH", 1250);
+    assert.equal(ctx.Memory.crossShardSupply.incoming[hub.name].GH.amount, 1250);
 
     ctx.StrategyCrossShardSupply.exec();
     assert.equal(world.sends.length, 1, "the receipt quota is distributed once");
-    assert.deepEqual(world.sends[0], {from:hub.name, to:target.name, resource:"XGH2O", amount:1250});
-    assert.equal(hub.terminal.store.XGH2O, 2750, "only terminal stock is spent");
-    assert.equal(hub.storage.store.XGH2O, 5000, "storage inventory is untouched");
-    assert.equal(target.terminal.store.XGH2O, 1250);
-    assert.equal(ctx.Memory.crossShardSupply.incoming[hub.name].XGH2O.amount, 0,
+    assert.deepEqual(world.sends[0], {from:hub.name, to:target.name, resource:"GH", amount:1250});
+    assert.equal(hub.terminal.store.GH, 2750, "only terminal stock is spent");
+    assert.equal(hub.storage.store.GH, 5000, "storage inventory is untouched");
+    assert.equal(target.terminal.store.GH, 1250);
+    assert.equal(target.terminal.store.LH || 0, 0, "the proactive LH transfer is skipped after a receipt send");
+    assert.equal(ctx.Memory.crossShardSupply.incoming[hub.name].GH.amount, 0,
         "successful local distribution consumes the import quota");
 
     ctx.Game.time += 20;

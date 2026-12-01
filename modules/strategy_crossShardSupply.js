@@ -10,6 +10,7 @@ const MIN_BATCH = 250;
 const MAX_COURIERS = 2;
 const TERMINAL_HEADROOM = BATCH * MAX_COURIERS;
 const MAX_RECENT_RECEIPTS = 24;
+const LOCAL_BOOST_BALANCE = ["LH","LH2O","GH2O","GH"];
 const PORTALS = {
     E50S30: {shard3:[15,5], shard2:[42,27]},
     E40S30: {shard3:[14,8], shard2:[30,37]},
@@ -21,15 +22,21 @@ const PORTALS = {
 // Energy is deliberately omitted: 1,250 per crossing is not useful for bulk energy.
 // Factory and power-spawn buffers count only rooms that can actually consume them.
 const POLICIES = [
-    ["XGH2O", 2000, 3000, 6], ["L", 3000, 3000, 5], ["G", 1800, 3000, 4],
-    ...["H","O","U","K","Z","X"].map(r => [r, 3000, 3000, 4]),
-    ["OH", 1200, 1200, 3], ["GH", 2500, 3000, 3], ["GH2O", 1200, 3000, 3],
-    ...["XZHO2","XLHO2","XGHO2","XKHO2","XUH2O","XZH2O","XUHO2","XLH2O"]
+    // The normal builder/upgrader code uses T1/T2. Keep T3 as a small
+    // reserve rather than displacing the boosts those creeps actually use.
+    ["LH2O", 1200, 3000, 6], ["GH2O", 1500, 3000, 6],
+    ["LH", 1200, 3000, 5], ["GH", 2500, 3000, 5],
+    ...["XZHO2","XLHO2","XGHO2","XKHO2","XUH2O","XZH2O"]
+        .map(r => [r, 900, 3000, 4]),
+    ...["XLH2O","XGH2O","XUHO2","XKH2O"]
         .map(r => [r, 900, 3000, 3]),
+    ["L", 3000, 3000, 4], ["G", 1800, 3000, 4],
+    ...["H","O","U","K","Z","X"].map(r => [r, 3000, 3000, 3]),
+    ["OH", 1200, 1200, 3],
     ["ops", 1200, 2000, 2], ["power", 1800, 3000, 2, "powerSpawn"],
     ...["battery","alloy","wire","cell","condensate","composite","crystal","liquid",
         "oxidant","reductant","purifier","utrium_bar","lemergium_bar","zynthium_bar","keanium_bar"]
-        .map(r => [r, 1000, 1000, 2, "factory"]),
+        .map(r => [r, 1000, 1000, 1, "factory"]),
 ];
 const POLICY = Object.fromEntries(POLICIES.map(row => [row[0], row]));
 const routeCache = {};
@@ -122,7 +129,11 @@ function demands(terminals) {
         const shortage = wanted - current;
         if (shortage >= MIN_BATCH) result.push({resource, shortage, score:weight * shortage / wanted});
     }
-    return result.sort((a,b) => b.score - a.score || a.resource.localeCompare(b.resource));
+    // Factory buffers are opportunistic: even a completely empty commodity
+    // buffer should not jump a real T1/T2, combat or raw-mineral shortage.
+    const factory = row => POLICY[row.resource][4] === "factory" ? 1 : 0;
+    return result.sort((a,b) => factory(a) - factory(b)
+        || b.score - a.score || a.resource.localeCompare(b.resource));
 }
 
 function readIntel() {
@@ -131,14 +142,14 @@ function readIntel() {
         && Date.now() - intel.at < SNAPSHOT_MAX_AGE ? intel : null;
 }
 
-function send(from, to, resource, limit, headroom) {
+function send(from, to, resource, limit, headroom, description = "cross-shard supply") {
     const terminal = from.terminal;
     if (terminal.cooldown || terminal._send) return 0;
     const space = Math.max(0, free(to.terminal) - headroom - (to._crossShardSupplyIncoming || 0));
     const amount = Math.floor(StrategyResourceBalance.freightBudget(from, to.name, resource, Math.min(
         limit, terminal.store[resource] || 0, space
     )));
-    if (amount < MIN_BATCH || terminal.send(resource, amount, to.name, "cross-shard supply") !== OK) return 0;
+    if (amount < MIN_BATCH || terminal.send(resource, amount, to.name, description) !== OK) return 0;
     to._crossShardSupplyIncoming = (to._crossShardSupplyIncoming || 0) + amount;
     return amount;
 }
@@ -234,6 +245,7 @@ function reconcile(local, terminals, intel) {
 }
 
 function distribute(terminals, incoming) {
+    let transferred = false;
     for (const [gatewayName, cargo] of Object.entries(incoming)) {
         const gateway = terminals.find(room => room.name === gatewayName);
         if (!gateway) { delete incoming[gatewayName]; continue; }
@@ -252,10 +264,39 @@ function distribute(terminals, incoming) {
             if (!targets.length) { delete cargo[resource]; continue; }
             for (const {room, need} of targets) {
                 const sent = send(gateway, room, resource, Math.min(have, need), TERMINAL_HEADROOM);
-                if (sent) { entry.amount -= sent; break; }
+                if (sent) { entry.amount -= sent; transferred = true; break; }
             }
         }
         if (!Object.keys(cargo).length) delete incoming[gatewayName];
+    }
+    return transferred;
+}
+
+// Global sufficiency must not leave an individual room without its everyday
+// boost. Use one small within-shard transfer on the existing snapshot cadence;
+// cargo already tracked by distribute() is reserved for that path.
+function balanceLocalBoosts(terminals, incoming) {
+    for (const resource of LOCAL_BOOST_BALANCE) {
+        const target = POLICY[resource][1];
+        const balances = terminals.map(room => {
+            const held = stock(room, resource);
+            const committed = incoming?.[room.name]?.[resource]?.amount || 0;
+            return {room, need:target - held, spare:Math.min(room.terminal.store[resource] || 0,
+                held - target - committed)};
+        });
+        const donors = balances.filter(b => b.spare >= MIN_BATCH
+            && !b.room.terminal.cooldown && !b.room.terminal._send);
+        if (!donors.length) continue;
+        const repair = room => resource === "LH" && global.StationDefense?.repairWorkerBoost?.(room) === true;
+        const targets = balances.filter(b => b.need >= MIN_BATCH).sort((a,b) =>
+            Number(repair(b.room)) - Number(repair(a.room)) || b.need - a.need
+            || a.room.name.localeCompare(b.room.name));
+        for (const to of targets) {
+            const ranked = donors.map(b => ({...b,distance:Game.map.getRoomLinearDistance(b.room.name,to.room.name)}))
+                .sort((a,b) => a.distance - b.distance || b.spare - a.spare || a.room.name.localeCompare(b.room.name));
+            for (const from of ranked) if (send(from.room,to.room,resource,
+                Math.min(BATCH,from.spare,to.need),TERMINAL_HEADROOM,"local boost balance")) return;
+        }
     }
 }
 
@@ -276,16 +317,19 @@ global.StrategyCrossShardSupply = {
             return;
         }
         if (shard === DESTINATION) {
-            if (Game.time % SNAPSHOT_INTERVAL === 0
-                || !ManagerCrossShard.localShardData?.[ManagerCrossShard.SUPPLY_INTEL_KEY]) {
-                const terminals = rooms();
+            const scheduled = Game.time % SNAPSHOT_INTERVAL === 0;
+            const publish = scheduled || !ManagerCrossShard.localShardData?.[ManagerCrossShard.SUPPLY_INTEL_KEY];
+            const incoming = local.incoming && Object.keys(local.incoming).length ? local.incoming : null;
+            const terminals = publish || incoming ? rooms() : null;
+            if (publish) {
                 const ends = gateways(terminals, DESTINATION, ORIGIN);
                 for (const hub of Object.values(ends)) hub.free = free(Game.rooms[hub.room].terminal);
                 ManagerCrossShard.publishSupplyIntel({at:Date.now(), gateways:ends, demand:demands(terminals),
                     couriers:Object.values(Game.creeps).filter(c => c.memory.role === "crossShardHauler"
                         && c.memory.tasks?.some(t => t.supply)).map(c => c.name)});
             }
-            if (local.incoming && Object.keys(local.incoming).length) distribute(rooms(), local.incoming);
+            const delivered = incoming && distribute(terminals,incoming);
+            if (scheduled && !delivered) balanceLocalBoosts(terminals,incoming);
         } else {
             const intel = readIntel();
             if (Game.time % SNAPSHOT_INTERVAL === 0 || (!local.route && intel && local.lastIntelAt !== intel.at)) {
