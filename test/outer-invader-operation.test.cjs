@@ -131,6 +131,7 @@ function invader(id, x, y, unit, roomName) {
             ranged: unit.ranged ?? counts.r * 10,
             heal: unit.heal ?? counts.h * 12,
             boosts: unit.boosts || [],
+            until: unit.until,
         },
         pos: makePos(x, y, roomName),
     };
@@ -225,33 +226,245 @@ function makeDefenseTask(call) { return call.tasks[0]; }
         "after the member is really gone, settle it instead of recycling future spawns");
 }
 
-// An operation that expired before contact (same roster still alive) gets exactly one retry.
+// Old pure-intel endings may retry the same roster, but dispatch owns the retry
+// and only a successful spawn consumes it. observe() alone must not reopen it.
 {
-    const world = load();
-    const {ctx} = world;
-    const home = makeHome(ctx);
-    const roomName = "E31S30";
-    addSourceMemory(ctx, roomName, home.name);
-    const hostile = invader("inv-x", 13, 10,
-        {a:0, r:1, h:0, m:2, ranged:10, hp:1000, boosts:[], until:ctx.Game.time + 2000}, roomName);
-    const room = makeRoom(roomName, [hostile]);
-    ctx.Game.rooms[roomName] = room;
-    ctx.OuterInvaderDefense.observe(room);
-    const first = ctx.Memory.rooms[roomName].outerInvaderOperation;
-    assert.equal(first.attempt, 1);
-    first.result = "expired-unconfirmed";
-    nextTick(ctx);
-    ctx.OuterInvaderDefense.observe(room);
-    const retried = ctx.Memory.rooms[roomName].outerInvaderOperation;
-    assert.notEqual(retried.id, first.id, "same roster + expired-unconfirmed must start a new operation");
-    assert.equal(retried.attempt, 2, "retry attempt is recorded");
-    assert.equal(retried.result, undefined, "retry operation is active again");
+    for (const result of ["expired-unconfirmed", "intel-expired-or-mixed", "intel-expired", "intel-unavailable"]) {
+        const world = load();
+        const {ctx} = world;
+        const home = makeHome(ctx);
+        const roomName = "E31S30";
+        addSourceMemory(ctx, roomName, home.name);
+        const hostile = invader("inv-x", 13, 10,
+            {a:0, r:1, h:0, m:2, ranged:10, hp:1000, boosts:[], until:ctx.Game.time + 2000}, roomName);
+        const room = makeRoom(roomName, [hostile]);
+        ctx.Game.rooms[roomName] = room;
+        ctx.OuterInvaderDefense.observe(room);
+        const first = ctx.Memory.rooms[roomName].outerInvaderOperation;
+        assert.equal(first.attempt, 1);
+        first.result = result;
+        const oldId = first.id;
+        const makeTasks = (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
+            roomName, outerInvaderOrder:ops.outerInvaderOrder}];
 
-    retried.result = "expired-unconfirmed";
-    nextTick(ctx);
-    ctx.OuterInvaderDefense.observe(room);
-    assert.equal(ctx.Memory.rooms[roomName].outerInvaderOperation.id, retried.id,
-        "only one unconfirmed retry is allowed; no endless respawn waves");
+        // Observation of the same roster is not a dispatch/retry event.
+        nextTick(ctx);
+        ctx.OuterInvaderDefense.observe(room);
+        assert.equal(ctx.Memory.rooms[roomName].outerInvaderOperation.id, oldId,
+            `${result}: observe must not consume a retry`);
+        assert.equal(ctx.Memory.rooms[roomName].outerInvaderOperation.attempt, 1);
+
+        // Use a one-creep plan so repeated same-tick dispatches cannot be
+        // mistaken for the second slot of the same wave.
+        ctx.OuterInvaderPlan.choose = () => ({key:"single", kind:"single", rounds:8,
+            bodies:[[C.MOVE, C.RANGED_ATTACK]]});
+        const spawned = ctx.OuterInvaderDefense.dispatch(roomName, home, room, makeTasks);
+        assert.ok(spawned.name, `${result}: same roster should retry from dispatch`);
+        const retried = ctx.Memory.rooms[roomName].outerInvaderOperation;
+        assert.notEqual(retried.id, oldId, `${result}: a successful retry starts a new operation`);
+        assert.equal(retried.attempt, 2, `${result}: successful retry is recorded`);
+        assert.equal(retried.result, undefined, `${result}: retry operation is active again`);
+        assert.equal(world.spawnCalls.filter(call => call.role === "outerHarvestDefenser").length, 1);
+        ctx.OuterInvaderDefense.dispatch(roomName, home, room, makeTasks);
+        assert.equal(ctx.Memory.rooms[roomName].outerInvaderOperation.id, retried.id,
+            `${result}: repeated same-tick dispatch must not start another retry`);
+        assert.equal(ctx.Memory.rooms[roomName].outerInvaderOperation.attempt, 2);
+        assert.equal(world.spawnCalls.filter(call => call.role === "outerHarvestDefenser").length, 1);
+    }
+}
+
+// Retry gates: the old wave must be gone, the episode must be unengaged, the
+// roster and deadline must still be trustworthy, and a failed spawn must not
+// commit attempt=2.
+{
+    const makeFixture = (roomName, units = [
+        invader("inv-gate", 13, 10,
+            {a:0, r:1, h:0, m:2, ranged:10, hp:1000, boosts:[], until:3000}, roomName),
+    ]) => {
+        const world = load();
+        const {ctx} = world;
+        const home = makeHome(ctx);
+        addSourceMemory(ctx, roomName, home.name);
+        const room = makeRoom(roomName, units);
+        ctx.Game.rooms[roomName] = room;
+        ctx.OuterInvaderDefense.observe(room);
+        return {world, ctx, home, room, roomName,
+            makeTasks: (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
+                roomName, outerInvaderOrder:ops.outerInvaderOrder}],
+        };
+    };
+
+    // A live old defender blocks retry; once it is gone, the next tick can retry.
+    {
+        const f = makeFixture("E31S31");
+        f.ctx.OuterInvaderPlan.choose = () => ({key:"single", kind:"single", rounds:8,
+            bodies:[[C.MOVE, C.RANGED_ATTACK]]});
+        const firstSpawn = f.ctx.OuterInvaderDefense.dispatch(f.roomName, f.home, f.room, f.makeTasks);
+        const old = f.ctx.Memory.rooms[f.roomName].outerInvaderOperation;
+        const oldId = old.id;
+        old.result = "expired-unconfirmed";
+        f.ctx.OuterInvaderDefense.dispatch(f.roomName, f.home, f.room, f.makeTasks);
+        assert.equal(f.world.spawnCalls.length, 1, "a living old defender blocks another wave");
+        assert.equal(f.ctx.Memory.rooms[f.roomName].outerInvaderOperation.id, oldId);
+        delete f.ctx.Game.creeps[firstSpawn.name];
+        nextTick(f.ctx);
+        const retry = f.ctx.OuterInvaderDefense.dispatch(f.roomName, f.home, f.room, f.makeTasks);
+        assert.ok(retry.name, "the same roster may retry after the old team is gone");
+        assert.equal(f.ctx.Memory.rooms[f.roomName].outerInvaderOperation.attempt, 2);
+    }
+
+    // Contact in the previous wave is not an unconfirmed retry candidate.
+    {
+        const f = makeFixture("E31S32");
+        const old = f.ctx.Memory.rooms[f.roomName].outerInvaderOperation;
+        const oldId = old.id;
+        old.result = "intel-expired";
+        old.engaged = true;
+        f.ctx.Memory.outerInvaderHistory.find(row => row.id === old.id).engaged = true;
+        nextTick(f.ctx);
+        f.ctx.OuterInvaderDefense.dispatch(f.roomName, f.home, f.room, f.makeTasks);
+        assert.equal(f.world.spawnCalls.length, 0, "an engaged old operation must not retry");
+        assert.equal(f.ctx.Memory.rooms[f.roomName].outerInvaderOperation.id, oldId);
+        assert.equal(f.ctx.Memory.rooms[f.roomName].outerInvaderOperation.attempt, 1);
+    }
+
+    // A partial/subset roster is not the same encounter; do not retry a pair
+    // operation after one member of the NPC roster has disappeared.
+    {
+        const roomName = "E31S33";
+        const f = makeFixture(roomName, [
+            invader("inv-gate-a", 13, 10,
+                {a:0, r:1, h:0, m:2, ranged:10, hp:1000, boosts:[], until:3000}, roomName),
+            invader("inv-gate-b", 13, 12,
+                {a:0, r:1, h:0, m:2, ranged:10, hp:1000, boosts:[], until:3000}, roomName),
+        ]);
+        const old = f.ctx.Memory.rooms[roomName].outerInvaderOperation;
+        const oldId = old.id;
+        old.result = "expired-unconfirmed";
+        nextTick(f.ctx);
+        f.room.setHostiles([invader("inv-gate-a", 13, 10,
+            {a:0, r:1, h:0, m:2, ranged:10, hp:1000, boosts:[], until:f.ctx.Game.time + 2000}, roomName)]);
+        f.ctx.OuterInvaderDefense.dispatch(roomName, f.home, f.room, f.makeTasks);
+        assert.equal(f.world.spawnCalls.length, 0, "retry requires an exact roster match");
+        assert.equal(f.ctx.Memory.rooms[roomName].outerInvaderOperation.id, oldId);
+        assert.equal(f.ctx.Memory.rooms[roomName].outerInvaderOperation.attempt, 1);
+    }
+
+    // A deadline that is credible but too near for assembly must not consume
+    // the retry or replace the terminal operation.
+    {
+        const f = makeFixture("E31S34");
+        const old = f.ctx.Memory.rooms[f.roomName].outerInvaderOperation;
+        const oldId = old.id;
+        old.result = "intel-expired";
+        nextTick(f.ctx);
+        f.room.setHostiles([invader("inv-gate", 13, 10,
+            {a:0, r:1, h:0, m:2, ranged:10, hp:1000, boosts:[], until:f.ctx.Game.time + 5}, f.roomName)]);
+        f.ctx.OuterInvaderDefense.dispatch(f.roomName, f.home, f.room, f.makeTasks);
+        assert.equal(f.world.spawnCalls.length, 0, "too little TTL must block the retry");
+        assert.equal(f.ctx.Memory.rooms[f.roomName].outerInvaderOperation.id, oldId);
+        assert.equal(f.ctx.Memory.rooms[f.roomName].outerInvaderOperation.attempt, 1);
+        assert.equal(f.ctx.Memory.rooms[f.roomName].outerInvaderOperation.result, "intel-expired");
+    }
+
+    // A busy/failed spawn is not a successful retry. The same tick may still
+    // succeed later, but repeating dispatch after that success cannot duplicate it.
+    {
+        const f = makeFixture("E31S35");
+        f.ctx.OuterInvaderPlan.choose = () => ({key:"single", kind:"single", rounds:8,
+            bodies:[[C.MOVE, C.RANGED_ATTACK]]});
+        const old = f.ctx.Memory.rooms[f.roomName].outerInvaderOperation;
+        const oldId = old.id;
+        old.result = "expired-unconfirmed";
+        const trySpawn = f.ctx.StationHive.trySpawn;
+        f.ctx.StationHive.trySpawn = () => null;
+        const failed = f.ctx.OuterInvaderDefense.dispatch(f.roomName, f.home, f.room, f.makeTasks);
+        assert.equal(failed.name, null);
+        assert.equal(f.world.spawnCalls.length, 0);
+        assert.equal(f.ctx.Memory.rooms[f.roomName].outerInvaderOperation.id, oldId);
+        assert.equal(f.ctx.Memory.rooms[f.roomName].outerInvaderOperation.attempt, 1,
+            "failed trySpawn cannot consume attempt=2");
+
+        f.ctx.StationHive.trySpawn = trySpawn;
+        const succeeded = f.ctx.OuterInvaderDefense.dispatch(f.roomName, f.home, f.room, f.makeTasks);
+        assert.ok(succeeded.name, "retry remains available after a failed trySpawn");
+        assert.equal(f.ctx.Memory.rooms[f.roomName].outerInvaderOperation.attempt, 2);
+        f.ctx.OuterInvaderDefense.dispatch(f.roomName, f.home, f.room, f.makeTasks);
+        assert.equal(f.world.spawnCalls.length, 1, "same-tick dispatch must not duplicate a completed retry");
+    }
+}
+
+// Mixed or untrusted intel cannot authorize a spawn. run() also records the
+// precise pure-intel termination reason instead of collapsing it into one code.
+{
+    const unknownWorld = load();
+    const {ctx:unknownCtx} = unknownWorld;
+    const unknownHome = makeHome(unknownCtx);
+    const unknownName = "E31S36";
+    addSourceMemory(unknownCtx, unknownName, unknownHome.name);
+    const unknownRoom = makeRoom(unknownName, [{id:"unknown-npc", owner:{username:"Invader"},
+        pos:makePos(13, 10, unknownName)}]);
+    unknownCtx.Game.rooms[unknownName] = unknownRoom;
+    const unknownIntel = unknownCtx.OuterInvaderDefense.observe(unknownRoom);
+    const unknownOp = unknownCtx.Memory.rooms[unknownName].outerInvaderOperation;
+    assert.equal(unknownIntel.until, null);
+    assert.equal(unknownOp.until, null, "unknown TTL has no deadline");
+    const unknownTasks = (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
+        roomName:unknownName, outerInvaderOrder:ops.outerInvaderOrder}];
+    const unknownDispatch = unknownCtx.OuterInvaderDefense.dispatch(unknownName, unknownHome, unknownRoom, unknownTasks);
+    assert.equal(unknownDispatch.name, undefined, "unknown TTL cannot authorize a defender");
+    assert.equal(unknownWorld.spawnCalls.length, 0);
+    const unknownCreep = makeCreep(unknownCtx, "unknown-defender", unknownRoom, 20, 20, [C.MOVE]);
+    unknownCtx.Game.creeps[unknownCreep.name] = unknownCreep;
+    unknownOp.names = [unknownCreep.name];
+    unknownCtx.OuterInvaderDefense.run(unknownCreep,
+        {taskName:"outerInvaderDefense", roomName:unknownName,
+            outerInvaderOrder:{id:unknownOp.id, slot:0, size:1}});
+    assert.equal(unknownOp.result, "intel-unavailable");
+
+    const mixedWorld = load();
+    const {ctx:mixedCtx} = mixedWorld;
+    const mixedHome = makeHome(mixedCtx);
+    const mixedName = "E31S37";
+    addSourceMemory(mixedCtx, mixedName, mixedHome.name);
+    const mixedNpc = invader("mixed-npc", 13, 10,
+        {a:0, r:1, h:0, m:2, ranged:10, hp:1000, boosts:[], until:mixedCtx.Game.time + 2000}, mixedName);
+    const mixedRoom = makeRoom(mixedName, [mixedNpc,
+        {id:"player-hostile", owner:{username:"OtherPlayer"}, pos:makePos(16, 10, mixedName)}]);
+    mixedCtx.Game.rooms[mixedName] = mixedRoom;
+    const mixedIntel = mixedCtx.OuterInvaderDefense.observe(mixedRoom);
+    const mixedOp = mixedCtx.Memory.rooms[mixedName].outerInvaderOperation;
+    assert.equal(mixedIntel.mixed, true);
+    assert.equal(mixedOp.until, null, "mixed intel has no trusted NPC-only deadline");
+    const mixedTasks = (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
+        roomName:mixedName, outerInvaderOrder:ops.outerInvaderOrder}];
+    const mixedDispatch = mixedCtx.OuterInvaderDefense.dispatch(mixedName, mixedHome, mixedRoom, mixedTasks);
+    assert.equal(mixedDispatch.name, undefined, "mixed threat does not authorize this NPC-only defense");
+    assert.equal(mixedWorld.spawnCalls.length, 0);
+    const mixedCreep = makeCreep(mixedCtx, "mixed-defender", mixedRoom, 20, 20, [C.MOVE]);
+    mixedCtx.Game.creeps[mixedCreep.name] = mixedCreep;
+    mixedOp.names = [mixedCreep.name];
+    mixedCtx.OuterInvaderDefense.run(mixedCreep,
+        {taskName:"outerInvaderDefense", roomName:mixedName,
+            outerInvaderOrder:{id:mixedOp.id, slot:0, size:1}});
+    assert.equal(mixedOp.result, "mixed-threat");
+
+    const expiredWorld = load();
+    const {ctx:expiredCtx} = expiredWorld;
+    const expiredName = "E31S38";
+    const expiredNpc = invader("expired-npc", 13, 10,
+        {a:0, r:1, h:0, m:2, ranged:10, hp:1000, boosts:[], until:expiredCtx.Game.time - 1}, expiredName);
+    const expiredRoom = makeRoom(expiredName, [expiredNpc]);
+    expiredCtx.Game.rooms[expiredName] = expiredRoom;
+    expiredCtx.OuterInvaderDefense.observe(expiredRoom);
+    const expiredOp = expiredCtx.Memory.rooms[expiredName].outerInvaderOperation;
+    const expiredCreep = makeCreep(expiredCtx, "expired-defender", expiredRoom, 20, 20, [C.MOVE]);
+    expiredCtx.Game.creeps[expiredCreep.name] = expiredCreep;
+    expiredOp.names = [expiredCreep.name];
+    expiredCtx.OuterInvaderDefense.run(expiredCreep,
+        {taskName:"outerInvaderDefense", roomName:expiredName,
+            outerInvaderOrder:{id:expiredOp.id, slot:0, size:1}});
+    assert.equal(expiredOp.result, "intel-expired");
 }
 
 // A stale choice with plan=null must be re-evaluated even if its signature matches
@@ -292,8 +505,8 @@ function makeDefenseTask(call) { return call.tasks[0]; }
         "the defender must not wait for the scout to return");
 }
 
-// No vision: an unconfirmed operation can restart from still-valid memory intel
-// and spawn a defender without waiting for the repeatedly-dying scout.
+// No vision: dispatch can retry from still-valid memory intel and spawn a
+// defender without waiting for the repeatedly-dying scout.
 {
     const world = load();
     const {ctx} = world;
@@ -312,10 +525,58 @@ function makeDefenseTask(call) { return call.tasks[0]; }
     const makeTasks = (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
         roomName, outerInvaderOrder:ops.outerInvaderOrder}];
     const result = ctx.OuterInvaderDefense.dispatch(roomName, home, undefined, makeTasks);
-    assert.ok(result.name, "unconfirmed defense must retry from memory intel without vision");
+    assert.ok(result.name, "dispatch must retry from memory intel without vision");
     assert.equal(world.spawnCalls.length, 1);
     assert.equal(world.spawnCalls[0].role, "outerHarvestDefenser");
-    assert.equal(ctx.Memory.rooms[roomName].outerInvaderOperation.attempt, 2);
+    assert.equal(ctx.Memory.rooms[roomName].outerInvaderOperation.attempt, 2,
+        "attempt=2 is committed after successful trySpawn");
+}
+
+// E48S29: unknown TTL starts without a deadline; credible TTL for the same NPC
+// refreshes the existing operation, and a stale operation deadline must not
+// recycle a live defense member while it is still travelling into the mine.
+{
+    const world = load();
+    const {ctx} = world;
+    const home = makeHome(ctx);
+    const roomName = "E48S29";
+    addSourceMemory(ctx, roomName, home.name);
+    const unknown = {
+        id:"inv-48", owner:{username:"Invader"}, pos:makePos(13, 10, roomName),
+    };
+    const room = makeRoom(roomName, [unknown]);
+    ctx.Game.rooms[roomName] = room;
+    ctx.OuterInvaderDefense.observe(room);
+    const op = ctx.Memory.rooms[roomName].outerInvaderOperation;
+    const opId = op.id;
+    assert.equal(op.until, null, "unknown TTL must not be recorded as a deadline");
+
+    nextTick(ctx);
+    const trustedUntil = ctx.Game.time + 3000;
+    room.setHostiles([invader("inv-48", 13, 10,
+        {a:0, r:1, h:0, m:2, ranged:10, hp:1000, boosts:[], until:trustedUntil}, roomName)]);
+    ctx.OuterInvaderDefense.observe(room);
+    assert.equal(ctx.Memory.rooms[roomName].outerInvaderOperation.id, opId,
+        "same-roster TTL refresh must preserve the operation");
+    assert.equal(ctx.Memory.rooms[roomName].outerInvaderOperation.until, trustedUntil,
+        "same-roster credible intel refreshes the operation deadline");
+
+    const makeTasks = (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
+        roomName, outerInvaderOrder:ops.outerInvaderOrder}];
+    const first = ctx.OuterInvaderDefense.dispatch(roomName, home, room, makeTasks);
+    nextTick(ctx);
+    const second = ctx.OuterInvaderDefense.dispatch(roomName, home, room, makeTasks);
+    const front = ctx.Game.creeps[first.name], rear = ctx.Game.creeps[second.name];
+    front.spawning = rear.spawning = false;
+    front.pos = makePos(24, 25, home.name);
+    rear.pos = makePos(25, 25, home.name);
+    const liveOp = ctx.Memory.rooms[roomName].outerInvaderOperation;
+    liveOp.until = ctx.Game.time - 1; // stale persisted deadline; fresh intel is still live
+    ctx.OuterInvaderDefense.run(front, makeDefenseTask(world.spawnCalls[0]));
+    assert.equal(liveOp.result, undefined, "stale op.until must not terminate against live refreshed intel");
+    assert.ok(front.calls.length > 0, "the defense member should keep moving toward the mine");
+    assert.equal(ctx.Memory.outerInvaderHistory.find(row => row.id === opId).result, undefined,
+        "the original encounter must not be marked expired while the NPC is still alive");
 }
 
 // The first member cannot leave or attack before the complete pair has spawned and assembled.

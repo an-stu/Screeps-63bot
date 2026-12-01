@@ -7,6 +7,9 @@ const FIGHT_MARGIN = 35;
 // 一次「没接触到敌人就过期」的进攻可以重试一次；再失败说明路线/敌情不适合
 // 继续填兵，停止，避免无限送防守爬。
 const MAX_UNCONFIRMED_RETRIES = 1;
+const RETRYABLE_RESULTS = new Set([
+    "expired-unconfirmed", "intel-expired-or-mixed", "intel-unavailable", "intel-expired",
+]);
 const ROLE = "outerHarvestDefenser";
 const SCOUT = "outerInvaderScout";
 const dangerous = u => u && (u.a > 0 || u.r > 0);
@@ -41,6 +44,40 @@ function finish(op, result) {
     }
 }
 
+function confirmedDeadline(intel, roster) {
+    if (!intel || intel.mixed || intel.unknown || !Array.isArray(intel.units)) return null;
+    if (intel.units.some(u => !u?.id || roster && !roster.includes(u.id))) return null;
+    const threats = intel.units.filter(dangerous);
+    if (!threats.length || threats.some(u => !Number.isFinite(u.until) || u.until <= 0)) return null;
+    return Math.max(...threats.map(u => u.until));
+}
+
+function refreshDeadline(op, intel) {
+    if (!op || op.result) return null;
+    const until = confirmedDeadline(intel, op.roster);
+    if (until === null || until === op.until) return until;
+    op.until = until;
+    const row = report(op);
+    if (row) {
+        row.until = until;
+        if (!row.units?.length || row.units.some(u => !u)) row.units = intel.units.map(u => ({...u}));
+    }
+    return until;
+}
+
+function canRetry(op, intel) {
+    if (!op || !RETRYABLE_RESULTS.has(op.result) || op.engaged
+        || (op.attempt || 1) > MAX_UNCONFIRMED_RETRIES || !op.roster?.length) return false;
+    if (op.lastSpawn === Game.time || op.names.some(name => Game.creeps[name])) return false;
+    const row = report(op);
+    if (row?.engaged || row?.ended === Game.time) return false;
+    const until = confirmedDeadline(intel, op.roster);
+    if (until === null || until <= Game.time || !Number.isFinite(intel.at)) return false;
+    const age = Game.time - intel.at;
+    return age >= 0 && age <= INTEL_REFRESH * 3
+        && new Set(intel.units.map(u => u.id)).size === op.roster.length;
+}
+
 function observe(room, hostiles = hostileCreeps(room)) {
     const cache = Game._outerInvaderDefenseIntel || (Game._outerInvaderDefenseIntel = {});
     if (Object.prototype.hasOwnProperty.call(cache, room.name)) return cache[room.name];
@@ -58,8 +95,8 @@ function observe(room, hostiles = hostileCreeps(room)) {
         || s.structureType === STRUCTURE_INVADER_CORE || s.structureType === STRUCTURE_KEEPER_LAIR);
     // Signature includes per-individual active parts and boosts, not just totals.
     const signature = units.map(u => u ? [u.id,u.a,u.r,u.h,u.m,u.boosts.join("+")].join(":") : "?").join("|");
-    const intel = {at:Game.time, signature, units, mixed, unknown,
-        until: Math.max(Game.time, ...units.filter(dangerous).map(u => u.until))};
+    const intel = {at:Game.time, signature, units, mixed, unknown};
+    intel.until = confirmedDeadline(intel);
     const old = mem.outerInvaderIntel;
     if (!old || old.signature !== signature || old.mixed !== mixed || Game.time - old.at >= INTEL_REFRESH
         || units.some((u,i) => u && Math.abs(u.hp - (old.units[i]?.hp ?? u.hp)) >= 100)) {
@@ -67,24 +104,11 @@ function observe(room, hostiles = hostileCreeps(room)) {
     }
     if (active || unknown) {
         const roster = invaders.map(c => c.id);
-        // E57S29 实测：同一批 Invader 仍在，但上一波防守爬没到场就被
-        // settleAbsent 标成 expired-unconfirmed；旧逻辑只在 roster 出现**新 id**
-        // 时才建新 op，导致 dispatch 永远 handled、legacy 也不兜底 —— 一只
-        // defenser 都生不出来。允许「同 roster、且从未接敌」的过期操作重试一次。
-        const reportRow = op && report(op);
-        const retryUnconfirmed = op && op.result === "expired-unconfirmed"
-            && op.roster.length && roster.every(id => op.roster.includes(id))
-            && (op.attempt || 1) <= MAX_UNCONFIRMED_RETRIES
-            && (!reportRow || !reportRow.engaged);
-        const started = !op
-            || (op.result && (!op.roster.length || roster.some(id => !op.roster.includes(id))))
-            || retryUnconfirmed;
-        if (started || !op.result && roster.some(id => !op.roster.includes(id))) {
+        if (!op || roster.some(id => !op.roster.includes(id))) {
             if (op && !op.result) finish(op, "enemy-reinforced");
             const row = history(room.name, intel);
-            mem.outerInvaderOperation = {id:row.id, roster, until:intel.until, names:[],
-                attempt: retryUnconfirmed ? (op.attempt || 1) + 1 : 1};
-        }
+            mem.outerInvaderOperation = {id:row.id, roster, until:intel.until, names:[], attempt:1};
+        } else refreshDeadline(op, intel);
     } else if (!mixed && op) {
         finish(op, op.engaged ? "clear-after-contact" : "clear-observed");
     }
@@ -138,8 +162,10 @@ function guardLegacy(roomName, room) {
 }
 
 function settleAbsent(name) {
-    const op = Memory.rooms[name]?.outerInvaderOperation;
+    const mem = Memory.rooms[name];
+    const op = mem?.outerInvaderOperation;
     if (!op || op.result) return;
+    refreshDeadline(op, mem.outerInvaderIntel);
     const anyAlive = op.names.some(n => Game.creeps[n]);
     if (op.names.length && op.lastSpawn !== Game.time && !anyAlive) {
         finish(op,"member-lost");
@@ -158,30 +184,10 @@ function dispatch(name, home, room, makeTasks) {
     const handled = {handled:true};
     const mem = roomMemory(name);
     const intel = room ? observe(room) : mem.outerInvaderIntel;
+    if (!room) settleAbsent(name);
     let op = mem.outerInvaderOperation;
-    let restarted = false;
-    if (!room) {
-        settleAbsent(name);
-        op = mem.outerInvaderOperation;
-        // E57S29：上一波没到场（expired-unconfirmed）后 scout 也可能反复死，
-        // 不能一直卡在 needsScout 里。只要 intel 仍有效、同一批威胁、且从未接敌，
-        // 允许基于内存 intel 重启一次进攻，不再等下一次视野。
-        if (op?.result === "expired-unconfirmed" && intel
-            && intel.until > Game.time && !intel.unknown && !intel.mixed
-            && (op.attempt || 1) <= MAX_UNCONFIRMED_RETRIES) {
-            const roster = (intel.units || []).filter(dangerous).map(u => u.id);
-            const reportRow = report(op);
-            if (roster.length && roster.every(id => op.roster.includes(id))
-                && (!reportRow || !reportRow.engaged)) {
-                const row = history(name, intel);
-                mem.outerInvaderOperation = {id:row.id, roster, until:intel.until, names:[],
-                    attempt:(op.attempt || 1) + 1};
-                op = mem.outerInvaderOperation;
-                restarted = true;
-            }
-        }
-    }
-    if (!restarted && needsScout(name, room)) {
+    const retry = canRetry(op, intel);
+    if (!retry && needsScout(name, room)) {
         // E42S29：operation 已存在、intel 仍有效，但 choice.plan 是升级前缓存的
         // null。这里仍然派 scout 刷新视野，但不要因此 return —— 允许基于内存
         // intel 先重新选型并出兵，否则 scout 循环会继续把救援拖死。
@@ -192,7 +198,9 @@ function dispatch(name, home, room, makeTasks) {
         if (!canDecideWithoutVision) return handled;
     }
     if (!intel || !guardLegacy(name, room)) return {handled:false};
-    if (!op || op.result || intel.mixed || intel.unknown || intel.until <= Game.time) return handled;
+    if (!op || (op.result && !retry)) return handled;
+    const until = retry ? confirmedDeadline(intel, op.roster) : refreshDeadline(op, intel);
+    if (until === null || until <= Game.time) return handled;
     if (!mem.stationSources && room) global.StationSources?.update?.(room);
     const data = Object.values(mem.stationSources || {}).find(s => s?.id);
     if (!data) return handled;
@@ -201,6 +209,11 @@ function dispatch(name, home, room, makeTasks) {
     // Choose once per stable encounter/capacity, and do not respawn a lost wave.
     const cap = home.getEnergyCapacityAvailable?.() ?? home.energyCapacityAvailable;
     const signature = home.name + "|" + cap + "|" + intel.signature;
+    // Draft the retry but only commit its slot and attempt after a defender
+    // actually spawns. An idle scout or busy spawn must not use the retry.
+    const retryOf = retry ? op.id : null;
+    if (retry) op = {id:name + ":" + Game.time, roster:[...op.roster], until, names:[],
+        attempt:(op.attempt || 1) + 1};
     // plan=null 的旧 choice 可能是升级前算的（例如 E42S29 的 boosted hybrid
     // 当时没有可用方案）；即使 signature 不变也要重新选型，否则永远 handled。
     if (!op.names.length && (!op.choice || op.choice.signature !== signature || !op.choice.plan)) {
@@ -218,7 +231,7 @@ function dispatch(name, home, room, makeTasks) {
     }
     if (op.names.length >= plan.bodies.length) return handled;
     const remaining = plan.bodies.slice(op.names.length).reduce((n,body) => n + body.length * 3, 0);
-    if (Game.time + remaining + travel + Math.ceil(plan.rounds * 1.4) + FIGHT_MARGIN >= intel.until) {
+    if (Game.time + remaining + travel + Math.ceil(plan.rounds * 1.4) + FIGHT_MARGIN >= until) {
         if (op.names.length) finish(op, "late-to-assemble");
         return handled;
     }
@@ -228,6 +241,12 @@ function dispatch(name, home, room, makeTasks) {
     const order = {id:op.id, home:home.name, slot:op.names.length, size:plan.bodies.length};
     const nameSpawned = StationHive.trySpawn(home, home.name, body, ROLE, makeTasks(data, {outerInvaderOrder:order}));
     if (nameSpawned) {
+        if (retry) {
+            const row = history(name, intel);
+            row.retryOf = retryOf;
+            row.plan = plan.key;
+            mem.outerInvaderOperation = op;
+        }
         op.lastSpawn = Game.time;
         op.home = home.name;
         op.names.push(nameSpawned);
@@ -443,8 +462,9 @@ function run(creep,task) {
         return recycle(creep,task,false);
     }
     if (op.result) return recycle(creep,task,true);
-    if (!intel || intel.mixed || intel.unknown || (op.until && Game.time >= op.until)) {
-        finish(op,"intel-expired-or-mixed");
+    const until = refreshDeadline(op, intel);
+    if (until === null || Game.time >= until) {
+        finish(op,intel?.mixed ? "mixed-threat" : until === null ? "intel-unavailable" : "intel-expired");
         return recycle(creep,task,true);
     }
     const plan = op.choice?.plan;
