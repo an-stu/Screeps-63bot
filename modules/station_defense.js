@@ -61,6 +61,9 @@ const SPECIAL_DEFENSE = {
             repairWorkerLimit: 4,
             workerCap: 4,
             repairWorkerBoost: true,
+            // 用户 2026-12-01：无敌人时至少 3 只 upgrader 快速升级；
+            // 武装入侵时 civilianSpawnPaused 会先挡住补给。
+            minUpgraders: 3,
             // rampart/核心区：北侧 y=31 一排 rampart、东侧 (45,28)，
             // 存储/终端/塔/控制器都在矩形内。入侵时 worker/carrier 等
             // 不离开这个区域，worker 只修区内 rampart。
@@ -218,6 +221,10 @@ let pro = {
     repairWorkerCap(room) {
         let cfg = specialDefense(room);
         return (cfg && cfg.workerCap) || 0;
+    },
+    minUpgraderCount(room) {
+        let cfg = specialDefense(room);
+        return (cfg && cfg.minUpgraders) || 0;
     },
     /** 本 tick 房间内是否有带武装的敌对爬（safe zone / 暂停民用补员用）。 */
     armedHostiles(room) {

@@ -160,6 +160,9 @@ function makeRoom(ctx, { name = "E53S21", level = 8, storageEnergy = 50000, hasS
     assert.equal(S.repairWallAffordable(room), true, "特殊房能量闸放宽到 3 万");
     assert.equal(S.getRepairWorkerLimit(room), 4, "特殊房缺口大时修墙编制 4 只（6 只会互相堵路）");
     assert.equal(S.repairWorkerBoost(room), true, "特殊房允许 worker boost");
+    assert.equal(S.minUpgraderCount(room), 3, "特殊房和平期至少 3 只 upgrader");
+    assert.equal(S.minUpgraderCount(makeRoom(ctx, {name: "E53S21", level: 6, storageEnergy: 86401})), 0,
+        "普通房不强制 upgrader 数量");
     assert.equal(S.needBuildWall(room), true);
     assert.equal(S.needBuildWallWorkerFree(room), true);
 
@@ -176,6 +179,8 @@ function makeRoom(ctx, { name = "E53S21", level = 8, storageEnergy = 50000, hasS
     const shard3Room = makeRoom(s3, { name: "W31N51", level: 6, storageEnergy: 86401 });
     assert.equal(s3.StationDefense.wallHitsTarget(shard3Room), 500000,
         "特殊防守只作用于 shard2，不能误伤 shard3 同名房");
+    assert.equal(s3.StationDefense.minUpgraderCount(shard3Room), 0,
+        "shard3 同名房不启用 3 upgrader 特殊编制");
 
     assert.equal(S.wallHitsTarget(makeRoom(ctx, { name: "W31N51", level: 7 })), 29000000,
         "RCL7 不回落");

@@ -1,3 +1,15 @@
+## v0.78.472 — W31N51 三 link 布局与和平期 3 upgrader
+
+- 用户 2026-12-01：RCL6 link 上限是 3，不需要拆南侧 source link，
+  直接在 upgrade 补第三个 link。
+- 蓝图 `structMap.link` 最终为 upgrade(46,28) / 北源(36,8) / 南源(31,22)
+  （`VDLiGw`）；两处 link 工地已建，北侧旧 link 保留。
+- W31N51 `SPECIAL_DEFENSE.minUpgraders=3`：无武装敌人时 upgrader 编制
+  至少 3 只（动态公式不够时补），武装入侵时仍由 civilianSpawnPaused 暂停。
+- 测试：upgrader-affordable-body 增加 W31N51 补到 3 只/普通房不强制；
+  repair-wall 增加 minUpgraderCount 与 shard 隔离。
+- 基于并行开发 v0.78.471 rebase；本版只叠加 W31N51 link/upgrader 规则。
+
 ## v0.78.471 — 一次性侦察就地退役与受击邮件巡检
 
 - 外矿 Invader 单次侦察在写完现场情报或到达期限时直接就地退役，不返程回收；清掉属于本爬的主房占用，保留目标房重试间隔。普通外矿和 claim 侦察到达后先落盘再退役，不再追加移动。
@@ -108,7 +120,6 @@
 - 只作用于 rampart；道路维修（`repairWall` 的旧道路入口）不受影响。
 - 回归：`repair-wall` 覆盖主房侧站位/缓存/已在内侧不走/道路不触发；
   `worker-repair-range` 覆盖墙外 worker 改用主房侧站位。
-
 ## v0.78.456 — W31N52 前哨不登记外矿，避免误触发采集
 
 - `outerInvaderScout` 的 tripwire 模式只写 `garrisonScout` 视野报告，跳过

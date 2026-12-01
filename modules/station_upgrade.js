@@ -945,6 +945,9 @@ let pro = {
         // 数量闸门一律按「有效在岗」算（见 upgraderCoverageCount：即将老死的不计）。
         // 下面所有 RCL<8 的分支都用它，别再用 room.creeps(...).length 的裸计数。
         let liveUpgraderCnt = pro.upgraderCoverageCount(room);
+        // W31N51 特殊房：和平期至少 3 只 upgrader（武装入侵时
+        // trySpawnUpgrader 的 civilianSpawnPaused 已提前挡住补给）。
+        let specialMin = global.StationDefense?.minUpgraderCount?.(room) || 0;
         if (room.level < 8 || !room.storage) {
             let minUpgraderCnt = 0;
             if (upgradeFlag || (upgradeFlag && room.terminal && room.terminal.my)) {
@@ -976,6 +979,8 @@ let pro = {
                 && (room.controller.ticksToDowngrade < 100000 || room.controller.progress < room.controller.progressTotal))
                 spawn()
             else if (WHO_AM_I == "an_w" && minUpgraderCnt > liveUpgraderCnt)
+                spawn()
+            else if (specialMin > liveUpgraderCnt)
                 spawn()
             else if (((room.storage.store[RESOURCE_ENERGY] - (room.level - 3.5) * 10000) / upgradeDivisor > liveUpgraderCnt)
                 || room.controller.ticksToDowngrade < 500

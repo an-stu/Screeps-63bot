@@ -94,6 +94,10 @@ function load() {
         },
         StationLab: { boostAbleLevel() { return -1; } },
         StationCarry: { stationName: "stationCarry" },
+        StationDefense: {
+            civilianSpawnPaused: () => false,
+            minUpgraderCount: room => room.name === "W31N51" ? 3 : 0,
+        },
         StationUpgrade: null,
     };
     ctx.global = ctx;
@@ -101,12 +105,12 @@ function load() {
     return { StationUpgrade: ctx.global.StationUpgrade, attempts };
 }
 
-function mkRoom({ level = 6, cap = 2300, avail = 1000, storageEnergy = 31587, upgraders = 0, downgrade = 119965, hasStorage = true }) {
+function mkRoom({ name = "W26N58", level = 6, cap = 2300, avail = 1000, storageEnergy = 31587, upgraders = 0, downgrade = 119965, hasStorage = true }) {
     const creepList = Array.from({ length: upgraders }, (_, i) => ({
         id: "c" + i, memory: { role: "upgrader" }, ticksToLive: 900,
     }));
     return {
-        name: "W26N58",
+        name,
         my: true,
         level,
         energyAvailable: avail,
@@ -265,6 +269,23 @@ function mkRoom({ level = 6, cap = 2300, avail = 1000, storageEnergy = 31587, up
         "upgrader 那一道闸必须用 hiveStarvingEnergy 判「hive 见底」");
     assert.ok(!high.includes("room.energyAvailable < 2500)) StationUpgrade.spawnUpgrader(room)"),
         "负对照：upgrader 闸上不许再出现写死的 energyAvailable < 2500");
+}
+
+{
+    // ── ⑤ W31N51 和平期至少 3 只 upgrader；普通房不享受特殊编制 ──────────
+    const { StationUpgrade, attempts } = load();
+    StationUpgrade.spawnUpgrader(mkRoom({
+        name: "W31N51", upgraders: 2, storageEnergy: 60000, avail: 2300,
+    }));
+    assert.equal(attempts.length, 1,
+        "W31N51 只有 2 只有效 upgrader 时，和平期必须补到 3 只");
+
+    attempts.length = 0;
+    StationUpgrade.spawnUpgrader(mkRoom({
+        name: "W26N58", upgraders: 2, storageEnergy: 60000, avail: 2300,
+    }));
+    assert.equal(attempts.length, 0,
+        "普通房同样 60k storage / 2 只 upgrader 不强制加编，保持原动态公式");
 }
 
 console.log("upgrader-affordable-body: passed");
