@@ -31,13 +31,15 @@ const fresh = p => {
     const age=Date.now()-p?.observedAt;
     return age>=0 && age<=FRESH_MS;
 };
-const postValid = (slot,p) => p && p.name===NAME+slot && Number.isInteger(p.x) && Number.isInteger(p.y)
-    && p.x===POSTS[slot]?.[0] && p.y===POSTS[slot]?.[1]
-    && terrainOpen(p.x,p.y);
+const exactPost = (slot,p) => p && p.name===NAME+slot && Number.isInteger(p.x) && Number.isInteger(p.y)
+    && p.x===POSTS[slot]?.[0] && p.y===POSTS[slot]?.[1];
 const parseFlag = flag => {
-    if(flag?.pos?.roomName!==POST) return;
+    // Game.map only describes this shard. Validate the actual flag and its
+    // terrain on shard2, never the same-named room on the spawn shard.
+    if(Game.shard.name!==TARGET_SHARD || flag?.pos?.roomName!==POST) return;
     const slot=flag.name===NAME+"1"?1:flag.name===NAME+"2"?2:0;
-    if(slot && postValid(slot,{name:flag.name,x:flag.pos.x,y:flag.pos.y})) return slot;
+    if(slot && exactPost(slot,{name:flag.name,x:flag.pos.x,y:flag.pos.y})
+        && terrainOpen(flag.pos.x,flag.pos.y)) return slot;
 };
 const inSpawn = name => !!Game.creeps[name] || Object.values(Game.spawns).some(s=>s.spawning?.name===name);
 const taskOf = c => c.memory?.tasks?.[0];
@@ -163,7 +165,7 @@ const pro = {
     sourcePlan() { return ManagerCrossShard.shardData?.[TARGET_SHARD]?._raL6Keeper; },
     authorized(plan,slot) {
         return (slot===1||slot===2)&&fresh(plan)&&plan.open===true
-            && postValid(1,plan.slots?.[1])&&postValid(2,plan.slots?.[2]);
+            && exactPost(1,plan.slots?.[1])&&exactPost(2,plan.slots?.[2]);
     },
     ensure(plan) {
         if(Game.shard.name!==SOURCE_SHARD||!this.authorized(plan,1)) return;

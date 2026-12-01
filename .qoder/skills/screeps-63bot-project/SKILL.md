@@ -7,6 +7,8 @@ description: Screeps-63bot 项目开发与线上运维指南。用于修改 modu
 
 ## 0. 第一原则：先验证，再动手
 
+- **核实后直接修复。** 此项目中的“检查”“排查”和定时巡检默认是查明并处理问题，不是只写诊断。已有明确证据、修复属于当前授权范围且风险可控时，直接做最小修复、补回归、跑全量测试、记录日志并推送；满足上线条件再发布、回读代码和实际分片状态。用户明确要求只读、先给方案或不要改时例外。
+- 用证据区分真正卡死、正常在途和数据不足。没有可靠根因不猜改；受权限、并发变更或 bucket 阻挡时，先完成可安全完成的步骤，记录具体阻塞和待办供下一轮接续。不为巡检停掉正常任务、扩大写入目标或绕过预检。
 - 不要凭印象写常量、body 组成、API 字段或跨 shard 语义。按以下顺序取证：
   1. **游戏内运行时常量**（console 里 `return {max:MAX_CREEP_SIZE, life:CREEP_LIFE_TIME, ...}`）；
   2. **官方文档**（docs.screeps.com、api/#Constants、api/#InterShardMemory、api/#StructurePortal）；
@@ -17,17 +19,18 @@ description: Screeps-63bot 项目开发与线上运维指南。用于修改 modu
 
 ## 1. 工作区与仓库
 
+- Codex 桌面工作区可以是 `/Users/an/Documents/Screeps`；先以当前仓库为准。优先用 Screeps MCP 的 `status`、`memory_get`、`room_objects`。下列 `/mnt/d/...` 路径是 WSL 环境的工具位置。
 - 代码：`/mnt/d/Codes/Screeps/Screeps-63bot`（git，线上 `default` 分支快照）。
 - 常驻工具：`/mnt/d/Codes/Screeps/tools/`：
   - `monitor.py`：版本、codeHealth、CPU 分桶、实时状态；
   - `deploy.py`：把 `deploy/core-payload.json` 传到 default；
   - `diff_live.py`：部署前逐模块 diff 线上代码。
 - 工作区规则：`/mnt/d/Codes/Screeps/AGENTS.md`（WSL 命令、临时 python 脚本、token 位置、长途路线避开他人控制房）。
-- token 只在 WSL home：`~/.screeps_token`、`~/.git-credentials`；**绝不写进仓库/工作区文件或提交**。
+- 凭据由当前环境提供：WSL 使用 `~/.screeps_token`、`~/.git-credentials`，Codex 优先使用已配置的 MCP。不要输出凭据、把它复制进源码，或提交凭据文件。
 
 ## 2. 开发流程（按顺序）
 
-1. **同步**：`git fetch origin main` → `git pull --rebase origin main`。用户开发会话会并行提交/部署，远端版本可能远超本地；动手前看 `main_mount.js` 的 `RUNTIME_PROFILE.version`。
+1. **同步**：先核对 GitHub `main` 和游戏实际版本。用户开发会话会并行提交/部署；保留本地改动，需隔离时从已核对的远端提交开 worktree，不强推。
    - github.com 偶发 TLS 阻断：重试、`git -c http.version=HTTP/1.1`，或改用 api.github.com Git Data API 逐提交推送。
 2. **改代码**：优先复用现有 station/strategy/manager 机制；新模块必须同时加入
    `deploy/core-modules.json`，否则 `build-core-payload.cjs` 不打包，线上表现为 `main.js` 引用了但模块缺失、静默空转。
@@ -38,9 +41,10 @@ description: Screeps-63bot 项目开发与线上运维指南。用于修改 modu
    `node test/changelog-integrity.test.cjs` 必须通过。
 5. **部署**：
    - `node scripts/build-core-payload.cjs`；
+   - Codex/MCP 用 `deploy_code` 先预览并核对线上/产物哈希和本次模块差异，再备份、上传、逐模块回读；确认受影响分片实际上报新版本且无新增异常。当前约定 shard3 的 bucket 须 **大于 3000**，shard2 低 bucket 本身不拦截。条件未到就先推经测试的代码，保留待发布事项给下一轮巡检。
    - `cd /mnt/d/Codes/Screeps && python3 tools/diff_live.py`（真实内容差异应只有本次改的模块；CRLF-only 差异是噪音）；
    - `python3 tools/deploy.py`（读 `~/.screeps_token`）；
-   - 用 console 探针确认 `RUNTIME_PROFILE.version` 已变为新版本。
+   - 确认 `RUNTIME_PROFILE.version` 已变为新版本；优先用 `status` / `Memory.codeHealth` 回读，不必用 token 读取网页控制台。
 6. **涉及线上状态**（Memory 配置、删旗/删配置、回收 creep）属于不可逆动作：先说明再执行；不要用破坏性命令绕过检查。
 
 ## 3. 项目机制要点
@@ -58,6 +62,7 @@ description: Screeps-63bot 项目开发与线上运维指南。用于修改 modu
   [references/invader-counters.md](references/invader-counters.md)。
 - **跨 shard**：
   - 每 shard `Memory` 隔离；creep 过虫洞**不会自动携带 memory**，由 `moveCrossShardByPath` / `submitCrossShardCreepMemory` 通过 InterShardMemory 传递。
+  - 同名房间在不同 shard 上地形可以不同。由目标 shard 验旗位、地形和本地安全状态；出兵侧只验证新鲜授权与固定目的地标识，不能用自己的 `Game.map.getRoomTerrain(roomName)` 代验目标。在虫洞前仍校验实际 destination。
   - 路径 waypoint 是**出发侧虫洞格**；回程必须在目标 shard 动态找 `STRUCTURE_PORTAL`（按 `destination.shard`/`destination.room` 过滤）。虫洞 `destination` 只有 `{shard, room}`，没有坐标。
   - `strategy_crossShardHaul.js`：配置 `Memory.crossShardHauls.<targetRoom>`，字段 `originShard/sourceRoom(s)/targetShard/targetRoom/resource/amount/batch/path/delivered/inFlight/enabled`；batch 默认 1250（25 CARRY×50，50 部件上限），送达由 `crossShardHaulReceipt` 累加。
 - **体型**：所有 body 必须 ≤50 部件且 spawn 开孵时能量**全部已在 spawn+extensions**。修路/搬运/升级等体型都有源码里的成本与配比注释；先读再改。
@@ -82,7 +87,7 @@ description: Screeps-63bot 项目开发与线上运维指南。用于修改 modu
 - [ ] 跨 shard 的 Memory 不共享；目标侧回程虫洞要动态查找。
 - [ ] `transfer/withdraw` 当 tick 读不到新 store；记账用意图量。
 - [ ] 版本号 + CHANGELOG + changelog-integrity 测试一致。
-- [ ] 部署前 pull --rebase + diff_live；并行会话的版本可能更高。
+- [ ] 部署前核对 GitHub 和线上内容预检；并行会话的版本可能更高。
 
 ## 参考
 

@@ -53,11 +53,13 @@ function room(name, options = {}) {
     };
 }
 
-function load({shard = "shard2", now = 1_800_000_000_000, safeMode = 0, flags = {}} = {}) {
+function load({shard = "shard2", now = 1_800_000_000_000, safeMode = 0, flags = {}, wallTiles = []} = {}) {
     let spawnId = 0;
     const published = [];
     const spawnCalls = [];
     const boostCalls = [];
+    const terrainCalls = [];
+    const walls = new Set(wallTiles.map(([x, y]) => `${x},${y}`));
     const sourceRoom = room("W31N51", {safeMode});
     const targetRoom = room("W30N52");
     const keeperRoom = room("W31N55");
@@ -71,7 +73,10 @@ function load({shard = "shard2", now = 1_800_000_000_000, safeMode = 0, flags = 
             creeps: {},
             spawns: {},
             map: {
-                getRoomTerrain() { return {get() { return 0; }}; },
+                getRoomTerrain(roomName) {
+                    terrainCalls.push(roomName);
+                    return {get(x, y) { return roomName === "W30N52" && walls.has(`${x},${y}`) ? 1 : 0; }};
+                },
                 getRoomLinearDistance() { return 1; },
             },
         },
@@ -119,7 +124,7 @@ function load({shard = "shard2", now = 1_800_000_000_000, safeMode = 0, flags = 
     };
     ctx.global = ctx;
     vm.runInNewContext(source, ctx, {filename: "strategy_raL6.js"});
-    return {ctx, keeper: ctx.RaL6Keeper, published, spawnCalls, boostCalls};
+    return {ctx, keeper: ctx.RaL6Keeper, published, spawnCalls, boostCalls, terrainCalls};
 }
 
 function initialPlan(now = 1_800_000_000_000, overrides = {}) {
@@ -155,13 +160,13 @@ function slotFromTasks(call) {
     assert.equal(keeper.parseFlag(flag("raL6_W31N55_crossShard&s3W30N50-s2W30N50_keeper_3", 3, 12)), undefined);
 }
 
-// shard2 publishes one fresh pair from the required adjacent W30N52 positions.
+// shard2's plain W30N52 terrain permits the exact adjacent posts to publish open.
 {
     const flags = {
         [FLAG_1]: flag(FLAG_1, 3, 12),
         [FLAG_2]: flag(FLAG_2, 3, 11),
     };
-    const {keeper, published} = load({flags});
+    const {keeper, published, terrainCalls} = load({flags});
     keeper.publishPlan();
     assert.equal(published.length, 1);
     const plan = published[0];
@@ -172,6 +177,39 @@ function slotFromTasks(call) {
     assert.deepEqual([plan.slots[2].x, plan.slots[2].y], [3, 11]);
     assert.equal(typeof plan.slots[1].ttl, "number");
     assert.equal(typeof plan.slots[2].ttl, "number");
+    assert.ok(terrainCalls.includes("W30N52"));
+}
+
+// A plan validated against shard2's terrain remains authoritative on shard3,
+// even when shard3's same-named room has walls at both posts.
+{
+    const flags = {
+        [FLAG_1]: flag(FLAG_1, 3, 12),
+        [FLAG_2]: flag(FLAG_2, 3, 11),
+    };
+    const origin = load({shard: "shard2", flags});
+    const plan = origin.keeper.publishPlan();
+    assert.equal(plan.open, true);
+    assert.equal(hasValidPair(plan), true);
+
+    const destination = load({shard: "shard3", wallTiles: [[3, 12], [3, 11]]});
+    destination.keeper.ensure(plan);
+    assert.equal(destination.spawnCalls.length, 2);
+    assert.deepEqual(destination.spawnCalls.map(slotFromTasks), [1, 2]);
+    assert.equal(destination.terrainCalls.includes("W30N52"), false);
+}
+
+// Destination-side terrain is authoritative: a wall at either required post
+// prevents the shard2 plan from opening.
+for (const wallTile of [[3, 12], [3, 11]]) {
+    const flags = {
+        [FLAG_1]: flag(FLAG_1, 3, 12),
+        [FLAG_2]: flag(FLAG_2, 3, 11),
+    };
+    const {keeper, published} = load({flags, wallTiles: [wallTile]});
+    const plan = keeper.publishPlan();
+    assert.equal(plan.open, false);
+    assert.equal(published.some(entry => entry.open), false);
 }
 
 // A lone primary/secondary, either wrong post tile, or wrong source/target must
