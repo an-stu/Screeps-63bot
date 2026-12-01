@@ -69,8 +69,8 @@ function load() {
     const pairPlan = {
         key: "test-pair", kind: "pair", rounds: 8,
         bodies: [
-            [C.MOVE, C.HEAL, C.RANGED_ATTACK],
-            [C.MOVE, C.HEAL, C.RANGED_ATTACK],
+            [C.MOVE, C.MOVE, C.HEAL, C.RANGED_ATTACK],
+            [C.MOVE, C.MOVE, C.HEAL, C.RANGED_ATTACK],
         ],
     };
     const context = {
@@ -87,6 +87,7 @@ function load() {
             profile,
             choose: () => pairPlan,
             cost: body => body.length * 50,
+            plainSpeed: body => body.filter(part=>part===C.MOVE).length*2>=body.length,
         },
         StationSources: {
             outerRetreatMove(creep) { retreatCalls.push(creep.name); return "retreat"; },
@@ -175,7 +176,7 @@ function soloContactWorld({homeExit = true, openExit = true} = {}) {
     ctx.Game.rooms[roomName] = room;
     ctx.Game.map.describeExits = () => homeExit ? {7:home.name} : {1:"E11S9"};
     ctx.OuterInvaderPlan.choose = () => ({key:"solo-ranged-no-contact", kind:"ranged",
-        allowContact:false, rounds:8, bodies:[[C.MOVE, C.HEAL, C.RANGED_ATTACK]]});
+        allowContact:false, rounds:8, bodies:[[C.MOVE, C.MOVE, C.HEAL, C.RANGED_ATTACK]]});
     const makeTasks = (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
         roomName, outerInvaderOrder:ops.outerInvaderOrder}];
     const spawned = ctx.OuterInvaderDefense.dispatch(roomName, home, room, makeTasks);
@@ -750,6 +751,25 @@ function makeDefenseTask(call) { return call.tasks[0]; }
     const result = healerOnly.ctx.OuterInvaderDefense.dispatch(healerName, healerHome, healerRoom, () => []);
     assert.equal(result.handled, false, "heal-only intel is not a defensive operation");
     assert.equal(healerOnly.spawnCalls.length, 0, "heal-only Invader must not spawn a fighter");
+}
+
+// An old cached plan must not bypass the mobility rule after an upload.
+{
+    const w=load(), {ctx}=w;
+    const f=pairWorld(w);
+    const intel=ctx.OuterInvaderDefense.observe(f.room);
+    const op=ctx.Memory.rooms[f.roomName].outerInvaderOperation;
+    op.choice={signature:f.home.name+"|"+f.home.energyCapacityAvailable+"|"+intel.signature,
+        plan:{key:"slow-old-plan",bodies:[[C.MOVE,C.HEAL,C.RANGED_ATTACK]],rounds:8},travel:10,rated:intel.units};
+    const makeTasks=(data,ops)=>[{taskName:"outerInvaderDefense",id:data.id,
+        roomName:f.roomName,outerInvaderOrder:ops.outerInvaderOrder}];
+    assert.ok(ctx.OuterInvaderDefense.dispatch(f.roomName,f.home,f.room,makeTasks).name);
+    assert.equal(op.choice.plan.key,"test-pair","recompute a not-yet-spawned old plan");
+    assert.ok(ctx.OuterInvaderPlan.plainSpeed(w.spawnCalls[0].body));
+    op.choice.plan.bodies[1]=[C.MOVE,C.HEAL,C.RANGED_ATTACK];
+    nextTick(ctx);
+    assert.equal(ctx.OuterInvaderDefense.dispatch(f.roomName,f.home,f.room,makeTasks).name,undefined);
+    assert.equal(w.spawnCalls.length,1,"do not spawn a stale slow second slot");
 }
 
 console.log("outer Invader operation regressions passed");

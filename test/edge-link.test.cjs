@@ -936,9 +936,8 @@ function defenceGateFixture(defenders) {
     };
     const melee = ctx.StationSources.getOuterHarDefenseBodyConfig(true, room).body;
     assert.equal(melee.join("+"),
-        Array(17).fill(CONSTANTS.MOVE).concat(Array(22).fill(CONSTANTS.ATTACK), Array(11).fill(CONSTANTS.HEAL)).join("+"),
-        "近战防守爬必须是 MOVE(17) → ATTACK(22) → HEAL(11)：伤害从前端扣，"
-        + "ATTACK 放前面等于拿输出当肉盾（逐 tick 模拟：那样贴身对拼会输给 keeper）");
+        Array(25).fill(CONSTANTS.MOVE).concat(Array(22).fill(CONSTANTS.ATTACK), Array(3).fill(CONSTANTS.HEAL)).join("+"),
+        "Source Keeper 默认体型是 MOVE(25) → ATTACK(22) → HEAL(3)：保留 22 ATTACK 输出，且由 MOVE 先承伤");
 
     // 按敌情算出来的体型也必须把 MOVE 放最前
     const keeper = {
@@ -1736,6 +1735,97 @@ function defenceGateFixture(defenders) {
 
     // ⑤ 总量上限几乎不变（Σ floor(w_i/1650) ≤ floor(Σw/1650) + 矿点数-1）
     assert.ok(quotaStarved + quotaFull <= roomQuota + 1, "按矿点拆开不会让总编制失控");
+}
+
+// ── Defense body mobility / affordability regressions ──
+{
+    const ctx = makeContext({
+        BOOST_RES: { damage: { 2: "XGHO2" }, heal: { 2: "XLHO2" }, rangedAttack: { 2: "XKHO2" } },
+    });
+    vm.runInNewContext(read("station_sources.js"), ctx);
+    const S = ctx.StationSources;
+    const count = (body, part) => body.filter(p => p === part).length;
+    const assertMobileCapped = (body, capacity, label) => {
+        assert.ok(body && body.length > 0 && body.length <= 50, label + ": body must fit the 50-part limit");
+        const moves = count(body, CONSTANTS.MOVE);
+        assert.ok(moves >= body.length - moves, label + ": MOVE must be at least the combined count of all other parts");
+        const cost = body.reduce((sum, part) => sum + CONSTANTS.BODYPART_COST[part], 0);
+        assert.ok(cost <= capacity, label + ": body cost " + cost + " exceeds capacity " + capacity);
+    };
+
+    // Legacy boosted Invader squad: 50 parts, with sufficient MOVE for every part type.
+    const boosted = type => ({ type, hits: 100, boost: "X" });
+    const squadRoom = {
+        getHostileCreeps: () => [
+            { owner: { username: "Invader" }, body: [boosted("ranged_attack")], possibleDamage: () => 100, possibleHealDamage: () => 0 },
+            { owner: { username: "Invader" }, body: [boosted("ranged_attack")], possibleDamage: () => 100, possibleHealDamage: () => 0 },
+        ],
+        getHostileStructures: () => [],
+        find: () => [],
+    };
+    const squad = S.getOuterHarDefenseBodyConfig(true, squadRoom);
+    assert.deepEqual({
+        tough: count(squad.body, CONSTANTS.TOUGH), ranged: count(squad.body, CONSTANTS.RANGED_ATTACK),
+        heal: count(squad.body, CONSTANTS.HEAL), move: count(squad.body, CONSTANTS.MOVE),
+    }, { tough: 2, ranged: 17, heal: 6, move: 25 }, "legacy boosted squad is 2T/17RA/6H/25M");
+    assertMobileCapped(squad.body, 10000, "legacy boosted squad");
+
+    // Large visible threat creates a dynamic body. Low-energy fitting must reduce
+    // combat parts too instead of fixing affordability by cutting only MOVE.
+    const dynamicRoom = {
+        getHostileCreeps: () => [{ owner: { username: "Source Keeper" },
+            possibleDamage: () => 3000, possibleHealDamage: () => 0 }],
+        find: () => [],
+    };
+    ctx.WarDamageCal = { possibleBreakDamage: () => 0 };
+    const dynamic = S.getOuterHarDefenseBodyConfig(false, dynamicRoom);
+    assert.ok(dynamic.body.length <= 50, "dynamically calculated body must cap at 50 parts");
+    assertMobileCapped(dynamic.body, 10000, "legacy dynamic body");
+    const fitted = S.fitOuterDefenseBody(dynamic, 800);
+    assert.ok(fitted, "minimum mobile dynamic body must fit an 800-energy capacity");
+    assertMobileCapped(fitted.body, 800, "fitted dynamic body");
+    assert.ok(count(fitted.body, CONSTANTS.ATTACK) < count(dynamic.body, CONSTANTS.ATTACK),
+        "low-energy fit must reduce combat output too, not only MOVE");
+
+    const rangedCfg = { kind: "rangedKiter", body: ["heal", "heal", "heal", "move", "move", "move", "move", "move", "ranged_attack", "ranged_attack"], boostRes: {} };
+    const rangedFit = S.fitOuterDefenseBody(rangedCfg, 800);
+    assert.ok(rangedFit, "ranged fallback must fit its known 800-energy minimum");
+    assertMobileCapped(rangedFit.body, 800, "capped ranged fallback");
+    assert.equal(rangedFit.body.filter(p => p === CONSTANTS.RANGED_ATTACK).length, 1);
+    assert.equal(rangedFit.body.filter(p => p === CONSTANTS.HEAL).length, 2);
+    assert.equal(rangedFit.body.filter(p => p === CONSTANTS.MOVE).length, 3);
+    assert.equal(S.fitOuterDefenseBody(rangedCfg, 499), null,
+        "a ranged body below its minimum affordable mobile composition must not spawn");
+    assert.equal(S.fitOuterDefenseBody({ body: ["move", "attack", "heal", "move"] }, 429), null,
+        "melee minimum is 1A/1H/2M (430 energy); do not return an unfundable body");
+
+    // Real no-vision spawn path: a RCL4 room gets a payable fallback, not an
+    // unaffordable full-size Source Keeper template.
+    const targetName = "W36N55";
+    ctx.Memory.rooms[targetName] = { stationSources: { s1: { id: "s1", roomName: targetName, x: 10, y: 10 } } };
+    const spawnRoom = { name: "W33N55", my: true, energyCapacityAvailable: 1300, memory: {} };
+    const spawned = [];
+    ctx.StationHive.trySpawn = (_room, _name, body, role) => { spawned.push({ body, role }); return "def1"; };
+    S.trySpawnOuterDefenser(targetName, spawnRoom, true);
+    assert.equal(spawned.length, 1, "low-capacity room should still dispatch a fallback defender");
+    assert.equal(spawned[0].role, "outerHarvestDefenser");
+    assertMobileCapped(spawned[0].body, 1300, "spawn fallback");
+    assert.ok(count(spawned[0].body, CONSTANTS.ATTACK) < 22,
+        "low-energy spawn fallback must reduce ATTACK too, rather than keep an unaffordable template");
+
+    ctx.Game.time = 101;
+    ctx.taskDispatchThrottle = true;
+    let steps = 0;
+    const mover = {fatigue:0,memory:{role:"outerHarvestDefenser"},moveTo(){steps++;}};
+    S.defenseStep(mover, {}, 1);
+    assert.equal(steps,1,"an unfatigued defender also moves on odd ticks");
+    mover.fatigue = 2;
+    S.defenseStep(mover, {}, 1);
+    assert.equal(steps,1,"fatigue still suppresses a move");
+    mover.fatigue = 0;
+    mover.memory.role = "harvestEnergyKeeper";
+    S.defenseStep(mover, {}, 1);
+    assert.equal(steps,1,"the shared worker retreat still uses the original throttle");
 }
 
 console.log("outer hauler body / defence gate checks passed");

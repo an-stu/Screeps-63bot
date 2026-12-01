@@ -249,7 +249,7 @@ function oipRangedCandidate(profile) {
         if (!oipFinite(rounds) || rounds < 1 || rounds > 60) continue;
         for (let heal = 1; heal <= OIP_KITER_MAX_HEAL; heal++) {
             const damageTaken = Math.max(0, incoming - heal * 12) * rounds;
-            for (let move = minMove; move <= 20; move++) {
+            for (let move = Math.max(minMove, ranged + heal); move <= 25; move++) {
                 const parts = ranged + heal + move;
                 if (parts > 50) continue;
                 const hp = parts * 100;
@@ -303,9 +303,9 @@ function oipBoostedHybridPairCandidate(profiles) {
         if (!oipFinite(rounds) || rounds < 1 || rounds > 120) continue;
         for (let heal = 1; heal <= OIP_KITER_MAX_HEAL + 2; heal++) {
             const damageTaken = Math.max(0, incoming - heal * 12) * rounds;
-            for (let move = minMove; move <= 20; move++) {
+            for (let move = Math.max(minMove, ranged + heal); move <= 25; move++) {
                 const parts = ranged + heal + move;
-                if (parts > 50 || move < ranged + heal) continue;
+                if (parts > 50) continue;
                 const hp = parts * 100;
                 if (hp <= damageTaken * 2 + 500) continue;
                 const cost = ranged * 150 + heal * 250 + move * 50;
@@ -348,7 +348,7 @@ function oipTwoCandidate(profiles) {
     for (const [ranged, hybrid] of [[left, right], [right, left]]) {
         if (oipPureRanged(ranged) && hybrid.a === 1 && hybrid.r === 1 && hybrid.h === 0) {
             return oipPlan("ranged-plus-hybrid", "ranged", [
-                [OIP_PART.CARRY, 6], [OIP_PART.HEAL, 4], [OIP_PART.MOVE, 8],
+                [OIP_PART.CARRY, 6], [OIP_PART.HEAL, 4], [OIP_PART.MOVE, 14],
                 [OIP_PART.RANGED_ATTACK, 4]
             ], "ranged", true);
         }
@@ -389,13 +389,12 @@ function oipBoostedSingleCandidate(profile) {
     }
     let best = null;
     // 攻击从 10 起：低于 10 打 1,000 血 + 治疗目标太慢，容易被磨死。
-    for (let attack = 10; attack <= 30; attack++) {
-        for (let heal = 1; heal <= 15; heal++) {
-            for (let move = 1; move <= 25; move++) {
+    for (let attack = 10; attack <= 24; attack++) {
+        for (let heal = 1; heal <= Math.min(15,25-attack); heal++) {
+            // Plains generate 2 fatigue per non-MOVE; one ordinary MOVE
+            // clears 2, so a road-only 2:1 ratio is not enough here.
+            for (let move = attack + heal; move <= 25; move++) {
                 const parts = attack + heal + move;
-                if (parts > 50) continue;
-                // 道路上的常规配速：2 非 MOVE 配 1 MOVE；更少会在行军途中拖死。
-                if (move < Math.ceil((attack + heal) / 2)) continue;
                 const dps = attack * 30 * armor - enemyHeal;
                 if (!(dps > 0)) continue;
                 const rounds = Math.ceil(profile.hp / dps);
@@ -473,6 +472,11 @@ function oipCost(body) {
     return total;
 }
 
+function oipPlainSpeed(body) {
+    return Array.isArray(body) && body.length > 0 && body.length <= 50
+        && body.filter(part => part === OIP_PART.MOVE).length * 2 >= body.length;
+}
+
 function oipChoose(units, capacity) {
     if (!Array.isArray(units) || units.length < 1 || units.length > 2 ||
         !oipFinite(capacity) || capacity < 0 || !globalThis.Game ||
@@ -505,7 +509,7 @@ function oipChoose(units, capacity) {
 
     const recommended = candidate.bodies[0];
     const bodyCost = oipCost(recommended);
-    if (bodyCost === null) return null;
+    if (bodyCost === null || !oipPlainSpeed(recommended)) return null;
     if (bodyCost > capacity) return oipFallbackPair(profiles, capacity);
 
     const offense = candidate.offense === "attack"
@@ -526,5 +530,6 @@ function oipChoose(units, capacity) {
 global.OuterInvaderPlan = {
     profile: oipProfile,
     choose: oipChoose,
-    cost: oipCost
+    cost: oipCost,
+    plainSpeed: oipPlainSpeed
 };

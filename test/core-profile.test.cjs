@@ -117,8 +117,9 @@ assert.ok(fs.readFileSync(path.join(root, "modules/station_hive.js"), "utf8")
 {
     const ss = stationSources;
     assert.ok(ss.includes("defenseStep(creep, target, range)")
-        && ss.includes("if (creep.fatigue > 0 || (global.taskDispatchThrottle !== false && Game.time % 2 != 0)) return;"),
-        "defenders skip impossible movement while fatigued; only shard3 additionally skips the alternate dispatch tick");
+        && ss.includes("if (creep.fatigue > 0) return;")
+        && ss.includes('creep.memory?.role !== "outerHarvestDefenser"'),
+        "fatigued creeps wait, but the shared retreat helper must not slow full-speed defenders");
     assert.ok(ss.includes("defenseAllies(room)") && ss.includes("_defAllyCache"),
         "the defender handler must share one FIND_MY_CREEPS scan per room per tick instead of re-scanning per creep");
     assert.ok(ss.includes("defenseHostiles(room)") && ss.includes("getHostileCreeps"),

@@ -1367,10 +1367,8 @@ Creep.prototype.outerDefense = function () {
                 // 风筝后撤：**PathFinder 绝不能每 tick 跑**。
                 //
                 // 实测（10-04 第 16 轮）防守爬交战期单项 **13.72 CPU/tick**，热点就是
-                // 这一行：每只低于 90% 血的防守爬、每 tick 都做一次 flee 搜索
-                // （即使 maxRooms:1 也要建代价矩阵 + 搜索）。而它们是 50 部件 /
-                // 17~20 MOVE —— 每格约 2 疲劳，**本来 2 tick 才走一格**，敌人
-                // （keeper 0.35 格/tick）也几乎不动 ⇒ 后撤方向 4 tick 重算一次完全够。
+                // 旧版每 tick 都对低于 90% 血的防守爬重算 flee 搜索，连带重建
+                // 代价矩阵。只缓存选到的单步，不跳过实际移动；到达或 4 tick 后再算。
                 // 缓存写在 creep.memory 里（creep 对象每 tick 重建，不能挂在对象上）。
                 let fs = this.memory.fleeStep;
                 if (!fs || Game.time - fs.t >= 4 || (this.pos.x == fs.x && this.pos.y == fs.y)) {
@@ -2228,31 +2226,10 @@ let pro = {
         return !!(p && p.n === 2 && p.ranged > 0 && p.heal === 0 && !p.boosted);
     },
     getOuterHarDefenseBodyConfig(isInvader, harRoom, roomName) {
-        // invader 4~5 人小队是**远程风筝**打法：纯近战追不上（对方保持 3+ 格
-        // 边退边打，我们一格都摸不到），实测被活活磨死。防守改远程对射：
-        //   · ranged 在 range 3 与小队对轰，不追、不脱岗；
-        //   · TOUGH 强化**先结算减伤**（XGHO2 ×0.3），前排吸收对射伤害；
-        //   · heal 续航。
-        // 无强化兜底也有 220 dps（近战版在风筝战术下实际 dps ≈ 0）；
-        // T3 强化（boostRes 由 trySpawnOuterDefenser 按 boostAble 决定是否附加）
-        // 后 880 dps + 288 奶 + tough 减伤，对小队是碾压。
-        // 默认**近战** {A22,H11,M17}：打 lair 生成的 keeper 稳赢（660 dps + 132 自奶），
-        // 不用强化（用户 10-03 指示），但**部件顺序必须 MOVE → ATTACK → HEAL**。
-        //
-        // 伤害从 body 前端往后扣（engine: creeps/_recalc-body.js）——**谁放在最前面，
-        // 谁就是肉盾**。放在前面用 ATTACK 挡伤害是致命的：打掉前 22 个部件后我们的
-        // dps 归零，而 keeper 的两个输出部件藏在 3000 血（17 TOUGH + 13 MOVE）后面，
-        // 全程满输出。逐 tick 模拟（`.workbuddy/tmp/edge/keeper_fight_sim.py`，
-        // 用引擎规则：部件 100 血、30/ATTACK、远程按距离 [10,10,4,1]、12/HEAL）：
-        //   [A22,H11,M17] 贴身对拼 → **输**：17 tick 我们死，keeper 还剩 1850
-        //   [M17,A22,H11] 贴身对拼 → **赢**：8 tick 打完，我们还剩 3444
-        //   [A22,H11,M17] 靠「掉血退 4 格自愈」的循环 → 赢，但要 38 tick（多挨 4 倍）
-        // 把 MOVE 放前排的代价很小：MOVE 每部件 50 能量、只在**行军**时必需
-        // （打起来只需贴身，我们的 attack 成功后还会往目标方向推一格），
-        // 而 8 tick 的战斗里 MOVE 部件只是掉血、没被销毁（hits>0 就仍然有效）。
-        // 保持用户定稿的 {A22,H11,M17} 部件数，只把顺序改对。
+        // MOVE 先承伤，保住近战输出。Keeper 单挑保持 22 ATTACK；贴身攻击
+        // 那一拍本来也不能治疗，留 3 HEAL 用于接战前后，并把 25 MOVE 留足。
         const meleeBody = () => ({
-            body: ManagerCreeps.calcBodyPart({[MOVE]: 17, [ATTACK]: 22, [HEAL]: 11}), boostRes: {}});
+            body: ManagerCreeps.calcBodyPart([[MOVE,25],[ATTACK,22],[HEAL,3]]), boostRes: {}});
         const smallBody = () => ({body: ManagerCreeps.calcBodyPart({[MOVE]: 10, [ATTACK]: 9, [HEAL]: 1}), boostRes: {}});
         if (!harRoom) {
             // 无视野：优先按最后目击画像选体型，不要动不动就回 50 部件近战。
@@ -2260,9 +2237,8 @@ let pro = {
             let profile = seen && seen.profile;
             if (isInvader && profile && profile.n === 1 && profile.heal === 0 && !profile.boosted
                 && (profile.ranged + profile.attack) <= 2) {
-                // 单只小 Invader（如 E52S29：1RA+1A、未强化）：6A/6M/1H 足够，
-                // 不再按 50 部件近战模板放大（15A/15M/1H = 2200 能量）。
-                return {body: ManagerCreeps.calcBodyPart({[MOVE]:6, [ATTACK]:6, [HEAL]:1}), boostRes:{}};
+                // 小混合怪保持 6 ATTACK 和 1 HEAL，补足平原速度。
+                return {body: ManagerCreeps.calcBodyPart({[MOVE]:7, [ATTACK]:6, [HEAL]:1}), boostRes:{}};
             }
             if (isInvader && pro.isUnboostedRangedPairMemory(roomName)) {
                 return {kind:"rangedKiter", body: ManagerCreeps.calcBodyPart({[HEAL]:3, [MOVE]:5, [RANGED_ATTACK]:2}), boostRes:{}};
@@ -2274,11 +2250,11 @@ let pro = {
         // 小队（实测被磨死），才换强化远程（TOUGH 前置先结算减伤）。资源够时
         // boostAble 通过即挂 T3；拿不出化合物则由 trySpawnOuterDefenser 剥 TOUGH。
         const squadBody = () => ({
-            body: ManagerCreeps.calcBodyPart({[TOUGH]: 2, [RANGED_ATTACK]: 22, [HEAL]: 6, [MOVE]: 20}),
+            body: ManagerCreeps.calcBodyPart({[TOUGH]: 2, [RANGED_ATTACK]: 17, [HEAL]: 6, [MOVE]: 25}),
             boostRes: {
                 [BOOST_RES["damage"][2]]: 2 * 30,
                 [BOOST_RES["heal"][2]]: 6 * 30,
-                [BOOST_RES["rangedAttack"][2]]: 22 * 30,
+                [BOOST_RES["rangedAttack"][2]]: 17 * 30,
             },
         });
         let hostiles = harRoom.getHostileCreeps();
@@ -2293,7 +2269,7 @@ let pro = {
         if (isInvader && pro.isUnboostedRangedPair(harRoom, hostiles)) {
             // E53S22 实测：2T5M3RA + 2T5M1RA1W1A，两只未强化 RA 怪。
             // 它们会把纯近战/大 squad 风筝死；RCL4 出兵房只有 1300 能量，
-            // 用 5RA+1HEAL+6MOVE = 1300：50 dps + 12 自奶、满速风筝。
+            // 2RA + 3HEAL + 5MOVE = 1300，保持平原满速。
             return {kind:"rangedKiter", body: ManagerCreeps.calcBodyPart({[HEAL]:3, [MOVE]:5, [RANGED_ATTACK]:2}), boostRes:{}};
         }
         if (isInvader && hostiles.filter(e => e.owner.username == "Invader").length >= 2) {
@@ -2307,24 +2283,13 @@ let pro = {
         let maxTough = hostiles.map(e => WarDamageCal.possibleBreakDamage(e, sumHeal)).maxBy(e => e) || 0;
         let attackCnt = Math.max(1, Math.ceil(maxTough / 30) + Math.ceil(sumDamage * 0.3 / 30));
         let healCnt = Math.max(1, Math.ceil(sumDamage * 0.3 / 12));
-        let moveCnt = Math.ceil((attackCnt + healCnt) / 2);
-        let boostRes = {};
-
-        // 需求超过 50 部件时**不做 T3 强化**，按比例压到 50 部件即可。
-        //
-        // T3 强化一只 50 部件的爬要消耗 ~1500 单位化合物（30/部件），市价
-        // 150 万信用点起，而外矿的真实威胁（source keeper ~600 伤、invader
-        // 小队 1000 血×3~4）实测 50 体型无强化就稳赢（keeper 墓碑远多于我们的）。
-        // 临时多出的伤害需求（invader 小队路过）由「最近的防守爬出手」+
-        // 第二只防守爬覆盖，多派一只 50 体型 = 7010 能量，比强化便宜三个数量级。
-        // 玩家级威胁本来就归 defenseHighWay 的强化体系管，不在这里烧化合物。
-        if (attackCnt + healCnt + moveCnt > 50) {
-            let scale = 50 / (attackCnt + healCnt + moveCnt);
-            attackCnt = Math.max(1, Math.floor(attackCnt * scale));
-            healCnt = Math.max(1, Math.floor(healCnt * scale));
-            moveCnt = Math.max(1, Math.ceil((attackCnt + healCnt) / 2));
-            if (attackCnt + healCnt + moveCnt > 50) attackCnt = Math.max(1, 50 - healCnt - moveCnt);
+        // 50 部件只能带 25 个非 MOVE；压缩作战部件比例而不是减 MOVE。
+        if (attackCnt + healCnt > 25) {
+            healCnt = Math.max(1, Math.min(24, Math.floor(25 * healCnt / (attackCnt + healCnt))));
+            attackCnt = 25 - healCnt;
         }
+        const moveCnt = attackCnt + healCnt;
+        const boostRes = {};
         // 同上：MOVE 放最前当肉盾，ATTACK/HEAL 放后面保住输出与续航
         let body = ManagerCreeps.calcBodyPart([[MOVE, moveCnt], [ATTACK, attackCnt], [HEAL, healCnt]]);
         // 中间九房的 source keeper 是满配 50 部件（约 5000 血，贴身时近战+远程
@@ -2337,6 +2302,25 @@ let pro = {
             if (body.length < big.length) return { body: big, boostRes: {} };
         }
         return {body: body, boostRes: boostRes};
+    },
+    fitOuterDefenseBody(cfg, capacity) {
+        const body = cfg?.body;
+        if (!body?.length || body.length > 50 || body.filter(type => type === MOVE).length * 2 < body.length) return null;
+        if (!Number.isFinite(capacity)) return cfg;
+        const cost = parts => parts.reduce((total,type) => total + (BODYPART_COST[type] ?? Infinity),0);
+        if (cost(body) <= capacity) return cfg;
+        if (cfg.kind === "rangedKiter") {
+            let ra = 2, heal = 3;
+            const price = () => ra * (BODYPART_COST[RANGED_ATTACK] + BODYPART_COST[MOVE])
+                + heal * (BODYPART_COST[HEAL] + BODYPART_COST[MOVE]);
+            if (price() > capacity) ra = 1;
+            while (price() > capacity && heal > 1) heal--;
+            return price() <= capacity ? {kind:cfg.kind,
+                body:ManagerCreeps.calcBodyPart([[HEAL,heal],[MOVE,ra+heal],[RANGED_ATTACK,ra]]),boostRes:{}} : null;
+        }
+        const attack = Math.min(24,Math.floor((capacity - BODYPART_COST[HEAL] - BODYPART_COST[MOVE])
+            / (BODYPART_COST[ATTACK] + BODYPART_COST[MOVE])));
+        return attack >= 1 ? {body:ManagerCreeps.calcBodyPart([[MOVE,attack+1],[ATTACK,attack],[HEAL,1]]),boostRes:{}} : null;
     },
     generatorHarTask(data) {
         return [
@@ -5888,15 +5872,13 @@ let pro = {
         return room.getHostileStructures ? room.getHostileStructures() : room.find(FIND_HOSTILE_STRUCTURES);
     },
     /**
-     * 防守爬的逼近移动：**隔 tick 才重新寻路**。
-     *
-     * 理由：它们是 50 部件 / 17~20 MOVE 的近战体型，每格约 2 疲劳 —— 本来就要
-     * 2 tick 才能走一格，每 tick 都调 moveTo 是纯浪费。而且 BetterMove 的路径缓存
-     * 键包含**目标坐标**，追移动中的敌人时每 tick 都是全量寻路（这也是交战期
-     * CPU 飙升的主因之一）。隔 tick 寻路对实际推进速度**零影响**。
+     * 防守爬配了平原满速，不能沿用旧慢体型的隔 tick 限制；有疲劳才等。
+     * 该辅助函数也给矿工和搬运撤离使用，它们保留原有 shard3 节流。
      */
     defenseStep(creep, target, range) {
-        if (creep.fatigue > 0 || (global.taskDispatchThrottle !== false && Game.time % 2 != 0)) return;
+        if (creep.fatigue > 0) return;
+        if (creep.memory?.role !== "outerHarvestDefenser"
+            && global.taskDispatchThrottle !== false && Game.time % 2 !== 0) return;
         creep.moveTo(target, { range: range });
     },
     healOuterAfterInvader(creep) {
@@ -6421,34 +6403,11 @@ let pro = {
             front.memory.replaceRequestAt = Game.time;
         }
 
-        // 体型按房间实际敌情算（没有视野时退回固定体型），需要 boost 时先确认 lab 有货
-        let cfg = pro.getOuterHarDefenseBodyConfig(isInvader, harRoom, targetName);
-        // 低容量出兵房（RCL4 = 1300）付不起 5,360 的 invader 近战体型 ⇒ 防守永远生不出来；
-        // 而「有威胁但无防守」会把 keeper/carrier 全部锁死（E42S29 实测 3000 tick 死锁）。
-        // 按出兵房容量缩一个付得起的近战体型（MOVE:ATTACK 1:1 + 1 HEAL）。
-        let defenseCost = 0;
-        if (typeof BODYPART_COST != "undefined")
-            for (let part of (cfg.body || [])) defenseCost += (BODYPART_COST[part] || 0);
-        let defenseCapacity = typeof spawnRoom.getEnergyCapacityAvailable == "function"
-            ? spawnRoom.getEnergyCapacityAvailable() : spawnRoom.energyCapacityAvailable;
-        if (defenseCost > defenseCapacity) {
-            if (cfg.kind == "rangedKiter") {
-                // 低容量出兵房也保持 RA kiter 比例，缩到付得起的规模。
-                let ra = 2, move = 5, heal = 3;
-                let cost = () => ra * BODYPART_COST[RANGED_ATTACK] + move * BODYPART_COST[MOVE] + heal * BODYPART_COST[HEAL];
-                while (cost() > defenseCapacity && ra > 1) ra--;
-                while (cost() > defenseCapacity && move > 3) move--;
-                while (cost() > defenseCapacity && heal > 1) heal--;
-                cfg = cost() <= defenseCapacity && ra >= 1
-                    ? {kind:"rangedKiter", body: ManagerCreeps.calcBodyPart({[HEAL]:heal, [MOVE]:move, [RANGED_ATTACK]:ra}), boostRes:{}}
-                    : null;
-            } else {
-                let pairs = Math.max(1, Math.floor((defenseCapacity - BODYPART_COST[HEAL])
-                    / (BODYPART_COST[MOVE] + BODYPART_COST[ATTACK])));
-                cfg = {body: ManagerCreeps.calcBodyPart({[MOVE]: pairs, [ATTACK]: pairs, [HEAL]: 1}), boostRes: {}};
-            }
-            if (!cfg) return;
-        }
+        // Read the true energy capacity, then fit combat parts without
+        // ever selling off the MOVE needed for full speed on plain tiles.
+        const defenseCapacity = spawnRoom.getEnergyCapacityAvailable?.() ?? spawnRoom.energyCapacityAvailable;
+        const cfg = pro.fitOuterDefenseBody(pro.getOuterHarDefenseBodyConfig(isInvader,harRoom,targetName),defenseCapacity);
+        if (!cfg) return;
         // 出生即定岗：接替兵**继承**被接替者的岗位（它接的就是这个岗），补员兵挑
         // 当时人最少的那组。岗位连同「离这组窝最近的矿点」一起写进任务，见
         // outerDefenseAssignmentForSpawn / generatorOuterHarDefenseTask。
@@ -6462,10 +6421,11 @@ let pro = {
             if (StationLab.boostAble(spawnRoom, cfg.boostRes)) {
                 tasks.push(StationLab.generatorBoostResTask(cfg.boostRes).head());
             } else {
-                // lab 拿不出化合物：不强化 TOUGH 只是 100 血的普通部件（还排在
-                // 吸伤位之外就是双重死重），去掉并把 2 个部件位还给远程输出。
-                cfg.body = cfg.body.filter(e => e != TOUGH);
-                cfg.body.unshift(RANGED_ATTACK, RANGED_ATTACK);
+                // 换成等数量 RA 不影响 MOVE 比例，但成本会上升；放不进预算
+                // 就保留未强化护甲，不让派兵失败卡住主房孵化。
+                const replacement = cfg.body.map(type => type === TOUGH ? RANGED_ATTACK : type);
+                const cost = replacement.reduce((n,type) => n + BODYPART_COST[type],0);
+                if (!Number.isFinite(defenseCapacity) || cost <= defenseCapacity) cfg.body = replacement;
                 cfg.boostRes = {};
             }
         }

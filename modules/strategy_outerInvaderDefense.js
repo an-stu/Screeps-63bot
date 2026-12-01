@@ -4,6 +4,7 @@ const MAX_HISTORY = 40;
 const INTEL_REFRESH = 40;
 const SCOUT_WAIT = 220;
 const FIGHT_MARGIN = 35;
+const BODY_POLICY_VERSION = "plain-1to1";
 // 一次「没接触到敌人就过期」的进攻可以重试一次；再失败说明路线/敌情不适合
 // 继续填兵，停止，避免无限送防守爬。
 const MAX_UNCONFIRMED_RETRIES = 1;
@@ -208,7 +209,7 @@ function dispatch(name, home, room, makeTasks) {
     if (!live.some(dangerous)) return handled;
     // Choose once per stable encounter/capacity, and do not respawn a lost wave.
     const cap = home.getEnergyCapacityAvailable?.() ?? home.energyCapacityAvailable;
-    const signature = home.name + "|" + cap + "|" + intel.signature;
+    const signature = home.name + "|" + cap + "|" + intel.signature + "|" + BODY_POLICY_VERSION;
     // Draft the retry but only commit its slot and attempt after a defender
     // actually spawns. An idle scout or busy spawn must not use the retry.
     const retryOf = retry ? op.id : null;
@@ -236,6 +237,7 @@ function dispatch(name, home, room, makeTasks) {
         return handled;
     }
     const body = plan.bodies[op.names.length];
+    if (!OuterInvaderPlan.plainSpeed(body)) return handled; // stale, partially assembled plans cannot spawn a slow slot
     if ((home.currentEnergyAvailable ?? home.energyAvailable) < OuterInvaderPlan.cost(body)) return handled;
     home.spawnFailure = false;
     const order = {id:op.id, home:home.name, slot:op.names.length, size:plan.bodies.length};

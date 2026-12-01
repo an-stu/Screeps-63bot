@@ -68,6 +68,16 @@ function bodiesOf(choice) {
         : [Array.from(choice.bodies)];
 }
 
+function assertBodySafety(plan, choice, capacity) {
+    for (const body of bodiesOf(choice)) {
+        const counts = bodyCounts(body);
+        const move = counts.move || 0;
+        assert.ok(move >= body.length - move,
+            "every rated body needs at least one MOVE per non-MOVE part");
+        assert.ok(plan.cost(body) <= capacity, "every assigned body must fit spawn capacity");
+    }
+}
+
 function assertBodyPlan(plan, units, capacity, expected) {
     const choice = plan.choose(units, capacity);
     assert.ok(choice, `expected a ${expected.kind} plan for ${units.map(unit => unit.id).join(",")}`);
@@ -78,6 +88,7 @@ function assertBodyPlan(plan, units, capacity, expected) {
         assert.deepEqual(bodyCounts(bodies[i]), expected.bodies[i]);
         assert.equal(plan.cost(bodies[i]), expected.costs[i]);
     }
+    assertBodySafety(plan, choice, capacity);
     assert.ok(Number.isFinite(choice.rounds) && choice.rounds > 0, "a selected plan needs a finite positive fight estimate");
     assert.equal(typeof choice.allowContact, "boolean");
     return choice;
@@ -125,10 +136,11 @@ test("boosted single 1A+1R hybrid gets a small 10A melee answer", () => {
     assert.ok(choice, "a boosted 1A+1R hybrid must have a plan at RCL7 capacity");
     assert.equal(choice.kind, "melee");
     assert.equal(choice.allowContact, true);
-    assert.deepEqual(bodyCounts(choice.bodies[0]), {move: 6, attack: 10, heal: 1});
-    assert.equal(plan.cost(choice.bodies[0]), 1350);
-    assert.equal(plan.choose([boosted], 1300), null,
-        "below 1,350 energy the small answer does not fit; do not send a losing body");
+    assert.deepEqual(bodyCounts(choice.bodies[0]), {move: 11, attack: 10, heal: 1});
+    assert.equal(plan.cost(choice.bodies[0]), 1600);
+    assertBodySafety(plan, choice, 5600);
+    assert.equal(plan.choose([boosted], 1599), null,
+        "below 1,600 energy the small answer does not fit; do not send a losing body");
 });
 
 test("boosted melee/hybrid use melee, boosted pure RA stays ranged", () => {
@@ -147,6 +159,7 @@ test("boosted melee/hybrid use melee, boosted pure RA stays ranged", () => {
         assert.ok(counts.attack >= 10, "counter body starts at 10 ATTACK");
         assert.ok(counts.heal >= 1 && counts.move >= 1);
         assert.ok(plan.cost(body) <= 5600);
+        assertBodySafety(plan, choice, 5600);
     }
     // 带 GO 的强化纯 RA 仍然会风筝；绝不能回退成近战。
     const ranged = p("boosted-ranged", {ranged: 2}, {
@@ -161,6 +174,7 @@ test("boosted melee/hybrid use melee, boosted pure RA stays ranged", () => {
     assert.ok(rangedCounts.heal >= 1 && rangedCounts.heal <= 2, "kiter carries at most two HEAL parts");
     assert.ok(rangedCounts.move >= 5, "kiter must not be outrun by a 5-MOVE invader");
     assert.ok(plan.cost(rangedChoice.bodies[0]) <= 5600);
+    assertBodySafety(plan, rangedChoice, 5600);
 
     const unwinnable = p("boosted-nuke", {attack: 10}, {attackBoost: "XUH2O"});
     assert.equal(plan.choose([unwinnable], 5600), null,
@@ -205,7 +219,7 @@ test("chooses the documented minimum knockback body tiers", () => {
         {
             name: "3RA plus 1A+1RA",
             units: [p("ranged-a", {ranged: 3}), p("mixed-b", {attack: 1, ranged: 1})], capacity: 2600,
-            expected: {kind: "ranged", bodies: [{carry: 6, heal: 4, move: 8, ranged_attack: 4}], costs: [2300]},
+            expected: {kind: "ranged", bodies: [{carry: 6, heal: 4, move: 14, ranged_attack: 4}], costs: [2600]},
         },
         {
             name: "double 3RA",
@@ -216,14 +230,14 @@ test("chooses the documented minimum knockback body tiers", () => {
             name: "single 3KO-RA",
             units: [p("boosted-ranged", {ranged: 3}, {tough: 2, move: 5, rangedBoost: "KO"})],
             capacity: 3000,
-            expected: {kind: "ranged", bodies: [{ranged_attack: 7, heal: 2, move: 7}], costs: [1900]},
+            expected: {kind: "ranged", bodies: [{ranged_attack: 6, heal: 2, move: 10}], costs: [1900]},
         },
         {
             name: "single 3KO-GO-RA",
             units: [p("boosted-ranged-go", {ranged: 3}, {
                 tough: 2, toughBoost: "GO", move: 5, rangedBoost: "KO",
             })], capacity: 3000,
-            expected: {kind: "ranged", bodies: [{ranged_attack: 7, heal: 2, move: 8}], costs: [1950]},
+            expected: {kind: "ranged", bodies: [{ranged_attack: 6, heal: 2, move: 11}], costs: [1950]},
         },
         {
             name: "3RA+5H",
@@ -239,6 +253,7 @@ test("chooses the documented minimum knockback body tiers", () => {
     const frontlineUnits = [p("frontline-target", {attack: 3}), p("enemy-healer", {heal: 5})];
     const frontline = plan.choose(frontlineUnits, 2000);
     assert.ok(frontline && frontline.allowContact, "a rated frontliner may make contact only with a valid melee plan");
+    assertBodySafety(plan, frontline, 2000);
     const frontlineBody = bodiesOf(frontline)[0];
     const frontlineAttack = (bodyCounts(frontlineBody).attack || 0) * 30;
     const enemyHealing = frontlineUnits.reduce((sum, unit) => sum + unit.heal, 0);
@@ -257,6 +272,7 @@ test("E53S22 can dispatch two capped pure-ranged self-healers", () => {
     assert.equal(choice.allowContact, false, "the pair must remain outside the mixed Invader's melee range");
     const bodies = bodiesOf(choice);
     assert.equal(bodies.length, 2, "dispatch both defenders instead of falling back to one unsuitable body");
+    assertBodySafety(plan, choice, 1300);
     let selfHeal = 0;
     for (const body of bodies) {
         assert.ok(plan.cost(body) <= 1300, "each defender must fit the RCL4 spawn capacity");
@@ -286,6 +302,7 @@ test("boosted hybrid + pure RA pair gets a ranged kiter instead of holding forev
     assert.equal(choice.kind, "ranged");
     assert.equal(choice.allowContact, false, "the kiter must not enter the hybrid's melee range");
     const body = bodiesOf(choice)[0];
+    assertBodySafety(plan, choice, 2300);
     assert.ok(body.includes("ranged_attack") && body.includes("heal") && body.includes("move"));
     assert.ok(!body.includes("attack"), "pure ranged kiter, not a melee suicide run");
     assert.ok(plan.cost(body) <= 2300, "the answer must fit the RCL6 spawn capacity");
@@ -313,14 +330,18 @@ test("serialized profiles remain selectable, while empty and expired records do 
     const {context, plan} = loadPlan();
     const single = profile(plan, "serialized-single", {attack: 1, ranged: 1});
     const singleCopy = JSON.parse(JSON.stringify(single));
-    assert.ok(plan.choose([singleCopy], 1300), "a JSON-round-tripped single profile remains usable");
+    const singleChoice = plan.choose([singleCopy], 1300);
+    assert.ok(singleChoice, "a JSON-round-tripped single profile remains usable");
+    assertBodySafety(plan, singleChoice, 1300);
 
     const pair = [
         profile(plan, "serialized-a", {attack: 3}),
         profile(plan, "serialized-b", {attack: 3}),
     ];
     const pairCopy = JSON.parse(JSON.stringify(pair));
-    assert.ok(plan.choose(pairCopy, 2500), "JSON-round-tripped pair profiles remain usable");
+    const pairChoice = plan.choose(pairCopy, 2500);
+    assert.ok(pairChoice, "JSON-round-tripped pair profiles remain usable");
+    assertBodySafety(plan, pairChoice, 2500);
 
     assert.equal(plan.profile({id: "empty", ticksToLive: 100, body: []}), null,
         "an empty body is not a usable observation");

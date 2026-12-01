@@ -165,7 +165,9 @@ function loadStation(extra) {
         RoomPosition: function (x, y, roomName) { return makePos(x, y, roomName); },
         StationMineral: { stationName: "stationMineral" },
         _: { values: obj => Object.values(obj || {}) },
-        ManagerCreeps: { calcBodyPart: obj => Object.keys(obj).flatMap(k => Array(obj[k]).fill(k)) },
+        ManagerCreeps: { calcBodyPart: spec => Array.isArray(spec)
+            ? spec.flatMap(([part, n]) => Array(n).fill(part))
+            : Object.keys(spec).flatMap(k => Array(spec[k]).fill(k)) },
         StationHive: { trySpawn: () => undefined },
         // `outerDefenseLairGroups` 用 PathFinder 算「窝 ↔ 窝」的真实寻路距离来决定分组；
         // 桩只要返回一条有长度的路径即可（测试只关心分组/是否重算，不关心具体数值）。
@@ -858,7 +860,7 @@ assert.ok(!/defenseLairIds === undefined && cnt\[g\] > least/.test(stationSource
     const smallCfg = ctx.StationSources.getOuterHarDefenseBodyConfig(true, undefined, "E52S29");
     assert.equal(smallCfg.kind, undefined, "单只小 Invader 不走 kiter");
     assert.equal(smallCfg.body.filter(p => p === "attack").length, 6, "单只小 Invader 用 6 ATTACK");
-    assert.equal(smallCfg.body.filter(p => p === "move").length, 6, "配 6 MOVE");
+    assert.equal(smallCfg.body.filter(p => p === "move").length, 7, "6 ATTACK + 1 HEAL 需要配 7 MOVE");
     assert.equal(smallCfg.body.filter(p => p === "heal").length, 1, "配 1 HEAL");
     assert.ok(smallCfg.body.length < 20, "不能回退到 31 部件大体型");
 
