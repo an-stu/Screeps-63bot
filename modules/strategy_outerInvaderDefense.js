@@ -359,6 +359,22 @@ function stalled(op, rounds) {
         || Game.time - op.engaged > rounds * 2 + 30;
 }
 
+function noContactRangedStep(creep, enemies, target) {
+    const melee = enemies.filter(e => e.unit.a);
+    let best, bestDamage = incomingAt(creep.pos,enemies), bestRange = -1;
+    for (const pos of nearbyTiles(creep)) {
+        // A hybrid at range 2 can follow onto an adjacent tile on this tick.
+        // Moving to range 3 can prevent that even if its ranged damage is unchanged.
+        if (melee.some(e => range(pos,e.creep.pos) <= (e.unit.m ? 2 : 1))) continue;
+        const damage = incomingAt(pos,enemies), distance = range(pos,target.pos);
+        if (damage > bestDamage || (damage === bestDamage && distance <= bestRange)) continue;
+        best = pos;
+        bestDamage = damage;
+        bestRange = distance;
+    }
+    return best;
+}
+
 function fightSingle(creep, task, op, plan, enemies) {
     if(plan.kind==="ranged" && plan.allowContact===false
         && enemies.some(e=>e.unit.a && range(creep.pos,e.creep.pos)<=1)) {
@@ -393,13 +409,15 @@ function fightSingle(creep, task, op, plan, enemies) {
     if (d <= maxRange && creep.rangedAttack(target) === OK) contact(op,target);
     let meleeNear = enemies.some(e => e.unit.a && range(creep.pos,e.creep.pos) <= 2);
     if (meleeNear) {
+        if (!plan.allowContact) {
+            const safer = noContactRangedStep(creep,enemies,target);
+            if (safer) return moveOne(creep,safer);
+            finish(op,"no-safe-kite");
+            return retreatNoContact(creep,task,op,enemies);
+        }
         const safer = nearbyTiles(creep).sort((a,b) => incomingAt(a,enemies)-incomingAt(b,enemies)
             || range(b,target.pos)-range(a,target.pos))[0];
         if (safer && incomingAt(safer,enemies) < incomingAt(creep.pos,enemies)) moveOne(creep,safer);
-        else if (!plan.allowContact) {
-            finish(op,"melee-reached");
-            return retreatNoContact(creep,task,op,enemies);
-        }
     } else if (d > maxRange) creep.moveTo(target,{range:3,maxRooms:1,reusePath:4});
 }
 
@@ -502,7 +520,7 @@ function run(creep,task) {
         return recycle(creep,task,false);
     }
     if (op.result) {
-        if(atMine && op.result==="melee-reached" && op.choice?.plan?.kind==="ranged"
+        if(atMine && (op.result==="melee-reached"||op.result==="no-safe-kite") && op.choice?.plan?.kind==="ranged"
             && op.choice.plan.allowContact===false) return retreatNoContact(creep,task,op);
         return recycle(creep,task,true);
     }

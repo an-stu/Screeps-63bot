@@ -219,6 +219,30 @@ function soloContactWorld({homeExit = true, openExit = true} = {}) {
     return {ctx, creep, roomName, retreatCalls:world.retreatCalls};
 }
 
+function soloHybridKiteWorld({fatigue = 0} = {}) {
+    const world = load();
+    const {ctx} = world;
+    const home = makeHome(ctx);
+    const roomName = "E11S10";
+    addSourceMemory(ctx, roomName, home.name);
+    const hostile = invader("hybrid", 15, 34,
+        {a:1, r:1, h:0, m:1, attack:30, ranged:10, hp:1000, boosts:[], until:ctx.Game.time + 2000}, roomName);
+    const room = makeRoom(roomName, [hostile]);
+    ctx.Game.rooms[roomName] = room;
+    ctx.OuterInvaderPlan.choose = () => ({key:"solo-ranged-no-contact", kind:"ranged",
+        allowContact:false, rounds:8, bodies:[[C.MOVE, C.MOVE, C.HEAL, C.RANGED_ATTACK]]});
+    const makeTasks = (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
+        roomName, outerInvaderOrder:ops.outerInvaderOrder}];
+    const spawned = ctx.OuterInvaderDefense.dispatch(roomName, home, room, makeTasks);
+    const creep = ctx.Game.creeps[spawned.name];
+    creep.spawning = false;
+    creep.room = room;
+    creep.pos = makePos(16, 36, roomName);
+    creep.fatigue = fatigue;
+    ctx.OuterInvaderDefense.run(creep, makeDefenseTask(world.spawnCalls[0]));
+    return {ctx, creep, roomName, hostile, retreatCalls:world.retreatCalls};
+}
+
 function makeDefenseTask(call) { return call.tasks[0]; }
 
 function runScout(ctx, creep, task) {
@@ -706,6 +730,42 @@ function runScout(ctx, creep, task) {
         assert.ok(fallback.retreatCalls.includes(fallback.creep.name),
             "without an adjacent open home exit, use the normal retreat planner immediately");
     }
+}
+
+// A hybrid Invader two tiles away still threatens the solo no-contact ranger.
+// The ranger must keep firing and step to distance three even though ranged
+// pressure is unchanged there; if fatigue prevents that safe step, retreat
+// without labeling the situation as successful melee contact.
+{
+    const kiting = soloHybridKiteWorld();
+    const op = kiting.ctx.Memory.rooms[kiting.roomName].outerInvaderOperation;
+    const shot = kiting.creep.calls.find(c => c[0] === "rangedAttack");
+    const move = kiting.creep.calls.find(c => c[0] === "move");
+    assert.ok(shot, "keep shooting the hybrid Invader while kiting");
+    assert.ok(move, "take an immediate legal retreat step");
+    assert.equal(op.result, undefined,
+        "range-two pressure is not actual melee contact");
+    assert.equal(kiting.retreatCalls.length, 0, "a legal in-range kiting step avoids generic retreat");
+    const step = {1:[0,-1], 2:[1,-1], 3:[1,0], 4:[1,1], 5:[0,1], 6:[-1,1], 7:[-1,0], 8:[-1,-1]}[move[1]];
+    assert.ok(step, "the kiting action is a one-step move");
+    const currentGap = Math.max(Math.abs(16 - kiting.hostile.pos.x), Math.abs(36 - kiting.hostile.pos.y));
+    const nextGap = Math.max(Math.abs(16 + step[0] - kiting.hostile.pos.x),
+        Math.abs(36 + step[1] - kiting.hostile.pos.y));
+    assert.equal(currentGap, 2, "the ranger starts at the requested gap of two");
+    assert.equal(nextGap, 3, "move to the edge of ranged cover, not out of cover");
+    assert.equal(kiting.hostile.profile.a, 1, "the hybrid has active melee damage");
+    assert.equal(kiting.hostile.profile.r, 1, "the hybrid has an active ranged part");
+    assert.equal(kiting.hostile.profile.m, 1, "the hybrid can move and follow");
+    assert.equal(kiting.hostile.profile.ranged, 10, "the hybrid retains active ranged damage");
+    assert.ok(nextGap <= 3 && nextGap > 1,
+        "both the current gap of two and retreat gap of three remain within ranged cover, outside melee range");
+
+    const blocked = soloHybridKiteWorld({fatigue:1});
+    const blockedOp = blocked.ctx.Memory.rooms[blocked.roomName].outerInvaderOperation;
+    assert.ok(blocked.retreatCalls.includes(blocked.creep.name),
+        "when fatigue removes every legal step, use generic retreat handling");
+    assert.equal(blockedOp.result, "no-safe-kite",
+        "record the blocked kiting outcome instead of pretending melee contact occurred");
 }
 
 // Unsafe formation and a missing member both retreat and leave an operation result in history.
