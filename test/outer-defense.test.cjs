@@ -1228,3 +1228,29 @@ console.log("outer defense adjacent combat: stay put and attack");
     ctx.Creep.prototype.outerDefense.call(idle);
     assert.ok(!idle.calls.some(a=>a[0]==="attack"), "防守爬不得攻击 heal-only Invader");
 }
+// FIND_HOSTILE_CREEPS includes foreign scouts and miners. Only live damage
+// parts may trigger external defense/mixed-raid classification.
+{
+    const ctx=loadStation();
+    const mount=name=>vm.runInNewContext("(function(){"+
+        fs.readFileSync(path.join(root,"modules",name),"utf8")+"\n})()",ctx);
+    mount("strategy_outerHarvest.js");
+    mount("strategy_outerInvaderDefense.js");
+    const scout={id:"scout",owner:{username:"Dakryolith"},body:[{type:"move",hits:100}]};
+    const exhausted={id:"exhausted",owner:{username:"Other"},body:[
+        {type:"attack",hits:0},{type:"move",hits:100}]};
+    const armed={id:"armed",owner:{username:"Other"},body:[{type:"ranged_attack",hits:100}]};
+    const host=[scout,exhausted];
+    const room={name:"E33S29",getHostileCreeps:()=>host,find:()=>[]};
+    ctx.Game.rooms={[room.name]:room};
+    assert.equal(ctx.StrategyOuterHarvest.roomNeedsDefense(room,{pos:{roomName:room.name}}),false);
+    assert.equal(ctx.StationSources.outerHostileIsThreat(armed),true);
+    assert.equal(ctx.Memory.rooms[room.name].outerInvaderSeen.otherHostiles||0,0);
+    const invader={id:"npc",owner:{username:"Invader"},body:[{type:"attack",hits:100}]};
+    ctx.OuterInvaderPlan={profile:()=>({id:"npc",a:1,r:0,h:0,m:1,boosts:[],hp:100,until:ctx.Game.time+150})};
+    delete ctx.Game._outerInvaderDefenseIntel;
+    host.push(invader);
+    const intel=ctx.OuterInvaderDefense.observe(room);
+    assert.equal(intel.mixed,false,"a harmless scout does not change an actual Invader's rating");
+    assert.equal(intel.units.length,1);
+}

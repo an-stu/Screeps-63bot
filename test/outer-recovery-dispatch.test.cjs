@@ -107,12 +107,12 @@ function flag(name, roomName) {
     };
 }
 
-function assignedCreep(roomName, id, role) {
+function assignedCreep(roomName, id, role, {spawning = false} = {}) {
     // Physical location deliberately stays at home: the task head is the assignment
     // source of truth for a queued/in-transit creep.
     return {
         room: {name: "W1N1"},
-        spawning: false,
+        spawning,
         memory: {tasks: [{roomName, id}]},
         headTask: () => ({roomName, id}),
         lastTask: () => null,
@@ -124,8 +124,37 @@ function sourceMemory(id, container) {
     return {id, ...(container ? {container} : {})};
 }
 
-// A threatened/retreated mine with no defender must not stall an unrelated clean mine.
-// The clean zero-keeper mine must dispatch both roles before the earlier, nearest staffed mine.
+// Keeper coverage is per source, not merely per target room. A miner that is
+// spawning or travelling from the home room still covers its assigned source.
+{
+    const target = "W1N2";
+    const sources = {s1: sourceMemory("s1"), s2: sourceMemory("s2")};
+    const missing = makeFixture({
+        flags: [flag(target, target)],
+        rooms: {[target]: mineRoom(target)},
+        roomMemory: {[target]: {stationSources: sources}},
+        creeps: {harvestEnergyKeeper: [assignedCreep(target, "s1", "harvestEnergyKeeper")]},
+    });
+    assert.equal(missing.context.StrategyOuterHarvest.orderOuterMines(missing.home, [flag(target, target)])[0].rank, 2,
+        "a source without its own keeper ranks as missing even when another source in the room is staffed");
+
+    const covered = makeFixture({
+        flags: [flag(target, target)],
+        rooms: {[target]: mineRoom(target)},
+        roomMemory: {[target]: {stationSources: sources}},
+        creeps: {harvestEnergyKeeper: [
+            assignedCreep(target, "s1", "harvestEnergyKeeper"),
+            assignedCreep(target, "s2", "harvestEnergyKeeper", {spawning: true}),
+        ]},
+    });
+    assert.equal(covered.context.StrategyOuterHarvest.orderOuterMines(covered.home, [flag(target, target)])[0].rank, 0,
+        "a spawning/in-transit keeper assigned to the second source suppresses a false missing-miner rank");
+    assert.ok(covered.creepReads.some(([role, includeSpawning]) => role === "harvestEnergyKeeper" && includeSpawning === false),
+        "source coverage includes spawning and in-transit keepers from the home room");
+}
+
+// A threatened/retreated mine with no defender must not stall unrelated safe mines.
+// Missing miners are dispatched before any carrier, with the missing mine first in each pass.
 {
     const threat = "W1N2", staffed = "W1N3", clean = "W1N4";
     const flags = [flag(threat, threat), flag(staffed, staffed), flag(clean, clean)];
@@ -153,8 +182,8 @@ function sourceMemory(id, container) {
 
     f.context.StrategyOuterHarvest.exec(f.home);
     assert.deepEqual(f.events.filter(e => /^(keeper|carrier):/.test(e)), [
-        `keeper:${clean}`, `carrier:${clean}`, `keeper:${staffed}`, `carrier:${staffed}`,
-    ], "clean recovery runs before the nearer staffed mine; the threatened mine gets no keeper/carrier");
+        `keeper:${clean}`, `keeper:${staffed}`, `carrier:${clean}`, `carrier:${staffed}`,
+    ], "all safe mine keepers run before carrier dispatch; the threatened mine gets neither");
     assert.ok(f.events.includes(`defenser:${threat}`), "the unrelated threatened mine still requests its missing defender");
     assert.ok(f.creepReads.some(([role, includeSpawning]) => role === "harvestEnergyKeeper" && includeSpawning === false),
         "queued/in-transit keepers must be included via creeps(role, false)");
@@ -162,8 +191,46 @@ function sourceMemory(id, container) {
         "queued/in-transit carriers must be included via creeps(role, false)");
 }
 
-// Full visible source container with a keeper but no carrier is urgent recovery. It must
-// run ahead of a normal same-home mine; the optional reserver callback waits until then.
+// Give every safe eligible mine a miner/keeper pass before starting any external
+// carrier. Real defense and unknown-intel/scout handling remain ahead of economy.
+{
+    const threat = "W1N2", safeA = "W1N3", safeB = "W1N4", scout = "W1N5";
+    const f = makeFixture({
+        flags: [flag(safeA, safeA), flag(threat, threat), flag(scout, scout), flag(safeB, safeB)],
+        rooms: {
+            [threat]: mineRoom(threat, {threatened: true}),
+            [safeA]: mineRoom(safeA),
+            [safeB]: mineRoom(safeB),
+        },
+        roomMemory: {
+            [threat]: {stationSources: {sThreat: sourceMemory("sThreat")}},
+            [safeA]: {stationSources: {sA: sourceMemory("sA")}},
+            [safeB]: {stationSources: {sB: sourceMemory("sB")}},
+        },
+        distances: {[threat]: 1, [safeA]: 3, [safeB]: 2, [scout]: 4},
+    });
+    f.context.OuterInvaderDefense = {
+        needsScout: name => name === scout,
+        settleAbsent() {},
+    };
+
+    f.context.StrategyOuterHarvest.exec(f.home);
+    const minerIndexes = [safeA, safeB].map(name => f.events.indexOf(`keeper:${name}`));
+    const firstCarrier = f.events.findIndex(e => e.startsWith("carrier:"));
+    assert.ok(f.events.indexOf(`defenser:${threat}`) >= 0
+        && f.events.indexOf(`defenser:${threat}`) < Math.min(...minerIndexes),
+    "a real threat defender keeps priority over the safe-miner pass");
+    assert.ok(f.events.indexOf(`defenser:${scout}`) >= 0
+        && f.events.indexOf(`defenser:${scout}`) < Math.min(...minerIndexes),
+    "unknown-intel/scout handling remains ahead of safe economy dispatch");
+    assert.ok(minerIndexes.every(i => i >= 0 && i < firstCarrier),
+        "each safe eligible mine gets a keeper pass before any external carrier request");
+    assert.ok(!f.events.includes(`keeper:${scout}`) && !f.events.includes(`carrier:${scout}`),
+        "an unknown-intel mine does not receive economic creeps before scouting");
+}
+
+// Full visible source container with a keeper but no carrier is urgent recovery. Its
+// carrier request stays ahead of ordinary mine carrier requests after the miner pass.
 {
     const normal = "W1N3", full = "W1N2";
     const container = {
@@ -192,15 +259,20 @@ function sourceMemory(id, container) {
     f.context.StrategyOuterHarvest.exec(f.home);
     assert.ok(f.events.indexOf(`carrier:${full}`) >= 0,
         "the full-container mine gets a carrier request despite its existing in-transit keeper");
-    assert.ok(f.events.indexOf(`carrier:${full}`) < f.events.indexOf("reservers"),
-        "full-container recovery runs before the optional reserve callback");
-    assert.ok(f.events.indexOf("reservers") < f.events.indexOf(`keeper:${normal}`),
-        "the optional reserve callback runs before normal dispatch once urgent recovery is handled");
-    assert.ok(f.events.indexOf(`carrier:${full}`) < f.events.indexOf(`keeper:${normal}`),
-        "the full-container recovery mine beats a nearer ordinary mine");
+    const carrierCalls = f.events.filter(e => e.startsWith("carrier:"));
+    assert.deepEqual(carrierCalls, [`carrier:${full}`, `carrier:${normal}`],
+        "full-container rescue stays ahead of ordinary mines among carrier requests");
+    const fullCarrier = f.events.indexOf(`carrier:${full}`);
+    const reserver = f.events.indexOf("reservers");
+    const normalCarrier = f.events.indexOf(`carrier:${normal}`);
+    const lastKeeper = Math.max(...f.events.map((e, i) => e.startsWith("keeper:") ? i : -1));
+    assert.ok(fullCarrier < reserver && reserver < normalCarrier,
+        "urgent full-container carrier precedes the normal reserve callback and carrier; reserve precedes ordinary carrier");
+    assert.ok(lastKeeper < reserver,
+        "the normal reserve callback runs only after every eligible mine keeper has had a pass");
 }
 
-// With no urgent recovery, the optional reserve remains ahead of ordinary outer production.
+// With no urgent recovery, the ordinary reserve runs after the miner pass but before carriers.
 {
     const normal = "W1N2";
     const f = makeFixture({
@@ -213,8 +285,8 @@ function sourceMemory(id, container) {
         },
     });
     f.context.StrategyOuterHarvest.exec(f.home);
-    assert.deepEqual(f.events, ["reservers", `keeper:${normal}`, `carrier:${normal}`],
-        "without urgent recovery, optional reserve still precedes normal production");
+    assert.deepEqual(f.events, [`keeper:${normal}`, "reservers", `carrier:${normal}`],
+        "normal reserve runs after the keeper pass and before ordinary carrier dispatch");
 }
 
 // Home-core priority is an absolute gate: no external keeper, carrier, or reserver launch.

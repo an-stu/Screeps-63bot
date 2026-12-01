@@ -90,7 +90,9 @@ function observe(room, hostiles = hostileCreeps(room)) {
     const units = invaders.map(OuterInvaderPlan.profile).sort((a,b) => (a?.id || "").localeCompare(b?.id || ""));
     const active = units.some(dangerous);
     const unknown = units.some(u => !u);
-    let mixed = hostiles.length > invaders.length || !!room.controller?.owner && !room.controller.my;
+    let mixed = hostiles.some(c=>!isInvader(c)
+        && (global.StationSources?.outerHostileIsThreat?.(c) ?? true))
+        || !!room.controller?.owner && !room.controller.my;
     if ((active || unknown) && !mixed) mixed = room.find(FIND_HOSTILE_STRUCTURES).some(s =>
         s.structureType === STRUCTURE_TOWER || s.structureType === STRUCTURE_RAMPART
         || s.structureType === STRUCTURE_INVADER_CORE || s.structureType === STRUCTURE_KEEPER_LAIR);

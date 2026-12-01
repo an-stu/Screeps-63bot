@@ -162,7 +162,6 @@ const OUTER_DEFENSE_MAX_DWELL = 240;
  * 爬一多就互相堵死（W33N55 实测 13 只挤在 12×7 的范围里，19 tick 只挪 1~3 格）。
  * 2 只是「修路能并行 + 不至于把路堵死」的折中，路修完后这里自然不再补。
  */
-const OUTER_ROAD_BUILDER_CNT = 2;
 /** 每轮每个矿点最多立多少个外矿道路工地（避免一个 tick 里 createConstructionSite 刷爆 CPU） */
 const OUTER_ROAD_SITE_BATCH = 30;
 /** 两次铺路间隔（tick）。铺路是幂等的，只是别每 tick 都全路线扫一遍 */
@@ -416,7 +415,8 @@ Creep.prototype.harvestEnergyOuterKeeper = function () {
         // 一包能量值钱。敌对爬逼近 OUTER_KEEPER_FLEE_RANGE 且本房防守爬不在其
         // OUTER_DEFENSE_GUARD_RADIUS 接战范围内 → 朝主房方向撤，丢掉身上能量减
         // 重。原来站着挖到被杀，两轮巡检的 (3,16)/(4,15) 墓碑都是这么来的。
-        let hunter = this.pos.findInRange(FIND_HOSTILE_CREEPS, OUTER_KEEPER_FLEE_RANGE)[0];
+        let hunter = this.pos.findInRange(FIND_HOSTILE_CREEPS, OUTER_KEEPER_FLEE_RANGE)
+            .find(pro.outerHostileIsThreat);
         if (hunter && !pro.defenseAllies(this.room).some(c =>
             c.memory.role == "outerHarvestDefenser" && c.pos.getRangeTo(hunter.pos) <= OUTER_DEFENSE_GUARD_RADIUS)) {
             // 撤离方向同样**不能每 tick 算 PathFinder**（防守爬那边刚修过同一个坑：
@@ -1195,7 +1195,8 @@ Creep.prototype.outerDefense = function () {
             .filter(e => {
                 // 带攻击部件的 Invader 全房可打；只剩 heal-only Invader 视为安全，
                 // 不追着奶妈打（用户 2026-11-29）。
-                if (e.owner && e.owner.username == "Invader") return pro.outerInvaderIsAggressive(e);
+                if (!pro.outerHostileIsThreat(e)) return false;
+                if (e.owner && e.owner.username == "Invader") return true;
                 return allLairs.some(l => e.pos.getRangeTo(l.pos) <= OUTER_DEFENSE_GUARD_RADIUS)
                     || allies.some(c => c.pos.getRangeTo(e.pos) <= OUTER_DEFENSE_HELP_RADIUS);
             });
@@ -2206,7 +2207,9 @@ let pro = {
      */
     /** 两只未强化、都会 RA 的 Invader（E53S22 型）：专门用 RCL4 可造的 RA kiter。 */
     isUnboostedRangedPair(room, hostiles) {
-        if (!room || !hostiles || hostiles.length !== 2) return false;
+        if (!room || !hostiles) return false;
+        const relevant=hostiles.filter(c=>c.owner?.username==="Invader"||pro.outerHostileIsThreat(c));
+        if (relevant.length!==2) return false;
         let invaders = hostiles.filter(c => c.owner && c.owner.username == "Invader");
         if (invaders.length !== 2) return false;
         if (pro.defenseHostileStructures(room).some(s => s.structureType == STRUCTURE_TOWER
@@ -2257,7 +2260,8 @@ let pro = {
                 [BOOST_RES["rangedAttack"][2]]: 17 * 30,
             },
         });
-        let hostiles = harRoom.getHostileCreeps();
+        let hostiles = harRoom.getHostileCreeps().filter(c=>
+            c.owner?.username==="Invader"||pro.outerHostileIsThreat(c));
         if (!hostiles.length) {
             // 没有活体敌人：只有 lair / invaderCore 时用能拆掉它的配置即可
             let hasNest = harRoom.find(FIND_HOSTILE_STRUCTURES)
@@ -3385,11 +3389,14 @@ let pro = {
         return creep.body.some(part =>
             part && part.hits !== 0 && (part.type == ATTACK || part.type == RANGED_ATTACK));
     },
-    /** 非 Invader 敌对单位一律算威胁；Invader 只在还有攻击部件时算。 */
+    /** FIND_HOSTILE_CREEPS 也含别人无武装的矿工/搬运；外矿只认活攻击部件。 */
     outerHostileIsThreat(creep) {
-        if (!creep) return false;
-        if (creep.owner && creep.owner.username == "Invader") return pro.outerInvaderIsAggressive(creep);
-        return true;
+        if (!creep || creep.my) return false;
+        if (typeof creep.getActiveBodyparts === "function")
+            return creep.getActiveBodyparts(ATTACK)>0 || creep.getActiveBodyparts(RANGED_ATTACK)>0;
+        // Unknown body stays conservative; a confirmed empty weapon list is safe.
+        return !Array.isArray(creep.body) || creep.body.some(p=>p && p.hits!==0
+            && (p.type===ATTACK || p.type===RANGED_ATTACK));
     },
     outerInvaderDuoIntel(room, invaders) {
         if (room.controller?.owner && !room.controller.my) return;
@@ -3575,9 +3582,9 @@ let pro = {
             if (Number.isFinite(ttl) && ttl >= 0 && (maxTtl === null || ttl > maxTtl)) maxTtl = ttl;
         }
         // maxTtl 供无视野时的自然死亡推算；没有 TTL 的 NPC 用标准寿命兜底。
-        const otherHostiles = hostiles.length - n;
+        const otherHostiles = hostiles.filter(e=>e.owner?.username!=="Invader"&&pro.outerHostileIsThreat(e)).length;
         const invadersOnly = threatCount > 0 && otherHostiles === 0;
-        const duo = invaders.length === 2 && hostiles.length === 2
+        const duo = invaders.length === 2 && !otherHostiles
             ? pro.outerInvaderDuoIntel(room, invaders) : undefined;
         cache[room.name] = {t: Game.time, n: n, threatCount: threatCount, maxTtl: maxTtl, duo, invadersOnly, otherHostiles};
         // 供无视野时的编制决策使用（有变化或每 50 tick 落一次，避免 Memory 抖动）。
@@ -3834,7 +3841,8 @@ let pro = {
         // 先看当前房里的追兵：已经在待命点但 Invader 追出来时要继续拉开。
         // room.find + 数组 findClosestByRange 只扫一次房；路线安全检查要用全部敌人，
         // 不能只看离自己最近的那只（另一只可能正站在回主房的路线格上）。
-        let hostiles = creep.room && creep.room.find ? creep.room.find(FIND_HOSTILE_CREEPS) : null;
+        let hostiles = creep.room && creep.room.find
+            ? creep.room.find(FIND_HOSTILE_CREEPS).filter(pro.outerHostileIsThreat) : null;
         let hunter = hostiles
             ? creep.pos.findClosestByRange(hostiles)
             : creep.pos.findClosestByRange(FIND_HOSTILE_CREEPS);
@@ -4619,9 +4627,19 @@ let pro = {
         // 一只退役省 0.137 CPU/tick。外矿（roomName != spawnRoom.name）不受影响。
         // 整个循环里所有 data 都属于本房，所以这里直接 return。
         if (roomName == spawnRoom.name && pro.homeMiningPaused(spawnRoom)) return;
-        // 排除非 source 数据（认领表 _carryClaim 等辅助字段），避免被当
-        // 成挖矿点遍历、污染 spawnTime
-        _.values(Memory.rooms[roomName][StationSources.stationName]).forEach(data => {
+        // 缺岗矿点先拿到本房这一轮的孵化机会，之后再按旧矿工的剩余寿命。
+        const keepersBySource = new Map();
+        for (const creep of spawnRoom.creeps("harvestEnergyKeeper",false)) {
+            const task=creep.headTask?.();
+            if(!task?.id || task.roomName&&task.roomName!==roomName || creep.lastTask?.()?.taskName==="recycleCreep") continue;
+            if(!keepersBySource.has(task.id)) keepersBySource.set(task.id,[]);
+            keepersBySource.get(task.id).push(creep);
+        }
+        const urgency = data => !keepersBySource.has(data.id) ? -1
+            : Math.min(...keepersBySource.get(data.id).map(c=>c.ticksToLive??Infinity));
+        const mines=_.values(Memory.rooms[roomName][StationSources.stationName]).filter(data=>data?.id)
+            .sort((a,b)=>urgency(a)-urgency(b));
+        mines.forEach(data => {
             if (!data || typeof data != "object" || !data["id"]) return;
             // 净化被污染的 spawnTime（重复 concat 造成的极端负数会让生爬条件恒真）
             if (!data["spawnTime"] || data["spawnTime"] < -1000 || data["spawnTime"] > Game.time) data["spawnTime"] = Game.time;
@@ -4644,10 +4662,7 @@ let pro = {
             // Room.creeps is grouped by creep.memory.roomName (the spawn room for this
             // role), not by physical position, so it continues to include remote successors
             // while they travel. Avoid a shard-wide Game.creeps scan inside this source loop.
-            let mine = spawnRoom.creeps("harvestEnergyKeeper", false).filter(e => {
-                let t = e.headTask && e.headTask();
-                return t && t.id == data.id;
-            });
+            const mine = keepersBySource.get(data.id)||[];
             // ① **已经有接班人在孵化** ⇒ 别重复派。
             //    这一条不能省：在岗那只一旦死掉，它的 memory（连同标记）一并消失，
             //    而孵化中的接班人还没打标记 ⇒ 触发条件里 `data.creeps.length == 0`
@@ -5131,6 +5146,51 @@ let pro = {
         return !!(creep && creep.memory && Array.isArray(creep.memory.tasks)
             && creep.memory.tasks.some(t => t && t.taskName == "recycleCreep"));
     },
+    /** Reassign at most one idle home truck before opening any new slots. */
+    rebalanceOuterCarriers(home, eligibleRooms) {
+        const mines=new Map(), surplus=[];
+        const key=(name,id)=>name+":"+id;
+        for (const name of new Set(eligibleRooms)) {
+            if (!Game.rooms[name]) continue; // never guess the cargo or safety of a blind room
+            for (const data of Object.values(Memory.rooms[name]?.[pro.stationName]||{})) {
+                if (!data?.id || !data.container || !(data.carryNeed>0) || !data.roadPathStr
+                    || data.pathOriginRoom&&data.pathOriginRoom!==home.name
+                    || Number.isFinite(data.carryNeedAt)&&Game.time-data.carryNeedAt>300) continue;
+                const container=Game.getObjectById(data.container);
+                if (!container?.store) continue;
+                mines.set(key(name,data.id),{data,name,parts:0,waiting:container.store[RESOURCE_ENERGY]||0});
+            }
+        }
+        if (mines.size<2) return;
+        for (const creep of home.creeps("outerHarvestEnergyCarrier",false)) {
+            const task=creep.headTask?.();
+            const mine=mines.get(key(task?.roomName,task?.id));
+            if (!mine || pro.outerCarrierRetiring(creep)) continue;
+            const parts=creep.getActiveBodyparts?.(CARRY)??creep.getPartCnt(CARRY);
+            mine.parts+=parts;
+            if (!parts || creep.spawning || creep.room?.name!==home.name || creep.getPartCnt(WORK)>0
+                || !creep.storeEmpty?.() || creep.lastTask?.()!==task
+                || Game.time-(task.rebindAt??-Infinity)<400) continue;
+            surplus.push({creep,mine,parts});
+        }
+        if (!surplus.length) return;
+        const targets=[...mines.values()].filter(m=>m.parts<m.data.carryNeed)
+            .sort((a,b)=>Number(!b.parts)-Number(!a.parts)
+                || (b.data.carryNeed-b.parts)-(a.data.carryNeed-a.parts) || b.waiting-a.waiting);
+        for (const to of targets) {
+            const from=surplus.find(({creep,mine,parts})=>mine!==to
+                && mine.parts-parts>=mine.data.carryNeed && mine.waiting<parts*50
+                && to.waiting>=parts*50*0.75
+                && creep.ticksToLive>2*(to.data.pathTime||150)+30);
+            if (!from) continue;
+            const tasks=pro.generatorOuterHarCarryTask(to.data);
+            tasks[0].rebindAt=Game.time;
+            pro.migrateOuterCarrierRegistration(from.mine.data,to.data,from.creep.id);
+            from.creep.memory.tasks=tasks;
+            from.creep.memory.carryWait=0;
+            return from.creep.name;
+        }
+    },
     /**
      * 外矿有货等着运时，**按存货**该有几只搬运爬 —— 不看主房穷不穷。
      *
@@ -5355,8 +5415,9 @@ let pro = {
         // 需求公式算出来 ≈ 9~10 只。8 这个数于是把整条链卡成「谁先占满谁活着」：
         // 实测 W35N55 的 (4,15)/(37,41) 两点 carryCreeps 全是死 id、容器堆满、
         // 地面堆到 6000+，而总数停在 7~8 → 补员被这里的早返回挡住，永远没人去清。
-        let roomCarriers = spawnRoom.creeps("outerHarvestEnergyCarrier", false);
+        let roomCarriers = spawnRoom.creeps("outerHarvestEnergyCarrier", false).filter(c=>!pro.outerCarrierRetiring(c));
         let carrierMax = pro.outerCarrierFleetCap(spawnRoom);
+        const fleetFull = () => roomCarriers.length+(spawnRoom._outerCarriersQueued||0)>=carrierMax;
         // 主房 carrier（roomName == spawnRoom.name）负责填 hive/搬 link，
         // 是主房能量循环的一部分，不能挡；只挡外矿 carrier（纯消耗，8 万阈值）。
         //
@@ -5389,7 +5450,7 @@ let pro = {
             why("keeper<src" + spawnRoom.creeps("harvestEnergyKeeper", false).length + "<" + ownSourceCnt);
             return null;
         }
-        if (roomCarriers.length >= carrierMax) { why("fleetCap" + roomCarriers.length + ">=" + carrierMax); return null; }
+        if (fleetFull()) { why("fleetCap" + roomCarriers.length + ">=" + carrierMax); return null; }
         // **「本房一只 upgrader 都没有」⇒ 先别把 spawn 给外矿搬运。**
         //
         // 外矿搬运是纯消耗的运力，而 upgrader 是还在升级的房（RCL<8）**唯一**的
@@ -5420,7 +5481,7 @@ let pro = {
         // 让路线长时间缺失（W34N55 实测三个矿点的 roadPathStr 同时为空）。
         // （路线维护已经挪到上面的早返回之前，这里只保留补员。）
         _.values(sm).forEach(data => {
-            if (stockRecovery && spawnRoom._outerStockRecoverySpawned) return;
+            if (!data?.id || fleetFull() || stockRecovery && spawnRoom._outerStockRecoverySpawned) return;
             let pathTime = data["pathTime"];
             // 补员才需要空闲 Spawn：单 Spawn 房若先尝试本地补员，spawnFailure
             // 不能阻止已有外矿 carrier 修正其过期路径。
@@ -5430,7 +5491,8 @@ let pro = {
             // 2026-10-27 实测 W26N58：容器 2000 满 + 地面堆 6,700，12 小时一只外矿搬运
             // 都没孵出来，就是这个标记把补员几乎每次都挡掉了。改成直接看有没有空闲 spawn。
             // 真机上 room.spawn 一定有；VM 桩里可能没定义，缺失时不做这层判断。
-            if (spawnRoom.spawn && !spawnRoom.spawn.some(e => !e.spawning && e.isActive())) { why("noFreeSpawn"); return; }
+            if (spawnRoom.spawn && !spawnRoom.spawn.some(e=>!e.spawning
+                && !spawnRoom.spawnedMap?.[e.id] && e.isActive())) { why("noFreeSpawn"); return; }
             // **「主房穷时按存货配额收敛」这道闸必须按矿点判。**
             //
             // 原来它写在循环外面，配额和车辆计数都按**房间**：一个外矿房两个矿点时，
@@ -5467,6 +5529,8 @@ let pro = {
                 let registeredIds = Object.create(null);
                 let normalizedCarryCreeps = [];
                 let carrierCreeps = [];
+                const usable = c => c.spawning || !Number.isFinite(c.ticksToLive)
+                    || c.ticksToLive > (c.body?.length||0)*3 + pathTime + OUTER_CARRIER_PRESPAWN;
                 for (let id of storedCarryCreeps) {
                     if (registeredIds[id]) continue;
                     registeredIds[id] = true;
@@ -5478,7 +5542,7 @@ let pro = {
                     }
                     normalizedCarryCreeps.push(id);
                     if (pro.outerCarrierRetiring(creep)) continue;
-                    if (!creep.ticksToLive || creep.ticksToLive > creep.body.length * 3 + (pathTime || 0) + OUTER_CARRIER_PRESPAWN) {
+                    if (usable(creep)) {
                         carrierCreeps.push(creep);
                     }
                 }
@@ -5545,77 +5609,29 @@ let pro = {
                 // 不该拿它当需求上限。这里改成绝对夹：10~400 tick（挡住 843 那类脏值）。
                 let effPathTime = Math.max(10, Math.min(pathTime || 300, 400));
                 let NeedCarryPartCnt = Math.ceil(effPathTime * 2 * EnergyPerTick / 50) // 来回*2 每个要的tick数量
-                let CarryPartCnt = NeedCarryPartCnt - 2 // 两个被换成 work了
-                carrierCreeps.forEach(e => CarryPartCnt -= e.getPartCnt(CARRY))
-                // **把「已派出但还没登记进 carryCreeps」的车也扣掉。**
-                //
-                // `carryCreeps` 是爬跑到矿房执行任务时才登记的，而补员每 6 tick 跑一次、
-                // 孵化要 60+ tick —— 这段时间里公式看不到那只新车，于是**每一轮都再派一只**。
-                // 实测 2026-10-30：一个 2 源矿（需求 17 CARRY ≈ 850 容量）被派到 **9 只**
-                // （≈4,000 容量），白烧 1.93 CPU/tick，把 bucket 从 9,300 压到 5,200。
-                // 这里按「headTask 目标**矿点** == 本矿点」把在途/在岗的车全部折算进缺口。
-                //
-                // ⚠️ 分组键必须是被服务的对象（矿点 = `t.id`），**不能是房间**：
-                // 一个外矿房常有 2 个矿点，按 `t.roomName` 数会把 A 矿点的车算到 B 矿点头上。
-                // 实测 2026-10-30 W26N59：5 只车全登记在 (29,4)（容器 0/2000、源没人挖），
-                // 而真正有货的 (27,29)（容器 2000 满 + 地面 2,381）carryCreeps 为空 ——
-                // 差额被「别的矿点的车」扣成负数，补员从此永远不再给它派车，货就一直堆着。
-                // 与 MEMORY 里「岗位超编的统计键必须是被服务的对象」是同一条规则。
-                let countedIds = {};
-                carrierCreeps.forEach(e => countedIds[e.id] = true);
-                let assignedCarry = 0;
-                carrierCreeps.forEach(e => { assignedCarry += e.getPartCnt(CARRY); });
-                roomCarriers.forEach(c => {
-                    if (countedIds[c.id]) return;
-                    if (pro.outerCarrierRetiring(c)) return;
-                    let t = c.headTask && c.headTask();
-                    if (!t || t.roomName != targetName || t.id != data["id"]) return;
-                    CarryPartCnt -= c.getPartCnt(CARRY);
-                    assignedCarry += c.getPartCnt(CARRY);
+                // Count each assignment once. An expiring registered truck
+                // must not reappear as in-transit coverage in the second scan.
+                const assigned=new Map(carrierCreeps.map(c=>[c.id||c.name,c]));
+                const physical = roomCarriers.filter(c=>{
+                    const t=c.headTask?.();
+                    return t?.roomName===targetName&&t.id===data.id;
                 });
-                // 需求/在役运力落 Memory：空车改绑与超编退役都按**矿点需求**判，
-                // 不再只看「哪个容器更满」（用户 2026-11-29）。
-                data.carryNeed = NeedCarryPartCnt;
-                data.carryAssigned = assignedCarry;
-                // 兜底硬上限：单矿点的车队不超过「缺口能喂饱的数量」（至少 2 只）。
-                // 上面那条修好后理论上到不了这里，但它是 CPU 的最后一道闸（外矿爬纯消耗）。
-                // 同理按矿点（`t.id`）计数，否则一个矿点超编会把同房另一个矿点的补员整个掐死。
-                // 分母必须按**本房实际体型**的 CARRY 数（RCL5 的 1800 容量房是 20~24），
-                // 写死 12 会把上限放大 2~3 倍，超编就发生在这里（E51S27 实测 4 只对 ~2 只需求）。
-                // 运力部件口径的盈亏：不受下面「只数上限」清零影响 —— 只数到顶
-                // 只是不补员，**超编**仍要按 CARRY 部件缺口退役（见超编退役块）。
-                let partSurplus = CarryPartCnt;
-                let carrierCarryParts = pro.outerCarrierCarryParts(spawnRoom);
-                let mineCarCap = Math.max(2, Math.ceil(NeedCarryPartCnt / Math.max(1, carrierCarryParts)));
-                let mineCarCnt = roomCarriers.filter(c => {
-                    if (pro.outerCarrierRetiring(c)) return false;
-                    let t = c.headTask && c.headTask();
-                    return t && t.roomName == targetName && t.id == data["id"];
-                }).length;
-                if (mineCarCnt >= mineCarCap) CarryPartCnt = 0;
-                // ── 超编退役（用户 2026-11-29「carrier 太多、都堵在一起」）─────────
-                // 在役运力比需求多出整整一只纯运输车时，挑一只**空载、无 WORK**
-                // （修路编制要保留）的车加 recycleCreep 回主房回收；只退役到
-                // 「退掉它之后仍不欠运力」（CarryPartCnt + 它的 CARRY ≤ 0）为止，
-                // 防止「退役一只 → 下一轮又补一只」的空转。载货车等卸完再说。
-                // 矿点有整趟以上的积压时例外：那是临时需要更多车清库存。
-                if (!stockRecovery && partSurplus < 0
-                    && pro.outerMineWaitingByMine(spawnRoom, targetName, data) < pro.outerCarrierTripCapacity(spawnRoom)) {
-                    let surplus = roomCarriers.filter(c => {
-                        if (pro.outerCarrierRetiring(c)) return false;
-                        if (c.getPartCnt(WORK) > 0) return false;
-                        if (!(c.storeEmpty ? c.storeEmpty()
-                            : (c.store && !c.store.getUsedCapacity(RESOURCE_ENERGY)))) return false;
-                        let t = c.headTask && c.headTask();
-                        return t && t.roomName == targetName && t.id == data["id"];
-                    }).sort((a, b) => (b.ticksToLive || 0) - (a.ticksToLive || 0)).head();
-                    if (surplus && partSurplus + surplus.getPartCnt(CARRY) <= 0) {
-                        surplus.addTask([UtilsTask.taskData("recycleCreep")]);
-                        data.carryAssigned = Math.max(0, assignedCarry - surplus.getPartCnt(CARRY));
-                        why("retireSurplus:" + surplus.name + ",need" + NeedCarryPartCnt
-                            + ",assigned" + assignedCarry);
-                    }
-                }
+                for (const c of physical) if (usable(c)) assigned.set(c.id||c.name,c);
+                const assignedCarry=[...assigned.values()].reduce((sum,c)=>
+                    sum+(c.getActiveBodyparts?.(CARRY)??c.getPartCnt(CARRY)),0);
+                data.carryNeed=NeedCarryPartCnt;
+                data.carryNeedAt=Game.time;
+                data.carryAssigned=assignedCarry;
+                const carrierCarryParts=pro.outerCarrierCarryParts(spawnRoom);
+                const mineCarCap=Math.max(1,Math.ceil(NeedCarryPartCnt/carrierCarryParts));
+                const gap=NeedCarryPartCnt-assignedCarry;
+                const waiting=gap>0&&assigned.size ? pro.outerMineWaitingByMine(spawnRoom,targetName,data) : 0;
+                const backlog=waiting>=pro.outerCarrierTripCapacity(spawnRoom);
+                const margin=Math.min(8,Math.ceil(carrierCarryParts/4));
+                // One overlap for succession or replacing undersized coverage.
+                // Ignore a small residual gap until a real load backs up.
+                let CarryPartCnt=physical.length<mineCarCap+1&&(assigned.size<mineCarCap||backlog)
+                    && (!assigned.size||backlog||gap>margin) ? gap : 0;
                 // 体型拉满：每只都按 50 部件上限（33 CARRY + 17 MOVE）生成，
                 // 运力缺口只决定**补几只**，不再把需求摊薄成多只小爬。
                 // 小爬多 = 在路上的 creep 多 = CPU 和单格外矿道拥堵都更差；
@@ -5643,6 +5659,7 @@ let pro = {
                 // 5.3/tick，产出 20/tick），容器 2000 满 + 地面堆 6,800，spawn 空闲且能量满
                 // (1800/1800) —— 就是不孵第二只。去掉这个多余的守卫，补员只按容量缺口走。
                 if (CarryPartCnt <= 0) why("noCarryNeed" + CarryPartCnt + ",need" + NeedCarryPartCnt + ",path" + effPathTime);
+                let spawnedForMine=false;
                 if (CarryPartCnt > 0) {
                     why("try:carry" + CarryPartCnt + ",avail" + spawnAvail + ",budget" + bodyBudget);
                     let carrierBody = carrierBuildCreep ?
@@ -5672,53 +5689,27 @@ let pro = {
                     // 体型而实际只剩 100 能量，白丢一个 pass。
                     spawnRoom.spawnFailure = false;
                     const spawned = StationHive.trySpawn(spawnRoom, spawnRoom.name, carrierBody, "outerHarvestEnergyCarrier", tasks);
+                    if (spawned) {
+                        spawnedForMine=true;
+                        spawnRoom._outerCarriersQueued=(spawnRoom._outerCarriersQueued||0)+1;
+                    }
                     if (stockRecovery && spawned) {
                         spawnRoom._outerStockRecoverySpawned = true;
                         why("stockRecovery:" + spawned);
                     }
                     }
                 }
-                // 路没修完时再补专职修路的 carrier。
-                //
-                // 上面那套「还差多少 CARRY 才够搬」是**只按把矿运回主房**算的，
-                // 修路是额外的活。而修路的吞吐被「跑一趟能带多少能量」卡死
-                // （1 能量 = 1 进度），所以只能靠**多几只同时跑**来提速度，
-                // 加大 CARRY 或 WORK 都提不了多少（见 getOuterHarCarrierBuildBodyConfig）。
-                // W34N55 实测只有 1 只 carrier 带 WORK:2，好几天过去路还停在 34 条。
-                // 路修完后 outerRoadComplete 为真，这里自然就不再补了。
-                if (!stockRecovery && !pro.outerRoadComplete(data)) {
-                    // **修路编制动态平衡**（2026-11-12，W26N59 实测）：专职修路爬只按
-                    // 「路线上真有修路工地」派。路面衰减由在岗 WORK 车的沿途维修负责
-                    // （本格 <90% / 前瞻 <25%，见 harvestEnergyOuterCarryRoadBuilder），
-                    // 而上面的运输补员按体型选择保证每矿点至少 1 只 WORK 车。原来拿
-                    // roadComplete（50% 血线）当编制判据，几个高流量格落在 25~50%
-                    // 衰减带就永久按每矿点 2 只专职修路爬要 spawn —— 实测运输需求
-                    // ~2 只、容器 272/360 近空，却养着 5 只修路体型车在等货。
-                    // 无视野（-1）退回旧判据，盲飞期行为不变（同 outerRoadComplete）。
-                    let siteCnt = pro.outerRoadSiteCount(data);
-                    let builderNeed = siteCnt == 0 ? 0 : OUTER_ROAD_BUILDER_CNT;
-                    let builderCnt = carrierCreeps.filter(e => e.getPartCnt(WORK) > 0).length;
-                    // **在途/在孵的修路爬也占编制**：carryCreeps 只在爬抵达矿房执行
-                    // 任务时登记，孵化 150 tick + 赶路 ~80 tick 的窗口里 builderCnt
-                    // 看不见新车 ⇒ 每个 pass 都判 <2 一直派（2026-10-30 给运输路径
-                    // 修过的「在途扣减」盲点，这条分支漏了）。计数键与运输路径同源：
-                    // headTask 的目标矿点（t.id），不是房间。
-                    let builderIds = {};
-                    carrierCreeps.forEach(e => { if (e.getPartCnt(WORK) > 0) builderIds[e.id] = true; });
-                    roomCarriers.forEach(c => {
-                        if (builderIds[c.id]) return;
-                        if (pro.outerCarrierRetiring(c)) return;
-                        let t = c.headTask && c.headTask();
-                        if (!t || t.roomName != targetName || t.id != data["id"]) return;
-                        if (c.getPartCnt(WORK) > 0) { builderCnt++; builderIds[c.id] = true; }
-                    });
-                    // 同主补员路径：spawnFailure 是本房任何一次孵化失败都会置位的粘滞标记，
-                    // 用它挡修路爬会误伤（真机 room.spawn 一定有）。
-                    if (builderCnt < builderNeed
-                        && (!spawnRoom.spawn || spawnRoom.spawn.some(e => !e.spawning && e.isActive()))) {
-                        let body = pro.getOuterHarCarrierBuildBodyConfig(bodyBudget, maxPart)
-                        let tasks = pro.generatorOuterHarCarryTask(data)
-                        StationHive.trySpawn(spawnRoom, spawnRoom.name, body, "outerHarvestEnergyCarrier", tasks)
+                // One WORK truck per mine, and only add a dedicated one for
+                // a real visible road site. Never add both bodies in one pass.
+                if (!stockRecovery && !spawnedForMine && !fleetFull() && !carrierBuildCreep
+                    && physical.length<=mineCarCap && !pro.outerRoadComplete(data) && pro.outerRoadSiteCount(data)>0) {
+                    const body=pro.getOuterHarCarrierBuildBodyConfig(bodyBudget,maxPart);
+                    const cost=body.reduce((n,p)=>n+(BODYPART_COST[p]||0),0);
+                    if (body.length && cost<=spawnAvail) {
+                        spawnRoom.spawnFailure=false;
+                        if(StationHive.trySpawn(spawnRoom,spawnRoom.name,body,"outerHarvestEnergyCarrier",
+                            pro.generatorOuterHarCarryTask(data)))
+                            spawnRoom._outerCarriersQueued=(spawnRoom._outerCarriersQueued||0)+1;
                     }
                 }
             }

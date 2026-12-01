@@ -63,7 +63,7 @@ let pro = {
             return Game.time - hostileAt < OUTER_HOSTILE_MEMORY_TICKS;
         }
         let hostiles = room.getHostileCreeps?.() ?? room.find(FIND_HOSTILE_CREEPS);
-        // 只剩没有攻击部件的 Invader（heal-only）视为安全；其它敌对爬仍算威胁。
+        // 无攻击部件的过路爬和单独的奶妈不触发外矿防守。
         let threats = hostiles.filter(h => !global.StationSources
             || typeof StationSources.outerHostileIsThreat != "function"
             || StationSources.outerHostileIsThreat(h));
@@ -297,9 +297,8 @@ let pro = {
                     if (!task?.roomName || creep.lastTask?.()?.taskName === "recycleCreep"
                         || (role === "outerHarvestEnergyCarrier" && StationSources.outerCarrierRetiring?.(creep))) continue;
                     let a = assignments.get(task.roomName);
-                    if (!a) assignments.set(task.roomName, a = {keeper:false, carriers:new Set()});
-                    if (role === "harvestEnergyKeeper") a.keeper = true;
-                    else if (task.id) a.carriers.add(task.id);
+                    if (!a) assignments.set(task.roomName, a = {keepers:new Set(), carriers:new Set()});
+                    if (task.id) (role === "harvestEnergyKeeper" ? a.keepers : a.carriers).add(task.id);
                 }
             }
             indexed = true;
@@ -325,7 +324,7 @@ let pro = {
                 if (mines.length) {
                     if (!indexed) index();
                     const assigned = assignments.get(target);
-                    if (!assigned?.keeper) rank = 2;
+                    if (mines.some(d=>!assigned?.keepers.has(d.id))) rank = 2;
                     else if (mines.some(d => {
                         if (!d.container || assigned.carriers.has(d.id)) return false;
                         const store = Game.getObjectById?.(d.container)?.store;
@@ -425,15 +424,10 @@ let pro = {
             StationSources.trySpawnOuterDefenser(targetRoomName, room,
                 row.needsDefense || !!row.retreat);
         }
-        let reserved = false;
+        const carrierRows = [];
+        const atHome = room.find(FIND_MY_CREEPS);
         for (const {flag, rank, retreat:outerRetreat, needsDefense:isInvader, needsScout} of rows) {
             if (needsScout) continue; // Unknown combat intel: scout before sending economic creeps.
-            // Don’t let an optional reserve take the only spawn slot from
-            // an urgent recovery. When nothing is urgent, reserve as usual.
-            if (!rank && !reserved) {
-                StationSources.trySpawnReservers?.(room);
-                reserved = true;
-            }
             let targetRoomName = flag.pos.roomName;
             const spawnRoom = room;
             // 拥堵熔断（用户 10-02 指示）：该矿的爬在主房里原地不动超过
@@ -443,7 +437,7 @@ let pro = {
             // 防守接替兵和矿物链全部生成不出来）。暂停到期自动恢复，
             // 再堵再熔断。已在矿区里干活的爬不受影响。
             let stuckCnt = 0;
-            room.find(FIND_MY_CREEPS).forEach(c => {
+            atHome.forEach(c => {
                 if (c.spawning) return; // 孵化中的爬 pos 不动是正常的：50 部件要 150 tick，
                 // 计入 stuckCnt 会凭空堆数、误触发 600 tick 全矿熔断
                 let t = c.headTask && c.headTask();
@@ -518,19 +512,8 @@ let pro = {
                 }
                 // 普通外矿不依赖当前视野：任务中已有 source 坐标，keeper 会自行
                 // 进入目标房。reserve 仍只在看得见 controller 时决策。
-                if (rank !== 1 && !isInvader) {
+                if (!isInvader) {
                     StationSources.trySpawnOuterHarKeeper(targetRoomName, spawnRoom, false);
-                }
-                if (!rank && harRoom && harRoom.controller && !harRoom.my) {
-                    let reserver = spawnRoom.creeps("reserver", false).filter(e => {
-                        let task = e.headTask();
-                        return task && task.roomName == targetRoomName;
-                    }).head();
-                    if (!reserver && (!harRoom.controller.reservation || harRoom.controller.reservation.ticksToEnd < 1000)) {
-                        let tasks = [UtilsTask.task(harRoom.controller, "reserveOuterHar")]
-                        let body = StationSources.getReverserBodyConfig(spawnRoom.getEnergyCapacityAvailable())
-                        StationHive.trySpawn(spawnRoom, spawnRoom.name, body, "reserver", tasks)
-                    }
                 }
                 else if (harRoom && !harRoom.controller) {
                     // 无 controller 的房间（Source Keeper 房 / 无主中立房）。
@@ -545,7 +528,7 @@ let pro = {
                         }).head()
                         if (!defenser) continue;
                     }
-                    if (rank !== 1 && isInvader) StationSources.trySpawnOuterHarKeeper(targetRoomName, spawnRoom, true);
+                    StationSources.trySpawnOuterHarKeeper(targetRoomName, spawnRoom, true);
                 }
                 // 矿物与搬运的派发有一道「盲区闸」：没视野但记忆里刚见过敌人的房
                 // （防守爬正在路上），先把采运停下来，免得新爬一只只走进怪堆。
@@ -571,11 +554,21 @@ let pro = {
                             }
                         });
                     }
-                    StationSources.trySpawnOuterHarCarrier(targetRoomName, spawnRoom);
-                    if (rank === 1) StationSources.trySpawnOuterHarKeeper(targetRoomName, spawnRoom, false);
+                    carrierRows.push({rank,targetRoomName});
                 }
 
             }
+        }
+        // All safe miner requests have now run. Try to reuse existing trucks
+        // before a full bin gets a new one; then preserve urgent carrier order.
+        StationSources.rebalanceOuterCarriers?.(room,carrierRows.map(row=>row.targetRoomName));
+        let reserved = false;
+        for (const {rank,targetRoomName} of carrierRows) {
+            if (!rank && !reserved) {
+                StationSources.trySpawnReservers?.(room);
+                reserved = true;
+            }
+            StationSources.trySpawnOuterHarCarrier(targetRoomName, room);
         }
         if (!reserved) StationSources.trySpawnReservers?.(room);
     },
