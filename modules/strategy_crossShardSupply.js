@@ -10,7 +10,9 @@ const MIN_BATCH = 250;
 const MAX_COURIERS = 2;
 const TERMINAL_HEADROOM = BATCH * MAX_COURIERS;
 const MAX_RECENT_RECEIPTS = 24;
-const LOCAL_BOOST_BALANCE = ["LH","LH2O","GH2O","GH"];
+const FACTORY_BARS = ["utrium_bar","lemergium_bar","keanium_bar","zynthium_bar"];
+const COMPRESSED_INPUTS = new Set([...FACTORY_BARS,"ghodium_melt"]);
+const LOCAL_BALANCE = ["LH","LH2O","GH2O","GH",...COMPRESSED_INPUTS];
 const PORTALS = {
     E50S30: {shard3:[15,5], shard2:[42,27]},
     E40S30: {shard3:[14,8], shard2:[30,37]},
@@ -33,9 +35,13 @@ const POLICIES = [
     ["L", 3000, 3000, 4], ["G", 1800, 3000, 4],
     ...["H","O","U","K","Z","X"].map(r => [r, 3000, 3000, 3]),
     ["OH", 1200, 1200, 3],
+    // Import finished factory inputs instead of using scarce shard2 factory
+    // cycles to compress raw minerals. The bars also feed level-0 products.
+    ...FACTORY_BARS.map(r => [r, 1500, 1500, 4, "factory"]),
+    ["ghodium_melt", 1000, 1500, 4, "factory", [3,5]],
     ["ops", 1200, 2000, 2], ["power", 1800, 3000, 2, "powerSpawn"],
     ...["battery","alloy","wire","cell","condensate","composite","crystal","liquid",
-        "oxidant","reductant","purifier","utrium_bar","lemergium_bar","zynthium_bar","keanium_bar"]
+        "oxidant","reductant","purifier"]
         .map(r => [r, 1000, 1000, 1, "factory"]),
 ];
 const POLICY = Object.fromEntries(POLICIES.map(row => [row[0], row]));
@@ -58,7 +64,9 @@ function free(terminal) {
 }
 
 function eligible(room, rule) {
-    return !rule[4] || !!room[rule[4]]?.my && room[rule[4]].isActive();
+    if (!rule[4]) return true;
+    const structure = room[rule[4]];
+    return !!structure?.my && structure.isActive() && (!rule[5] || rule[5].includes(structure.level));
 }
 
 function findPortal(name, shard, peer) {
@@ -129,10 +137,10 @@ function demands(terminals) {
         const shortage = wanted - current;
         if (shortage >= MIN_BATCH) result.push({resource, shortage, score:weight * shortage / wanted});
     }
-    // Factory buffers are opportunistic: even a completely empty commodity
-    // buffer should not jump a real T1/T2, combat or raw-mineral shortage.
-    const factory = row => POLICY[row.resource][4] === "factory" ? 1 : 0;
-    return result.sort((a,b) => factory(a) - factory(b)
+    // Finished commodities are opportunistic; compressed inputs compete on
+    // actual shortfall alongside raw minerals because they avoid compression.
+    const optional = row => POLICY[row.resource][4] === "factory" && !COMPRESSED_INPUTS.has(row.resource) ? 1 : 0;
+    return result.sort((a,b) => optional(a) - optional(b)
         || b.score - a.score || a.resource.localeCompare(b.resource));
 }
 
@@ -272,17 +280,19 @@ function distribute(terminals, incoming) {
     return transferred;
 }
 
-// Global sufficiency must not leave an individual room without its everyday
-// boost. Use one small within-shard transfer on the existing snapshot cadence;
+// Global sufficiency must not leave a room without its everyday boost or a
+// factory without bars. Use one within-shard send on the snapshot cadence;
 // cargo already tracked by distribute() is reserved for that path.
-function balanceLocalBoosts(terminals, incoming) {
-    for (const resource of LOCAL_BOOST_BALANCE) {
-        const target = POLICY[resource][1];
+function balanceLocalSupply(terminals, incoming) {
+    for (const resource of LOCAL_BALANCE) {
+        const rule = POLICY[resource];
+        const target = rule[1];
         const balances = terminals.map(room => {
             const held = stock(room, resource);
+            const reserved = eligible(room,rule) ? target : 0;
             const committed = incoming?.[room.name]?.[resource]?.amount || 0;
-            return {room, need:target - held, spare:Math.min(room.terminal.store[resource] || 0,
-                held - target - committed)};
+            return {room, need:reserved - held, spare:Math.min(room.terminal.store[resource] || 0,
+                held - reserved - committed)};
         });
         const donors = balances.filter(b => b.spare >= MIN_BATCH
             && !b.room.terminal.cooldown && !b.room.terminal._send);
@@ -294,8 +304,9 @@ function balanceLocalBoosts(terminals, incoming) {
         for (const to of targets) {
             const ranked = donors.map(b => ({...b,distance:Game.map.getRoomLinearDistance(b.room.name,to.room.name)}))
                 .sort((a,b) => a.distance - b.distance || b.spare - a.spare || a.room.name.localeCompare(b.room.name));
+            const description = COMPRESSED_INPUTS.has(resource) ? "local bar balance" : "local boost balance";
             for (const from of ranked) if (send(from.room,to.room,resource,
-                Math.min(BATCH,from.spare,to.need),TERMINAL_HEADROOM,"local boost balance")) return;
+                Math.min(BATCH,from.spare,to.need),TERMINAL_HEADROOM,description)) return;
         }
     }
 }
@@ -329,7 +340,7 @@ global.StrategyCrossShardSupply = {
                         && c.memory.tasks?.some(t => t.supply)).map(c => c.name)});
             }
             const delivered = incoming && distribute(terminals,incoming);
-            if (scheduled && !delivered) balanceLocalBoosts(terminals,incoming);
+            if (scheduled && !delivered) balanceLocalSupply(terminals,incoming);
         } else {
             const intel = readIntel();
             if (Game.time % SNAPSHOT_INTERVAL === 0 || (!local.route && intel && local.lastIntelAt !== intel.at)) {

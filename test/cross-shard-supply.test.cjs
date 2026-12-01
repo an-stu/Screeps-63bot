@@ -8,7 +8,8 @@ const SOURCE = fs.readFileSync(path.join(__dirname, "..", "modules", "strategy_c
 const INTEL_KEY = "_supplyIntel";
 const NOW = 1_000_000;
 
-function load({shard = "shard3", time = 100, now = NOW, routes = {}, intel = null, terminals = []} = {}) {
+function load({shard = "shard3", time = 100, now = NOW, routes = {}, intel = null, terminals = [],
+    freightBudget = (_from, _to, _resource, amount) => amount} = {}) {
     const roomByName = Object.fromEntries(terminals.map(room => [room.name, room]));
     const world = {sends:[], published:[], normalRooms:terminals};
     terminals.forEach(room => { room.terminal.send = (resource, amount, toRoom) => {
@@ -46,14 +47,14 @@ function load({shard = "shard3", time = 100, now = NOW, routes = {}, intel = nul
             publishSupplyIntel(snapshot) { world.published.push(snapshot); },
         },
         StationDefense: {repairWorkerBoost(room) { return room.repairBoost === true; }},
-        StrategyResourceBalance: {freightBudget(_from, _to, _resource, amount) { return amount; }},
+        StrategyResourceBalance: {freightBudget},
     };
     ctx.global = ctx;
     vm.runInNewContext(SOURCE, ctx, {filename:"strategy_crossShardSupply.js"});
     return {ctx, world};
 }
 
-function makeRoom(name, {terminal = {}, storage = {}, spawn = true, factory = false, repairBoost = false} = {}) {
+function makeRoom(name, {terminal = {}, storage = {}, spawn = true, factory = false, factoryLevel, repairBoost = false} = {}) {
     const termStore = Object.assign({}, terminal);
     termStore.getFreeCapacity = function () {
         const used = Object.values(termStore).reduce((sum, value) => sum + (typeof value === "number" ? value : 0), 0);
@@ -72,7 +73,8 @@ function makeRoom(name, {terminal = {}, storage = {}, spawn = true, factory = fa
         my:true,
         terminal:terminalObject,
         storage:{store},
-        factory:factory ? {my:true, isActive() { return true; }} : undefined,
+        factory:factory ? {my:true, isActive() { return true; },
+            ...(factoryLevel === undefined ? {} : {level:factoryLevel})} : undefined,
         repairBoost,
         spawn:spawn ? [{}] : [],
         find() { return []; },
@@ -136,6 +138,92 @@ function intel(demand, gateways, at = NOW) {
     const alloy = demand.findIndex(row => row.resource === "alloy");
     assert.equal(demand[lh2o].shortage, 250, "LH2O is just actionable at the minimum batch");
     assert.ok(lh2o >= 0 && alloy > lh2o, "zero-stock factory demand stays below LH2O");
+}
+
+// Each active factory wants 1,500 of each finished bar at score 4, while its
+// source-side reserve is also 1,500. Finished bars outrank ordinary factory
+// commodities but stay behind a full LH2O/GH2O shortage.
+{
+    const barResources = ["utrium_bar", "lemergium_bar", "keanium_bar", "zynthium_bar"];
+    const factory = makeRoom("E41S31", {factory:true});
+    const {ctx, world} = load({shard:"shard2", terminals:[factory]});
+    ctx.StrategyCrossShardSupply.exec();
+
+    const demand = world.published[0].demand;
+    const byResource = Object.fromEntries(demand.map(row => [row.resource, row]));
+    for (const resource of barResources) {
+        assert.deepEqual([byResource[resource].shortage, byResource[resource].score], [1500, 4],
+            `one active factory requests 1,500 ${resource} at score 4`);
+        assert.ok(demand.findIndex(row => row.resource === "LH2O") < demand.findIndex(row => row.resource === resource),
+            `full LH2O demand ranks ahead of ${resource}`);
+        assert.ok(demand.findIndex(row => row.resource === "GH2O") < demand.findIndex(row => row.resource === resource),
+            `full GH2O demand ranks ahead of ${resource}`);
+        assert.ok(demand.findIndex(row => row.resource === resource) < demand.findIndex(row => row.resource === "alloy"),
+            `${resource} ranks ahead of ordinary factory commodity alloy`);
+    }
+
+    for (const resource of barResources) {
+        const source = makeRoom("E41S31", {terminal:{[resource]:3000}});
+        const remote = intel([{resource, shortage:1250}], {
+            E40S30:{room:"E42S31", distance:1, free:10000},
+        });
+        const origin = load({terminals:[source], intel:remote});
+        origin.ctx.StrategyCrossShardSupply.exec();
+        assert.equal(origin.ctx.Memory.crossShardHauls[`supply:${resource}`]?.reserve, 1500,
+            `${resource} courier job retains 1,500 at its source`);
+    }
+}
+
+// A room without a factory contributes no bar demand. Ghodium melt is needed
+// only by active level-3/5 factories, not unlevelled or other-level factories.
+{
+    const noFactory = makeRoom("E41S31");
+    const noFactoryRun = load({shard:"shard2", terminals:[noFactory]});
+    noFactoryRun.ctx.StrategyCrossShardSupply.exec();
+    for (const resource of ["utrium_bar", "lemergium_bar", "keanium_bar", "zynthium_bar", "ghodium_melt"]) {
+        assert.ok(!noFactoryRun.world.published[0].demand.some(row => row.resource === resource),
+            `${resource} is not demanded without an active factory`);
+    }
+
+    const levels = [undefined, 2, 3, 5].map((factoryLevel, index) => makeRoom(`E4${index + 1}S31`, {
+        factory:true, factoryLevel,
+    }));
+    const levelsRun = load({shard:"shard2", terminals:levels});
+    levelsRun.ctx.StrategyCrossShardSupply.exec();
+    const melt = levelsRun.world.published[0].demand.find(row => row.resource === "ghodium_melt");
+    assert.deepEqual([melt.shortage, melt.score], [2000, 4],
+        "only the active level-3 and level-5 factories contribute 1,000 ghodium_melt each");
+}
+
+// On shard 2's scheduled balance, aggregate bar stock can move from a
+// non-factory donor to an eligible factory. The transfer still goes through
+// the fee budget and one-send guard; non-factories never become receivers.
+{
+    const donor = makeRoom("E41S31", {terminal:{
+        utrium_bar:3000, lemergium_bar:3000, keanium_bar:3000, zynthium_bar:3000,
+    }, storage:{U:250}});
+    const factory = makeRoom("E42S31", {factory:true});
+    const bystander = makeRoom("E43S31");
+    const budgets = [];
+    const {ctx, world} = load({shard:"shard2", time:100, terminals:[donor, factory, bystander],
+        freightBudget(from, to, resource, amount) {
+            budgets.push({from:from.name, to, resource, amount});
+            return Math.min(amount, 900);
+        }});
+    ctx.StrategyCrossShardSupply.exec();
+
+    assert.equal(world.sends.length, 1, "all eligible bar balances still permit only one local send");
+    assert.deepEqual(world.sends[0], {
+        from:donor.name, to:factory.name, resource:"utrium_bar", amount:900,
+    }, "the non-factory donor sends only the amount allowed by the freight budget");
+    assert.deepEqual(budgets, [{from:donor.name, to:factory.name, resource:"utrium_bar", amount:1250}],
+        "the fee guard sees the bounded 1,250-unit candidate");
+    assert.equal(factory.terminal.store.utrium_bar, 900);
+    assert.equal(bystander.terminal.store.utrium_bar || 0, 0, "a non-factory room never receives bars");
+    assert.equal(donor.storage.store.U, 250, "balancing does not automatically decompress bars into raw minerals");
+    assert.equal(factory.terminal.store.U || 0, 0, "bar transfer does not create raw minerals at the factory");
+    assert.ok(world.sends.every(send => send.resource.endsWith("_bar")),
+        "local balancing transfers finished bars rather than decompressed commodities");
 }
 
 // Shard 2 can redistribute globally sufficient everyday boosts locally. It
