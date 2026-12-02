@@ -1,3 +1,16 @@
+## v0.78.483 — E48S29 强化 healer 组合改派近战
+
+- 用户 2026-11-30：shard2/E48S29 的 Invader 为什么不防守，完全可以派
+  近战。现场是 `1A+1RA hybrid` + `5H(LO)` healer：hybrid 输出
+  30+10，healer 持续 120 heal/tick。
+- 旧 `OuterInvaderPlan` 对任何 boosted 双怪只尝试远程 kiter；kiter 的
+  净 DPS 被 120 heal 抵消，算不出可胜体型 ⇒ `plan:null`，不派兵。
+- 现在带 boost 的 healer + 会近身的 hybrid（或 1A/1RA）优先走
+  `boosted-melee-plus-healer`：10 ATTACK + 11 MOVE + 1 HEAL，1,600
+  能量；300 DPS 对 120 heal 仍有净 180，贴身对拼可清两只。
+- 回归：`outer-invader-plan` 覆盖 LO healer + hybrid 必须返回近战方案，
+  且体型/成本在 RCL6 容量内。
+
 ## v0.78.482 — keeper 采集优先于修容器/工地
 
 - 用户 2026-11-30：shard2/E41S29 的 6W keeper 在 transfer 那一 tick 不

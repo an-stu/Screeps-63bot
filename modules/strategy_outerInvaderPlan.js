@@ -326,6 +326,17 @@ function oipBoostedHybridPairCandidate(profiles) {
 
 function oipTwoCandidate(profiles) {
     if (!profiles.every(oipNoBoost)) {
+        // 带 LO 强化的 healer + 会近身的 hybrid：先走近战。E48S29 实测
+        // 1A+1RA hybrid + 5H(LO) healer，kiter 被 120 heal/tick 抵消，
+        // 而 10A 近战对拼输出 300/tick，净 180，能在被磨死前解决两只。
+        for (const [melee, healer] of [[profiles[0], profiles[1]], [profiles[1], profiles[0]]]) {
+            if (melee.a >= 1 && melee.a <= 3 && melee.r <= 1 && melee.h === 0
+                && healer.a === 0 && healer.r === 0 && healer.h >= 1 && healer.h <= 5) {
+                return oipPlan("boosted-melee-plus-healer", "melee", [
+                    [OIP_PART.MOVE, 11], [OIP_PART.ATTACK, 10], [OIP_PART.HEAL, 1]
+                ], "attack", true);
+            }
+        }
         return oipBoostedHybridPairCandidate(profiles);
     }
     const [left, right] = profiles;

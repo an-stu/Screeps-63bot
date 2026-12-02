@@ -15,7 +15,7 @@ function loadPlan() {
         BOOSTS: {
             attack: {UH: {attack: 2}, XUH2O: {attack: 4}},
             ranged_attack: {KO: {rangedAttack: 2}, XKHO2: {rangedAttack: 4}},
-            heal: {XLHO2: {heal: 4}},
+            heal: {LO: {heal: 2}, XLHO2: {heal: 4}},
             tough: {GO: {damage: 0.7}, XGHO2: {damage: 0.3}},
             work: {ZH: {harvest: 2}},
         },
@@ -357,6 +357,22 @@ test("E53S22 can dispatch two capped pure-ranged self-healers", () => {
     }
     const incoming = units.reduce((sum, unit) => sum + unit.ranged, 0);
     assert.ok(selfHeal > incoming, "combined self-heal must exceed the pair's modeled incoming damage");
+});
+
+test("boosted LO healer + hybrid pair gets a melee counter", () => {
+    const {plan} = loadPlan();
+    const units = [
+        profile(plan, "e48-hybrid", {attack: 1, ranged: 1}, {work: 1}),
+        profile(plan, "e48-healer", {heal: 5}, {move: 5, healBoost: "LO"}),
+    ];
+    const choice = plan.choose(units, 2300);
+    assert.ok(choice, "E48S29 hybrid + boosted healer must have a plan");
+    assert.equal(choice.kind, "melee");
+    assert.equal(choice.allowContact, true, "the hybrid will close, so the counter may contact");
+    const body = bodiesOf(choice)[0];
+    const counts = bodyCounts(body);
+    assert.ok((counts.attack || 0) >= 10, "melee output must dominate the 120 heal/tick");
+    assert.ok(plan.cost(body) <= 2300, "the melee answer fits the RCL6 spawn capacity");
 });
 
 test("boosted hybrid + pure RA pair gets a ranged kiter instead of holding forever", () => {
