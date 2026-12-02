@@ -1,3 +1,19 @@
+## v0.78.498 — 面板支持所有 shard2 主房；首轮搬运/建造模拟
+
+- `panel("all")` 已在 shard2 开启，为所有自有房绘制 RoomVisual 面板。
+- Screeps-Simulation 首轮参数矩阵：E58S29 双怪在≥1,800 容量仍选 4H/6M/2RA；
+  搬运最大可负担体型在每个距离都最优；建造 11W/11C/11M（RCL6）平衡优于高 WORK 低 CARRY，
+  RCL8 30W/10C/10M 只在近距离占优。详见 `sim/RESULTS.md`。
+- 其余按 .498 原说明。
+
+## v0.78.498 — 面板支持所有 shard2 主房一键开启
+
+- 用户 2026-12-02：先打开所有 shard2 主房间的 panel。
+- `panel("all")` 会为当前 shard 所有自有房绘制 RoomVisual 面板；每个面板
+tick/CPU/bucket/GCL/GPL、本房 RCL/储能/hive/hostile/降级时间和角色，
+并带最多 8 个自有房的摘要条。`panel("ROOM")` 仍单房，`panel()` 关闭。
+- 测试：room-panel 增加 all 模式覆盖；部署后在 shard2 执行 panel("all")。
+
 ## v0.78.497 — 外部模拟/面板接入与游戏内 RoomVisual 面板
 
 - 外部仓库以 git submodule 引用：

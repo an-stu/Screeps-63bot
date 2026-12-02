@@ -53,6 +53,10 @@ assert.equal(ctx.panel("W1N1"), "room panel: W1N1");
 assert.ok(visualCalls.some(call => call[0] === "rect"), "panel draws a background");
 assert.ok(visualCalls.filter(call => call[0] === "text").length >= 5, "panel draws header and room rows");
 assert.equal(ctx.Memory.roomPanel.room, "W1N1");
+visualCalls.length = 0;
+assert.equal(ctx.panel("all"), "room panel: all 2 owned rooms");
+assert.ok(visualCalls.some(call => call[0] === "text" && String(call[1]).includes("W2N2")),
+    "all mode draws a panel in every owned room");
 assert.equal(ctx.panel(), "room panel off");
 assert.equal(ctx.Memory.roomPanel, undefined);
 assert.equal(ctx.HelperRoomPanel.render(), false, "rendering is a no-op when disabled");
