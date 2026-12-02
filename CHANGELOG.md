@@ -1,3 +1,12 @@
+## v0.78.502 — 面板改用源仓库深色卡片/HTML 格式
+
+- 用户 2026-12-02：使用 ScreepsDashboard 源仓库格式绘制；旧 RoomVisual 文本太丑。
+- ScreepsDashboard 是 React/Tauri，无法在 Screeps VM 内运行；改为在 console 富 HTML
+  中复刻其深色 metric-card + room table 汇总：`panel()` / `panel("all")` 全房，
+  `panel("ROOM")` 单房详情。RoomVisual 自动面板关闭（不再每 tick 绘制）。
+- `helper_consoleDashboard` 增加 CPU/bucket、GCL/GPL、rooms、hostiles 卡片。
+- 样式为自研复刻，不复制 GPL 源码；Dashboard 仍作为外部应用。
+
 ## v0.78.501 — 未强化单体 Invader 也按最小可胜体型搜索
 
 - 用户 2026-12-02：验证所有外矿 Invader 策略，找出还能缩减且能打过的体型。

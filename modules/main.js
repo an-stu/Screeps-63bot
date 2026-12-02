@@ -210,10 +210,6 @@ let pro = {
         if (!MIN_CPU && global.HelperVisual && isCpuFeatureEnabled("visual")
             && (!taskDispatchThrottle || HelperCpuUsed.shouldRun(10, OPTIONAL_CPU_OFFSETS.visual)))
             HelperError.catchError(() => HelperVisual.exec());
-        // RoomVisual only lives for the current tick; redraw the opt-in panel
-        // every tick while Memory.roomPanel is set. No-op when disabled.
-        if (!MIN_CPU && global.HelperRoomPanel && isCpuFeatureEnabled("visual"))
-            HelperError.catchError(() => HelperRoomPanel.render());
         if (cpuProfile) cpuProfile.optional = Game.cpu.getUsed() - phaseStart;
     },
     afterWork() {
