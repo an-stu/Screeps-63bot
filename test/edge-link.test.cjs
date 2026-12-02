@@ -74,7 +74,7 @@ const CONSTANTS = {
     STRUCTURE_LINK: "link", STRUCTURE_CONTAINER: "container", STRUCTURE_ROAD: "road",
     STRUCTURE_RAMPART: "rampart", STRUCTURE_KEEPER_LAIR: "keeperLair", STRUCTURE_INVADER_CORE: "invaderCore",
     STRUCTURE_SPAWN: "spawn", STRUCTURE_EXTENSION: "extension", STRUCTURE_TOWER: "tower",
-    LOOK_STRUCTURES: "structures", LOOK_CONSTRUCTION_SITES: "constructionSite", LOOK_SOURCES: "source",
+    LOOK_CREEPS: "creeps", LOOK_STRUCTURES: "structures", LOOK_CONSTRUCTION_SITES: "constructionSite", LOOK_SOURCES: "source",
     LOOK_MINERALS: "mineral", LOOK_POWER_CREEPS: "powerCreep", LOOK_ENERGY: "energy",
     LOOK_RESOURCES: "resource",
     LOOK_DEPOSITS: "deposit", LOOK_TOMBSTONES: "tombstone",
@@ -392,6 +392,98 @@ function makeStore(contents, capacity) {
     assert.equal(S.outerCarrierReturningDuringRetreat(
         {room: {name: "E48S30"}}, {roadDir: 1}), false,
         "没有 mineRoom 的任务不走这条豁免");
+}
+
+// ── 1b4) 东侧撤退待命点必须离开缓存入口和已修道路 ──────────────────────
+// E41S29 → E42S29 的缓存入口穿过 home (47,19),(48,20),(49,21)。待命点要在
+// home 内侧至少两格、空闲且不在 road/cache/墙/障碍建筑上；同 tick 多只撤退爬
+// 还要互相预留目标，避免最终挤到同一格。
+{
+    const ctx = makeContext();
+    vm.runInNewContext(read("station_sources.js"), ctx);
+    const S = ctx.StationSources;
+    ctx.ERR_NO_PATH = -2;
+    const roomName = "E41S29", mineRoom = "E42S29";
+    const posKey = (x, y) => x + "," + y;
+    const roads = new Set([posKey(47, 20), posKey(48, 20)]); // (48,20) is a road under the incoming creep
+    const obstacles = new Set([posKey(47, 18)]);
+    const walls = new Set([posKey(47, 22)]);
+    const route = [
+        {roomName, x: 47, y: 19},
+        {roomName, x: 48, y: 20},
+        {roomName, x: 49, y: 21},
+    ];
+    const cached = new Set(route.map(p => posKey(p.x, p.y)));
+    ctx.Memory.rooms[mineRoom] = {
+        stationSources: {s1: {roomName: mineRoom, id: "s1", roadPathStr: encodePath(route)}},
+    };
+    ctx.Game.map = {
+        describeExits: name => name === roomName ? {3: mineRoom} : name === mineRoom ? {7: roomName} : {},
+        getRoomTerrain: () => ({get: (x, y) => walls.has(posKey(x, y)) ? CONSTANTS.TERRAIN_MASK_WALL : 0}),
+    };
+    const retreaters = [];
+    const room = {
+        name: roomName,
+        find: () => [],
+        lookForAt(type, x, y) {
+            const key = posKey(x, y);
+            if (type === ctx.LOOK_CREEPS) {
+                return retreaters.map(r => r.creep).filter(c => c.pos.x === x && c.pos.y === y);
+            }
+            if (type === ctx.LOOK_STRUCTURES) {
+                const found = [];
+                if (roads.has(key)) found.push({structureType: CONSTANTS.STRUCTURE_ROAD});
+                if (obstacles.has(key)) found.push({structureType: CONSTANTS.STRUCTURE_SPAWN});
+                return found;
+            }
+            return [];
+        },
+    };
+    function makeRetreater(name, x, y) {
+        const moves = [];
+        const creep = {
+            name,
+            headTask: () => ({taskName: "harvestEnergyOuterCarrier", roomName: mineRoom, id: "s1"}),
+            pos: {
+                roomName, x, y,
+                getRangeTo: () => 99,
+                findClosestByRange: () => null,
+            },
+            room,
+            store: {},
+            moveTo: (p, opts) => { moves.push({x: p.x, y: p.y, roomName: p.roomName, opts}); return CONSTANTS.OK; },
+        };
+        const result = {creep, moves};
+        retreaters.push(result);
+        return result;
+    }
+    const first = makeRetreater("retreater1", 48, 20); // on the cached road ingress
+    const second = makeRetreater("retreater2", 49, 20);
+
+    S.outerRetreatMove(first.creep, false);
+    S.outerRetreatMove(second.creep, false);
+    assert.equal(first.moves.length, 1, "near-edge retreater must choose a parking tile");
+    assert.equal(second.moves.length, 1, "a second near-edge retreater must also choose a parking tile");
+    const targets = [first.moves[0], second.moves[0]];
+    for (const target of targets) {
+        assert.equal(target.roomName, roomName, "retreat parking must stay in the adjacent home room, not force a return");
+        assert.ok(49 - target.x >= 2, "parking tile must be at least two tiles inside the east edge");
+        assert.equal(cached.has(posKey(target.x, target.y)), false, "parking tile must be outside the cached ingress lane");
+        assert.equal(roads.has(posKey(target.x, target.y)), false, "parking tile must not be a built road, including roads absent from cache");
+        assert.equal(obstacles.has(posKey(target.x, target.y)), false, "parking tile must not contain an obstacle structure");
+        assert.equal(walls.has(posKey(target.x, target.y)), false, "parking tile must not be a wall");
+        assert.equal(retreaters.some(r => r.creep.pos.x === target.x && r.creep.pos.y === target.y), false,
+            "parking tile must be free of creeps");
+    }
+    assert.notEqual(posKey(targets[0].x, targets[0].y), posKey(targets[1].x, targets[1].y),
+        "two retreaters in the same tick must reserve different parking tiles");
+
+    // A creep that has already reached a free off-lane tile at depth 2 should settle there,
+    // rather than being sent back toward the border or oscillating among equivalent spots.
+    const parked = makeRetreater("parked", 47, 23);
+    ctx.Game.time++;
+    S.outerRetreatMove(parked.creep, false);
+    assert.equal(parked.moves.length, 0, "a parked off-lane creep at depth 2 must not move again");
 }
 
 // ── 1c) Invader 撤退：有视野直接清零，无视野按最后目击 TTL 到期解除 ──────

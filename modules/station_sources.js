@@ -3857,9 +3857,8 @@ let pro = {
             }
         }
         if (outside) {
-            // 用户 2026-11-30：撤进相邻房后要**多跑两格**再停，不能贴着矿区
-            // 边界待命；E52S29 的爬停在 E51S29 边界外一格，和后续撤退爬挤在
-            // 门口。只把已经在边界 0~2 格内的爬归位到 2 格；更远的不折返。
+            // E41S29 → E42S29：撤退爬待命在 (48,20)/(47,20) 一带，反复挡住
+            // 按道路进场的防守爬。待命应离边界至少两格，同时避开交通格。
             let side = pro.outerRetreatMineSide(roomName, mineRoom);
             let edge = side ? pro.outerRetreatEdgeDistance(creep.pos, mineRoom) : -2;
             if (!side || edge < 0 || edge > 2) return; // 不相邻或已经足够远：原地
@@ -3868,17 +3867,58 @@ let pro = {
             else if (side == 5) holdY = 47;  // 矿区在南
             else if (side == 7) holdX = 2;   // 矿区在西
             else if (side == 3) holdX = 47;  // 矿区在东
-            if (x === holdX && y === holdY) return; // 已在矿区边界内两格：稳定待命
             const terrain = Game.map?.getRoomTerrain?.(roomName);
+            const local = creep.room;
+            const byMine = local && (local._outerRetreatLanes ||= Object.create(null));
+            let lanes = byMine?.[mineRoom];
+            if (!lanes) {
+                lanes = new Set();
+                for (const source of Object.values(Memory.rooms[mineRoom]?.[pro.stationName] || {})) {
+                    if (!source?.id) continue;
+                    for (const p of pro.getOuterRoadPath(source) || [])
+                        if (p.roomName === roomName) lanes.add(p.x * 50 + p.y);
+                }
+                if (byMine) byMine[mineRoom] = lanes;
+            }
+            const parking = local && (local._outerRetreatParking ||= new Set());
+            const structuresAt = (tx, ty) => local?.lookForAt?.(LOOK_STRUCTURES,tx,ty) || [];
+            const onLane = (tx, ty, structures) => lanes.has(tx * 50 + ty)
+                || structures.some(s => s.structureType === STRUCTURE_ROAD);
+            const safeStructures = structures => structures.every(s => s.structureType !== STRUCTURE_CONTAINER
+                && pro.outerRoadStructureWalkable(s));
+            if (x === holdX && y === holdY) {
+                const structures = structuresAt(x,y);
+                if (!onLane(x,y,structures) && safeStructures(structures)) return;
+            }
+            const depth = (tx, ty) => side === 1 ? ty : side === 5 ? 49 - ty : side === 7 ? tx : 49 - tx;
+            const options = {range:0, maxRooms:1, maxOps:250, reusePath:4, ignoreCreeps:false};
+            let fallback;
             for (let r = 0; r <= 2; r++) {
                 for (let tx = Math.max(1, holdX-r); tx <= Math.min(48, holdX+r); tx++) {
                     for (let ty = Math.max(1, holdY-r); ty <= Math.min(48, holdY+r); ty++) {
                         if (Math.max(Math.abs(tx-holdX), Math.abs(ty-holdY)) !== r) continue;
-                        if (terrain?.get(tx,ty) === TERRAIN_MASK_WALL) continue;
-                        const result = creep.moveTo(new RoomPosition(tx, ty, roomName), {range:0, maxRooms:1, maxOps:250, reusePath:4});
-                        if (result !== ERR_NO_PATH) return result;
+                        const key = tx * 50 + ty, d = depth(tx,ty);
+                        if (d < 2 || (tx === x && ty === y) || parking?.has(key)
+                            || terrain?.get(tx,ty) === TERRAIN_MASK_WALL
+                            || local?.lookForAt?.(LOOK_CREEPS,tx,ty)?.length) continue;
+                        const structures = structuresAt(tx,ty);
+                        if (!safeStructures(structures)) continue;
+                        if (onLane(tx,ty,structures)) {
+                            // 狭窄通道没有路旁格时，至少进到更深处，不停回门口。
+                            if (d > Math.max(edge,2) && (!fallback || d > fallback.d)) fallback = {tx,ty,key,d};
+                            continue;
+                        }
+                        const result = creep.moveTo(new RoomPosition(tx,ty,roomName),options);
+                        if (result === ERR_NO_PATH) continue;
+                        if (result === OK) parking?.add(key);
+                        return result;
                     }
                 }
+            }
+            if (fallback) {
+                const result = creep.moveTo(new RoomPosition(fallback.tx,fallback.ty,roomName),options);
+                if (result === OK) parking?.add(fallback.key);
+                return result;
             }
             return; // do not fall back across the border
         }
