@@ -1514,7 +1514,15 @@ Creep.prototype.harvestEnergyOuterCarryRoadBuilder = function () {
     // 路线维修爬同样在矿房里干活 → 撤退政策一视同仁（任务里矿房叫 mineRoom）。
     // 例外：已经在矿房外、且正在回主房（roadDir=1）的爬只是路过安全区，
     // 不能拦着它回主房卸货；只有「还要进矿」的才继续撤退。
-    if (task && task.mineRoom && pro.outerRetreatCheck(task.mineRoom)
+    // 旧任务的 roadBuilder 可能没有 mineRoom（实测 E58S29 carrier
+    // shard2_78523945_2：任务只有 roomName=E56S29，明明在矿房里被 Invader
+    // 打到 190 血也不撤，最后阵亡）。任务缺 mineRoom 时，以「当前正在
+    // 矿房里」为准补一道撤退闸；已在矿房外回程的仍按原放行规则。
+    let retreatRoom = task && task.mineRoom;
+    if (!retreatRoom && task && this.room && this.memory.roomName
+        && this.room.name !== this.memory.roomName
+        && pro.outerRetreatCheck(this.room.name)) retreatRoom = this.room.name;
+    if (retreatRoom && pro.outerRetreatCheck(retreatRoom)
         && !pro.outerCarrierReturningDuringRetreat(this, task))
         return pro.outerRetreatMove(this, false);
     let target = this.lastTaskObj();
