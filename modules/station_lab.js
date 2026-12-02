@@ -126,6 +126,8 @@ Creep.prototype.boostCreepBodyPart = function () {
     }
     if (Game.time > task.boostExpire) {
         this.memory.isBoost = false;
+        // 用户 2026-12-02：pathTime 从 boost 完成起算，首程来 lab 的路/等待不算。
+        this.memory.boostDoneTime = Game.time;
         this.popTask().execLastTask();
         return;
     }
@@ -143,7 +145,11 @@ Creep.prototype.boostCreepBodyPart = function () {
         if(boostCnt*30==data[resType]) {
             delete data[resType];
             // this.memory.dontPullMe = false;
-            if(_.keys(data).length==0)this.popTask().execLastTask();
+            if(_.keys(data).length==0) {
+                // 用户 2026-12-02：boost 完成后才开始计 pathTime。
+                this.memory.boostDoneTime = Game.time;
+                this.popTask().execLastTask();
+            }
         }
         else data[resType]-=boostCnt*30;
     }else{
