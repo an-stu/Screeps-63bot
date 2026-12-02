@@ -95,7 +95,7 @@ assert.ok(stationSources.includes("reachesDestination") && stationSources.includ
 {
     const carrierSrc = stationSources.slice(stationSources.indexOf("trySpawnOuterHarCarrier(roomName, spawnRoom)"));
     assert.ok(carrierSrc.indexOf("pro.ensureOuterRoadPath(data, spawnRoom)") >= 0
-        && carrierSrc.indexOf("pro.ensureOuterRoadPath(data, spawnRoom)") < carrierSrc.indexOf("if (spawnRoom.spawn && !spawnRoom.spawn.some("),
+        && carrierSrc.indexOf("pro.ensureOuterRoadPath(data, spawnRoom)") < carrierSrc.indexOf("if (!hasFreeSpawn())"),
         "external-road route refresh must not be blocked by local spawn pressure");
 }
 // 原来的预算是 maxRooms:4 / maxOps:8000。外矿房可能隔好几房（W35N55 要走

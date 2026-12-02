@@ -5733,7 +5733,31 @@ let pro = {
         // 主房 spawn 常年是忙的（spawnFailure 常真），把路线维护挡在后面等于
         // 让路线长时间缺失（W34N55 实测三个矿点的 roadPathStr 同时为空）。
         // （路线维护已经挪到上面的早返回之前，这里只保留补员。）
-        _.values(sm).forEach(data => {
+        const hasFreeSpawn=()=>!spawnRoom.spawn || spawnRoom.spawn.some(e=>!e.spawning
+            && !spawnRoom.spawnedMap?.[e.id] && e.isActive());
+        if (!hasFreeSpawn()) { why("noFreeSpawn"); return; }
+
+        const jobs=_.values(sm);
+        if (jobs.length>1) {
+            // 同一远房先给满仓但没车的矿点开线，不让第一个矿点先连补几辆。
+            // 只在 Spawn 可用时检查，并用实际任务算覆盖（含孵化中/在路上的车）。
+            const covered=new Set();
+            for (const carrier of roomCarriers) {
+                const task=carrier.headTask?.();
+                if (task?.roomName===targetName && sm[task.id]
+                    && pro.outerCarrierCovers(carrier,sm[task.id].pathTime)) covered.add(task.id);
+            }
+            const almostFullLoad=pro.outerCarrierTripCapacity(spawnRoom)*0.75;
+            const unserved=new Set();
+            for (const data of jobs) {
+                if (!data?.id || !data.container || !(data.pathTime>0) || covered.has(data.id)
+                    || spawnRoom._outerCarrierQueuedParts?.[data.id]) continue;
+                if ((Game.getObjectById(data.container)?.store?.[RESOURCE_ENERGY]||0)>=almostFullLoad)
+                    unserved.add(data.id);
+            }
+            if (unserved.size) jobs.sort((a,b)=>Number(unserved.has(b?.id))-Number(unserved.has(a?.id)));
+        }
+        jobs.forEach(data => {
             if (!data?.id || fleetFull() || stockRecovery && spawnRoom._outerStockRecoverySpawned) return;
             let pathTime = data["pathTime"];
             // 补员才需要空闲 Spawn：单 Spawn 房若先尝试本地补员，spawnFailure
@@ -5744,8 +5768,7 @@ let pro = {
             // 2026-10-27 实测 W26N58：容器 2000 满 + 地面堆 6,700，12 小时一只外矿搬运
             // 都没孵出来，就是这个标记把补员几乎每次都挡掉了。改成直接看有没有空闲 spawn。
             // 真机上 room.spawn 一定有；VM 桩里可能没定义，缺失时不做这层判断。
-            if (spawnRoom.spawn && !spawnRoom.spawn.some(e=>!e.spawning
-                && !spawnRoom.spawnedMap?.[e.id] && e.isActive())) { why("noFreeSpawn"); return; }
+            if (!hasFreeSpawn()) return;
             // **「主房穷时按存货配额收敛」这道闸必须按矿点判。**
             //
             // 原来它写在循环外面，配额和车辆计数都按**房间**：一个外矿房两个矿点时，

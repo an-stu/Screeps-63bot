@@ -51,6 +51,7 @@ function makeHarness(opts) {
         Memory: { rooms: {}, marketSettings: {} },
         _: { values: o => Object.values(o || {}) },
         WORK: "work", CARRY: "carry", MOVE: "move",
+        RESOURCE_ENERGY: "energy",
         BODYPART_COST: { "plain-body-marker": 0, "build-body-marker": 0 },
         HARVEST_POWER: 2, SOURCE_REGEN_TICKS: 300, OUTER_CARRIER_PRESPAWN: 100,
         OUTER_ROAD_BUILDER_CNT: 2,
@@ -58,21 +59,43 @@ function makeHarness(opts) {
         FIND_MY_CONSTRUCTION_SITES: "mySites",
         UtilsTask: { task: () => ({}), taskOutView: () => ({}), taskData: name => ({ taskName: name }) },
         HelperError: { catchError: fn => fn() },
-        StationHive: { trySpawn: (rm, name, body, role) => { harness.__spawned.push({ role, body }); return "x"; } },
+        StationHive: { trySpawn: (rm, name, body, role, tasks) => {
+            harness.__spawnAttempts.push({ role, body, tasks });
+            if (opts.spawnSlots !== undefined && harness.__spawned.length >= opts.spawnSlots) return null;
+            harness.__spawned.push({ role, body, tasks });
+            const freeSpawn = rm.spawn && rm.spawn.find(e => !e.spawning
+                && !rm.spawnedMap?.[e.id] && e.isActive());
+            if (freeSpawn) freeSpawn.spawning = { name: "mock" };
+            return "x";
+        } },
         global: null,
     };
     harness.global = harness;
     harness.__spawned = [];
-    harness.Memory.rooms.W26N59 = {
-        stationSources: {
-            src1: {
-                id: "src1", x: 10, y: 20, container: "cid",
-                pathTime: opts.pathTime || 50,
-                carryCreeps: registered.map(c => c.id),
-            },
-        },
-        __outerWhy: "",
-    };
+    harness.__spawnAttempts = [];
+    const mines = opts.mines || [{
+        id: "src1", x: 10, y: 20, container: "cid", pathTime: opts.pathTime || 50,
+        energy: 0,
+    }];
+    const stationSources = {};
+    for (const mine of mines) {
+        stationSources[mine.id] = {
+            id: mine.id, x: mine.x, y: mine.y, container: mine.container,
+            pathTime: mine.pathTime, carryCreeps: registered
+                .filter(c => c.headTask && c.headTask()?.id === mine.id).map(c => c.id),
+        };
+        if (mine.sourceVisible !== false) {
+            byId[mine.id] = { id: mine.id, energy: 1500, energyCapacity: 3000 };
+        }
+        if (mine.containerVisible !== false) {
+            byId[mine.container] = {
+                id: mine.container,
+                store: { energy: mine.energy || 0 },
+                pos: { x: mine.x, y: mine.y, roomName: "W26N59" },
+            };
+        }
+    }
+    harness.Memory.rooms.W26N59 = { stationSources, __outerWhy: "" };
     const spawnRoom = {
         name: "W26N58", my: true, level: 8,
         storage: { id: "st" },
@@ -110,9 +133,11 @@ function makeHarness(opts) {
         outerCarrierTripCapacity: () => 1650,
         getOuterHarCarrierBodyConfig: () => PLAIN,
         getOuterHarCarrierBuildBodyConfig: () => BUILD,
-        generatorOuterHarCarryTask: () => [{}],
+        generatorOuterHarCarryTask: data => [{ id: data.id }],
         outerRoadComplete: () => false,          // 路「未完成」（衰减带）
-        outerRoadSiteCount: () => opts.siteCnt,  // 工地数由高到低各用例给定
+        outerRoadSiteCount: data => opts.siteCntByMine
+            ? (opts.siteCntByMine[data.id] ?? 0)
+            : opts.siteCnt,                    // 工地数由高到低各用例给定
         getHarvesterBodyConfig: () => new Array(10).fill("work"),
     });
     harness.StationSources = harness.pro;
@@ -125,13 +150,13 @@ function makeHarness(opts) {
     return harness;
 }
 
-function makeCarrier(id, work, ttl, carry = 32) {
+function makeCarrier(id, work, ttl, carry = 32, mineId = "src1") {
     return {
         id,
         ticksToLive: ttl,
         body: { length: 50 },
         memory: { tasks: [{}] },
-        headTask: () => ({ roomName: "W26N59", id: "src1" }),
+        headTask: () => ({ roomName: "W26N59", id: mineId }),
         getPartCnt: p => (p === "work" ? work : p === "carry" ? carry : 0),
     };
 }
@@ -250,6 +275,51 @@ function makeIdleCarrier(id, ttl) {
         registered: [makeCarrier("work1", 2, 1500)] });
     h.pro.trySpawnOuterHarCarrier("W26N59", h.__spawnRoom);
     assert.deepEqual(h.__spawned, [], "no spawn is allowed at the global fleet cap");
+}
+
+// A full, unserved mine must get the only free Spawn before an earlier mine's
+// ordinary carry-deficit replacement. The first mine is inserted first and has
+// one healthy WORK carrier, but pathTime 200 leaves a real transport gap; its
+// next body would be PLAIN. The second mine has no assigned carriers, a visible
+// 2000-energy container, and known road sites, so its first body must be WORK.
+{
+    const fixture = {
+        spawnSlots: 1,
+        siteCntByMine: { src1: 0, src2: 2 },
+        registered: [makeCarrier("reg1", 2, 1500, 32, "src1")],
+        mines: [
+            { id: "src1", x: 10, y: 20, container: "cid1", pathTime: 200, energy: 0 },
+            { id: "src2", x: 11, y: 20, container: "cid2", pathTime: 200, energy: 2000 },
+        ],
+    };
+    const h = makeHarness(fixture);
+    h.pro.trySpawnOuterHarCarrier("W26N59", h.__spawnRoom);
+    assert.equal(h.__spawned.length, 1, "only one body fits in the available Spawn slot");
+    assert.equal(h.__spawned[0].body, BUILD,
+        "the full unserved mine gets a WORK body before the earlier mine's carry deficit");
+    assert.equal(h.__spawned[0].tasks[0].id, "src2",
+        "the accepted WORK body is assigned to the full second source");
+
+    // Negative control: remove only the priority reorder block, restoring the
+    // legacy insertion-order loop. The first mine consumes the slot with a
+    // PLAIN body, proving the regression would catch the old behavior.
+    const legacy = makeHarness({
+        ...fixture,
+        mutate: source => {
+            const start = source.indexOf("        const jobs=_.values(sm);");
+            const loopText = "        jobs.forEach(data => {";
+            const loop = source.indexOf(loopText, start);
+            assert.ok(start >= 0 && loop > start, "priority reorder block must be present for the negative control");
+            return source.slice(0, start) + "        _.values(sm).forEach(data => {"
+                + source.slice(loop + loopText.length);
+        },
+    });
+    legacy.pro.trySpawnOuterHarCarrier("W26N59", legacy.__spawnRoom);
+    assert.equal(legacy.__spawned.length, 1, "legacy insertion order also has only one Spawn slot");
+    assert.equal(legacy.__spawned[0].body, PLAIN,
+        "without the reorder, the earlier mine takes the slot with a PLAIN body");
+    assert.equal(legacy.__spawned[0].tasks[0].id, "src1",
+        "the negative control confirms the full second source loses its slot under old order");
 }
 
 // ── ⑤ outerRoadSiteCount 本体：只数路点格上的 road 工地，无视野 -1 ────────
