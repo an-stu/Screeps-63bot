@@ -107,6 +107,19 @@ function loadHarvest(memory) {
     assert.deepEqual({ ...lv2 }, {
         toughCnt: 2, healCnt: 4, rangedCnt: 29, moveCnt: 15, perCreep: 1, needsT3: true,
     }, "level-2+ core: ranged T3 plan that out-sustains the tower");
+
+    // 一级近战体型（用户 2026-12-02）：ATTACK:MOVE = 1:1，最高各 15 对，
+    // 按房间能量上限收缩（一对 130）。低 RCL 房不再因付不起 1,950 而一只都不派。
+    ctx.BODYPART_COST = { attack: 80, move: 50, heal: 250 };
+    ctx.ManagerCreeps.calcBodyPart = spec =>
+        Object.keys(spec).flatMap(k => Array(spec[k]).fill(k));
+    const bodyOf = cap => ctx.StrategyOuterHarvest.coreBusterMeleeBody(cap);
+    const pairsOf = body => body.filter(p => p === "attack").length;
+    assert.equal(pairsOf(bodyOf(1950)), 15, "1950 上限 ⇒ 满配 15 对");
+    assert.equal(pairsOf(bodyOf(1300)), 10, "1300 上限 ⇒ 10 对");
+    assert.equal(pairsOf(bodyOf(550)), 4, "550 上限 ⇒ 4 对");
+    assert.equal(pairsOf(bodyOf(100)), 1, "不足一对时保底 1 对（付不起由 trySpawn 兜底）");
+    assert.equal(bodyOf(1300).filter(p => p === "move").length, 10, "ATTACK:MOVE 必须 1:1");
 }
 
 {

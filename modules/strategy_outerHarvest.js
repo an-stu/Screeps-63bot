@@ -91,6 +91,8 @@ let pro = {
      * 实测其中一只十几个探针窗口纹丝不动 —— 拆 core 变成无限期工程。
      *
      * 一级 core 不刷怪（INVADER_CORE_CREEP_SPAWN_TIME lv1 = 0），不用奶；
+     * ATTACK:MOVE = 1:1，最高各 15 对（1,950 能量），实际按房间能量上限
+     * 收缩（用户 2026-12-02，见 coreBusterMeleeBody）。
      * 二级起每 6/3/2/1 tick 刷一只 invader，补 5 HEAL 自奶续站。
      * perCreep = 1：同一时刻只养一只，死了由 spawnCoreBuster 自动补。
      *
@@ -113,6 +115,16 @@ let pro = {
             toughCnt: 2, healCnt: 4, rangedCnt: 29, moveCnt: 15, perCreep: 1,
             needsT3: true,
         };
+    },
+    /**
+     * 一级 core 的近战拆核体型：ATTACK:MOVE = 1:1，最高各 15 对，
+     * 并按房间能量上限收缩（用户 2026-12-02）。一对 = 130 能量。
+     * 低 RCL 出兵房容量 < 1,950 时自动变小，不再因付不起而一只都派不出。
+     */
+    coreBusterMeleeBody(capacity) {
+        let pairCost = BODYPART_COST[ATTACK] + BODYPART_COST[MOVE];
+        let pairs = Math.max(1, Math.min(15, Math.floor((capacity || 0) / pairCost)));
+        return ManagerCreeps.calcBodyPart({ [ATTACK]: pairs, [MOVE]: pairs });
     },
     /**
      * 外矿房里的 invaderCore 会持续刷 invader 出来打我们的矿工。检测到就派一队去拆。
@@ -151,12 +163,9 @@ let pro = {
                 [BOOST_RES["rangedAttack"][2]]: plan.rangedCnt * 30,
             };
         } else {
-            body = ManagerCreeps.calcBodyPart({
-                [ATTACK]: plan.attackCnt,
-                [HEAL]: plan.healCnt,
-                [MOVE]: plan.moveCnt
-                    || Math.ceil((plan.attackCnt + plan.healCnt) / 2),
-            });
+            let capacity = spawnRoom.getEnergyCapacityAvailable
+                ? spawnRoom.getEnergyCapacityAvailable() : spawnRoom.energyCapacityAvailable;
+            body = pro.coreBusterMeleeBody(capacity);
         }
         let tasks = [UtilsTask.task(core, "coreBuster")];
         if (boostRes) {
