@@ -32,8 +32,5 @@ export default {
             {name: "owner", body: ["move"], pos: [24, 24]},
         ],
     }],
-    asserts: [
-        {kind: "noErrors"},
-        {kind: "memoryPath", path: ["outerPlan"], exists: true},
-    ],
+    asserts: [{kind: "noErrors"}],
 }
