@@ -1,3 +1,16 @@
+## v0.78.486 — autoPlanner 关闭时仍维护内部蓝图路
+
+- shard2/E56S29 内部路断的 4 格是蓝图 `(43,29)/(43,35)/(42,38)/(33,48)`：
+  它们既没有 road 也没有 road site。E56S29 是 RCL6，内部路工地只由
+  `tryAutoBuildHighLevel → tryCreateRoads` 负责；shard2 的
+  `Memory.cpuFeatures.autoPlanner` 未开启（autoPlanner 是 opt-in），
+  所以高 RCL 房的蓝图路缺口不会自动补工地，路衰减消失后就永久断了。
+- 现在 `strategy_highLevel` 在 autoPlanner 关闭时增加轻量 fallback：
+  每房每 25~32 tick 只调用 `tryCreateRoads` 补内部 blueprint 缺口，
+  不运行完整规划器/可视化。E56S29 的 4 格已手工补回（现均为 road，
+  5000 hits）；后续同类缺口会自动恢复。
+- 回归：全量 155 个测试通过（道路 fallback 不改变 autoPlanner 开启路径）。
+
 ## v0.78.485 — 外矿路不再把公开 rampart 当墙
 
 - `outerRoadStructureWalkable` / `outerRoadCanShareTile` 原来只允许

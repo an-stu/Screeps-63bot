@@ -1117,7 +1117,14 @@ let pro = {
         // 房间总数/interval（13/7 ≈ 2）个房跑 pass，方差显著变小。
         if (Game.time % economyInterval != pro.economySlot(room, economyInterval)) return;
         if (global.ManagerAutoPlanner && isCpuFeatureEnabled("autoPlanner")) ManagerAutoPlanner.tryAutoBuildHighLevel(room);
-        else if (global.ManagerAutoPlanner && room.memory.autoBuildLabs === true) ManagerAutoPlanner.tryAutoBuildPinnedLabs(room);
+        else if (global.ManagerAutoPlanner && room.memory.structMap?.[STRUCTURE_ROAD]
+            && Game.time >= (room.memory.nextBlueprintRoadCheck || 0)) {
+            // autoPlanner 整体是 opt-in（shard2 当前未开启），但内部蓝图路是
+            // 主房维护而不是可选规划：道路衰减消失后没人补 site，E56S29 就断过。
+            // 这里只补 road blueprint，不运行完整的规划器。
+            room.memory.nextBlueprintRoadCheck = Game.time + 25 + (room.hashCode() & 7);
+            ManagerAutoPlanner.tryCreateRoads(room, room.memory.structMap);
+        } else if (global.ManagerAutoPlanner && room.memory.autoBuildLabs === true) ManagerAutoPlanner.tryAutoBuildPinnedLabs(room);
 
 
         // transformLink 已移到 exec 开头每 tick 执行（0.78.190）
