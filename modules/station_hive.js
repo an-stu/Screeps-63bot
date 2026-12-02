@@ -206,6 +206,9 @@ let pro = {
             Logger.log("Hive", "room not yours cannot spawn in " + targetRoomName);
             return
         }
+        // 特殊防守房警戒期只允许 carrier/worker/防守爬（用户 2026-12-03）。
+        if (global.StationDefense && StationDefense.spawnAllowedDuringAlert
+            && !StationDefense.spawnAllowedDuringAlert(room, role)) return null;
         if (!room.spawnedMap) room.spawnedMap = {};
         if (room.spawnFailure) return null;
         // 空体型 = 付不起任何一组（`getMiddleLevelWorkerBodyConfig` 在余额 < 200 时

@@ -12,6 +12,11 @@
   STRUCTURE_ROAD，这段时间不修路。
 - 修复安全区移动闸的方向映射（1=TOP…8=TOP_LEFT；此前 8 被当成右下）：
   南边界向北（方向 8）会被误判为区外而拦截，worker 卡在 (43,39) 挂机。
+- 用户 2026-12-03（追加）：区内后勤改为 **hive 优先**（不要一直补塔）；
+  警戒期出兵白名单：`StationHive.trySpawn` 统一过
+  `StationDefense.spawnAllowedDuringAlert` —— 只允许 carrier/worker 与
+  防守/战斗队（team/raL1~5/outerHarvestDefenser/atk2/heal2），
+  upgrader/keeper/reserver/raL6 等一律暂停到警戒结束。
 - 测试：新增 w31-in-zone-ops / w31-no-road-repair，更新 tower-target-breakable
   与 w31-safe-zone；全量回归通过。
 

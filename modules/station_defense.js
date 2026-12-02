@@ -87,6 +87,12 @@ const SAFE_ZONE_CIVILIAN_ROLES = new Set([
     "outerHarvestEnergyCarrier", "harvestEnergyKeeper", "harvestEnergyOuterKeeper",
     "harvestMineralKeeper", "harvestMineralOuterKeeper", "reserver", "crossShardBuilder",
 ]);
+// 警戒期允许孵化的角色（用户 2026-12-03）：内部运营 + 防守/战斗队。
+const SAFE_ZONE_ALERT_SPAWN_ROLES = new Set([
+    "carrier", "worker",
+    "team", "raL1", "raL2", "raL3", "raL4", "raL5",
+    "outerHarvestDefenser", "atk2", "heal2",
+]);
 
 function isCivilian(creep) {
     return !!(creep && creep.memory && SAFE_ZONE_CIVILIAN_ROLES.has(creep.memory.role));
@@ -218,8 +224,7 @@ function safeZoneLogistics(creep, info, room) {
         ? s.store.getFreeCapacity(RESOURCE_ENERGY)
         : Math.max(0, (s && s.energyCapacity || 0) - energyOf(s));
     let usable = s => !!(s && s.pos && !s._used && pro.inSafeZone(room, s.pos));
-    // 用户 2026-12-03：被打时**先填塔，再补 hive**。塔能打退敌人，hive 保证
-    // 有替补可孵；两座塔都满之前不去动 hive。
+    // 用户 2026-12-03：「不要一直补塔，先补 hive」；hive 满了才补塔。
     let fillTowers = (room.tower || []).filter(t => usable(t) && freeOf(t) > 0)
         .sort((a, b) => energyOf(a) - energyOf(b));
     let hive = [];
@@ -229,7 +234,9 @@ function safeZoneLogistics(creep, info, room) {
         }
     }
     hive.sort((a, b) => creep.pos.getRangeTo(a.pos) - creep.pos.getRangeTo(b.pos));
-    let target = fillTowers[0] || hive[0];
+    // 用户 2026-12-03：「不要一直补塔，先补 hive」—— 先保证 spawn 有人可孵，
+    // hive 满了才轮到塔（塔本来就靠持续消耗慢慢磨）。
+    let target = hive[0] || fillTowers[0];
     if (energy > 0) {
         if (!target && usable(room.storage) && room.storage.store
             && room.storage.store.getFreeCapacity
@@ -396,6 +403,16 @@ let pro = {
     /** 特殊房被武装敌人入侵时暂停 energykeeper / upgrader 等民用补员。 */
     civilianSpawnPaused(room) {
         return pro.safeZoneActive(room);
+    },
+    /**
+     * 警戒期出兵白名单（用户 2026-12-03：「被打战时就只 spawn carrier 和
+     * worker 还有防守爬」）。StationHive.trySpawn 统一过这道闸：特殊防守房
+     * 处于警戒时，除内部运营（carrier/worker）与防守/战斗队外一律不孵。
+     */
+    spawnAllowedDuringAlert(room, role) {
+        if (!specialDefense(room)) return true;
+        if (!safeZoneAlertActive(room, room && room.name)) return true;
+        return SAFE_ZONE_ALERT_SPAWN_ROLES.has(role);
     },
     /**
      * 「本房能量够不够养一只修墙 worker」的门槛（只看 storage）。

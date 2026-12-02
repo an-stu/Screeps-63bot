@@ -159,7 +159,7 @@ function makeCreep(ctx, role, x, y, room, task, options = {}) {
     const carrier = makeCreep(ctx, "carrier", 42, 33, room,
         {roomName: "W31N52", x: 25, y: 25}, {energy: 500});
     assert.equal(S.safeZoneTick(carrier), true);
-    assert.equal(carrier.transferCalls.length, 1, "载能 carrier 必须先补塔，而不是站桩");
+    assert.equal(carrier.transferCalls.length, 1, "载能 carrier 必须干活（hive 无缺口时补塔），而不是站桩");
     assert.equal(carrier.transferCalls[0][0], towerA, "先补能量最低（打不出几发）的塔");
     assert.equal(carrier.transferCalls[0][1], "energy");
     assert.equal(carrier.nativeMoveToCalls || 0, 0, "已在塔边：直接 transfer，不发移动");
@@ -178,18 +178,19 @@ function makeCreep(ctx, role, x, y, room, task, options = {}) {
     assert.equal(carrier.withdrawCalls[0][1], "energy");
 }
 
-// 被打时塔优先：塔没满先补塔（哪怕 hive 空着）。
+// 被打时 hive 优先（用户 2026-12-03「不要一直补塔，先补 hive」）：
+// 塔没满也先补 spawn/extension，hive 满了才轮到塔。
 {
     const ctx = loadDefense();
     const S = ctx.StationDefense;
     const tower = structure("tower", 43, 33, 600);
     const spawn = structure("spawn", 37, 35, 0, {capacity: 300});
     const room = makeRoom(ctx, [armed], {towers: [tower], spawns: [spawn]});
-    const carrier = makeCreep(ctx, "carrier", 42, 33, room,
+    const carrier = makeCreep(ctx, "carrier", 37, 36, room,
         {roomName: "W31N52", x: 25, y: 25}, {energy: 500});
     assert.equal(S.safeZoneTick(carrier), true);
     assert.equal(carrier.transferCalls.length, 1);
-    assert.equal(carrier.transferCalls[0][0], tower, "被打时先填塔，hive 让后");
+    assert.equal(carrier.transferCalls[0][0], spawn, "hive 有空缺时先补 hive（spawn/extension），塔让后");
 }
 
 // 塔都满了 → 再补 hive（spawn/extension），保证 spawn 不断粮。
@@ -362,6 +363,33 @@ function loadHighLevel({alert}) {
     const {P, room, spawns} = loadHighLevel({alert: false});
     P.workerManager(room);
     assert.equal(spawns.length, 0, "和平期仍先保证 upgrader，不因修墙饿死升级");
+}
+
+// 警戒期出兵白名单（用户 2026-12-03）：只允许 carrier / worker / 防守爬。
+{
+    const ctx = loadDefense();
+    const S = ctx.StationDefense;
+    const room = makeRoom(ctx, [armed]);
+    for (const role of ["carrier", "worker", "team", "raL1", "outerHarvestDefenser", "atk2", "heal2"]) {
+        assert.equal(S.spawnAllowedDuringAlert(room, role), true, role + " 警戒期应允许孵化");
+    }
+    for (const role of ["upgrader", "harvestEnergyKeeper", "harvestMineralKeeper", "reserver",
+        "raL6", "crossShardBuilder", "outerHarvestEnergyCarrier", "scouter", "claimer"]) {
+        assert.equal(S.spawnAllowedDuringAlert(room, role), false, role + " 警戒期不得孵化");
+    }
+    room.getHostileCreeps = () => [];
+    room.memory._w31SafeZoneUntil = undefined;
+    ctx.Game.time += 51;
+    assert.equal(S.spawnAllowedDuringAlert(room, "upgrader"), true, "警戒解除后恢复全角色");
+    assert.equal(S.spawnAllowedDuringAlert({name: "W31N52"}, "upgrader"), true,
+        "普通房不受白名单限制");
+}
+
+// StationHive.trySpawn 必须真的接这道闸（源码 pin）。
+{
+    const hive = fs.readFileSync(path.join(root, "modules/station_hive.js"), "utf8");
+    assert.ok(/spawnAllowedDuringAlert\(room, role\)/.test(hive),
+        "trySpawn 必须调用 StationDefense.spawnAllowedDuringAlert");
 }
 
 console.log("W31N51 in-zone operation checks passed");
