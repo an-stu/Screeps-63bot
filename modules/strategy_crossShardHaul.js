@@ -448,7 +448,7 @@ let pro = {
         if (global.taskDispatchThrottle !== false && Game.time % HAUL_INTERVAL != 0) return;
         let local = Game.shard.name;
         // 全局在途上限：Memory.crossShardHaulMaxInFlight = 1 时整个账号同时只派一只；
-        // 当前任务配置为 2（每房一只）。
+        // 自动补给最多三只共享这个池，每种资源仍只派一只。
         const supply = local === "shard3" && Memory.crossShardSupply?.enabled !== false && global.StrategyCrossShardSupply;
         let maxTotalInFlight = supply ? supply.courierCap() : Number(Memory.crossShardHaulMaxInFlight);
         if (!isFinite(maxTotalInFlight) || maxTotalInFlight <= 0) maxTotalInFlight = Infinity;

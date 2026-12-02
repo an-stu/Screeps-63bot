@@ -173,14 +173,37 @@ retaskCalls = 0;
     assert.equal(lostContainer.memory.needUnboost,1,"absence of the container is not successful unboost");
     assert.equal(lostContainer.memory.tasks.at(-1).taskName,"upgradeKeeper");
 
-    // E34S29-like：当前位置到 unboost 容器 14 格，lead=max(35, ceil(14×1.5)+20)=41。
+    // No-container fallback keeps pathTime×1.5, then gets the shared +20 exactly once.
+    // pathTime=20 => lead=50: strict `<` waits at 50 and attempts at 49 (even if no task exists).
+    ctx.StationLab.generatorUnboostTask = () => { scheduled++; return []; };
+    const prepareNoContainer = ttl => {
+        const c = prepare([{taskName:"upgradeKeeper"}], [{type:"work",boost:"GH"}]);
+        c.room.memory.stationUpgrade.pathTime = 20;
+        c.ticksToLive = ttl;
+        c.pos = {isEqualTo:()=>false,findInRange:()=>({head:()=>undefined})};
+        return c;
+    };
+    const fallbackAtThreshold = prepareNoContainer(50);
+    scheduled = 0;
+    fallbackAtThreshold.execLastTask();
+    assert.equal(scheduled,0,"no-container pathTime 20 plus 20-tick buffer waits at TTL 50");
+    assert.equal(fallbackAtThreshold.memory.unboostCheck,undefined);
+    const fallbackInside = prepareNoContainer(49);
+    scheduled = 0;
+    fallbackInside.execLastTask();
+    assert.equal(scheduled,1,"fallback begins one unboost attempt at TTL 49");
+    assert.equal(fallbackInside.memory.unboostCheck,true,"an empty generator result must not loop");
+    assert.equal(fallbackInside.memory.tasks.at(-1).taskName,"upgradeKeeper");
+    ctx.StationLab.generatorUnboostTask = () => { scheduled++; return [unboostTask]; };
+
+    // E34S29-like：当前位置到 unboost 容器 14 格，lead=ceil(14×1.5)+20=41。
     ctx.Game.getObjectById = id => id === "cnt9"
         ? {id:"cnt9", pos:{x:5, y:5, roomName:"W26N58"}} : null;
     ctx.StationLab.getUnboostContainer = room => ctx.Game.getObjectById(room.memory.stationUpgrade.unboostContainer);
-    const prepareNearUnboostContainer = energy => {
+    const prepareNearUnboostContainer = (energy, range = 14) => {
         const c = prepare([{taskName:"upgradeKeeper"}], [{type:"work", boost:"GH"}]);
         c.room.memory.stationUpgrade.unboostContainer = "cnt9";
-        c.pos = {x:5, y:5, roomName:"W26N58", inRangeTo:()=>true, getRangeTo:()=>14};
+        c.pos = {x:5, y:5, roomName:"W26N58", inRangeTo:()=>true, getRangeTo:()=>range};
         c.lastTaskObj = () => ({id:"ctrl", pos:{x:5, y:5, roomName:"W26N58"}});
         c.store = {energy, getUsedCapacity:()=>0};
         // Observe dispatch without invoking the lab's movement/intent implementation.
@@ -206,6 +229,20 @@ retaskCalls = 0;
     assert.equal(empty.memory.unboostCheck, true);
     assert.equal(empty.memory.tasks.at(-1), unboostTask);
     assert.equal(empty.unboostDispatched, true, "the scheduled task must be dispatched this tick");
+
+    // At 2 tiles, ceil(2×1.5)+20=23: one tick later is inside the lead.
+    const twoTileAtThreshold = prepareNearUnboostContainer(0, 2);
+    twoTileAtThreshold.ticksToLive = 23;
+    scheduled = 0;
+    twoTileAtThreshold.execLastTask();
+    assert.equal(scheduled, 0, "range 2 must not schedule at TTL 23");
+    assert.equal(twoTileAtThreshold.memory.unboostCheck, undefined);
+    const twoTileInside = prepareNearUnboostContainer(0, 2);
+    twoTileInside.ticksToLive = 22;
+    scheduled = 0;
+    twoTileInside.execLastTask();
+    assert.equal(scheduled, 1, "range 2 must schedule at TTL 22");
+    assert.equal(twoTileInside.memory.tasks.at(-1), unboostTask);
 
     // At the same threshold, carried energy is spent on upgrading before unboost is scheduled.
     const spend = prepareNearUnboostContainer(50);
@@ -366,15 +403,21 @@ retaskCalls = 0;
 }
 
 // ⑧ 卸强化提前量：按当前位置到 unboost 容器的距离算，不能再用 pathTime×1.5。
-// E34S29-like 的 14 格距离阈值为 max(35, ceil(14×1.5)+20)=41。
+// E34S29-like 的 14 格距离阈值为 ceil(14×1.5)+20=41。
 {
     const upRaw = fs.readFileSync(path.join(root, "modules", "station_upgrade.js"), "utf8")
         .replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
     assert.ok(upRaw.includes("StationLab.getUnboostContainer"), "必须读取 unboost 容器位置");
-    assert.ok(/Math\.max\(\s*35\s*,\s*Math\.ceil\(range\s*\*\s*1\.5\)\s*\+\s*20\s*\)/.test(upRaw),
-        "有容器时提前量必须为 max(35, ceil(距离×1.5)+20)");
+    assert.ok(/Math\.max\(\s*1\s*,\s*Math\.ceil\(range\s*\*\s*1\.5\)\s*\)/.test(upRaw),
+        "有容器时基础提前量必须为 max(1, ceil(距离×1.5))");
     assert.ok(/unboostLead\s*=\s*\(ms\.pathTime\s*\|\|\s*0\)\s*\*\s*1\.5/.test(upRaw),
         "没有 unboost 容器时必须保留 pathTime×1.5 fallback");
+    const sharedBuffer = upRaw.indexOf("unboostLead += 20");
+    const thresholdGate = upRaw.indexOf("this.ticksToLive < unboostLead");
+    assert.ok(sharedBuffer > 0 && sharedBuffer < thresholdGate,
+        "+20 must be applied once after either lead calculation and before the strict TTL gate");
+    assert.equal((upRaw.match(/unboostLead\s*\+=\s*20/g) || []).length, 1,
+        "+20 must be shared and applied exactly once");
     assert.ok(upRaw.includes("this.ticksToLive < unboostLead"), "门槛必须使用 unboostLead");
     assert.ok(!/ticksToLive < \(ms\.pathTime \|\| 0\) \* 1\.5/.test(upRaw),
         "负对照：不得再用 pathTime×1.5 作为卸强化门槛");

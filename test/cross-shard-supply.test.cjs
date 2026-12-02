@@ -26,7 +26,7 @@ function load({shard = "shard3", time = 100, now = NOW, routes = {}, intel = nul
         STRUCTURE_PORTAL: "portal",
         OK: 0,
         Date: {now:() => now},
-        Memory: {crossShardSupply:{}, crossShardHauls:{}, crossShardHaulMaxInFlight:2},
+        Memory: {crossShardSupply:{}, crossShardHauls:{}},
         Game: {
             time,
             shard:{name:shard},
@@ -313,60 +313,107 @@ function intel(demand, gateways, at = NOW) {
         "the donor does not receive a courier job while the hub has no stock");
 }
 
-// Even if the snapshot has several deficits and the configured limit is high,
-// at most two distinct resource courier jobs are opened.
+// Four eligible resources prove the default and configured ceiling are three;
+// a smaller explicit setting still reduces that ceiling.
 {
-    const hub = makeRoom("E41S31", {terminal:{XGH2O:5000, L:5000, G:5000}});
-    const remote = intel([
-        {resource:"XGH2O", shortage:3000},
-        {resource:"L", shortage:3000},
-        {resource:"G", shortage:3000},
-    ], {E40S30:{room:"E42S31", distance:1, free:10000}});
-    const {ctx} = load({terminals:[hub], intel:remote});
-    ctx.Memory.crossShardHaulMaxInFlight = 9;
-    ctx.StrategyCrossShardSupply.exec();
+    const makeRun = (free = 10000, configured) => {
+        const hub = makeRoom("E41S31", {terminal:{XGH2O:5000, L:5000, G:5000, GH:5000}});
+        const remote = intel([
+            {resource:"XGH2O", shortage:3000},
+            {resource:"L", shortage:3000},
+            {resource:"G", shortage:3000},
+            {resource:"GH", shortage:3000},
+        ], {E40S30:{room:"E42S31", distance:1, free}});
+        const run = load({terminals:[hub], intel:remote});
+        if (configured !== undefined) run.ctx.Memory.crossShardHaulMaxInFlight = configured;
+        return run;
+    };
 
-    const jobs = Object.values(ctx.Memory.crossShardHauls);
-    assert.equal(jobs.length, 2, "courier cap remains two despite a larger configured value");
-    assert.equal(new Set(jobs.map(job => job.resource)).size, 2, "the two jobs carry different resources");
-    assert.deepEqual(jobs.map(job => job.resource).sort(), ["L", "XGH2O"], "highest-priority deficits are selected first");
-    assert.ok(jobs.every(job => job.lifetime === true), "automatic jobs are replenished over one courier lifetime");
-    assert.ok(jobs.every(job => !Object.hasOwn(job, "amount")), "automatic lifetime jobs have no fixed total amount");
+    const defaultRun = makeRun();
+    assert.equal(defaultRun.ctx.StrategyCrossShardSupply.courierCap(), 3,
+        "an unset in-flight setting defaults to the three-courier cap");
+    defaultRun.ctx.StrategyCrossShardSupply.exec();
+    const defaultJobs = Object.values(defaultRun.ctx.Memory.crossShardHauls);
+    assert.equal(defaultJobs.length, 3, "the default opens exactly three of four eligible resource jobs");
+    assert.equal(new Set(defaultJobs.map(job => job.resource)).size, 3,
+        "each automatic courier job serves a different resource");
+    assert.deepEqual(defaultJobs.map(job => job.resource), ["XGH2O", "L", "G"],
+        "the first three eligible deficits in snapshot order are selected");
+    assert.ok(defaultJobs.every(job => job.lifetime === true), "automatic jobs are replenished over one courier lifetime");
+    assert.ok(defaultJobs.every(job => !Object.hasOwn(job, "amount")), "automatic lifetime jobs have no fixed total amount");
+
+    const highRun = makeRun(10000, 9);
+    assert.equal(highRun.ctx.StrategyCrossShardSupply.courierCap(), 3,
+        "a configured value above the ceiling remains capped at three");
+    highRun.ctx.StrategyCrossShardSupply.exec();
+    assert.equal(Object.keys(highRun.ctx.Memory.crossShardHauls).length, 3,
+        "configured 9 still opens only three jobs despite the fourth eligible deficit");
+
+    const lowRun = makeRun(10000, 2);
+    assert.equal(lowRun.ctx.StrategyCrossShardSupply.courierCap(), 2,
+        "an explicit lower setting remains honored");
+    lowRun.ctx.StrategyCrossShardSupply.exec();
+    assert.equal(Object.keys(lowRun.ctx.Memory.crossShardHauls).length, 2,
+        "the explicit lower setting restricts the number of opened jobs");
+
+    // Headroom follows the hard three-courier ceiling: 3 × 1,250 = 3,750.
+    const belowHeadroom = makeRun(3749, 9);
+    belowHeadroom.ctx.StrategyCrossShardSupply.exec();
+    assert.equal(Object.keys(belowHeadroom.ctx.Memory.crossShardHauls).length, 0,
+        "portal headroom below 3,750 blocks courier dispatch");
+    const atHeadroom = makeRun(3750, 9);
+    atHeadroom.ctx.StrategyCrossShardSupply.exec();
+    assert.equal(Object.keys(atHeadroom.ctx.Memory.crossShardHauls).length, 3,
+        "portal headroom of exactly 3,750 permits the three-courier ceiling");
 }
 
 // Existing in-flight lifetime jobs are not replaced by newly ranked boost
-// demand. With one slot free, the first resource in the snapshot order opens.
+// demand. A partial fleet opens its remaining slots without duplicating an
+// already active resource.
 {
     const portal = "E40S30";
     const remoteDemand = [
         {resource:"GH2O", shortage:1500}, {resource:"LH2O", shortage:1200},
-        {resource:"L", shortage:3000}, {resource:"alloy", shortage:1000},
+        {resource:"L", shortage:3000}, {resource:"GH", shortage:2500},
     ];
     const makeLifetime = resource => ({supply:true, lifetime:true, originShard:"shard3",
         sourceRoom:"E41S31", targetRoom:"E42S31", returnRoom:portal, resource,
         enabled:true, done:false, inFlight:{hauler:{loaded:1}}, path:[{x:14,y:8}]});
     const remote = intel(remoteDemand, {E40S30:{room:"E42S31", distance:1, free:10000}});
 
-    const hub = makeRoom("E41S31", {terminal:{LH2O:5000, GH2O:5000}});
+    const hub = makeRoom("E41S31", {terminal:{LH2O:5000, GH2O:5000, L:5000, GH:5000}});
     const full = load({terminals:[hub], intel:remote});
-    const oh = makeLifetime("OH"), gh = makeLifetime("GH");
-    full.ctx.Memory.crossShardHauls = {"supply:OH":oh, "supply:GH":gh};
+    const gh2o = makeLifetime("GH2O"), lh2o = makeLifetime("LH2O"), l = makeLifetime("L");
+    full.ctx.Memory.crossShardHauls = {"supply:GH2O":gh2o, "supply:LH2O":lh2o, "supply:L":l};
     full.ctx.StrategyCrossShardSupply.exec();
-    assert.strictEqual(full.ctx.Memory.crossShardHauls["supply:OH"], oh,
+    assert.strictEqual(full.ctx.Memory.crossShardHauls["supply:GH2O"], gh2o,
         "the first active lifetime remains untouched");
-    assert.strictEqual(full.ctx.Memory.crossShardHauls["supply:GH"], gh,
+    assert.strictEqual(full.ctx.Memory.crossShardHauls["supply:LH2O"], lh2o,
         "the second active lifetime remains untouched");
-    assert.equal(Object.keys(full.ctx.Memory.crossShardHauls).length, 2,
-        "newly higher-ranked demand cannot replace a full pair of active lifetimes");
+    assert.strictEqual(full.ctx.Memory.crossShardHauls["supply:L"], l,
+        "the third active lifetime remains untouched");
+    assert.equal(Object.keys(full.ctx.Memory.crossShardHauls).length, 3,
+        "newly higher-ranked demand cannot replace a full three-job fleet");
+    assert.equal(full.ctx.Memory.crossShardHauls["supply:GH"], undefined,
+        "the fourth eligible resource waits while all three lifetime slots are active");
 
-    const oneHub = makeRoom("E41S31", {terminal:{LH2O:5000, GH2O:5000}});
+    const oneHub = makeRoom("E41S31", {terminal:{LH2O:5000, GH2O:5000, L:5000, GH:5000}});
     const open = load({terminals:[oneHub], intel:remote});
-    open.ctx.Memory.crossShardHauls = {"supply:OH":makeLifetime("OH")};
+    const existing = makeLifetime("GH2O");
+    open.ctx.Memory.crossShardHauls = {"supply:GH2O":existing};
     open.ctx.StrategyCrossShardSupply.exec();
-    assert.ok(open.ctx.Memory.crossShardHauls["supply:GH2O"]?.lifetime,
-        "the empty slot opens the first new-tier resource in actual snapshot order");
-    assert.equal(open.ctx.Memory.crossShardHauls["supply:LH2O"], undefined,
-        "the next resource waits when the remaining slot has been filled");
+    assert.strictEqual(open.ctx.Memory.crossShardHauls["supply:GH2O"], existing,
+        "an active resource lifetime is retained instead of duplicated");
+    assert.ok(open.ctx.Memory.crossShardHauls["supply:LH2O"]?.lifetime,
+        "the first remaining eligible deficit opens in snapshot order");
+    assert.ok(open.ctx.Memory.crossShardHauls["supply:L"]?.lifetime,
+        "the second remaining slot opens the next eligible distinct resource");
+    assert.equal(open.ctx.Memory.crossShardHauls["supply:GH"], undefined,
+        "the fourth resource waits after the two remaining slots are filled");
+    const partialJobs = Object.values(open.ctx.Memory.crossShardHauls);
+    assert.equal(partialJobs.length, 3, "one existing lifetime leaves exactly two slots to fill");
+    assert.equal(new Set(partialJobs.map(job => job.resource)).size, 3,
+        "partially filling the fleet never opens duplicate resource lifetimes");
 }
 
 // Actual receipts newer than a snapshot reduce that snapshot's quote once;
