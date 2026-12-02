@@ -2473,17 +2473,17 @@ let pro = {
      *   - outerRoadComplete：路线是否已全部铺成路
      *   - placeOuterRoadSites：铺工地时跳过已有建筑
      */
-    /** 单个建筑能不能被爬踩：只有路、容器、**己方** rampart 三种。 */
+    /** 单个建筑能不能被爬踩：只有路、容器、**己方或公开** rampart 三种。 */
     outerRoadStructureWalkable(s) {
         return s.structureType == STRUCTURE_ROAD
             || s.structureType == STRUCTURE_CONTAINER
-            || (s.structureType == STRUCTURE_RAMPART && s.my);
+            || (s.structureType == STRUCTURE_RAMPART && (s.my || s.isPublic));
     },
-    // A road can be built and repaired under our own rampart. Containers
-    // and every other built structure retain their original exclusions.
+    // A road can be built and repaired under our own or a public rampart.
+    // Containers and every other built structure retain their original exclusions.
     outerRoadCanShareTile(structures) {
         return structures.every(s => s.structureType === STRUCTURE_ROAD
-            || s.structureType === STRUCTURE_RAMPART && s.my);
+            || s.structureType === STRUCTURE_RAMPART && (s.my || s.isPublic));
     },
     outerRoadTileWalkable(structures) {
         // 判据就一句：**把可走的建筑滤掉，只要还剩东西，这格就站不上人**。

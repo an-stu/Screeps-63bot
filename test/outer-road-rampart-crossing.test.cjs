@@ -141,6 +141,20 @@ structures.push({structureType: "road", pos: rampartTile, hits: 5000, hitsMax: 5
 assert.equal(pro.outerRoadComplete(completionData, true), true,
     "the rampart crossing becomes complete once its road is built");
 
+// Public ramparts are walkable for everyone; private hostile ones still block.
+{
+    const publicRampart = {structureType: "rampart", my: false, isPublic: true,
+        pos: point(25, 6, homeName)};
+    const privateRampart = {structureType: "rampart", my: false, isPublic: false,
+        pos: point(26, 6, homeName)};
+    assert.equal(pro.outerRoadTileWalkable([publicRampart]), true,
+        "a public rampart must remain walkable for the outer road");
+    assert.equal(pro.outerRoadCanShareTile([publicRampart]), true,
+        "a road may share a public rampart tile");
+    assert.equal(pro.outerRoadTileWalkable([privateRampart]), false,
+        "a private hostile rampart must still block the route");
+}
+
 // Route B belongs to a mine recorded under a different Memory.rooms entry but
 // shares the same home. Cleaning route A must preserve B's site and remove a
 // genuine off-route road site in that home.

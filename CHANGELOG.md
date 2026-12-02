@@ -1,3 +1,13 @@
+## v0.78.485 — 外矿路不再把公开 rampart 当墙
+
+- `outerRoadStructureWalkable` / `outerRoadCanShareTile` 原来只允许
+  `s.my` 的 rampart；公开 rampart（`isPublic=true`）对所有玩家可走，
+  但会被判成 255 障碍，路线复检和站点铺设都可能误判。
+- 现在允许 `s.my || s.isPublic`；私有敌方 rampart 仍然返回 false，保持
+  正确阻挡。己方 rampart 原有行为不变。
+- 回归：`outer-road-rampart-crossing` 增加公开 rampart 可走/可共格、
+  私有敌方 rampart 仍阻挡的断言。
+
 ## v0.78.484 — 高 RCL 双强化 3RA 大 kiter；主房路线缺口不再补工地
 
 - 用户 2026-12-01：只新增 `3RA + 3RA` 强化（T1 `KO`/`GO`）的大 creep 配置，
