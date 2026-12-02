@@ -106,8 +106,12 @@ assert.ok(/\(room\.constructionSite \|\| \[\]\)\.forEach\(site => \{/.test(code)
     "代价矩阵必须遍历修路工地");
 assert.ok(/if \(site\.structureType != STRUCTURE_ROAD\) return;/.test(code),
     "只对 road 类型工地打折（容器格不需要路）");
-assert.ok(/cm\.set\(site\.pos\.x, site\.pos\.y, 1\);/.test(code),
-    "road 工地按「已修好的路」给最低代价 1");
+assert.ok(/cm\.set\(site\.pos\.x, site\.pos\.y, OUTER_ROAD_ROAD_COST\);/.test(code),
+    "road 工地按「已修好的路」给 2（蓝图内 1 保持更低）");
+assert.ok(/const OUTER_ROAD_PLAN_ROAD_COST = 1;/.test(code)
+    && /const OUTER_ROAD_ROAD_COST = 2;/.test(code)
+    && /const OUTER_ROAD_PLAIN_COST = 3;/.test(code),
+    "代价阶梯必须是：蓝图内 road 1 < 蓝图外 road 2 < 空地 3");
 
 // ── ⑩ 本房 keeper 没满员时绝不补外矿搬运 ─────────────────────────────────
 //
@@ -124,7 +128,7 @@ assert.ok(!/trySpawnOuterHarCarrier\(flag\.pos\.roomName, room\)/.test(
 
 // ── ⑪ 一条路走到底：TTL 到期不换道（用户 10-31）────────────────────────────
 // 原来只有 TTL 内复用缓存；TTL（1000 tick）一到就算旧路完好也强制重算 ——
-// plain=2 / road=1 下等价路径随时可能判给另一条平行线，旧工地还没清、
+// 蓝图外 plain 3 / road 2 下等价路径随时可能判给另一条平行线，旧工地还没清、
 // 新路 site 已经铺上，两线打架路永远修不完。现在只要 outerRoadWalkable
 // 复检通过就续期复用，走不通才 delete + 重算。
 assert.ok(/if \(Game\.time - data\.roadPathTick >= OUTER_ROAD_PATH_TTL\) data\.roadPathTick = Game\.time;/.test(code),
@@ -144,7 +148,7 @@ assert.ok(/hitsMax \/ 4/.test(code) && /pathIndex \+ 1; i <= pathIndex \+ 3/.tes
 // 多源矿在共享走廊合并成一条主干，而不是各铺各的平行线。
 assert.ok(/outerRoadRoomCallback\(roomName, useBlueprint, homeRoom, mergePaths\)/.test(code),
     "代价矩阵必须接受兄弟路线合并输入");
-assert.ok(code.indexOf("cm.get(p.x, p.y) < 254) cm.set(p.x, p.y, 1)") >= 0
+assert.ok(code.indexOf("cm.get(p.x, p.y) < 254) cm.set(p.x, p.y, OUTER_ROAD_PLAN_ROAD_COST)") >= 0
     && code.indexOf("outerRoadRoomCallback(roomName, true, spawnRoom.name, mergePaths)") >= 0
     && code.indexOf("outerRoadRoomCallback(roomName, false, spawnRoom.name, mergePaths)") >= 0,
     "两次搜索（蓝图 + 兜底）都必须应用合并折扣，且不可覆盖被建筑封死的格");

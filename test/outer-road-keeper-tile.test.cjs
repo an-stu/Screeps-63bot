@@ -59,6 +59,7 @@ const structures = [
     {structureType: "road", pos: {x: 35, y: 12}},
     {structureType: "road", pos: {x: 36, y: 12}},
     {structureType: "road", pos: {x: 36, y: 16}},
+    {id: "homeRampart", structureType: "rampart", my: true, pos: {x: 25, y: 20}},
 ];
 const sites = [
     {structureType: "road", pos: {x: 33, y: 13}},
@@ -78,7 +79,9 @@ const upgradeCreeps = [
 ];
 const room = {
     name: "E41S29",
-    memory: {stationUpgrade: {container: "upgC"}, structMap: {container: "planned"}},
+    memory: {stationUpgrade: {container: "upgC"}, structMap: {
+        container: "planned", road: "plannedRoad", rampart: "plannedRampart", nuker: "plannedNuker",
+    }},
     controller: {id: "ctrl", my: true, pos: {x: 30, y: 17}},
     getStructures: () => structures,
     constructionSite: sites,
@@ -96,8 +99,15 @@ const sandbox = {
     FIND_SOURCES: 104, FIND_MY_CREEPS: 102,
     OUTER_ROAD_WORK_TILE_COST: 8,
     OUTER_ROAD_SOURCE_CONTAINER_COST: 40,
+    OUTER_ROAD_PLAN_ROAD_COST: 1, OUTER_ROAD_ROAD_COST: 2,
+    OUTER_ROAD_PLAIN_COST: 3, OUTER_ROAD_HOME_CONTAINER_COST: 2,
     PathFinder: {CostMatrix},
-    Utils: {decodePosArray: value => value === "planned" ? [{x: 19, y: 20}, {x: 29, y: 18}] : []},
+    Utils: {decodePosArray: value => ({
+        planned: [{x: 19, y: 20}, {x: 29, y: 18}],
+        plannedRoad: [{x: 24, y: 20}],
+        plannedRampart: [{x: 27, y: 20}],
+        plannedNuker: [{x: 22, y: 20}],
+    })[value] || []},
     Game: {rooms: {"E41S29": room}, flags: {}, map: {getRoomTerrain: () => terrain},
         getObjectById: id => id === "upgC" ? structures[1] : null},
     console: {log() {}},
@@ -106,7 +116,7 @@ sandbox.global = sandbox;
 vm.runInNewContext("var pro = {" + methods.join(",\n") + "};", sandbox);
 const pro = sandbox.pro;
 
-// homeRoom 传别的房间：排除「主房旧路代价 3」分支，只验证工位保护
+// homeRoom 传别的房间：矿区房的容器工作格保持软惩罚 40，且不套用主房规则
 const cm = pro.outerRoadRoomCallback("E41S29", true, "X1X1", undefined);
 
 // 1) 只保护容器格本身
@@ -119,19 +129,24 @@ assert.equal(cm.get(30, 16), 40, "升级容器格（upgrader 补给位）必须�
 assert.equal(cm.get(29, 17), 40, "升级容器工地同样避让");
 assert.equal(cm.get(29, 18), 40, "升级容器蓝图同样避让");
 assert.equal(cm.get(31, 16), 8, "upgrader 当前站位（memory.upgradePosition）必须抬高");
-assert.equal(cm.get(32, 16), 2, "控制器附近普通格不受影响");
-assert.equal(cm.get(36, 16), 1, "worker 的临时升级站位不得把 road 抬价（只有专职 upgrader 才保护）");
+assert.equal(cm.get(32, 16), 3, "控制器附近普通格 = 空地 3（用户 2026-12-02）");
+assert.equal(cm.get(36, 16), 2, "worker 的临时升级站位不得把 road 抬高（road 固定 2）");
 
 // 2) 原先被整圈误伤的 road / 源格恢复正常
-assert.equal(cm.get(33, 12), 1, "容器隔壁的 road 不再被抬到 8");
-assert.equal(cm.get(34, 12), 1);
-assert.equal(cm.get(35, 12), 1);
-assert.equal(cm.get(36, 12), 1);
-assert.equal(cm.get(34, 11), 2, "源格本身不按容器工位惩罚（普通地形 2）");
+assert.equal(cm.get(33, 12), 2, "容器隔壁的 road 不再被抬到 8（蓝图外 road = 2）");
+assert.equal(cm.get(34, 12), 2);
+assert.equal(cm.get(35, 12), 2);
+assert.equal(cm.get(36, 12), 2);
+assert.equal(cm.get(34, 11), 3, "源格本身不按容器工位惩罚（空地 3）");
 
 // 3) 道路工地与不可走地形口径不变
-assert.equal(cm.get(33, 13), 1, "道路工地仍按已修好计 1");
+assert.equal(cm.get(33, 13), 2, "道路工地按已修好的路计：蓝图外 2");
 assert.equal(cm.get(37, 12), 255, "墙仍然封死");
+
+// 3c) 蓝图代价阶梯：road 1 < 蓝图外 road 2 < 空地 3；非主房不套用主房规则
+assert.equal(cm.get(24, 20), 1, "蓝图内 road = 1（最低）");
+assert.equal(cm.get(27, 20), 255, "非主房蓝图里的 rampart 仍按规划墙处理");
+assert.equal(cm.get(22, 20), 255, "蓝图里的其他建筑（nuker）仍是硬墙");
 
 // 3a) 外矿 source 容器优先选 source 邻格中已有道路的那格：容器合法与 road
 // 同格，keeper/容器/运输路重合，不会出现 E33S29 那种路在 35,21、容器在
@@ -173,12 +188,24 @@ assert.equal(cm.get(37, 12), 255, "墙仍然封死");
     assert.equal(pro.outerRoadContainerTile(plainRoom,3,45), false);
 }
 
-// 3b) 主房蓝图外的既有旧路也必须是 1：若抬到 3（高于空地 2），重算会宁可
-// 走旁边草地，随后 placeOuterRoadSites 就铺出平行路（E58S25/E58S26 实测）。
+// 3b) 主房代价阶梯（用户 2026-12-02）：蓝图内 road 1 < 蓝图外 road 2 < 空地 3。
+// 蓝图外旧路必须仍低于空地，否则重算宁可走旁边草地、随后铺出平行路
+// （E58S25/E58S26 实测）。
 const homeCm = pro.outerRoadRoomCallback("E41S29", true, "E41S29", undefined);
-assert.equal(homeCm.get(33, 12), 1, "主房蓝图外旧路 cost 1，重算才能复用旧路");
-assert.equal(homeCm.get(34, 12), 1);
-assert.equal(homeCm.get(36, 16), 1, "主房其它旧路同样 cost 1");
+assert.equal(homeCm.get(33, 12), 2, "主房蓝图外旧路 cost 2（低于空地 3，仍被复用）");
+assert.equal(homeCm.get(34, 12), 2);
+assert.equal(homeCm.get(36, 16), 2, "主房其它旧路同样 cost 2");
+assert.equal(homeCm.get(24, 20), 1, "蓝图内 road 仍是最低的 1");
+assert.equal(homeCm.get(32, 16), 3, "主房空地 = 3");
+assert.equal(homeCm.get(37, 12), 255, "墙仍然封死");
+
+// 3b2) 主房 container / rampart 一律可走且定档 2（不再是墙，也不是高速路）
+assert.equal(homeCm.get(33, 11), 2, "主房源容器格 = 2（不再按矿区 40 罚）");
+assert.equal(homeCm.get(30, 16), 2, "主房升级容器格 = 2");
+assert.equal(homeCm.get(25, 20), 2, "主房已建成 rampart 可走 = 2");
+assert.equal(homeCm.get(27, 20), 2, "主房蓝图内 rampart 也可走 = 2（不再是 255 墙）");
+assert.equal(homeCm.get(22, 20), 255, "蓝图里的其他建筑仍是硬墙");
+assert.equal(homeCm.get(31, 16), 8, "专职 upgrader 站位仍按 8 保护（只在容器格上让位给 2）");
 
 // E52S29: cached-route repair is local, preserves the already-built cross-room
 // suffix, and never falls back to a full search for a merely occupied work tile.
