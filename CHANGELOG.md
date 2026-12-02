@@ -1,3 +1,14 @@
+## v0.78.479 — E43S29 外矿路寻路房间预算放宽
+
+- 用户 2026-11-30：shard2/E43S29 一直不铺外矿路。现场
+  `roadPathError=ret=pathLen=116 incomplete=true ops=5326 from=E43S29:42,43
+  to=E41S29:11,6`：PathFinder 在 E42S29 西边界 (0,23) 就判 incomplete，
+  `maxRooms:8` 不够，虽然地图上只隔 E42S29 一个中间房。
+- 线上用同一代价矩阵验证：`maxRooms:20` 时 154 格一次到 E41S29 storage
+  (12,6)，`incomplete=false`，ops 仅 2,578。两条搜索（蓝图优先与建筑兜底）
+  统一放宽到 `maxRooms:20`；该搜索只在缓存失效时运行。
+- 回归：`core-profile` 固定外矿路线规划的房间/op 预算。
+
 ## v0.78.478 — 升级爬回收统一加 20 tick，跨片补给上限三只
 
 - 有退强化容器时沿用原先的距离估算，无容器时沿用原先的 `pathTime` 兜底；两条分支最终都只增加 20 tick，不设置额外下限或叠加。E34S29 的 41 tick 阈值不变；仍先用完携带能量，再离开升级位。

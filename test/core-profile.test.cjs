@@ -99,9 +99,10 @@ assert.ok(stationSources.includes("reachesDestination") && stationSources.includ
         "external-road route refresh must not be blocked by local spawn pressure");
 }
 // 原来的预算是 maxRooms:4 / maxOps:8000。外矿房可能隔好几房（W35N55 要走
-// W35N55 → W34N55 → W33N55 三房。maxRooms=4 余量太小，搜索空间被截断 → incomplete=true
-// 直接缓存不了路线（实测 W35N55 的两个源就是这么变成 NOPATH 的）。预算放宽到 maxRooms:8 / maxOps:20000。
-assert.ok(stationSources.includes("maxRooms: 8") && stationSources.includes("maxOps: 20000"), "cached external-route planning must have enough room and op budget to reach storage across several rooms");
+// W35N55 → W34N55 → W33N55 三房。maxRooms 太小，搜索空间被截断 → incomplete=true
+// 直接缓存不了路线。E43S29 实测 maxRooms:8 仍在 E42S29 西边界 incomplete；
+// maxRooms:20 后 154 格一次到 E41S29 storage（incomplete=false）。预算统一 20 / 20000。
+assert.ok(stationSources.includes("maxRooms: 20") && stationSources.includes("maxOps: 20000"), "cached external-route planning must have enough room and op budget to reach storage across several rooms");
 assert.ok(stationSources.includes("if (!ret || ret.incomplete)") && stationSources.includes("fallback search threw"), "an unreachable blueprint route must retry using the native obstacle matrix");
 assert.ok(stationSources.includes("drawOuterRoadDebug") && main.includes("Memory.visualOuterRoad"), "external road visuals must be opt-in and temporary");
 {

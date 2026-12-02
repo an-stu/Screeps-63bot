@@ -3103,7 +3103,10 @@ let pro = {
             ret = PathFinder.search(from, { pos: to, range: 1 }, {
             plainCost: 1,
             swampCost: 5,
-            maxRooms: 8,
+            // E43S29 实测：maxRooms:8 会在 E42S29 西边界提前判 incomplete，
+            // 放宽到 20 后 154 格一次到 E41S29 storage（incomplete=false）。
+            // 该搜索只在缓存失效时运行，房间预算不作为常态 CPU 开销。
+            maxRooms: 20,
             // 两房路线叠加主房蓝图代价时，默认 2,000 ops 会在刚进主房
             // 就提前结束。此搜索仅在缓存失效时运行，允许一次完整求解。
             maxOps: 20000,
@@ -3125,7 +3128,7 @@ let pro = {
                 ret = PathFinder.search(from, { pos: to, range: 1 }, {
                     plainCost: 1,
                     swampCost: 5,
-                    maxRooms: 8,
+                    maxRooms: 20,
                     maxOps: 20000,
                     roomCallback: roomName => pro.outerRoadRoomCallback(roomName, false, spawnRoom.name, mergePaths),
                 });
