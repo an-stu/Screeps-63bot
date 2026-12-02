@@ -230,6 +230,14 @@ function makeStore(contents, capacity) {
     assert.equal(S.getOuterHarCarrierBodyConfig(100, 50).length, 0, "付不起一个 2C1M 组就不生成体型");
     assert.deepEqual({ carry: cnt(CONSTANTS.CARRY), move: cnt(CONSTANTS.MOVE), cost: bodyCost(carrier) },
         { carry: 33, move: 17, cost: 2500 }, "满编普通搬运爬 33C17M / 1650 容量 / 成本 2500");
+
+    // 需求型体型：按单源缺口/车队数缩小，缩短 spawn 占用；两参数调用仍是满编。
+    const sized = S.getOuterHarCarrierBodyConfig(2300, 50, 16);
+    const sizedCnt = bcnt(sized);
+    assert.deepEqual({
+        carry: sizedCnt(CONSTANTS.CARRY), move: sizedCnt(CONSTANTS.MOVE), cost: bodyCost(sized),
+    }, { carry: 17, move: 9, cost: 1300 }, "targetCarry=16 应得到约 17C9M / 1300，而不是满编 33C17M");
+    assert.equal(sized.length, 26, "17C9M 共 26 部件，spawn 78 tick");
 }
 
 // ── 1b) 外矿撤退停在相邻房内两格，不跑回 storage ────────────────────────

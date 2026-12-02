@@ -202,20 +202,40 @@ function oipPlan(key, kind, parts, offense, allowContact) {
 
 function oipSingleCandidate(profile) {
     if (profile.boosts.length) return null; // 强化目标走 oipBoostedSingleCandidate
-    if (!oipNoBoost(profile) || profile.hp > 1000) return null;
-
-    // Specific one-attack hybrid precedes the broader melee case.
-    if (profile.a === 1 && profile.r <= 1 && profile.h === 0) {
-        return oipPlan("single-hybrid", "melee", [
-            [OIP_PART.MOVE, 7], [OIP_PART.ATTACK, 6], [OIP_PART.HEAL, 1]
-        ], "attack", true);
+    if (!oipNoBoost(profile) || profile.hp > 1000 || profile.a < 1) return null;
+    // Unboosted single melee/hybrid: search the smallest body that survives
+    // the same 2x-damage + 500 margin. The old fixed 6A/1H/7M and 7A/1H/8M
+    // were safe but left several parts on the table for Light invaders.
+    let best = null;
+    const incoming = Math.max(0, profile.attack + profile.ranged);
+    const enemyHeal = Math.max(0, profile.heal);
+    for (let attack = 3; attack <= 15; attack++) {
+        const dps = attack * 30 - enemyHeal;
+        if (!(dps > 0)) continue;
+        const rounds = Math.ceil(profile.hp / dps);
+        if (!oipFinite(rounds) || rounds < 1 || rounds > 60) continue;
+        for (let heal = 1; heal <= 6; heal++) {
+            const damageTaken = Math.max(0, incoming - heal * 12) * rounds;
+            // Melee bodies must move 1 tile/tick on plain terrain too:
+            // MOVE >= non-MOVE (the old fixed bodies used 7/8 MOVE).
+            for (let move = attack + heal; move <= 20; move++) {
+                const parts = attack + heal + move;
+                if (parts > 50) continue;
+                const hp = parts * 100;
+                if (hp <= damageTaken * 2 + 500) continue;
+                const cost = attack * 80 + heal * 250 + move * 50;
+                const key = [cost, parts, attack, heal, move];
+                if (!best || key[0] < best.key[0]
+                    || key[0] === best.key[0] && key[1] < best.key[1]) {
+                    best = {key, attack, heal, move};
+                }
+            }
+        }
     }
-    if (profile.a >= 1 && profile.a <= 3 && profile.r <= 1 && profile.h === 0) {
-        return oipPlan("single-melee", "melee", [
-            [OIP_PART.MOVE, 8], [OIP_PART.ATTACK, 7], [OIP_PART.HEAL, 1]
-        ], "attack", true);
-    }
-    return null;
+    if (!best) return null;
+    return oipPlan(profile.r > 0 ? "single-hybrid" : "single-melee", "melee", [
+        [OIP_PART.MOVE, best.move], [OIP_PART.ATTACK, best.attack], [OIP_PART.HEAL, best.heal]
+    ], "attack", true);
 }
 
 /**

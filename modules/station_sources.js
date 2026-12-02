@@ -2192,10 +2192,14 @@ let pro = {
      * 每组按 2:1 排列，最后的 1:1 补件保证满载时仍有足够 MOVE；能量不足则只取
      * 最大可负担的组数，付不起一组就不生成无效体型。
      */
-    getOuterHarCarrierBodyConfig(energy, maxPart) {
+    getOuterHarCarrierBodyConfig(energy, maxPart, targetCarry) {
         let partLimit = Math.min(50, Math.max(0, Math.floor(maxPart || 0)));
         let budget = Math.max(0, energy || 0);
         let triples = Math.min(Math.floor(partLimit / 3), 16);
+        // Optional demand-sized body: one 2C1M group carries 2 parts. Caller
+        // passes need/fleet + margin; two-arg callers keep the historical max.
+        if (Number.isFinite(targetCarry) && targetCarry > 0)
+            triples = Math.min(triples, Math.ceil(targetCarry / 2));
         while (triples > 0 && triples * (BODYPART_COST[CARRY] * 2 + BODYPART_COST[MOVE]) > budget) triples--;
         if (triples == 0) return [];
         let body = [];
@@ -5873,11 +5877,13 @@ let pro = {
                 // Ignore a small residual gap until a real load backs up.
                 let CarryPartCnt=physical.length<mineCarCap+1&&(assigned.size<mineCarCap||backlog)
                     && (!assigned.size||backlog||gap>margin) ? gap : 0;
-                // 体型拉满：每只都按 50 部件上限（33 CARRY + 17 MOVE）生成，
-                // 运力缺口只决定**补几只**，不再把需求摊薄成多只小爬。
-                // 小爬多 = 在路上的 creep 多 = CPU 和单格外矿道拥堵都更差；
-                // 大爬少 = 同运力下 creep 数最少。生产时间变长由 PC 的
-                // operate spawn（needOpSpawn 对全忙 spawn 生效）兜底提速。
+                // 体型按「总 CARRY 需求 / 车队数 + 10% 余量」选，不再无条件拉满。
+                // 实测（Screeps-Simulation，带路，单源 10/tick）：
+                //   d10 10C5M、d25 15C8M、d40 20C10M 即可带完；
+                // 拉满 29C15M 只是更长 spawn（132t vs 45~90t），会挤占主房 spawn。
+                // 车队数量仍由 CARRY 缺口决定；只有需要多车/长距离时才自然用大车。
+                const carrierTargetCarry = Math.max(1,
+                    Math.ceil(NeedCarryPartCnt / Math.max(1, mineCarCap) * 1.1));
                 let maxPart = 50
                 // 出兵预算按**当前可用能量**算，而不是 hive 满容量。
                 //
@@ -5907,7 +5913,7 @@ let pro = {
                     const needsBuilder=!carrierBuildCreep
                         && (!data.roadPathStr || !pro.outerRoadComplete(data) || hasRoadSites());
                     const carrierBody=needsBuilder ? pro.getOuterHarCarrierBuildBodyConfig(bodyBudget,maxPart)
-                        : pro.getOuterHarCarrierBodyConfig(bodyBudget,maxPart);
+                        : pro.getOuterHarCarrierBodyConfig(bodyBudget,maxPart,carrierTargetCarry);
                     // 非救急阶段付不起满配就等 hive 回充，绝不再产 450 能量的 9 部件小爬。
                     let carrierCost = 0;
                     for (let part of carrierBody)

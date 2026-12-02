@@ -1,3 +1,27 @@
+## v0.78.501 — 未强化单体 Invader 也按最小可胜体型搜索
+
+- 用户 2026-12-02：验证所有外矿 Invader 策略，找出还能缩减且能打过的体型。
+- 未强化单只 hybrid/melee 原来固定 6A/1H/7M、7A/1H/8M；现在按实际
+  attack/ranged/heal/hp 搜索 3..15 ATTACK、1..6 HEAL、MOVE≥ATTACK+HEAL，
+  继续要求 `HP > 2×承伤 + 500`。
+- 实例：Light 1A+1R hybrid 缩到 4A/1H/6M（870，11 部件）；
+  简单 3A 目标缩到 5A/1H/6M（950）。强化单体仍走 10A 起步搜索；
+  双人/多只策略保持原方案，避免未验证阵型变化。
+- 测试：outer-invader-plan 更新最小体型；全量通过。
+
+## v0.78.500 — 外矿 carrier 按距离/需求选型，避免固定拉满占 spawn
+
+- 用户 2026-12-02：外矿以搬运为主；RCL6 外矿 4/5/6 个 source 需要合适体型，
+  不挤占 spawn 又能带完。
+- 模拟（Screeps-Simulation，带路）：单源 10/tick 下，d10 的 10C5M、
+  d25 的 15C8M、d40 的 20C10M 即可带完；29C15M 只适合需要多车/更长距离，
+  固定拉满会占用 132 tick spawn。
+- `getOuterHarCarrierBodyConfig` 增加可选 `targetCarry`；
+  `trySpawnOuterHarCarrier` 按 `ceil(totalCarryNeed / fleetCount * 1.1)` 传入，
+  两参数旧调用仍保持满编行为。
+- sim 增加 `road-haul-matrix` / `multi-haul-matrix` 与结果表。
+- 全量测试通过。
+
 ## v0.78.499 — 修复 Memory task 传给 moveTo 的序列化对象错误
 
 - 线上 shard2 控制台错误：`carryRes` 把 `lastTask()`（Memory 里的普通

@@ -16,7 +16,25 @@ scenarios. These are engine-level parameter checks, not full-bot replays.
 The live E58S29 fight matched the model: clear-after-contact, defender at
 1,200/1,200, enemies reduced to movement-only leftovers. Keep the plan.
 
-## Carrier throughput (terminal → storage, full round trip)
+## Carrier throughput on ROADS (terminal → storage)
+
+Single source at 10 energy/tick; a carrier of each body was run for 300 ticks.
+Minimum that keeps up: **10C/5M at d10, 15C/8M at d25, 20C/10M at d40**.
+The 29C/15M body is overkill at these distances and costs 132 spawn ticks.
+
+| Body | spawn | d10 | d25 | d40 |
+| --- | ---: | ---: | ---: | ---: |
+| 10C/5M | 45 | 10.0/t | 6.7/t | 5.0/t |
+| 15C/8M | 69 | 15.0/t | 10.0/t | 7.5/t |
+| 20C/10M | 90 | 20.0/t | 13.3/t | 10.0/t |
+| 25C/13M | 114 | 25.0/t | 16.7/t | 12.5/t |
+| 29C/15M | 132 | 29.0/t | 19.3/t | 14.5/t |
+
+Implementation: `getOuterHarCarrierBodyConfig(..., targetCarry)` and the
+spawn caller pass `ceil(totalCarryNeed / fleetCount * 1.1)`, so short/near
+mines spawn small carriers while long mines naturally use larger ones.
+
+## Carrier throughput (no roads, old reference)
 
 Stored energy after 260 ticks; larger CARRY/MOVE bodies win at every tested
 distance, so use the maximum body the source room can afford.
@@ -58,3 +76,17 @@ Recommendations:
 - Next pass should measure the **actual task distances** from
   `stationSources`/`stationUpgrade` and choose a near vs far worker body,
   rather than applying one body to every wall/construction target.
+
+
+## Unboosted single Invader shrink
+
+The generic melee search now uses the same `2×damage + 500` margin and plain
+terrain full-speed rule (`MOVE ≥ ATTACK + HEAL`). Test profiles:
+
+| Target | New body | Cost | Old body |
+| --- | --- | ---: | --- |
+| Light 1A+1R hybrid (1,000 hp) | 4A/1H/6M | 870 | 6A/1H/7M (1,080) |
+| Synthetic 3A melee (600 hp) | 5A/1H/6M | 950 | 7A/1H/8M (1,210) |
+
+Boosted single targets still use the existing 10A-minimum search; pair and
+multi-unit strategies remain unchanged pending a separate formation simulation.

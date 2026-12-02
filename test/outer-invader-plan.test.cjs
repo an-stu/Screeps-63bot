@@ -256,12 +256,12 @@ test("chooses the documented minimum knockback body tiers", () => {
         {
             name: "single 1A+1RA",
             units: [p("small-mixed", {attack: 1, ranged: 1})], capacity: 1300,
-            expected: {kind: "melee", bodies: [{attack: 6, move: 7, heal: 1}], costs: [1080]},
+            expected: {kind: "melee", bodies: [{attack: 3, move: 4, heal: 1}], costs: [690]},
         },
         {
             name: "single 3A",
             units: [p("three-melee", {attack: 3})], capacity: 1300,
-            expected: {kind: "melee", bodies: [{attack: 7, move: 8, heal: 1}], costs: [1210]},
+            expected: {kind: "melee", bodies: [{attack: 5, move: 6, heal: 1}], costs: [950]},
         },
         {
             name: "single 3RA",
