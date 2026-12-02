@@ -198,6 +198,58 @@ function noteReceipt(local, resource, amount, at) {
     if (receipts.length > MAX_RECENT_RECEIPTS) receipts.splice(0, receipts.length - MAX_RECENT_RECEIPTS);
 }
 
+function supplyJob(pair, rule) {
+    return {supply:true, lifetime:true, originShard:ORIGIN, sourceRoom:pair.from.room, targetShard:DESTINATION,
+        targetRoom:pair.to.room, returnRoom:pair.portal, resource:rule[0], reserve:rule[2],
+        batch:BATCH, maxInFlight:1, delivered:0, enabled:true, inFlight:{},
+        path:[{shard:ORIGIN, roomName:pair.portal, x:pair.from.x, y:pair.from.y}]};
+}
+
+// Selection is made only on the origin shard. The caller transfers the
+// existing lease before another courier can select this resource.
+function nextAssignment(current) {
+    const local = Memory.crossShardSupply;
+    if (Game.shard.name !== ORIGIN || local?.enabled === false) return null;
+    const intel = readIntel();
+    if (!intel) return {wait:true};
+    const route = local?.route, end = intel.gateways?.[current.returnRoom];
+    if (!route || route.portal !== current.returnRoom || route.from !== current.sourceRoom
+        || route.to !== current.targetRoom || end?.room !== current.targetRoom) return null;
+    if (end.free < TERMINAL_HEADROOM) return {wait:true};
+    const source = Game.rooms[current.sourceRoom], point = (current.path?.path || current.path)?.[0];
+    if (!source?.my || !source.terminal?.my || !source.terminal.isActive() || !point) return null;
+    const pair = {portal:route.portal, from:{room:route.from, x:point.x, y:point.y}, to:end};
+    const shipments = Memory.crossShardHauls || {};
+    const busy = new Set(Object.values(shipments).filter(job => job?.originShard === ORIGIN
+        && (Object.keys(job.inFlight || {}).length || (!job.supply && job.enabled !== false
+            && !job.done && job.amount > (job.delivered || 0)))).map(job => job.resource));
+    const staged = [];
+    for (const {resource} of intel.demand) {
+        const rule = POLICY[resource];
+        if (!rule || current.resource === resource || busy.has(resource)
+            || intel.at <= (local.recheckAfter?.[resource] || 0)) continue;
+        const want = Math.min(BATCH, netShortage(local,intel,resource));
+        if (want < MIN_BATCH) continue;
+        const key = "supply:" + resource, queued = shipments[key];
+        if (queued && (!queued.supply || queued.enabled === false || !samePair(queued,pair))) continue;
+        const job = queued && !queued.done ? queued : supplyJob(pair,rule);
+        const oneStore = Math.max(source.terminal.store[resource] || 0, source.storage?.store[resource] || 0);
+        if (Math.min(want, stock(source,resource) - rule[2], oneStore) >= MIN_BATCH) return {key,job};
+        staged.push({rule,want,key,job});
+    }
+    // Prefer an immediate load over staging other stock from the same shard.
+    if (staged.length) {
+        const terminals = rooms();
+        for (const {rule,want,key,job} of staged) {
+            if (stage(source,terminals,rule,want) >= MIN_BATCH) return {key,job};
+        }
+        if (staged.some(({rule:[resource,,reserve]}) => terminals.some(room => room !== source
+            && Math.min(stock(room,resource)-reserve,room.terminal.store[resource]||0)>=MIN_BATCH)))
+            return {wait:true};
+    }
+    return null;
+}
+
 function reconcile(local, terminals, intel) {
     if (!intel) { delete local.route; return; }
     const pair = selectPair(gateways(terminals, ORIGIN, DESTINATION), intel?.gateways);
@@ -243,10 +295,7 @@ function reconcile(local, terminals, intel) {
             continue; // Only spawn after the terminal send actually arrived.
         }
         const key = "supply:" + resource;
-        shipments[key] = {supply:true, lifetime:true, originShard:ORIGIN, sourceRoom:source.name, targetShard:DESTINATION,
-            targetRoom:pair.to.room, returnRoom:pair.portal, resource, reserve:rule[2],
-            batch:BATCH, maxInFlight:1, delivered:0, enabled:true, inFlight:{},
-            path:[{shard:ORIGIN, roomName:pair.portal, x:pair.from.x, y:pair.from.y}]};
+        shipments[key] = supplyJob(pair,rule);
         busyResources.add(resource);
         spare--;
     }
@@ -358,6 +407,7 @@ global.StrategyCrossShardSupply = {
             || end?.room !== job.targetRoom || end.free < TERMINAL_HEADROOM) return 0;
         return Math.min(BATCH, netShortage(local,intel,job.resource));
     },
+    nextAssignment,
     wantsAnotherLoad(resource) {
         const intel = readIntel();
         return Memory.crossShardSupply?.enabled !== false

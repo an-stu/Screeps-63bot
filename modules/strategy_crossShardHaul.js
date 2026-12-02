@@ -124,10 +124,15 @@ function restockTask(jobKey, job, route) {
     return Object.assign({taskName:"crossShardHaulRestock"}, taskBase(jobKey, job, route));
 }
 
+function assignmentField(task) {
+    return task.assignment === undefined ? {} : {assignment:task.assignment};
+}
+
 function returnTaskFrom(task) {
     return Object.assign({taskName:"crossShardHaulReturn"}, {
         jobKey:task.jobKey, originShard:task.originShard, targetShard:task.targetShard,
         resType:task.resType, path:task.path, returnRoom:task.returnRoom, originRoom:task.originRoom, supply:task.supply,
+        ...assignmentField(task),
     });
 }
 
@@ -135,6 +140,7 @@ function restockTaskFrom(task) {
     return Object.assign({taskName:"crossShardHaulRestock"}, {
         jobKey:task.jobKey, originShard:task.originShard, targetShard:task.targetShard,
         resType:task.resType, path:task.path, returnRoom:task.returnRoom, originRoom:task.originRoom, supply:task.supply,
+        ...assignmentField(task),
     });
 }
 
@@ -142,6 +148,7 @@ function deliverTaskFrom(task, targetRoom) {
     return Object.assign({taskName:"crossShardHaulDeliver", roomName:targetRoom}, {
         jobKey:task.jobKey, originShard:task.originShard, targetShard:task.targetShard,
         resType:task.resType, path:task.path, returnRoom:task.returnRoom, originRoom:task.originRoom, supply:task.supply,
+        ...assignmentField(task),
     });
 }
 
@@ -185,7 +192,8 @@ function finishSupply(job, courier, reason) {
     const history = state.history || (state.history = []);
     history.push({courier, resource:job.resource, from:job.sourceRoom, to:job.targetRoom,
         delivered:record.delivered || 0, startedAt:record.at, endedAt:now, reason,
-        migrated:record.migrated || undefined, lifecycleDelivered:record.lifecycleDelivered || 0});
+        migrated:record.migrated || undefined, lifecycleDelivered:record.lifecycleDelivered || 0,
+        ...assignmentField(record)});
     if (history.length > SUPPLY_HISTORY_LIMIT) history.splice(0, history.length - SUPPLY_HISTORY_LIMIT);
     const recheck = state.recheckAfter || (state.recheckAfter = {});
     recheck[job.resource] = now;
@@ -200,29 +208,63 @@ function retire(creep, job, reason) {
     creep.addTask([UtilsTask.taskData("crossShardHaulRetire")]).execLastTask();
 }
 
+function trySwitchSupply(creep, task, job, record) {
+    if (creep.store.getUsedCapacity?.() > 0) return false;
+    if (task.reassignAfter > Game.time) return true;
+    const choice = global.StrategyCrossShardSupply?.nextAssignment?.(job);
+    if (choice?.wait) {
+        task.reassignAfter = Game.time + 20;
+        return true;
+    }
+    const next = choice?.job;
+    const route = next && routeOf(next);
+    if (!route || choice.key === task.jobKey || !next.supply || next.resource === job.resource
+        || Object.keys(next.inFlight || {}).length) return false;
+    // Keep the lifetime total monotonic but start this resource's accounting
+    // at zero. A generation identifies even two visits to the same resource.
+    const assignment = (task.assignment || 0) + 1;
+    const baseline = Math.max(record.lifecycleDelivered || 0, creep.memory.haulSupplyDelivered || 0);
+    creep.memory.haulSupplyDelivered = baseline;
+    finishSupply(job,creep.name,"switched");
+    const now = Date.now();
+    next.inFlight = {[creep.name]:{amount:0,tick:Game.time,at:now,activityAt:now,
+        assignment,lifecycleDelivered:baseline,delivered:0}};
+    next.done = false;
+    Memory.crossShardHauls[choice.key] = next;
+    creep.popTask().addTask({...restockTask(choice.key,next,route),assignment});
+    return true;
+}
+
 function restockSupply(creep, task, job) {
     migrateSupply(job);
     const loaded = creep.store[task.resType] || 0;
     const room = Game.rooms[job.sourceRoom];
     const record = job.inFlight?.[creep.name];
+    if (record && record.assignment !== task.assignment) return retire(creep, null);
     if (record && creep.memory.haulSupplyDelivered > (record.lifecycleDelivered || 0)) {
         // The returning creep also carries its confirmed tally. Reconcile it
         // before reloading even if its inter-shard receipt arrived late.
         pro.receiveReceipt({jobKey:task.jobKey, courier:creep.name, shipment:creep.memory.haulSupplyTrip,
-            lifetime:creep.memory.haulSupplyDelivered, phase:"return", at:creep.memory.haulSupplyLastDeliveredAt});
+            lifetime:creep.memory.haulSupplyDelivered, phase:"return", at:creep.memory.haulSupplyLastDeliveredAt,
+            ...assignmentField(task)});
     }
     const hasTime = creep.ticksToLive > (creep.memory.haulTripTicks || 100) + 70;
     const limit = global.StrategyCrossShardSupply?.loadLimit(job) || 0;
     const canContinue = record && !creep.memory.haulRetire && hasTime && limit >= SUPPLY_MIN_BATCH;
-    // If a plan is withdrawn while we are loading, return any confirmed cargo
-    // to the source instead of recycling a loaded creep.
-    if (!canContinue && !loaded) return retire(creep, job, !hasTime ? "ttl" : "demand-or-route");
-    if (!room?.my || !room.terminal?.my || !room.terminal.isActive()) return;
+    if (!room?.my || !room.terminal?.my || !room.terminal.isActive()) {
+        if (!loaded && !canContinue) return retire(creep, job, !hasTime ? "ttl" : "demand-or-route");
+        return;
+    }
     if (creep.room.name !== room.name) {
         creep.goTo(new RoomPosition(25, 25, room.name));
         return;
     }
     if (!canContinue) {
+        if (!loaded) {
+            if (record && !creep.memory.haulRetire && hasTime && trySwitchSupply(creep,task,job,record)) return;
+            return retire(creep, job, !hasTime ? "ttl" : "demand-or-route");
+        }
+        // Return cargo before changing assignments or recycling.
         const target = [room.terminal, room.storage].find(s => s && s.store.getFreeCapacity(task.resType) > 0);
         if (!target) return;
         if (!creep.pos.isNearTo(target)) return creep.moveTo(target, {reusePath:15});
@@ -244,6 +286,7 @@ function restockSupply(creep, task, job) {
     const source = desired >= SUPPLY_MIN_BATCH && pickSource(room, task.resType, desired);
     desired = source ? Math.min(desired, source.store[task.resType] || 0) : 0;
     if (desired < SUPPLY_MIN_BATCH) {
+        if (trySwitchSupply(creep,task,job,record)) return;
         task.stockWaitSince ??= Game.time;
         if (Game.time - task.stockWaitSince >= 240 || creep.ticksToLive < 300) return retire(creep, job, "source-stock");
         return;
@@ -318,6 +361,7 @@ function sendSupplyReceipt(creep, task, phase, cargo, reason) {
         jobKey:task.jobKey, courier:creep.name, shipment:creep.memory.haulSupplyTrip,
         amount:task.shipped || 0, lifetime:creep.memory.haulSupplyDelivered || 0,
         phase, cargo, reason, loop:phase !== "retire", at:Date.now(), tripTicks:creep.memory.haulTripTicks,
+        ...assignmentField(task),
     }});
 }
 
@@ -349,8 +393,10 @@ function deliverSupply(creep, task, target) {
     }
     const trip = creep.memory.haulTripTicks || 300;
     const timeForTrip = creep.ticksToLive > 2 * trip + LOOP_RESERVE_MARGIN;
+    // Even when this resource is satisfied, the origin can assign a different
+    // shortage and reuse the same physical courier and concurrency slot.
     const nextTrip = !!task.shipped && !creep.memory.haulRetire && timeForTrip
-        && global.StrategyCrossShardSupply?.wantsAnotherLoad?.(task.resType) !== false;
+        && Memory.crossShardSupply?.enabled !== false;
     sendSupplyReceipt(creep,task,nextTrip ? "return" : "retire",0,
         nextTrip ? undefined : !timeForTrip ? "ttl" : "demand-or-route");
     creep.popTask();
@@ -518,9 +564,8 @@ let pro = {
             let batch = Math.min(desired, stock);
             batch = Math.floor(batch / 50) * 50;
             if (batch < minBatch) continue;
-            let carryParts = Math.ceil(batch / 50);
             let body = [];
-            for (let index = 0; index < carryParts; index++) body.push(MOVE, CARRY);
+            for (let index = 0; index < MAX_HAUL_CARRY; index++) body.push(MOVE, CARRY);
             let tasks = job.supply ? [restockTask(key, job, route)] : [
                 deliverTask(key, job, route),
                 {taskName:"moveCrossShardByPath", path:routeCopy(route), index:0},
@@ -542,13 +587,15 @@ let pro = {
     receiveReceipt(data) {
         if (!data || !data.jobKey || !data.courier) return true;
         let job = Memory.crossShardHauls && Memory.crossShardHauls[data.jobKey];
-        let record = job?.inFlight?.[data.courier];
+        const active = job?.inFlight?.[data.courier];
+        const record = active && (!job.supply || active.assignment === data.assignment) ? active : undefined;
         if (!record) {
             // A late cumulative receipt may refine a retired courier's total,
             // but never releases the lease belonging to its replacement.
             if (Number.isFinite(data.lifetime) && data.lifetime > 0) {
                 const row = Memory.crossShardSupply?.history?.find(r =>
-                    r.courier === data.courier && data.jobKey === "supply:" + r.resource);
+                    r.courier === data.courier && data.jobKey === "supply:" + r.resource
+                    && r.assignment === data.assignment);
                 const confirmed = row?.lifecycleDelivered || 0;
                 if (row && data.lifetime > confirmed) {
                     const extra = data.lifetime - confirmed;

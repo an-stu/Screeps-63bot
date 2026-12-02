@@ -85,6 +85,31 @@ function intel(demand, gateways, at = NOW) {
     return {at, demand, gateways};
 }
 
+const SUPPLY_HUB = "E41S31";
+const SUPPLY_TARGET = "E42S31";
+const SUPPLY_PORTAL = "E40S30";
+
+function supplyJob(resource, extra = {}) {
+    return {
+        supply:true, lifetime:true, originShard:"shard3", sourceRoom:SUPPLY_HUB,
+        targetShard:"shard2", targetRoom:SUPPLY_TARGET, returnRoom:SUPPLY_PORTAL,
+        resource, reserve:3000, batch:1250, enabled:true, done:false, inFlight:{},
+        path:[{shard:"shard3", roomName:SUPPLY_PORTAL, x:14, y:8}],
+        ...extra,
+    };
+}
+
+function assignmentRun({demand, terminals, free = 10000, now = NOW} = {}) {
+    const remote = intel(demand, {
+        [SUPPLY_PORTAL]:{room:SUPPLY_TARGET, distance:1, free},
+    });
+    const run = load({terminals, intel:remote, now});
+    run.ctx.Memory.crossShardSupply.route = {
+        portal:SUPPLY_PORTAL, from:SUPPLY_HUB, to:SUPPLY_TARGET, distance:2,
+    };
+    return run;
+}
+
 // Shard 2 counts the net deficit across all eligible rooms. A surplus in one
 // room offsets a deficit in another; it is not a cross-shard import demand.
 {
@@ -517,6 +542,139 @@ function intel(demand, gateways, at = NOW) {
     ctx.Game.time += 20;
     ctx.StrategyCrossShardSupply.exec();
     assert.equal(world.sends.length, 1, "remaining local storage cannot be mistaken for another imported quota");
+}
+
+// A returning supply courier can be reassigned only to a fresh, distinct
+// resource need with enough hub stock. Earlier entries blocked by the old
+// assignment, receipts, another live courier, or a manual job are skipped;
+// among the ready candidates, snapshot priority still wins. Selection itself
+// must not reserve or rewrite any haul job.
+{
+    const hub = makeRoom(SUPPLY_HUB, {terminal:{H:3250, GH:5000}});
+    const remoteDemand = [
+        {resource:"XGH2O", shortage:900}, // same resource as oldJob
+        {resource:"LH2O", shortage:300}, // only 200 remains after a new receipt
+        {resource:"GH2O", shortage:900}, // another courier owns this resource
+        {resource:"L", shortage:900}, // an active manual job owns this resource
+        {resource:"H", shortage:300}, // exactly one minimum withdrawal is ready
+        {resource:"GH", shortage:900}, // another ready resource ranks below H
+    ];
+    const run = assignmentRun({demand:remoteDemand, terminals:[hub]});
+    const oldJob = supplyJob("XGH2O", {inFlight:{returning:{amount:0}}});
+    const otherCourierJob = supplyJob("GH2O", {inFlight:{other:{amount:0}}});
+    const manualJob = {
+        originShard:"shard3", sourceRoom:SUPPLY_HUB, targetShard:"shard2", targetRoom:SUPPLY_TARGET,
+        returnRoom:SUPPLY_PORTAL, resource:"L", amount:1250, delivered:0, enabled:true,
+        inFlight:{}, path:[{shard:"shard3", roomName:SUPPLY_PORTAL, x:14, y:8}],
+    };
+    run.ctx.Memory.crossShardHauls = {
+        "supply:XGH2O":oldJob, "supply:GH2O":otherCourierJob, "manual:L":manualJob,
+    };
+    run.ctx.Memory.crossShardSupply.recentReceipts = [{resource:"LH2O", amount:100, at:NOW}];
+    const beforeJobs = JSON.stringify(run.ctx.Memory.crossShardHauls);
+    const beforeFlight = JSON.stringify(oldJob.inFlight);
+
+    const assignment = run.ctx.StrategyCrossShardSupply.nextAssignment(oldJob);
+
+    assert.equal(assignment?.key, "supply:H", "the highest-ranked ready candidate is selected");
+    assert.equal(assignment?.job?.resource, "H");
+    assert.equal(assignment?.job?.sourceRoom, SUPPLY_HUB);
+    assert.equal(assignment?.job?.targetRoom, SUPPLY_TARGET);
+    assert.equal(assignment?.job?.returnRoom, SUPPLY_PORTAL);
+    assert.equal(JSON.stringify(run.ctx.Memory.crossShardHauls), beforeJobs,
+        "choosing a replacement does not insert or rewrite a haul job");
+    assert.equal(JSON.stringify(oldJob.inFlight), beforeFlight,
+        "choosing a replacement does not alter the old in-flight reservation");
+}
+
+// A same-route, empty queued supply job is reusable; its existing key/object
+// is returned instead of being duplicated.
+{
+    const hub = makeRoom(SUPPLY_HUB, {terminal:{LH2O:4000}});
+    const queued = supplyJob("LH2O");
+    const run = assignmentRun({demand:[{resource:"LH2O", shortage:800}], terminals:[hub]});
+    run.ctx.Memory.crossShardHauls["supply:LH2O"] = queued;
+    const oldJob = supplyJob("XGH2O", {inFlight:{returning:{amount:0}}});
+
+    const assignment = run.ctx.StrategyCrossShardSupply.nextAssignment(oldJob);
+
+    assert.equal(assignment?.key, "supply:LH2O");
+    assert.strictEqual(assignment?.job, queued, "the matching queued job is reused by identity");
+    assert.deepEqual(Object.keys(run.ctx.Memory.crossShardHauls), ["supply:LH2O"],
+        "the queue remains unchanged after selection");
+}
+
+// Demand below the fresh 250-unit minimum, or hub inventory less than reserve
+// plus one minimum withdrawal, is not a ready reassignment.
+{
+    const receiptBlocked = assignmentRun({
+        demand:[{resource:"LH2O", shortage:300}],
+        terminals:[makeRoom(SUPPLY_HUB, {terminal:{LH2O:5000}})],
+    });
+    receiptBlocked.ctx.Memory.crossShardSupply.recentReceipts = [{resource:"LH2O", amount:51, at:NOW}];
+    const oldJob = supplyJob("XGH2O", {inFlight:{returning:{amount:0}}});
+    assert.equal(receiptBlocked.ctx.StrategyCrossShardSupply.nextAssignment(oldJob), null,
+        "a net fresh need of 249 is below the minimum batch");
+
+    const stockBlocked = assignmentRun({
+        demand:[{resource:"H", shortage:300}],
+        terminals:[makeRoom(SUPPLY_HUB, {terminal:{H:3249}})],
+    });
+    assert.equal(stockBlocked.ctx.StrategyCrossShardSupply.nextAssignment(oldJob), null,
+        "2,999 reserve plus 249 available at the hub cannot authorize a withdrawal");
+}
+
+// Stale intel or transiently insufficient portal terminal headroom pauses
+// reassignment rather than retiring the courier or using stale route data.
+{
+    const hub = makeRoom(SUPPLY_HUB, {terminal:{LH2O:5000}});
+    const missingIntel = assignmentRun({demand:[{resource:"LH2O", shortage:500}], terminals:[hub]});
+    missingIntel.ctx.ManagerCrossShard.shardData.shard2[INTEL_KEY] = null;
+    const oldJob = supplyJob("XGH2O", {inFlight:{returning:{amount:0}}});
+    assert.equal(missingIntel.ctx.StrategyCrossShardSupply.nextAssignment(oldJob)?.wait, true,
+        "missing current intel is a transient wait condition");
+
+    const lowHeadroom = assignmentRun({
+        demand:[{resource:"LH2O", shortage:500}], terminals:[hub], free:3749,
+    });
+    assert.equal(lowHeadroom.ctx.StrategyCrossShardSupply.nextAssignment(oldJob)?.wait, true,
+        "headroom below the full three-courier reserve is a transient wait condition");
+}
+
+// A courier whose dispatch lease is pinned to an obsolete portal cannot jump
+// to a different corridor after the current route changes.
+{
+    const hub = makeRoom(SUPPLY_HUB, {terminal:{LH2O:5000}});
+    const run = assignmentRun({demand:[{resource:"LH2O", shortage:800}], terminals:[hub]});
+    const obsolete = supplyJob("LH2O", {returnRoom:"E50S30",
+        path:[{shard:"shard3", roomName:"E50S30", x:15, y:5}]});
+    run.ctx.Memory.crossShardHauls["supply:LH2O"] = obsolete;
+    const oldJob = supplyJob("XGH2O", {returnRoom:"E50S30",
+        path:[{shard:"shard3", roomName:"E50S30", x:15, y:5}],
+        inFlight:{returning:{amount:0}}});
+
+    const assignment = run.ctx.StrategyCrossShardSupply.nextAssignment(oldJob);
+
+    assert.equal(assignment, null,
+        "a changed portal/source/target route invalidates reassignment on the old dispatch lease");
+}
+
+// When the selected hub lacks stock but another terminal has viable surplus,
+// selection may stage that stock first and either wait for arrival or return
+// the now-ready assignment. It must not stage when a ready candidate exists.
+{
+    const hub = makeRoom(SUPPLY_HUB);
+    const donor = makeRoom("E49S31", {terminal:{GH:5000}});
+    const run = assignmentRun({demand:[{resource:"GH", shortage:1250}], terminals:[hub, donor]});
+    const oldJob = supplyJob("XGH2O", {inFlight:{returning:{amount:0}}});
+
+    const assignment = run.ctx.StrategyCrossShardSupply.nextAssignment(oldJob);
+
+    assert.deepEqual(run.world.sends.map(send => [send.from, send.to, send.resource]),
+        [[donor.name, hub.name, "GH"]], "only the donor-to-selected-hub transfer is staged");
+    assert.ok(assignment?.wait === true || assignment?.key === "supply:GH",
+        "staging leaves the courier waiting or returns the ready assignment");
+    if (assignment?.job) assert.equal(assignment.job.returnRoom, SUPPLY_PORTAL);
 }
 
 console.log("cross-shard supply regressions: OK");
