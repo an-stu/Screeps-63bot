@@ -31,6 +31,7 @@ const methods = [
     "getOuterRoadPath(data) {",
     "ensureOuterRoadContainerSite(data, spawnRoom) {",
     "placeOuterRoadSites(data, spawnRoom) {",
+    "outerRoadSiteCount(data, visibleOnly=false) {",
     "cleanupOuterRoadSites(data, spawnRoom) {",
     "outerRoadComplete(data, force) {",
     "roadBlockedByBlueprint(pos) {",
@@ -93,7 +94,7 @@ const sandbox = {
     FIND_SOURCES: 104, FIND_MY_CONSTRUCTION_SITES: 102,
     OUTER_ROAD_SITE_REFRESH: 25, OUTER_ROAD_SITE_BATCH: 10,
     OUTER_ROAD_SITE_ROOM_LIMIT: 100, OUTER_ROAD_KEEP_HITS: 0.5,
-    OK: 0,
+    OK: 0, ERR_FULL: -8,
     Utils: {decodePosArray: value => value},
     Game: {time: 100, rooms: {[homeName]: home}, getObjectById: () => null},
     Memory: {rooms: {}},
@@ -111,7 +112,7 @@ pro.stationName = "stationSources";
 // extension and source/controller container work tiles remain excluded.
 const mineA = {
     id: "mine-a", roomName: "E49S19",
-    roadPathStr: encodePath([point(10, 10, "E49S19"), rampartTile, extensionTile]),
+    roadPathStr: encodePath([point(49, 10, "E49S19"), rampartTile, extensionTile]),
 };
 const activePath = pro.getOuterRoadPath(mineA);
 assert.ok(activePath.some(p => p.roomName === homeName && p.x === 22 && p.y === 6),

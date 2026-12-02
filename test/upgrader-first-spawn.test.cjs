@@ -154,6 +154,7 @@ Object.assign(harness.pro, {
     getOuterHarCarrierBuildBodyConfig: () => new Array(20).fill("carry"),
     generatorOuterHarCarryTask: () => [{}],
     outerRoadComplete: () => true,
+    outerCarrierDemand: () => ({ carryParts: 20, pathTime: 50 }),
     getHarvesterBodyConfig: () => new Array(10).fill("work"),
 });
 harness.StationSources = harness.pro;

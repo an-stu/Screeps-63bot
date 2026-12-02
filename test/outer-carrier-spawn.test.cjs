@@ -77,7 +77,7 @@ assert.ok(/if \(CarryPartCnt > 0\) \{/.test(code),
 // ⇒ 公式认为够了，永远不再补员。
 // 用户 2026-10-27：「路照常修，没修完也当有路走，这无所谓」—— 路只影响速度，
 // 不该拿来当需求上限。改成绝对夹（10~400 tick，只挡历史脏值）。
-assert.ok(/let effPathTime = Math\.max\(10, Math\.min\(pathTime \|\| 300, 400\)\);/.test(code),
+assert.ok(/Math\.max\(10,\s*Math\.min\(data\.pathTime\s*\|\|\s*300,\s*400\)\)/.test(code),
     "运力需求必须直接用实测 pathTime（只做防畸形的 10~400 夹）");
 assert.ok(!/capPath\.length \* \(roadDone \? 1\.2 : 3\)/.test(code),
     "不能再按「路点长度 × 系数」当需求上界");

@@ -14,6 +14,7 @@ assert.ok(outBody, "trySpawnOuterHarCarrier 必须存在");
 const budgetBody = srcSrc.match(/\n {4}outerCarrierSpawnBudget\(spawnRoom, spawnAvail\) \{[\s\S]*?\n {4}\},/);
 assert.ok(budgetBody, "outerCarrierSpawnBudget 必须存在");
 const coversBody = srcSrc.match(/\n {4}outerCarrierCovers\(c, pathTime\) \{[\s\S]*?\n {4}\},/);
+const demandBody = srcSrc.match(/\n {4}outerCarrierDemand\(home,data\) \{[\s\S]*?\n {4}\},/);
 const needKnownBody = srcSrc.match(/\n {4}outerCarrierNeedKnown\(data\) \{[\s\S]*?\n {4}\},/);
 const boundPartsBody = srcSrc.match(/\n {4}outerCarrierBoundParts\(home, data, except, includeQueued=true\) \{[\s\S]*?\n {4}\},/);
 const noteQueuedBody = srcSrc.match(/\n {4}noteOuterCarrierQueued\(home,\s*data,\s*body\) \{[\s\S]*?\n {4}\},/);
@@ -28,7 +29,7 @@ assert.ok(coversBody && needKnownBody && boundPartsBody && noteQueuedBody,
         "trySpawnOuterHarCarrier must not automatically retire surplus carriers");
     assert.ok(/Math\.ceil\(NeedCarryPartCnt\s*\/\s*carrierCarryParts\)/.test(spawnPass),
         "nominal mine fleet size is ceil(needed CARRY / standard body CARRY)");
-    assert.ok(/outerRoadSiteCount\(data\) \{/.test(code),
+    assert.ok(/outerRoadSiteCount\(data, visibleOnly=false\) \{/.test(code),
         "the real road-site counter must remain available");
 }
 
@@ -91,7 +92,7 @@ function makeHarness(opts) {
     vm.runInNewContext(
         "Array.prototype.head = function(){ return this.length ? this[0] : undefined; };"
         + "var OUTER_CARRIER_PRESPAWN = 100; var pro = {"
-        + budgetBody[0] + coversBody[0] + needKnownBody[0] + boundPartsBody[0] + noteQueuedBody[0]
+        + budgetBody[0] + coversBody[0] + needKnownBody[0] + demandBody[0] + boundPartsBody[0] + noteQueuedBody[0]
         + (opts.mutate ? opts.mutate(outBody[0]) : outBody[0]) + "\n};",
         harness, { filename: "trySpawnOuterHarCarrier.js" });
     Object.assign(harness.pro, {
@@ -253,7 +254,7 @@ function makeIdleCarrier(id, ttl) {
 
 // ── ⑤ outerRoadSiteCount 本体：只数路点格上的 road 工地，无视野 -1 ────────
 {
-    const helperSrc = srcSrc.match(/\n {4}outerRoadSiteCount\(data\) \{[\s\S]*?\n {4}\},/);
+    const helperSrc = srcSrc.match(/\n {4}outerRoadSiteCount\(data, visibleOnly=false\) \{[\s\S]*?\n {4}\},/);
     assert.ok(helperSrc, "outerRoadSiteCount 必须存在");
     const ctx = {
         Game: { rooms: {} },
@@ -270,7 +271,9 @@ function makeIdleCarrier(id, ttl) {
         "只数路点格上的 road 工地（路外工地/非 road 不算）");
     delete ctx.Game.rooms.R2;
     assert.equal(ctx.pro.outerRoadSiteCount({}), -1,
-        "任一路线房无视野 ⇒ -1（调用方退回旧判据，盲飞不误停）");
+        "任一路线房无视野 ⇒ 默认不能确认全部完工");
+    assert.equal(ctx.pro.outerRoadSiteCount({}, true), 1,
+        "派车时仍能确认可见路段有工地");
     ctx.__path = [];
     assert.equal(ctx.pro.outerRoadSiteCount({}), -1, "没有路线缓存 ⇒ -1");
 }

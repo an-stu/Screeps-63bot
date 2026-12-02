@@ -14,7 +14,9 @@ assert.ok(method, "StationSources.rebalanceOuterCarriers must exist");
 assert.ok(covers && needKnown && boundParts, "production coverage helpers must exist");
 
 function makeHarness({ candidateTtl = 1000, supportTtl = 1000, supportCarry = 12,
-                       queuedToParts = 0, targetVisible = true } = {}) {
+                       queuedToParts = 0, targetVisible = true, candidateWork = 0,
+                       targetCarryNeed = 20, fromRoadSites = 0, fromRoadComplete = true,
+                       toRoadSites = 0 } = {}) {
     const homeName = "W26N58";
     const fromName = "W26N59";
     const toName = "W26N60";
@@ -26,15 +28,19 @@ function makeHarness({ candidateTtl = 1000, supportTtl = 1000, supportCarry = 12
         container: "from-container",
         pathTime: 100,
         roadPathStr: "W26N58,W26N59;cached-path",
+        roadSites: fromRoadSites,
+        roadComplete: fromRoadComplete,
     };
     const to = {
         id: "to",
         roomName: toName,
-        carryNeed: 20,
+        carryNeed: targetCarryNeed,
         carryCreeps: ["other", "idle", "other"],
         container: "to-container",
         pathTime: 100,
         roadPathStr: "W26N58,W26N60;cached-path",
+        roadSites: toRoadSites,
+        roadComplete: true,
     };
     const containers = {
         "from-container": { store: { energy: 0 } },
@@ -52,7 +58,8 @@ function makeHarness({ candidateTtl = 1000, supportTtl = 1000, supportCarry = 12
         memory: { tasks: [task], carryWait: 99 },
         headTask: () => task,
         lastTask: () => task,
-        getPartCnt: part => part === "carry" ? 20 : 0,
+        getPartCnt: part => part === "carry" ? 20 : part === "work" ? candidateWork : 0,
+        getActiveBodyparts: part => part === "carry" ? 20 : part === "work" ? candidateWork : 0,
         storeEmpty: () => true,
     };
     // Non-idle support keeps the source mine above its required CARRY need after rebind.
@@ -94,12 +101,22 @@ function makeHarness({ candidateTtl = 1000, supportTtl = 1000, supportCarry = 12
         oldData.carryCreeps = [...new Set((oldData.carryCreeps || []).filter(id => id !== creepId))];
         newData.carryCreeps = [...new Set([...(newData.carryCreeps || []), creepId])];
     };
+    const demandCalls = [];
+    ctx.pro.outerCarrierDemand = (spawnRoom, data) => {
+        demandCalls.push({ spawnRoom, data });
+        return {
+            carryParts: Number.isFinite(data.pathTime) && data.pathTime > 0
+                ? (data.estimatedCarryParts ?? 20) : 0,
+        };
+    };
+    ctx.pro.outerRoadSiteCount = (data, _visibleOnly) => data.roadSites || 0;
+    ctx.pro.outerRoadComplete = data => data.roadComplete === true;
     const home = {
         name: homeName,
         _outerCarrierQueuedParts: queuedToParts ? { to: queuedToParts } : undefined,
         creeps: () => [candidate, support],
     };
-    return { ctx, home, candidate, from, to, fromName, toName };
+    return { ctx, home, candidate, from, to, fromName, toName, demandCalls, support };
 }
 
 // A healthy empty truck is moved only when its old mine still meets need and
@@ -157,6 +174,117 @@ function makeHarness({ candidateTtl = 1000, supportTtl = 1000, supportCarry = 12
     assert.equal(expiring.ctx.pro.rebalanceOuterCarriers(expiring.home, ["W26N59", "W26N60"]), undefined,
         "a candidate without enough remaining life is not moved");
     assert.equal(expiring.candidate.memory.tasks[0].roomName, "W26N59", "short-lived task is unchanged");
+}
+
+// A WORK truck is the matching donor for a visible construction route, even
+// when a pure carrier appears first. With no cached target carryNeed, only the
+// WORK dispatch may use the path-based demand estimate.
+{
+    const { ctx, home, candidate, from, to, toName, demandCalls, support } = makeHarness({
+        candidateWork: 2,
+        targetCarryNeed: null,
+        fromRoadSites: 0,
+        fromRoadComplete: true,
+        toRoadSites: 2,
+    });
+    const pureTask = { taskName: "harvestEnergyOuterCarry", roomName: "W26N59", id: "from" };
+    const pure = {
+        id: "pure",
+        name: "pure",
+        body: { length: 50 },
+        ticksToLive: 1000,
+        room: { name: home.name },
+        spawning: false,
+        memory: { tasks: [pureTask] },
+        headTask: () => pureTask,
+        lastTask: () => pure.headTask(),
+        getPartCnt: part => part === "carry" ? 20 : 0,
+        getActiveBodyparts: part => part === "carry" ? 20 : 0,
+        storeEmpty: () => true,
+    };
+    home.creeps = () => [pure, candidate, support];
+
+    const moved = ctx.pro.rebalanceOuterCarriers(home, ["W26N59", toName]);
+    assert.equal(moved, "idle", "a matching WORK truck wins over an earlier pure carrier");
+    assert.deepEqual(from.carryCreeps, [], "WORK registration is removed from the donor");
+    assert.deepEqual(to.carryCreeps, ["other", "idle"], "WORK registration is migrated uniquely");
+    assert.equal(candidate.memory.tasks[0].roomName, toName, "WORK task points at the construction route");
+    assert.ok(demandCalls.some(call => call.spawnRoom === home && call.data === to),
+        "WORK dispatch estimates a missing carryNeed from valid route data");
+}
+
+// The donor must have no visible road sites and its cached route must be
+// complete; an unfinished home route cannot donate its WORK-capable truck.
+{
+    const { ctx, home, candidate, from } = makeHarness({
+        candidateWork: 2,
+        fromRoadComplete: false,
+        toRoadSites: 2,
+    });
+    assert.equal(ctx.pro.rebalanceOuterCarriers(home, ["W26N59", "W26N60"]), undefined,
+        "an unfinished donor route keeps its WORK-capable carrier");
+    assert.equal(candidate.memory.tasks[0].roomName, "W26N59", "the donor assignment remains intact");
+    assert.deepEqual(from.carryCreeps, ["idle", "idle"], "unfinished donor registration is untouched");
+}
+
+// Visible on-route work also blocks donation, even if the cached completion
+// result says the road itself is complete.
+{
+    const { ctx, home, candidate, from } = makeHarness({
+        candidateWork: 2,
+        fromRoadSites: 1,
+        fromRoadComplete: true,
+        toRoadSites: 2,
+    });
+    assert.equal(ctx.pro.rebalanceOuterCarriers(home, ["W26N59", "W26N60"]), undefined,
+        "visible donor-route construction sites keep the WORK-capable carrier home");
+    assert.equal(candidate.memory.tasks[0].roomName, "W26N59", "visible-site donor assignment is unchanged");
+    assert.deepEqual(from.carryCreeps, ["idle", "idle"], "visible-site donor registration is untouched");
+}
+
+// An already assigned healthy WORK carrier in transit is enough to serve the
+// target's road sites; a second WORK truck must not be sent there.
+{
+    const { ctx, home, candidate, from, to, toName, support } = makeHarness({
+        candidateWork: 2,
+        targetCarryNeed: 30,
+        toRoadSites: 2,
+    });
+    const targetTask = { taskName: "harvestEnergyOuterCarry", roomName: toName, id: to.id };
+    const assignedWork = {
+        id: "assigned-work",
+        name: "assigned-work",
+        body: { length: 30 },
+        ticksToLive: 1000,
+        room: { name: home.name },
+        spawning: false,
+        memory: { tasks: [targetTask] },
+        headTask: () => targetTask,
+        lastTask: () => targetTask,
+        getPartCnt: part => part === "carry" ? 10 : part === "work" ? 2 : 0,
+        getActiveBodyparts: part => part === "carry" ? 10 : part === "work" ? 2 : 0,
+        storeEmpty: () => false,
+    };
+    home.creeps = () => [candidate, support, assignedWork];
+
+    assert.equal(ctx.pro.rebalanceOuterCarriers(home, ["W26N59", toName]), undefined,
+        "existing healthy WORK assignment prevents a duplicate dispatch");
+    assert.equal(candidate.memory.tasks[0].roomName, "W26N59", "candidate remains on the donor route");
+    assert.deepEqual(from.carryCreeps, ["idle", "idle"], "no donor registration is moved");
+}
+
+// Pure carriers cannot use the WORK-only route-demand estimate when carryNeed
+// has not been cached yet.
+{
+    const { ctx, home, candidate, from, demandCalls } = makeHarness({
+        targetCarryNeed: null,
+        toRoadSites: 0,
+    });
+    assert.equal(ctx.pro.rebalanceOuterCarriers(home, ["W26N59", "W26N60"]), undefined,
+        "an estimated target demand alone does not dispatch a pure carrier");
+    assert.equal(candidate.memory.tasks[0].roomName, "W26N59", "pure carrier remains assigned to the donor");
+    assert.deepEqual(from.carryCreeps, ["idle", "idle"], "pure donor registration remains untouched");
+    assert.equal(demandCalls.length, 0, "the WORK-only estimate is not needed for a pure dispatch");
 }
 
 console.log("outer fleet balance: OK");

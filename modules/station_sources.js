@@ -193,7 +193,7 @@ const OUTER_DEFENSE_MAX_DWELL = 240;
  * 2 只是「修路能并行 + 不至于把路堵死」的折中，路修完后这里自然不再补。
  */
 /** 每轮每个矿点最多立多少个外矿道路工地（避免一个 tick 里 createConstructionSite 刷爆 CPU） */
-const OUTER_ROAD_SITE_BATCH = 30;
+const OUTER_ROAD_SITE_BATCH = 20;
 /** 两次铺路间隔（tick）。铺路是幂等的，只是别每 tick 都全路线扫一遍 */
 const OUTER_ROAD_SITE_REFRESH = 100;
 /**
@@ -3032,7 +3032,9 @@ let pro = {
         if (replacement) return {path:replacement,crossingSig:[...remaining].sort().join("|")};
     },
     saveOuterRoadPath(data, path, crossingSig) {
-        data.roadPathStr = pro.serializeOuterRoadPath(path);
+        const serialized = pro.serializeOuterRoadPath(path);
+        if (serialized !== data.roadPathStr) delete data.roadSiteBatch;
+        data.roadPathStr = serialized;
         data.roadPathTick = Game.time;
         data.roadSourceContainerCrossingSig = crossingSig;
         data.roadValidateTick = Game.time;
@@ -3244,8 +3246,8 @@ let pro = {
      * 不再立工地**，路就停在 34 条好几天。而且一次只立一格 —— 就算派了
      * 3 只 carrier 也没法并行施工，前一只没修完，后一只走到那儿也不立。
      *
-     * 现在一次性把整条路线上缺失的点都立成工地，所有带 WORK 的 carrier
-     * 就能并行去修。路修完后 outerRoadComplete 为真，这里自然不再动作。
+     * 现在从矿点向主房按批次铺缺失的点，让带 WORK 的 carrier 先完成近端，
+     * 完工一批再补下一批，不抢占太多全局工地名额。
      *
      * 通用性 / 健壮性要点（都是踩过坑补的，不针对任何具体房间）：
      *  1. **主房只复用蓝图路网，矿区房全铺**。
@@ -3260,8 +3262,8 @@ let pro = {
      *     见 OUTER_ROAD_SITE_ROOM_LIMIT。
      *  3. **幂等**：已有建筑 / 已有工地 / 蓝图占位 / 边界格的都跳过，重复调用无副作用，
      *     所以可以放心每隔 OUTER_ROAD_SITE_REFRESH tick 全路线扫一遍。
-     *  4. 每轮每个矿点最多 OUTER_ROAD_SITE_BATCH 个，避免 createConstructionSite
-     *     在单个 tick 里刷爆 CPU。
+     *  4. 每个矿点从 source 向外铺，每批最多 OUTER_ROAD_SITE_BATCH 格；
+     *     路线上仍有工地时不往外补下一批。
      */
     /**
      * source 旁预留格：直接立 container 工地，并把占格的 road 工地拆掉
@@ -3288,14 +3290,23 @@ let pro = {
         pro.ensureOuterRoadContainerSite(data, spawnRoom);
         let path = pro.getOuterRoadPath(data);
         if (!path || !path.length) return;
-        let created = 0;
+        if (data.roadSiteBatch) {
+            // 房间失去视野不代表工地已完工；等重新见到它再确认。
+            if (data.roadSiteBatch.some(([name,x,y]) => !Game.rooms[name]
+                || Game.rooms[name].lookForAt(LOOK_CONSTRUCTION_SITES,x,y)
+                    .some(s => s.my && s.structureType === STRUCTURE_ROAD))) return;
+            delete data.roadSiteBatch;
+        }
+        // 兼容旧版本遗留/其他矿点共用的工地，不拆也不叠加。
+        if (pro.outerRoadSiteCount(data,true)>0) return;
+        const created = [];
         let roomSites = {};
         for (let p of path) {
-            if (created >= OUTER_ROAD_SITE_BATCH) break;
+            if (created.length >= OUTER_ROAD_SITE_BATCH) break;
             // 边界格不能盖路
             if (p.x == 0 || p.x == 49 || p.y == 0 || p.y == 49) continue;
             let room = Game.rooms[p.roomName];
-            if (!room) continue;                              // 没视野的房间跳过，等有视野再铺
+            if (!room) break; // 不确定更近路段的状态，不跳过它往远处铺
             // 容器格（已建成/已立工地/路书预留）不铺路：road 只到它外侧 2 格。
             if (pro.outerRoadContainerTile(room, p.x, p.y)) continue;
             // 注意：**这里不再要求主房必须是「蓝图内的路」**。
@@ -3316,7 +3327,7 @@ let pro = {
             if (roomSites[p.roomName] === undefined) {
                 roomSites[p.roomName] = room.find(FIND_MY_CONSTRUCTION_SITES).length;
             }
-            if (roomSites[p.roomName] >= OUTER_ROAD_SITE_ROOM_LIMIT) continue;
+            if (roomSites[p.roomName] >= OUTER_ROAD_SITE_ROOM_LIMIT) break;
             // E41S29 现场：E43S29 的外矿路线在主房走了一条未铺的
             // (22,12)/(21,12) 捷径，而主房内部路网在相邻行已有完整道路。
             // 主房里非蓝图路点如果已经紧邻既有道路，不要额外再立工地。
@@ -3338,12 +3349,15 @@ let pro = {
             if (!pro.outerRoadCanShareTile(structures) || structures.some(s=>s.structureType===STRUCTURE_ROAD)) continue;
             if (room.lookForAt(LOOK_CONSTRUCTION_SITES, p.x, p.y).length) continue;
             if (pro.roadBlockedByBlueprint({ roomName: p.roomName, x: p.x, y: p.y })) continue;
-            if (room.createConstructionSite(p.x, p.y, STRUCTURE_ROAD) == OK) {
-                created++;
+            const result=room.createConstructionSite(p.x,p.y,STRUCTURE_ROAD);
+            if (result === ERR_FULL) break; // 全局工地额度耗尽，不逐点重复尝试
+            if (result === OK) {
+                created.push([p.roomName,p.x,p.y]);
                 roomSites[p.roomName]++;
             }
         }
-        return created;
+        if (created.length) data.roadSiteBatch = created;
+        return created.length;
     },
     cleanupOuterRoadSites(data, spawnRoom) {
         if (data.roadSiteCleanupTick && Game.time - data.roadSiteCleanupTick < 250) return;
@@ -4413,11 +4427,10 @@ let pro = {
     /**
      * 缓存路线上的修路工地数量（修路编制动态平衡的判据，见 trySpawnOuterHarCarrier）。
      * 只数落在路点格上的 road 工地（与 nearestOuterRoadSite 同口径）——房间里
-     * 别处的工地不是这条路线的活。任一路线房无视野时返回 -1：调用方退回旧判据
-     * （路未完成就派修路爬），盲飞期不误停修路（同 outerRoadComplete 的
-     * 「没视野 ≠ 路没了」原则）。
+     * 别处的工地不是这条路线的活。默认任一路线房无视野时返回 -1；
+     * visibleOnly 只确认眼前有活，不能用它来断定盲区已完工。
      */
-    outerRoadSiteCount(data) {
+    outerRoadSiteCount(data, visibleOnly=false) {
         let path = pro.getOuterRoadPath(data);
         if (!path || !path.length) return -1;
         let routeTiles = {};
@@ -4427,7 +4440,10 @@ let pro = {
         let cnt = 0;
         for (let roomName in routeTiles) {
             let room = Game.rooms[roomName];
-            if (!room) return -1;
+            if (!room) {
+                if (!visibleOnly) return -1;
+                continue;
+            }
             room.find(FIND_MY_CONSTRUCTION_SITES).forEach(site => {
                 if (site.structureType != STRUCTURE_ROAD) return;
                 if (routeTiles[roomName][site.pos.x + ":" + site.pos.y]) cnt++;
@@ -5331,6 +5347,16 @@ let pro = {
         return Number.isFinite(data?.pathTime) && data.pathTime>0 && Number.isFinite(data.carryNeed)
             && data.carryNeed>0 && (!Number.isFinite(data.carryNeedAt) || Game.time-data.carryNeedAt<=300);
     },
+    outerCarrierDemand(home,data) {
+        const body=pro.getHarvesterBodyConfig(home.getEnergyCapacityAvailable(),true,home.level,data);
+        const harvestRate=body.filter(p=>p===WORK).length*HARVEST_POWER;
+        const source=Game.getObjectById(data.id);
+        const regenRate=source ? source.energyCapacity/SOURCE_REGEN_TICKS : harvestRate;
+        const rate=Math.max(1,Math.min(harvestRate,regenRate)||10);
+        // Use the measured loaded-trip time, including fatigue before roads are built.
+        const pathTime=Math.max(10,Math.min(data.pathTime||300,400));
+        return {carryParts:Math.ceil(pathTime*2*rate/50),pathTime};
+    },
     /** Count current head assignments, not container registration or just creeps in sight. */
     outerCarrierBoundParts(home, data, except, includeQueued=true) {
         let parts=includeQueued ? home?._outerCarrierQueuedParts?.[data.id]||0 : 0;
@@ -5367,12 +5393,13 @@ let pro = {
         for (const name of new Set(eligibleRooms)) {
             if (!Game.rooms[name]) continue; // never guess the cargo or safety of a blind room
             for (const data of Object.values(Memory.rooms[name]?.[pro.stationName]||{})) {
-                if (!data?.id || !data.container || !pro.outerCarrierNeedKnown(data) || !data.roadPathStr
+                if (!data?.id || !data.container || !(data.pathTime>0) || !data.roadPathStr
                     || data.pathOriginRoom&&data.pathOriginRoom!==home.name) continue;
                 const container=Game.getObjectById(data.container);
                 if (!container?.store) continue;
                 const queued=home._outerCarrierQueuedParts?.[data.id]||0;
-                mines.set(key(name,data.id),{data,name,parts:0,queued,waiting:container.store[RESOURCE_ENERGY]||0});
+                const need=pro.outerCarrierNeedKnown(data) ? data.carryNeed : 0;
+                mines.set(key(name,data.id),{data,need,parts:0,queued,waiting:container.store[RESOURCE_ENERGY]||0});
             }
         }
         if (mines.size<2) return;
@@ -5381,22 +5408,35 @@ let pro = {
             const mine=mines.get(key(task?.roomName,task?.id));
             if (!mine || pro.outerCarrierRetiring(creep)) continue;
             const parts=creep.getActiveBodyparts?.(CARRY)??creep.getPartCnt(CARRY);
+            const work=(creep.getActiveBodyparts?.(WORK)??creep.getPartCnt(WORK))>0;
             const counted=pro.outerCarrierCovers(creep,mine.data.pathTime) ? parts : 0;
             mine.parts+=counted;
-            if (!parts || creep.spawning || creep.room?.name!==home.name || creep.getPartCnt(WORK)>0
+            if (counted && work) mine.hasBuilder=true;
+            if (!parts || creep.spawning || creep.room?.name!==home.name
                 || !creep.storeEmpty?.() || creep.lastTask?.()!==task
                 || Game.time-(task.rebindAt??-Infinity)<400) continue;
-            surplus.push({creep,mine,parts,counted});
+            surplus.push({creep,mine,parts,counted,work});
         }
         if (!surplus.length) return;
-        const targets=[...mines.values()].filter(m=>m.parts+m.queued<m.data.carryNeed)
-            .sort((a,b)=>Number(!b.parts)-Number(!a.parts)
-                || (b.data.carryNeed-b.parts)-(a.data.carryNeed-a.parts) || b.waiting-a.waiting);
+        const donors=surplus.filter(({mine,parts,counted})=>mine.need && mine.parts-counted>=mine.need
+            && mine.waiting<parts*50);
+        if (!donors.length) return;
+        const workDonors=donors.filter(({work,mine})=>work
+            && (mine.canDonateBuilder??=(pro.outerRoadSiteCount(mine.data)===0 && pro.outerRoadComplete(mine.data))));
+        const targets=[...mines.values()].filter(m=>{
+            if (!m.waiting) return false;
+            m.needsBuilder=!m.queued && workDonors.some(d=>d.mine!==m && m.waiting>=d.parts*50*0.75)
+                && !m.hasBuilder && pro.outerRoadSiteCount(m.data,true)>0;
+            if (m.needsBuilder && !m.need) m.need=pro.outerCarrierDemand(home,m.data).carryParts;
+            return m.parts+m.queued<m.need;
+        }).sort((a,b)=>Number(b.needsBuilder)-Number(a.needsBuilder)
+            || Number(!b.parts)-Number(!a.parts) || (b.need-b.parts)-(a.need-a.parts) || b.waiting-a.waiting);
         for (const to of targets) {
-            const from=surplus.find(({creep,mine,parts,counted})=>mine!==to
-                && mine.parts-counted>=mine.data.carryNeed && mine.waiting<parts*50
+            const reaches=({creep,mine,parts})=>mine!==to
                 && to.waiting>=parts*50*0.75
-                && creep.ticksToLive>2*(to.data.pathTime||150)+30);
+                && creep.ticksToLive>2*to.data.pathTime+30;
+            const from=(to.needsBuilder && workDonors.find(reaches))
+                || (pro.outerCarrierNeedKnown(to.data) && donors.find(d=>!d.work && reaches(d)));
             if (!from) continue;
             const tasks=pro.generatorOuterHarCarryTask(to.data);
             tasks[0].rebindAt=Game.time;
@@ -5778,49 +5818,7 @@ let pro = {
                         return c.getPartCnt(WORK) > 0;
                     });
                 }
-                // 产出速率：**动态算**，不能写死。
-                //
-                // 原来这里是个常量 `EnergyPerTick = 10`，与实际产出脱节，于是 carrier
-                // 数量长期偏少（W34N55 + W35N55 共 6 个矿点只有 2 只 carrier →
-                // 容器堆满 → keeper 有货塞不下 → 源回到 4000 没人采）。
-                //
-                // 真实产出 = min(采集爬的采集速率, 矿点的重生速率)：
-                //   · 采集爬速率 = WORK 部件数 × HARVEST_POWER(2)
-                //   · 矿点重生速率 = energyCapacity / ticksToRegeneration（源 4000/300 ≈ 13.33/tick）
-                //
-                // 需求运力 = 往返时间 × 产出速率 / 每个 CARRY 部件容量(50)。
-                // 通用规则，与具体房间无关。
-                let harBody = StationSources.getHarvesterBodyConfig(spawnRoom.getEnergyCapacityAvailable(), true, spawnRoom.level, data);
-                let workCnt = harBody.filter(p => p == WORK).length;
-                let harvestRate = workCnt * HARVEST_POWER;                       // 采集爬能挖多快
-                let sourceObj = Game.getObjectById(data.id);
-                // 矿点再生速率 = energyCapacity / **300**（官方机制：以固定周期 300 tick
-                // 连续回填，速率恒定 —— 保留房 10/tick，未保留房 5/tick）。
-                // 原来把 `ticksToRegeneration`（300→0 的**倒计时**）当分母：倒计时越短
-                // 速率越"快"，实测算出 26.8/tick 的虚假值 → EnergyPerTick 高估 →
-                // 车队过量配置（8 只对稳态 5 只的过冲，一部分就是它喂出来的）。
-                let regenRate = sourceObj
-                    ? sourceObj.energyCapacity / SOURCE_REGEN_TICKS
-                    : harvestRate;
-                let EnergyPerTick = Math.max(1, Math.min(harvestRate, regenRate) || 10);
-
-
-                // pathTime 在写入端（concatStationSources）已经钳过一次，但**只钳写入端
-                // 不够**：Memory 里可能还留着历史畸形值（W33N55 实测 843，正常≈路线长度），
-                // 它会一直按老值算运力、继续过量补员 —— 表现就是「杀掉多余 carrier、
-                // 下一 tick 立刻又生一批」。两端都夹住才安全。
-                // 运力需求直接按**实测 pathTime**（它本来就是真实往返时间），
-                // 只保留一道「防历史畸形值」的宽松夹。
-                //
-                // 原来的上界是 `路点长度 × 1.2`（按「1 格 1 tick 有路」估）。路还没修完时
-                // 实际是空地 2 tick/格、沼泽 5 tick/格，这个上界会把需求砍掉一半以上：
-                // 实测 2026-10-27 W26N59：pathTime 94、路点约 30 ⇒ 上界 36 ⇒ 算出只要 13 CARRY，
-                // 而 1 只 20 CARRY 的爬实际只有 5.3 能量/tick（产出 20/tick）⇒ 公式认为够了，
-                // 永远不再补员（容器 2000 满、地面堆 6,800）。
-                // 用户 2026-10-27：「路照常修，没修完也当有路走，这无所谓」—— 路只是会更快，
-                // 不该拿它当需求上限。这里改成绝对夹：10~400 tick（挡住 843 那类脏值）。
-                let effPathTime = Math.max(10, Math.min(pathTime || 300, 400));
-                let NeedCarryPartCnt = Math.ceil(effPathTime * 2 * EnergyPerTick / 50) // 来回*2 每个要的tick数量
+                const {carryParts:NeedCarryPartCnt,pathTime:effPathTime}=pro.outerCarrierDemand(spawnRoom,data);
                 // Count each assignment once. An expiring registered truck
                 // must not reappear as in-transit coverage in the second scan.
                 const assigned=new Map(carrierCreeps.map(c=>[c.id||c.name,c]));
@@ -5872,11 +5870,13 @@ let pro = {
                 // (1800/1800) —— 就是不孵第二只。去掉这个多余的守卫，补员只按容量缺口走。
                 if (CarryPartCnt <= 0) why("noCarryNeed" + CarryPartCnt + ",need" + NeedCarryPartCnt + ",path" + effPathTime);
                 let spawnedForMine=false;
+                const hasRoadSites=()=>pro.outerRoadSiteCount(data,true)>0;
                 if (CarryPartCnt > 0) {
                     why("try:carry" + CarryPartCnt + ",avail" + spawnAvail + ",budget" + bodyBudget);
-                    let carrierBody = carrierBuildCreep ?
-                        pro.getOuterHarCarrierBodyConfig(bodyBudget, maxPart)
-                        : pro.getOuterHarCarrierBuildBodyConfig(bodyBudget, maxPart) // 如果没修路的造一个
+                    const needsBuilder=!carrierBuildCreep
+                        && (!data.roadPathStr || !pro.outerRoadComplete(data) || hasRoadSites());
+                    const carrierBody=needsBuilder ? pro.getOuterHarCarrierBuildBodyConfig(bodyBudget,maxPart)
+                        : pro.getOuterHarCarrierBodyConfig(bodyBudget,maxPart);
                     // 非救急阶段付不起满配就等 hive 回充，绝不再产 450 能量的 9 部件小爬。
                     let carrierCost = 0;
                     for (let part of carrierBody)
@@ -5914,7 +5914,7 @@ let pro = {
                 // One WORK truck per mine, and only add a dedicated one for
                 // a real visible road site. Never add both bodies in one pass.
                 if (!stockRecovery && !spawnedForMine && !fleetFull() && !carrierBuildCreep
-                    && physical.length<=mineCarCap && !pro.outerRoadComplete(data) && pro.outerRoadSiteCount(data)>0) {
+                    && physical.length<=mineCarCap && hasRoadSites()) {
                     const body=pro.getOuterHarCarrierBuildBodyConfig(bodyBudget,maxPart);
                     const cost=body.reduce((n,p)=>n+(BODYPART_COST[p]||0),0);
                     if (body.length && cost<=spawnAvail) {
