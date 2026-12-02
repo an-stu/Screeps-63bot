@@ -982,13 +982,25 @@ Creep.prototype.reserveOuterHar = function () {
         this.goTo(task); // reserver 目标是控制器，不走矿区道路
     } else {
         let controller = this.headTaskObj();
+        let stand = controller && pro.reserveOuterHarStandPos(this, controller);
         if (controller && controller.reservation && controller.reservation.username != WHO_AM_I) {
-            if (this.attackController(controller) == ERR_NOT_IN_RANGE) {
-                this.moveTo(controller)
+            let code = this.attackController(controller);
+            if (code == ERR_NOT_IN_RANGE) {
+                if (stand) this.moveTo(stand, {range: 0, reusePath: 10});
+                else this.moveTo(controller);
+            } else if (stand && !this.pos.isEqualTo(stand)) {
+                this.moveTo(stand, {range: 0, reusePath: 10});
             }
         }
-        else if (controller && this.reserveController(controller) == ERR_NOT_IN_RANGE) {
-            this.moveTo(controller)
+        else if (controller) {
+            let code = this.reserveController(controller);
+            if (code == ERR_NOT_IN_RANGE) {
+                if (stand) this.moveTo(stand, {range: 0, reusePath: 10});
+                else this.moveTo(controller);
+            } else if (stand && !this.pos.isEqualTo(stand)) {
+                // 已经能 reserve，但当前格可能压在外矿路上；先挪到旁侧站位。
+                this.moveTo(stand, {range: 0, reusePath: 10});
+            }
         }
     }
     this.memory.dontPullMe = this.ticksToLive % 3 != 0//给爬让路
@@ -3775,6 +3787,75 @@ let pro = {
             }
         }
         return false;
+    },
+    /** 本房所有外矿缓存路上的格子（x:y），用于避开 reserver 站位。 */
+    outerRoadTiles(roomName) {
+        let tiles = new Set();
+        let station = Memory.rooms[roomName] && Memory.rooms[roomName][pro.stationName];
+        if (station) {
+            for (let id in station) {
+                let path = pro.getOuterRoadPath(station[id]);
+                for (let p of path || []) {
+                    if (p.roomName == roomName) tiles.add(p.x + ":" + p.y);
+                }
+            }
+        }
+        let mineralStation = global.StationMineral && Memory.rooms[roomName]
+            && Memory.rooms[roomName][StationMineral.stationName];
+        if (mineralStation) {
+            for (let id in mineralStation) {
+                let path = pro.getOuterRoadPath(mineralStation[id]);
+                for (let p of path || []) {
+                    if (p.roomName == roomName) tiles.add(p.x + ":" + p.y);
+                }
+            }
+        }
+        return tiles;
+    },
+    /**
+     * reserver 在控制器旁的站位：贴着控制器（range 1），但避开
+     * 外矿缓存路上的格子，避免挡住 carrier/keeper 的路线检查。
+     * 用户 2026-11-30：E52S29 (4,26) 的 claimer 正好压在外矿路
+     * (5,27)→(4,26)→(3,25) 上；控制器旁边有非道路格可用。
+     */
+    reserveOuterHarStandPos(creep, controller) {
+        if (!creep || !creep.pos || !controller || !controller.pos) return null;
+        let room = controller.room;
+        if (!room) return null;
+        let roadTiles = pro.outerRoadTiles(room.name);
+        let usable = pos => {
+            if (pos.getRangeTo(controller.pos) != 1) return false;
+            if (roadTiles.has(pos.x + ":" + pos.y)) return false;
+            if (typeof pos.walkable === "function" && !pos.walkable()) return false;
+            if (typeof pos.lookFor === "function") {
+                let road = pos.lookFor(LOOK_STRUCTURES).some(s => s.structureType == STRUCTURE_ROAD);
+                if (road) return false;
+            }
+            return true;
+        };
+        let cached = creep.memory && creep.memory.reserveStand;
+        if (cached && cached.id === controller.id) {
+            let pos = new RoomPosition(cached.x, cached.y, room.name);
+            if (usable(pos)) return pos;
+        }
+        let best, bestScore = Infinity;
+        for (let dx = -1; dx <= 1; dx++) {
+            for (let dy = -1; dy <= 1; dy++) {
+                if (!dx && !dy) continue;
+                let x = controller.pos.x + dx, y = controller.pos.y + dy;
+                if (x < 1 || x > 48 || y < 1 || y > 48) continue;
+                let pos = new RoomPosition(x, y, room.name);
+                if (!usable(pos)) continue;
+                let score = creep.pos.getRangeTo(pos);
+                if (score < bestScore) {
+                    bestScore = score;
+                    best = pos;
+                }
+            }
+        }
+        if (!best) return null;
+        if (creep.memory) creep.memory.reserveStand = {id: controller.id, x: best.x, y: best.y};
+        return best;
     },
     /**
      * 还在矿区房里、且看得到 Invader 时的撤退出口（用户 2026-11-29）。

@@ -486,6 +486,38 @@ function makeStore(contents, capacity) {
     assert.equal(parked.moves.length, 0, "a parked off-lane creep at depth 2 must not move again");
 }
 
+// ── 1b4) reserver 站位必须避开外矿缓存路（E52S29 控制器旁边）────────────
+{
+    const ctx = makeContext();
+    vm.runInNewContext(read("station_sources.js"), ctx);
+    const S = ctx.StationSources;
+    const route = [
+        {roomName: "E52S29", x: 5, y: 27},
+        {roomName: "E52S29", x: 4, y: 26},
+        {roomName: "E52S29", x: 3, y: 25},
+    ];
+    ctx.Memory.rooms.E52S29 = {
+        stationSources: {s1: {roomName: "E52S29", id: "s1", roadPathStr: encodePath(route)}},
+    };
+    ctx.RoomPosition.prototype.getRangeTo = function (t) {
+        let o = t.pos || t;
+        return Math.max(Math.abs(this.x - o.x), Math.abs(this.y - o.y));
+    };
+    const pos = (x, y) => new ctx.RoomPosition(x, y, "E52S29");
+    const controller = {id: "ctrl", pos: pos(5, 25), room: {name: "E52S29"}};
+    const creep = {pos: pos(4, 26), memory: {}};
+    const stand = S.reserveOuterHarStandPos(creep, controller);
+    assert.ok(stand, "reserver 必须找到控制器旁的替代站位");
+    assert.equal(stand.getRangeTo(controller.pos), 1, "must stay adjacent to the controller");
+    for (const p of route) {
+        assert.ok(!(stand.x === p.x && stand.y === p.y),
+            `must not stand on outer road tile ${p.x},${p.y}`);
+    }
+    assert.equal(creep.memory.reserveStand.id, "ctrl");
+    assert.equal(creep.memory.reserveStand.x, stand.x, "stand should be cached");
+    assert.equal(creep.memory.reserveStand.y, stand.y, "stand should be cached");
+}
+
 // ── 1c) Invader 撤退：有视野直接清零，无视野按最后目击 TTL 到期解除 ──────
 {
     const ctx = makeContext();

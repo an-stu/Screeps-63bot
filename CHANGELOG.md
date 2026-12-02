@@ -1,3 +1,14 @@
+## v0.78.476 — reserver 不再站在外矿路格上
+
+- 用户 2026-11-30：shard2/E52S29 控制器旁的 claimer/reserver 站在 (4,26)，
+  正好压在外矿缓存路 (5,27)→(4,26)→(3,25) 上，挡住道路检查；控制器
+  旁边有不在路上的相邻格可用。
+- `reserveOuterHar` 现在先选 `reserveOuterHarStandPos`：贴着控制器
+  (range 1)，避开本房所有 stationSources/mineral 缓存路格、道路结构和
+  不可走地形；站位写入 creep.memory 缓存。已在能 reserve 的当前位置时，
+  也会先挪到旁侧站位，再继续 reserve/attackController。
+- 回归：`edge-link` 覆盖 E52S29 控制器旁站位避开缓存路并缓存。
+
 ## v0.78.475 — raL 独立行动、同房协同
 
 - raL1–6 各自行动；同房实际能打到同一敌人的成员才共享目标，优先能一起出手最多的目标。安全时帮助同房伤员，受威胁时优先自奶；没有能配合的队友时继续独立战斗。不改变专用驻守小队和侦察任务。
