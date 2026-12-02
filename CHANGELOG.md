@@ -1,3 +1,18 @@
+## v0.78.508 — W31N51 警戒期防御运营 + 禁止修路
+
+- 用户 2026-12-03：「被打了运营只考虑补墙和填 hive 填塔」「多使用 tower
+  消耗对面，不要停下来」「禁止修 road，这段时间都不准修」。
+- `safeZoneTick`：警戒期只放行补墙（worker 修区内 rampart）与向区内塔/
+  spawn/extension 的 fillRes，其余任务全部转区内后勤或挂起；区内后勤按
+  塔 → hive → 回 storage 取能；无 carrier 且 hive 见底时 worker 先帮补 hive。
+- 警戒期修墙工编制 2 只，`workerManager` 修墙分支绕过 `upgraderStarved`。
+- `station_tower`（仅 W31N51/shard2）：打不穿也持续消耗（追掉血目标/打
+  治疗最弱目标），通用 10 tick probe 不再抢占 W31 目标选择。
+- `SPECIAL_DEFENSE.shard2.W31N51.noRoadRepair = true`：塔维护列表排除
+  STRUCTURE_ROAD，这段时间不修路。
+- 测试：新增 w31-in-zone-ops / w31-no-road-repair，更新 tower-target-breakable
+  与 w31-safe-zone；全量回归通过。
+
 ## v0.78.506 — raL1 跨片：按路径首段分片出兵，目标=旗的实际位置
 
 - 用户 2026-12-03：shard3/W31N55 不派兵；要求「我插在那就往哪派」，不要卡 W30N52。
