@@ -173,13 +173,27 @@ function makeFixture({ containerEnergy = 10, containerCap = 2000, freeCapacity =
     assert.equal(transfers[0][1], "link", "a non-full link still takes priority over the container");
 }
 
-// 5. Link rooms keep their old behaviour: a full link means "wait", the keeper
-//    neither harvests (ERR_FULL) nor spills into the container. The fix is
-//    deliberately scoped to link-less rooms so RCL5+ chains are untouched.
+// 5. A full link is also a dead end: the keeper must use the container
+//    (2026-11-30 W26N58), otherwise it stays full/ERR_FULL while the source
+//    still has energy. The link itself must not receive a transfer.
 {
     const f = makeFixture({ freeCapacity: 0, containerEnergy: 10, link: true, linkEnergy: 800 });
     f.run();
-    assert.ok(!f.actions.some(a => a[0] === "transfer"), "a full link still means no deposit at all");
+    const transfer = f.actions.find(a => a[0] === "transfer");
+    assert.ok(transfer, "full link + free container: keeper spills into the container");
+    assert.equal(transfer[1], "container");
+    assert.ok(f.actions.some(a => a[0] === "harvest"), "harvest continues after the container transfer");
+    assert.ok(!f.actions.some(a => a[0] === "transfer" && a[1] === "link"),
+        "the already-full link must not receive another deposit");
+}
+
+// 5b. Full link + full container: no deposit and no harvest (would decay).
+{
+    const f = makeFixture({ freeCapacity: 0, containerEnergy: 2000, containerCap: 2000,
+        link: true, linkEnergy: 800 });
+    f.run();
+    assert.ok(!f.actions.some(a => a[0] === "transfer"), "no deposit when both link and container are full");
+    assert.ok(!f.actions.some(a => a[0] === "harvest"), "full keeper stops harvesting when all sinks are full");
 }
 
 // 6. Source below the regeneration gate: no harvest, and no pointless deposit

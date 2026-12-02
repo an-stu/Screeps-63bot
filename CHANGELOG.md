@@ -1,3 +1,17 @@
+## v0.78.480 — link 满时 keeper 改倒容器，继续采完源
+
+- 用户 2026-11-30：检查 W26N58 的 energykeeper。现场两个源 link 都
+  800/800 满，容器还有空间；keeper 满载后 `notLinkFull=false`，旧代码
+  既不 transfer link，也不走「无 link」容器分支，`harvest` 返回 ERR_FULL，
+  源里能量采不完。增加 1M2W 只会多存更多能量，仍无出口。
+- `transfer` 与 `harvest` 是独立意图，本 tick 可以同时执行（引擎 transfer
+  先于 harvest）；问题不是冲突，而是 link 满时没有出口。
+- 修复：link 满（或本房无 link）、keeper 接近满仓、容器有余量时，
+  `transfer(container)` 腾出容量；同一 tick 的 `harvest` 照常执行。
+  link 未满时仍优先 transfer link，行为不变。
+- 回归：`keeper-container-deposit` 覆盖满 link + 容器头寸；新增
+  `keeper-link-full` 覆盖满 link 倒容器、未满 link 仍倒 link，且都保留 harvest。
+
 ## v0.78.479 — E43S29 外矿路寻路房间预算放宽
 
 - 用户 2026-11-30：shard2/E43S29 一直不铺外矿路。现场
