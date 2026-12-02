@@ -21,7 +21,14 @@ function load({ time = 1000, creeps = {} } = {}) {
         // 模块顶层就用到了部件常量（体型定义），必须加载前就位
         TOUGH: "tough", ATTACK: "attack", RANGED_ATTACK: "ranged_attack",
         HEAL: "heal", MOVE: "move", WORK: "work", CARRY: "carry",
-        CLAIM: "claim", OK: 0,
+        CLAIM: "claim", OK: 0, ERR_NOT_IN_RANGE: -9,
+        FIND_HOSTILE_CREEPS: 1, FIND_HOSTILE_STRUCTURES: 2,
+        FIND_HOSTILE_POWER_CREEPS: 3, FIND_HOSTILE_CONSTRUCTION_SITES: 4,
+        FIND_STRUCTURES: 5, FIND_EXIT: 6, LOOK_STRUCTURES: "structure",
+        STRUCTURE_CONTAINER: "container", STRUCTURE_WALL: "wall",
+        STRUCTURE_POWER_BANK: "powerBank", STRUCTURE_SPAWN: "spawn",
+        STRUCTURE_RAMPART: "rampart", STRUCTURE_INVADER_CORE: "invaderCore",
+        STRUCTURE_CONTROLLER: "controller", STRUCTURE_ROAD: "road",
         Game: { time, creeps, map: { getRoomLinearDistance: () => 1 } },
         Memory: { creeps: {} },
         global: null,
@@ -34,6 +41,50 @@ function load({ time = 1000, creeps = {} } = {}) {
 function makeFlag({ name = "raL1_E59S38_1", memory = {} } = {}) {
     const calls = [];
     return { name, memory, calls, remove() { calls.push("remove"); } };
+}
+
+function makeCombatFixture({ currentRoom = "battle", flagRoom = currentRoom, focus, rivalRange = 1 } = {}) {
+    const ctx = load();
+    const attacks = [];
+    const moves = [];
+    const flagPos = { x: 20, y: 20, roomName: flagRoom };
+    const creepPos = { x: 10, y: 10, roomName: currentRoom };
+    const rivalPos = { x: 10 + rivalRange, y: 10, roomName: currentRoom };
+    const rival = {
+        id: "rival", owner: { username: "enemy" },
+        body: [{ type: ctx.RANGED_ATTACK }, { type: ctx.RANGED_ATTACK }, { type: ctx.MOVE }],
+        pos: { ...rivalPos, coverRampart: () => false },
+    };
+    const flag = { name: "raL1_test", memory: {}, pos: flagPos };
+    ctx.Game.flags = { mission: flag };
+    ctx.Game.getObjectById = id => id === focus?.id ? focus : undefined;
+    ctx.RaLCombat = { focus: () => focus, healAlly: () => false };
+
+    const creep = new ctx.Creep();
+    creep.name = "fighter";
+    creep.body = [{ type: ctx.RANGED_ATTACK, hits: 100 }];
+    creep.hits = 1000;
+    creep.hitsMax = 1000;
+    creep.memory = {};
+    creep.room = { name: currentRoom, tower: [], controller: null };
+    creep.pos = {
+        ...creepPos,
+        findClosestByPath(type) { return type === ctx.FIND_HOSTILE_CREEPS ? rival : undefined; },
+        findInRange(type, range) {
+            const distance = Math.max(Math.abs(this.x - rival.pos.x), Math.abs(this.y - rival.pos.y));
+            return type === ctx.FIND_HOSTILE_CREEPS && distance <= range ? [rival] : [];
+        },
+        isNearTo(target) {
+            return Math.max(Math.abs(this.x - target.pos.x), Math.abs(this.y - target.pos.y)) <= 1;
+        },
+        isEqualTo(target) { return this.x === target.x && this.y === target.y && this.roomName === target.roomName; },
+    };
+    creep.headTask = () => ({ id: "mission" });
+    creep.moveTo = target => { moves.push(target); return ctx.OK; };
+    creep.rangedAttack = target => { attacks.push(["ranged", target?.id]); return ctx.OK; };
+    creep.rangedMassAttack = () => { attacks.push(["mass"]); return ctx.OK; };
+    creep.attack = target => { attacks.push(["melee", target?.id]); return ctx.OK; };
+    return { ctx, creep, focus, flag, rival, attacks, moves };
 }
 
 {
@@ -102,6 +153,32 @@ function makeFlag({ name = "raL1_E59S38_1", memory = {} } = {}) {
     const codeOnly = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
     assert.ok(/if \(pro\.expireDeadTeamFlag\(flag\)\) return;/.test(codeOnly),
         "execSpawn 开头必须挂这道清理");
+}
+
+{
+    // Shared focus owns the attack intent; the existing local rival must not
+    // get a second ranged/mass/melee attack from the legacy path.
+    const focus = { id: "shared-focus", pos: { x: 12, y: 10, roomName: "battle" } };
+    const f = makeCombatFixture({ focus });
+    f.creep.raL1();
+    assert.deepEqual(f.attacks, [["ranged", "shared-focus"]]);
+}
+
+{
+    // Shared combat must not replace the mission's movement when the creep is
+    // still travelling through another room.
+    const focus = { id: "shared-focus", pos: { x: 12, y: 10, roomName: "battle" } };
+    const f = makeCombatFixture({ currentRoom: "battle", flagRoom: "mission", focus });
+    f.creep.raL1();
+    assert.deepEqual(f.attacks, [["ranged", "shared-focus"]]);
+    assert.deepEqual(f.moves, [f.flag.pos]);
+}
+
+{
+    // With no shared volley, the legacy single-target ranged shot still fires.
+    const f = makeCombatFixture({ rivalRange: 3 });
+    f.creep.raL1();
+    assert.deepEqual(f.attacks, [["ranged", "rival"]]);
 }
 
 console.log("raL1 dead-team flag checks passed");

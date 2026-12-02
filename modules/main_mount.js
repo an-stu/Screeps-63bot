@@ -39,7 +39,7 @@ global.isCpuFeatureEnabled = name => {
 // the online cross-shard feature gate is temporarily disabled.
 global.LOCAL_SHARD_NAME = Game.shard.name
 global.RUNTIME_PROFILE = {
-    version: "0.78.474",
+    version: "0.78.475",
     uploadedModules: 80,
     restoredSnapshotModules: 69,
     intentionallyExcluded: []
@@ -131,6 +131,7 @@ require('strategy_powerBank');
 require('strategy_GCLRoom');
 require('strategy_atkL2');
 require('strategy_defenserHighWay');
+require('strategy_raLCombat');
 require('team_raL1');
 require('strategy_raL6');
 

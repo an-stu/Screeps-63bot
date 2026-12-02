@@ -1,4 +1,4 @@
-// Two-post keeper; never send or fight the first member alone.
+// Each flag owns one keeper. One post can fire alone; both posts coordinate.
 const CONTROL = "W31N51";
 const SOURCE_SHARD = "shard3";
 const TARGET_SHARD = "shard2";
@@ -73,8 +73,15 @@ const rally = (c,task) => {
     if(c.pos.x!==x||c.pos.y!==3)
         c.moveTo(position(STAGE,x,3),{range:0,maxRooms:1,reusePath:10,maxOps:600});
 };
-const atRally = (c,s) => c?.room.name===STAGE && c.pos.x===(s===1?11:12) && c.pos.y===3;
+const atPost = (c,p) => c?.room.name===POST && p && c.pos.x===p.x && c.pos.y===p.y;
 const goPost = (c,p) => c.moveTo(position(POST,p.x,p.y),{range:0,maxRooms:1,reusePath:5,maxOps:600});
+const retire = (c,home) => {
+    const room=Game.rooms[home];
+    if(!owned(room)||!room.spawn?.length) return false;
+    c.memory.roomName=home;
+    c.popTask().addTask(UtilsTask.taskData("recycleCreep"));
+    return true;
+};
 
 const pro = {
     parseFlag,
@@ -123,7 +130,8 @@ const pro = {
             const f=Game.flags[NAME+slot];
             if(f&&parseFlag(f)===slot) flags[slot]={name:f.name,x:f.pos.x,y:f.pos.y,ttl:0};
         }
-        const open=!!(flags[1]&&flags[2])&&goalOpen();
+        const posts=Object.values(flags);
+        const open=posts.length>0&&goalOpen();
         if(flags[1]||flags[2]) for(const c of Object.values(Game.creeps)) {
             const t=taskOf(c);
             if(t?.taskName===TASK && flags[t.slot]?.name===t.flagName && fullyBoosted(c)) groups[t.slot].push(c);
@@ -143,15 +151,11 @@ const pro = {
             // the handoff, so the source does not spawn it a second time.
             flags[slot].arrived=ready.map(e=>e.name).slice(0,3);
         }
-        let pairOpen=false;
-        if(open&&flags[2]&&members[1]&&members[2]) {
-            const a=members[1],b=members[2], key=a.name+":"+b.name;
-            pairOpen=Memory.raL6KeeperPair===key
-                || (atRally(a,1)&&atRally(b,2)&&a.hits===a.hitsMax&&b.hits===b.hitsMax);
-            if(pairOpen) Memory.raL6KeeperPair=key;
-        }
-        if(!pairOpen) delete Memory.raL6KeeperPair;
-        return Game._raL6View={flags,members,open,pairOpen};
+        const ready=open&&Object.keys(flags).every(s=>atPost(members[s],flags[s]));
+        // Record both actual occupants only when two posts are configured and ready.
+        if(ready&&posts.length===2) Memory.raL6KeeperPair=members[1].name+":"+members[2].name;
+        else delete Memory.raL6KeeperPair;
+        return Game._raL6View={flags,members,open};
     },
     publishPlan() {
         if(Game.shard.name!==TARGET_SHARD) return;
@@ -165,15 +169,15 @@ const pro = {
     sourcePlan() { return ManagerCrossShard.shardData?.[TARGET_SHARD]?._raL6Keeper; },
     authorized(plan,slot) {
         return (slot===1||slot===2)&&fresh(plan)&&plan.open===true
-            && exactPost(1,plan.slots?.[1])&&exactPost(2,plan.slots?.[2]);
+            && exactPost(slot,plan.slots?.[slot]);
     },
     ensure(plan) {
-        if(Game.shard.name!==SOURCE_SHARD||!this.authorized(plan,1)) return;
+        if(Game.shard.name!==SOURCE_SHARD||!fresh(plan)||plan.open!==true) return;
         const room=Game.rooms[SOURCE];
         if(!owned(room)||(room.controller?.level??room.level)!==8) return;
         const state=Memory.raL6KeeperSource ||= {};
         for(const slot of [1,2]) {
-            if(!this.authorized(plan,slot)) continue;
+            if(!this.authorized(plan,slot)) { delete state[slot]; continue; }
             const dst=plan.slots[slot], entry=state[slot];
             if(entry && inSpawn(entry.name)) { delete entry.missingSince; continue; }
             if(entry && dst.member!==entry.name) {
@@ -210,8 +214,17 @@ const pro = {
             && this.authorized(this.sourcePlan(),slot)
             && portal.destination?.shard===TARGET_SHARD && portal.destination?.room===PORTAL;
     },
+    isPosted(c) {
+        if(Game.shard.name!==TARGET_SHARD||c.room.name!==POST) return false;
+        const v=this.destinationView(), t=taskOf(c);
+        return v.open&&v.members[t?.slot]===c&&atPost(c,v.flags[t.slot]);
+    },
+    canShoot(c,target,enemies) {
+        return hostile(target)&&!shielded(target)&&range(c.pos,target.pos)<=3
+            && !enemies.some(e=>e!==target&&hostile(e)&&range(c.pos,e.pos)<=3);
+    },
     defend(c,t) {
-        c.heal(c); // include full HP: cover damage dealt in this same tick
+        if(!this.isPosted(c)||!global.RaLCombat?.healAlly(c)) c.heal(c); // also at full HP under threat
         const here=c.room.name;
         if(!fullyBoosted(c)) {
             if(Game.shard.name===SOURCE_SHARD && here===SOURCE && !c.spawning) {
@@ -225,7 +238,11 @@ const pro = {
             return;
         }
         if(Game.shard.name===SOURCE_SHARD) {
-            if(!this.authorized(this.sourcePlan(),t.slot)) return;
+            const plan=this.sourcePlan();
+            if(!this.authorized(plan,t.slot)) {
+                if(fresh(plan)&&!plan.slots?.[t.slot]&&POSTS[t.slot]&&t.flagName===NAME+t.slot) retire(c,SOURCE);
+                return;
+            }
             const i=ROUTE.indexOf(here);
             if(i>=0&&i<ROUTE.length-1) return travel(c,ROUTE[i+1],t);
             if(here===PORTAL) c.addTask(UtilsTask.taskData("moveCrossShardByPath",undefined,{
@@ -236,28 +253,16 @@ const pro = {
         }
         if(Game.shard.name!==TARGET_SHARD) return;
         const v=this.destinationView(), p=v.flags[t.slot];
+        if(!p&&POSTS[t.slot]&&t.flagName===NAME+t.slot&&!Game.flags[t.flagName]&&retire(c,CONTROL)) return;
         if(here===PORTAL) { if(v.open) travel(c,STAGE,t); return; }
         if(here!==STAGE&&here!==POST) return;
-        if(!v.open || !v.pairOpen || !p || t.flagName!==p.name || v.members[t.slot]!==c)
+        if(!v.open || !p || t.flagName!==p.name || v.members[t.slot]!==c)
             return rally(c,t);
         if(here===STAGE) return travel(c,POST,t);
-        const at = (member,post) => member?.room.name===POST && member.pos.x===post.x && member.pos.y===post.y;
-        const other=t.slot===1?2:1;
-        const partner=v.members[other], partnerPost=v.flags[other];
-        if(!at(c,p)) {
-            if(c.pos.y===49 || (partner.room.name===POST && range(c.pos,p)+2>=range(partner.pos,partnerPost)))
-                return goPost(c,p);
-            return;
-        }
-        if(!at(partner,partnerPost)) return;
-        if(v.focus===undefined) {
-            const armed=c.room.find(FIND_HOSTILE_CREEPS).filter(e=>hostile(e)
-                && (range(e.pos,v.flags[1])<=3||range(e.pos,v.flags[2])<=3));
-            v.focus=armed.length===1&&!shielded(armed[0])
-                && range(armed[0].pos,v.flags[1])<=3
-                && range(armed[0].pos,v.flags[2])<=3 ? armed[0] : null;
-        }
-        if(v.focus) c.rangedAttack(v.focus);
+        if(!atPost(c,p)) return goPost(c,p);
+        const enemies=global.RaLCombat?.hostiles(c.room)??c.room.find(FIND_HOSTILE_CREEPS);
+        const focus=global.RaLCombat?.focus(c)??enemies.find(e=>this.canShoot(c,e,enemies));
+        if(focus) c.rangedAttack(focus);
     },
 };
 

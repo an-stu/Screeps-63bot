@@ -74,9 +74,20 @@ Creep.prototype.raL1=function () {
         return;
     }
     if(flag&&flag.memory.roundRoom)funChangePos(flag,this);
+    const focus=global.RaLCombat?.focus(this);
+    // Only the attack intent is shared. The flag, movement, and retreat below
+    // still run independently; don't emit a competing mass-attack intent.
+    const focusShot=focus&&this.body.some(p=>p.type===RANGED_ATTACK&&p.hits>0)
+        &&this.rangedAttack(focus)===OK;
+    const focusStrike=focus&&!focusShot&&this.body.some(p=>p.type===ATTACK&&p.hits>0)
+        &&this.attack(focus)===OK;
+    const shoot=target=>focusShot ? OK : this.rangedAttack(target);
+    const splash=()=>focusShot ? OK : this.rangedMassAttack();
+    const strike=target=>focusStrike ? OK : this.attack(target);
     // let inner=pos=> pos.x>=2&&pos.x<=48&&pos.y>=2&&pos.y<=48;
     this.atk=function(){
         let forcedTarget = Game.getObjectById(raL1Target);
+        if(forcedTarget?.pos?.roomName!==this.room.name) forcedTarget=undefined;
         let cachedTarget = this.memory.raL1TargetUntil >= Game.time ? Game.getObjectById(this.memory.raL1TargetId) : undefined;
         if(cachedTarget && cachedTarget.pos.roomName != this.room.name)cachedTarget = undefined;
         let em=forcedTarget || cachedTarget;//this.pos.findClosestByPath(FIND_HOSTILE_CREEPS);//
@@ -134,31 +145,31 @@ Creep.prototype.raL1=function () {
             if(this.pos.isNearTo(em)&&(em.pos.coverRampart()||em.owner)){
                 let em1 = this.pos.findInRange(FIND_HOSTILE_CREEPS,3,{filter:e=>!e.pos.coverRampart()&&!this.pos.isNearTo(e)}).head();// 找附近的爬
                 // if(!em1)em1 = this.pos.findInRange(FIND_STRUCTURES,3,{filter:e=>e.hits<=25000&&!e.owner&&!e.pos.coverRampart()}).head();// 没事就找建筑打
-                if(em1) this.rangedAttack(em1)
-                else this.rangedMassAttack()
-            }else if(this.rangedAttack(em)==ERR_NOT_IN_RANGE){//||!inner(this.pos)
+                if(em1) shoot(em1)
+                else splash()
+            }else if(shoot(em)==ERR_NOT_IN_RANGE){//||!inner(this.pos)
                 // this.rangedMassAttack()
                 // if (em) this.moveTo(em)
                 if(this.room.controller&&this.room.controller.owner&&!this.room.my){
                     em= this.pos.findClosestByRange(FIND_STRUCTURES,{filter:e=>e.hits})
-                    this.rangedAttack(em)
+                    shoot(em)
                 }
             }
             let em1 = this.pos.findInRange(FIND_HOSTILE_CREEPS,3,{filter:e=>!e.pos.coverRampart()&&!this.pos.isNearTo(e)}).head();// 找附近的爬
-            if(em1) this.rangedAttack(em1)
+            if(em1) shoot(em1)
         } else if(isHostileCreep){
             // Logger.log("TeamRaL1", em.id);
             this.moveTo(em);
-            if(this.pos.isNearTo(em)&& em && em.body && this.body.find(e=>e.type==RANGED_ATTACK)) {this.rangedMassAttack()}
-            else if (this.pos.isNearTo(em)&& em && em.body && this.body.find(e=>e.type==ATTACK)) {this.attack(em)}
-            else if(this.rangedAttack(em)==ERR_NOT_IN_RANGE){//||!inner(this.pos)
+            if(this.pos.isNearTo(em)&& em && em.body && this.body.find(e=>e.type==RANGED_ATTACK)) {splash()}
+            else if (this.pos.isNearTo(em)&& em && em.body && this.body.find(e=>e.type==ATTACK)) {strike(em)}
+            else if(shoot(em)==ERR_NOT_IN_RANGE){//||!inner(this.pos)
                 // this.rangedMassAttack()
                 if(this.room.controller&&this.room.controller.owner&&!this.room.my){
                     em= this.pos.findClosestByRange(FIND_STRUCTURES,{filter:e=>e.hits})
-                    this.rangedAttack(em)
+                    shoot(em)
                 }
                 else if (this.pos.isNearTo(em)&&em.structureType!=STRUCTURE_WALL&&em.structureType!=STRUCTURE_ROAD&&em.structureType!=STRUCTURE_CONTAINER) {
-                    this.rangedMassAttack()
+                    splash()
                 }
             }
             // if(this.pos.inRangeTo(em,2)){
@@ -168,8 +179,8 @@ Creep.prototype.raL1=function () {
             //     // log(code,PathFinder.search(this.pos,em,{flee:true}))
             // }
         }else if(em){
-            if(this.rangedAttack(em)==ERR_NOT_IN_RANGE){//||!inner(this.pos)
-                this.rangedMassAttack()
+            if(shoot(em)==ERR_NOT_IN_RANGE){//||!inner(this.pos)
+                splash()
             }
             if(!this.pos.inRangeTo(em,1)){
                 this.moveTo(em)
@@ -182,7 +193,8 @@ Creep.prototype.raL1=function () {
             if(exit)this.moveTo(exit);
         }
     };
-    if (this.body.find(e=>e.type==HEAL) && (this.hits < this.hitsMax || !this.body.find(e=>e.type==ATTACK)))
+    if (!global.RaLCombat?.healAlly(this) && this.body.find(e=>e.type==HEAL)
+        && (this.hits < this.hitsMax || !this.body.find(e=>e.type==ATTACK)))
     this.heal(this);
 
     // let attackHostile = this.pos.findInRange(FIND_HOSTILE_CREEPS,3).find(e=>e.body.find(t=>t.boost == "XUH2O"))
@@ -220,7 +232,7 @@ Creep.prototype.raL1=function () {
             let exit=this.pos.findClosestByPath(FIND_EXIT);
             this.moveTo(exit);
 
-            this.rangedMassAttack();
+            splash();
             if(flag.name.indexOf("_skip")>=0) {
                 if (this.pos.roomName == "E24N3") flag.setPositionNextTick(new RoomPosition( 8, 48, "E28N5"))
                 if (this.pos.roomName == "E28N5") flag.setPositionNextTick(new RoomPosition(39, 34, "E25N1"))
@@ -231,7 +243,7 @@ Creep.prototype.raL1=function () {
                 em.range = this.pos.getRangeTo(em)+1
                 let path = PathFinder.search(this.pos,em,{flee:true}).path;
                 this.moveByPath(path)
-                this.rangedAttack(em)
+                shoot(em)
 
                 let exit=this.pos.findClosestByPath(FIND_EXIT);
                 if(exit&&this.pos.isNearTo(exit)&&this.pos.isNearTo(em))this.moveTo(exit);
@@ -243,11 +255,11 @@ Creep.prototype.raL1=function () {
     this.atkOutRoom=function () {
         let creeps = this.pos.findInRange(FIND_HOSTILE_CREEPS,1);
         if (creeps.length) {
-            return this.rangedMassAttack();
+            return splash();
         }
         creeps = this.pos.findInRange(FIND_HOSTILE_CREEPS,3);
         if(creeps.length){
-            this.rangedAttack(creeps.maxBy(e=>-e.hits));
+            shoot(creeps.maxBy(e=>-e.hits));
         }
     }
 
