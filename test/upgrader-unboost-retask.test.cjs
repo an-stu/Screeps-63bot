@@ -13,9 +13,13 @@
  * 实测症状：控制器 586,826 连续 ~330 tick 不动、upgrader 停在 (41,7)
  * 紧邻 lab (41,6)、距控制器 (9,7) 32 格、store 0、`memory.tasks` 恒 []。
  * 用户 2026-10-19 明确「在位的爬必须干活」⇒ 卸完必须把升级任务还回去。
+ * 2026-11-30 曾改成「卸完直接自杀」，2026-12-02 用户定稿：
+ * 按 pathTime×1.5+30 提前卸强化；卸完剩余寿命 > pathTime 就回控制器继续
+ * 升级，否则（≤ pathTime，连回岗的路都不够）在 lab 旁自杀。
  *
  * 这里验：
- *   ① 卸强化完成后，upgrader 的任务栈里重新出现 upgradeKeeper，且重新登记到站点
+ *   ① 卸强化完成后，寿命够的 upgrader 任务栈里重新出现 upgradeKeeper，
+ *      且重新登记到站点；寿命 ≤ pathTime 的直接自杀
  *   ② 负对照：同状态的 carrier 不加任务（别人的活儿有各自的 manager）
  *   ③ 负对照：ttl 已到 0 的 upgrader 不加任务（没必要）
  *   ④ 负对照：任务栈非空时不动（不许覆盖已有任务）
@@ -121,16 +125,34 @@ function mkCreep(opts) {
 
 const unboostTask = { taskName: "UnboostCreepBodyPart", id: "cnt1" };
 
-// ① upgrader 卸完强化 → 直接自杀（用户 2026-11-30）
+// ① upgrader 卸完强化：寿命 > pathTime → 回控制器继续升级；否则自杀
 retaskCalls = 0;
 {
     const container = {id:"cnt1"};
     const creep = mkCreep({ role: "upgrader", tasks: [unboostTask], container });
     creep.UnboostCreepBodyPart();
-    assert.equal(creep.dead, true, "卸干净后 upgrader 必须自杀");
-    assert.equal(creep.memory.tasks.length, 0, "自杀前弹出卸强化任务");
-    assert.equal(creep.registered, false);
-    assert.equal(retaskCalls, 0);
+    assert.equal(creep.dead, undefined, "寿命够（无 pathTime ⇒ 兜底 0）不能自杀");
+    assert.equal(creep.memory.tasks.length, 1, "卸完必须补回升级任务");
+    assert.equal(creep.memory.tasks[0].taskName, "upgradeKeeper");
+    assert.equal(creep.registered, true, "补任务后重新登记到升级站点");
+    assert.equal(retaskCalls, 1);
+    assert.equal(creep.executed, 1, "补完任务本 tick 就继续执行");
+
+    // pathTime=150、ttl=120 ⇒ 卸完连回岗的路都不够，直接自杀
+    const short = mkCreep({ role: "upgrader", tasks: [unboostTask], container });
+    short.room.memory.stationUpgrade = {pathTime: 150};
+    short.UnboostCreepBodyPart();
+    assert.equal(short.dead, true, "寿命 ≤ pathTime 必须自杀");
+    assert.equal(short.memory.tasks.length, 0);
+    assert.equal(short.registered, false);
+    assert.equal(short.executed, 0);
+
+    // 寿命恰好超过 pathTime 1 tick ⇒ 回岗继续升级
+    const edge = mkCreep({ role: "upgrader", tasks: [unboostTask], container, ttl: 151 });
+    edge.room.memory.stationUpgrade = {pathTime: 150};
+    edge.UnboostCreepBodyPart();
+    assert.equal(edge.dead, undefined, "ttl 151 > pathTime 150 不能自杀");
+    assert.equal(edge.memory.tasks[0].taskName, "upgradeKeeper");
 }
 
 // Re-enter the real upgrade handler, not the existing execLastTask stub.
@@ -173,37 +195,11 @@ retaskCalls = 0;
     assert.equal(lostContainer.memory.needUnboost,1,"absence of the container is not successful unboost");
     assert.equal(lostContainer.memory.tasks.at(-1).taskName,"upgradeKeeper");
 
-    // No-container fallback keeps pathTime×1.5, then gets the shared +20 exactly once.
-    // pathTime=20 => lead=50: strict `<` waits at 50 and attempts at 49 (even if no task exists).
-    ctx.StationLab.generatorUnboostTask = () => { scheduled++; return []; };
-    const prepareNoContainer = ttl => {
-        const c = prepare([{taskName:"upgradeKeeper"}], [{type:"work",boost:"GH"}]);
-        c.room.memory.stationUpgrade.pathTime = 20;
-        c.ticksToLive = ttl;
-        c.pos = {isEqualTo:()=>false,findInRange:()=>({head:()=>undefined})};
-        return c;
-    };
-    const fallbackAtThreshold = prepareNoContainer(50);
-    scheduled = 0;
-    fallbackAtThreshold.execLastTask();
-    assert.equal(scheduled,0,"no-container pathTime 20 plus 20-tick buffer waits at TTL 50");
-    assert.equal(fallbackAtThreshold.memory.unboostCheck,undefined);
-    const fallbackInside = prepareNoContainer(49);
-    scheduled = 0;
-    fallbackInside.execLastTask();
-    assert.equal(scheduled,1,"fallback begins one unboost attempt at TTL 49");
-    assert.equal(fallbackInside.memory.unboostCheck,true,"an empty generator result must not loop");
-    assert.equal(fallbackInside.memory.tasks.at(-1).taskName,"upgradeKeeper");
-    ctx.StationLab.generatorUnboostTask = () => { scheduled++; return [unboostTask]; };
-
-    // E34S29-like：当前位置到 unboost 容器 14 格，lead=ceil(14×1.5)+20=41。
-    ctx.Game.getObjectById = id => id === "cnt9"
-        ? {id:"cnt9", pos:{x:5, y:5, roomName:"W26N58"}} : null;
-    ctx.StationLab.getUnboostContainer = room => ctx.Game.getObjectById(room.memory.stationUpgrade.unboostContainer);
-    const prepareNearUnboostContainer = (energy, range = 14) => {
+    // 用户定稿：门槛 = pathTime×1.5 + 30（pathTime 170 ⇒ 285）。严格 `<`。
+    const preparePathTime = (energy, pathTime = 170) => {
         const c = prepare([{taskName:"upgradeKeeper"}], [{type:"work", boost:"GH"}]);
-        c.room.memory.stationUpgrade.unboostContainer = "cnt9";
-        c.pos = {x:5, y:5, roomName:"W26N58", inRangeTo:()=>true, getRangeTo:()=>range};
+        c.room.memory.stationUpgrade.pathTime = pathTime;
+        c.pos = {x:5, y:5, roomName:"W26N58", inRangeTo:()=>true};
         c.lastTaskObj = () => ({id:"ctrl", pos:{x:5, y:5, roomName:"W26N58"}});
         c.store = {energy, getUsedCapacity:()=>0};
         // Observe dispatch without invoking the lab's movement/intent implementation.
@@ -211,44 +207,42 @@ retaskCalls = 0;
         return c;
     };
 
-    // Strict `<`: at TTL 41 the creep must keep its upgrade task and not schedule unboost.
-    const atThreshold = prepareNearUnboostContainer(0);
-    atThreshold.ticksToLive = 41;
+    const atThreshold = preparePathTime(0);
+    atThreshold.ticksToLive = 285;
     scheduled = 0;
     atThreshold.execLastTask();
-    assert.equal(scheduled, 0, "TTL equal to the 41-tick lead must not schedule unboost");
+    assert.equal(scheduled, 0, "TTL 等于 pathTime×1.5+30 时不派卸强化");
     assert.equal(atThreshold.memory.unboostCheck, undefined);
     assert.equal(atThreshold.memory.tasks.at(-1).taskName, "upgradeKeeper");
 
-    // One tick inside the lead with an empty load schedules and dispatches the unboost task.
-    const empty = prepareNearUnboostContainer(0);
-    empty.ticksToLive = 40;
+    const empty = preparePathTime(0);
+    empty.ticksToLive = 284;
     scheduled = 0;
     empty.execLastTask();
-    assert.equal(scheduled, 1, "TTL 40 at range 14 must schedule unboost");
+    assert.equal(scheduled, 1, "TTL 低于 pathTime×1.5+30 时派卸强化");
     assert.equal(empty.memory.unboostCheck, true);
     assert.equal(empty.memory.tasks.at(-1), unboostTask);
     assert.equal(empty.unboostDispatched, true, "the scheduled task must be dispatched this tick");
 
-    // At 2 tiles, ceil(2×1.5)+20=23: one tick later is inside the lead.
-    const twoTileAtThreshold = prepareNearUnboostContainer(0, 2);
-    twoTileAtThreshold.ticksToLive = 23;
+    // 短周期房按自己的 pathTime：pathTime 20 ⇒ 门槛 60。
+    const shortAtThreshold = preparePathTime(0, 20);
+    shortAtThreshold.ticksToLive = 60;
     scheduled = 0;
-    twoTileAtThreshold.execLastTask();
-    assert.equal(scheduled, 0, "range 2 must not schedule at TTL 23");
-    assert.equal(twoTileAtThreshold.memory.unboostCheck, undefined);
-    const twoTileInside = prepareNearUnboostContainer(0, 2);
-    twoTileInside.ticksToLive = 22;
+    shortAtThreshold.execLastTask();
+    assert.equal(scheduled, 0, "pathTime 20 的房间 TTL 60 不派卸强化");
+    assert.equal(shortAtThreshold.memory.unboostCheck, undefined);
+    const shortInside = preparePathTime(0, 20);
+    shortInside.ticksToLive = 59;
     scheduled = 0;
-    twoTileInside.execLastTask();
-    assert.equal(scheduled, 1, "range 2 must schedule at TTL 22");
-    assert.equal(twoTileInside.memory.tasks.at(-1), unboostTask);
+    shortInside.execLastTask();
+    assert.equal(scheduled, 1, "pathTime 20 的房间 TTL 59 派卸强化");
+    assert.equal(shortInside.memory.tasks.at(-1), unboostTask);
 
     // At the same threshold, carried energy is spent on upgrading before unboost is scheduled.
-    const spend = prepareNearUnboostContainer(50);
+    const spend = preparePathTime(50);
     let upgraded = 0;
     spend.upgradeController = () => { upgraded++; };
-    spend.ticksToLive = 40;
+    spend.ticksToLive = 284;
     scheduled = 0;
     spend.execLastTask();
     assert.equal(upgraded, 1, "到阈值时应先把手里能量 upgrade 掉");
@@ -402,25 +396,25 @@ retaskCalls = 0;
         "兜底必须早于「容器和 link 都没了」的早退，否则那种房里救不到人");
 }
 
-// ⑧ 卸强化提前量：按当前位置到 unboost 容器的距离算，不能再用 pathTime×1.5。
-// E34S29-like 的 14 格距离阈值为 ceil(14×1.5)+20=41。
+// ⑧ 卸强化提前量：pathTime×1.5 + 30；卸完后 TTL ≤ pathTime 才自杀，
+//    否则回岗继续升级。
 {
     const upRaw = fs.readFileSync(path.join(root, "modules", "station_upgrade.js"), "utf8")
         .replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
-    assert.ok(upRaw.includes("StationLab.getUnboostContainer"), "必须读取 unboost 容器位置");
-    assert.ok(/Math\.max\(\s*1\s*,\s*Math\.ceil\(range\s*\*\s*1\.5\)\s*\)/.test(upRaw),
-        "有容器时基础提前量必须为 max(1, ceil(距离×1.5))");
-    assert.ok(/unboostLead\s*=\s*\(ms\.pathTime\s*\|\|\s*0\)\s*\*\s*1\.5/.test(upRaw),
-        "没有 unboost 容器时必须保留 pathTime×1.5 fallback");
-    const sharedBuffer = upRaw.indexOf("unboostLead += 20");
-    const thresholdGate = upRaw.indexOf("this.ticksToLive < unboostLead");
-    assert.ok(sharedBuffer > 0 && sharedBuffer < thresholdGate,
-        "+20 must be applied once after either lead calculation and before the strict TTL gate");
-    assert.equal((upRaw.match(/unboostLead\s*\+=\s*20/g) || []).length, 1,
-        "+20 must be shared and applied exactly once");
-    assert.ok(upRaw.includes("this.ticksToLive < unboostLead"), "门槛必须使用 unboostLead");
-    assert.ok(!/ticksToLive < \(ms\.pathTime \|\| 0\) \* 1\.5/.test(upRaw),
-        "负对照：不得再用 pathTime×1.5 作为卸强化门槛");
+    assert.ok(/this\.ticksToLive < \(ms\.pathTime \|\| 0\) \* 1\.5 \+ 30/.test(upRaw),
+        "卸强化门槛必须为 pathTime×1.5 + 30");
+    assert.ok(!upRaw.includes("unboostLead") && !upRaw.includes("getUnboostContainer"),
+        "距离制 unboostLead / 容器距离提前量必须移除");
+    const labRaw = fs.readFileSync(path.join(root, "modules", "station_lab.js"), "utf8")
+        .replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
+    assert.ok(/this\.ticksToLive <= pathTime/.test(labRaw),
+        "自杀必须以剩余寿命 ≤ pathTime 为条件");
+    assert.equal((labRaw.match(/this\.suicide\(\)/g) || []).length, 1,
+        "卸强化完成处只允许一条自杀分支");
+    assert.ok(labRaw.indexOf("this.ticksToLive <= pathTime") < labRaw.indexOf("this.suicide()"),
+        "先判断剩余寿命再自杀");
+    assert.ok(labRaw.includes("StationUpgrade.generatorUpgradeKeeperTask(mainRoom)"),
+        "寿命够的卸完必须补回升级任务继续干活");
 }
 
 console.log("upgrader-unboost-retask: passed");

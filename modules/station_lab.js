@@ -192,22 +192,23 @@ Creep.prototype.UnboostCreepBodyPart = function () {
         }
     }else{
         this.popTask();
+        let mainRoom = this.mainRoom();
         if (this.memory.role === "upgrader") {
             // Reconcile legacy in-flight tasks too. If the container vanished,
             // boosts still on the body must not be counted as recovered.
             this.memory.needUnboost = needUnboost;
             this.memory.unboostCheck = true;
-            // 用户 2026-11-30：卸强化完成后直接自杀，不再回控制器继续升级。
-            // 只有 needUnboost === 0 才是真正卸干净；没有容器/ lab 时仍按
-            // 原逻辑保留升级任务，避免「卸不了还自尽」。
-            if (needUnboost === 0 && container) {
+            let pathTime = mainRoom && mainRoom.memory.stationUpgrade
+                ? (mainRoom.memory.stationUpgrade.pathTime || 0) : 0;
+            // 用户 2026-12-02：卸完后剩余寿命还超过 pathTime（够跑回控制器继续
+            // 干活）就补回升级任务回去升级；否则直接自杀，别在 lab 旁白站。
+            if (needUnboost === 0 && container && this.ticksToLive <= pathTime) {
                 this.suicide();
                 return;
             }
         }
-        // 没有卸强化容器 / 容器被拆时这个爬根本卸不了，保留升级任务继续干活；
-        // 卸干净的情况上面已经自杀返回。
-        let mainRoom = this.mainRoom();
+        // 卸强化会把 upgrader 的**唯一一条**任务（`upgradeKeeper`）弹掉；卸干净
+        // 且寿命够、或 `!container`（卸不了）时，都要把升级任务补回继续干活。
         if (this.memory.role == "upgrader"
             && this.ticksToLive > 0
             && this.memory.tasks && !this.memory.tasks.length
