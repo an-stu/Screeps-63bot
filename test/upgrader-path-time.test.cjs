@@ -7,7 +7,7 @@
  *
  * 这里验：
  *   ① 有 boostDoneTime：pathTime = 到岗 − boost 完成
- *   ② 无 boostDoneTime（没打过强化）：pathTime 保持默认/上次实测值，不写出壳口径
+ *   ② 无 boostDoneTime（没打过强化）：pathTime = 到岗 − 出壳（spawnTime）
  *   ③ Math.max(1, …) 夹住 0（boost 与到岗同一 tick）
  *   ④ 负对照：station 记忆缺失时不写、不抛
  *   ⑤ spawnTime 重锚仍按出壳→到岗全程（hatchLead），RCL8 换代语义不变
@@ -59,22 +59,15 @@ sandbox.Memory.rooms.W = {stationUpgrade: {spawnTime: 100}};
     assert.equal(data.spawnTime, -20, "spawnTime 重锚保持出壳全程口径");
 }
 
-// ② 没打过强化：pathTime 保持默认/上次实测值（用户 2026-12-02：默认时间就行）
+// ② 没打过强化：pathTime = 到岗 − 出壳（spawnTime）
 sandbox.Game.time = 160;
 sandbox.Memory.rooms.W = {stationUpgrade: {spawnTime: 100, pathTime: 77}};
 {
     const creep = mkCreep({memory: {}});
     proto.concatStationUpgrade.call(creep);
     const data = sandbox.Memory.rooms.W.stationUpgrade;
-    assert.equal(data.pathTime, 77, "无 boost 不得用出壳口径覆写 pathTime");
+    assert.equal(data.pathTime, 60, "无 boost 时必须写出壳→到岗时间");
     assert.equal(data.spawnTime, -20, "spawnTime 重锚不受影响");
-}
-
-// ②-b 默认值：房间从没测过（pathTime 缺失）时保持缺失，门槛走 (0×1.5+30) 默认
-sandbox.Memory.rooms.W = {stationUpgrade: {spawnTime: 100}};
-{
-    proto.concatStationUpgrade.call(mkCreep({memory: {}}));
-    assert.equal(sandbox.Memory.rooms.W.stationUpgrade.pathTime, undefined);
 }
 
 // ③ boost 与到岗同一 tick ⇒ 夹到 1，不写 0（0 会让卸强化门槛退化成固定 30）
@@ -98,11 +91,9 @@ sandbox.Memory.rooms.W = {stationUpgrade: {spawnTime: 90}};
 // ⑤ 源码断言
 {
     const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
-    assert.ok(code.includes("if (this.memory.boostDoneTime)") &&
-        code.includes("data[\"pathTime\"] = Math.max(1, Game.time - this.memory.boostDoneTime)"),
-        "concatStationUpgrade 只在 boostDoneTime 存在时写 pathTime");
-    assert.ok(!/pathTime\s*=\s*Math\.max\(1,\s*Game\.time - (data\["spawnTime"\]|start)\)/.test(code),
-        "负对照：不得再用出壳时间写 pathTime");
+    assert.ok(code.includes("let start = this.memory.boostDoneTime || data[\"spawnTime\"]") &&
+        code.includes("data[\"pathTime\"] = Math.max(1, Game.time - start)"),
+        "pathTime 起点必须是 boostDoneTime，缺省回退到出壳时间");
     assert.ok(/data\["spawnTime"\] -= hatchLead \+ this\.body\.length \* 3/.test(code),
         "spawnTime 重锚必须用出壳全程 hatchLead");
     const lab = fs.readFileSync(path.join(root, "modules", "station_lab.js"), "utf8")

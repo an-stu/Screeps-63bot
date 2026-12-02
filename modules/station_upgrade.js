@@ -127,14 +127,13 @@ Creep.prototype.concatStationUpgrade = function () {
     if (rm && rm[pro.stationName] && rm[pro.stationName]["spawnTime"]) {
         let data = rm[pro.stationName];
         // 用户 2026-12-02：pathTime = boost 完成 → 首次到岗，首程去 lab 的
-        // 路程/等待不参与；没打过强化的爬不写 pathTime，沿用默认/上次实测值。
+        // 路程/等待不参与；没打过强化的爬直接写出壳 → 首次到岗的时间。
         // 这里坚持**实测**而不是 PathFinder：50×50 寻路一次 0.2~2 CPU，且
         // 15 MOVE/50 部件在沼泽只有 ~0.17 格/tick，路径格数换不成真实用时。
         // spawnTime 的重锚仍用出壳→到岗全程（hatchLead），RCL8 换代语义不变。
         let hatchLead = Game.time - data["spawnTime"];
-        if (this.memory.boostDoneTime) {
-            data["pathTime"] = Math.max(1, Game.time - this.memory.boostDoneTime);
-        }
+        let start = this.memory.boostDoneTime || data["spawnTime"];
+        data["pathTime"] = Math.max(1, Game.time - start);
         data["spawnTime"] -= hatchLead + this.body.length * 3;
     }
 };

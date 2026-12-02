@@ -37,12 +37,12 @@
   pathTime。现在 `boostCreepBodyPart` 在完成/过期两条 pop 路径都记录
   `memory.boostDoneTime = Game.time`，`concatStationUpgrade` 只在这种爬首次
   到岗时写 `pathTime = 到岗 − boost 完成`。
-- 不打强化的 upgrader 不再写出壳口径（会把出行 lab 的路混进来），pathTime
-  沿用默认/上次实测值（缺失时卸强化门槛走 `0×1.5+30 = 30`）。
+- 不打强化的 upgrader 直接写「出壳 → 首次到岗」的时间（spawnTime 口径），
+  两者都只测一次减法，不用 PathFinder。
 - `spawnTime` 的重锚仍按出壳→到岗全程（hatchLead），RCL8 换代提前量语义不变。
 - 为什么不直接算路径：50×50 PathFinder 一次 0.2~2 CPU；且 15 MOVE/50 部件
   在沼泽只有 ~0.17 格/tick，路径格数换不成真实用时。每只爬一次减法更准也更省。
-- 回归：新增 `upgrader-path-time`（boost 起点、无 boost 不覆写、同 tick 夹 1、
+- 回归：新增 `upgrader-path-time`（boost 起点、无 boost 写出壳口径、同 tick 夹 1、
   记忆缺失负对照、源码断言）；全量 156 个测试通过。
 
 ## v0.78.489 — upgrader 卸强化：pathTime×1.5+30 提前量，卸完寿命够才回岗
