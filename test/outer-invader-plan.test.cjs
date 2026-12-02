@@ -359,6 +359,24 @@ test("E53S22 can dispatch two capped pure-ranged self-healers", () => {
     assert.ok(selfHeal > incoming, "combined self-heal must exceed the pair's modeled incoming damage");
 });
 
+test("two boosted 3RA only receive the high-RCL large kiter", () => {
+    const {plan} = loadPlan();
+    const units = [
+        profile(plan, "e56-ra-a", {ranged: 3}, {tough: 2, move: 5, rangedBoost: "KO"}),
+        profile(plan, "e56-ra-b", {ranged: 3}, {tough: 2, move: 5, rangedBoost: "KO", toughBoost: "GO"}),
+    ];
+    assert.equal(plan.choose(units, 2300), null,
+        "RCL6 cannot pay for the 50-part large kiter; hold instead of a pair");
+    const choice = plan.choose(units, 5600);
+    assert.ok(choice, "RCL7+ must get the large kiter");
+    assert.equal(choice.key, "two-boosted-ranged-large");
+    assert.equal(choice.kind, "ranged");
+    assert.equal(choice.allowContact, false);
+    const counts = bodyCounts(bodiesOf(choice)[0]);
+    assert.deepEqual(counts, {heal: 10, move: 29, ranged_attack: 11});
+    assert.equal(plan.cost(bodiesOf(choice)[0]), 5600);
+});
+
 test("boosted LO healer + hybrid pair gets a melee counter", () => {
     const {plan} = loadPlan();
     const units = [

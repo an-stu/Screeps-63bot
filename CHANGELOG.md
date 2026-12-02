@@ -1,3 +1,16 @@
+## v0.78.484 — 高 RCL 双强化 3RA 大 kiter；主房路线缺口不再补工地
+
+- 用户 2026-12-01：只新增 `3RA + 3RA` 强化（T1 `KO`/`GO`）的大 creep 配置，
+  不改其它 L-RA 方案。`two-boosted-ranged-large`：HEAL×10 → MOVE×29 →
+  RA×11，5,600 能量、50 部件；两只 KO 3RA 合计 120 ranged/tick，刚好被
+  120 heal 抵消；仅 `minCapacity=5600`（RCL7+）启用，RCL6 及以下 hold，
+  必要时不 fallback 成小 pair。
+- shard2/E41S29 多出的两个 road site 是 E43S29 外矿路线在主房
+  `(22,12)/(21,12)` 的捷径；主房内部路网在相邻行已有完整道路。
+  `placeOuterRoadSites` 现在跳过主房内**非蓝图、紧邻既有道路**的路线格，
+  不再额外立工地。
+- 回归：`outer-invader-plan` 覆盖大 kiter 的容量门槛和体型/成本。
+
 ## v0.78.483 — E48S29 强化 healer 组合改派近战
 
 - 用户 2026-11-30：shard2/E48S29 的 Invader 为什么不防守，完全可以派

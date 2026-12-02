@@ -326,6 +326,19 @@ function oipBoostedHybridPairCandidate(profiles) {
 
 function oipTwoCandidate(profiles) {
     if (!profiles.every(oipNoBoost)) {
+        // 带 T1 KO/GO 的两只纯 RA：只有高 RCL 付得起一个 50 部件大 kiter。
+        // 10 HEAL + 29 MOVE + 11 RA = 5,600 能量；对 120 ranged/tick 的
+        // 3RA+3RA 恰好净 0，RCL7+ 才派，RCL6 及以下保持撤退。
+        if (profiles.every(p => p.a === 0 && p.r >= 1 && p.h === 0)
+            && profiles.some(p => p.boosts.length)
+            && profiles.every(p => (p.boosts || []).every(b => b === "KO" || b === "GO"))) {
+            let plan = oipPlan("two-boosted-ranged-large", "ranged", [
+                [OIP_PART.HEAL, 10], [OIP_PART.MOVE, 29], [OIP_PART.RANGED_ATTACK, 11]
+            ], "ranged", false);
+            plan.minCapacity = 5600;
+            plan.noFallback = true;
+            return plan;
+        }
         // 带 LO 强化的 healer + 会近身的 hybrid：先走近战。E48S29 实测
         // 1A+1RA hybrid + 5H(LO) healer，kiter 被 120 heal/tick 抵消，
         // 而 10A 近战对拼输出 300/tick，净 180，能在被磨死前解决两只。
@@ -582,7 +595,9 @@ function oipChoose(units, capacity) {
     const recommended = candidate.bodies[0];
     const bodyCost = oipCost(recommended);
     if (bodyCost === null || !oipPlainSpeed(recommended)) return null;
+    if (candidate.minCapacity && capacity < candidate.minCapacity) return null;
     if (bodyCost > capacity) {
+        if (candidate.noFallback) return null;
         if (candidate.kind === "melee") {
             const targets = profiles.map(oipMeleeTarget);
             const fit = targets.every(Boolean) && oipReducedMelee(recommended,capacity,targets);

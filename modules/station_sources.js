@@ -3270,6 +3270,23 @@ let pro = {
                 roomSites[p.roomName] = room.find(FIND_MY_CONSTRUCTION_SITES).length;
             }
             if (roomSites[p.roomName] >= OUTER_ROAD_SITE_ROOM_LIMIT) continue;
+            // E41S29 现场：E43S29 的外矿路线在主房走了一条未铺的
+            // (22,12)/(21,12) 捷径，而主房内部路网在相邻行已有完整道路。
+            // 主房里非蓝图路点如果已经紧邻既有道路，不要额外再立工地。
+            if (p.roomName === spawnRoom.name) {
+                const plannedHome = pro.blueprintWalkableSet(room);
+                if (!plannedHome.has(p.x + ":" + p.y)) {
+                    const nearRoad = [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]]
+                        .some(([dx,dy]) => {
+                            const x = p.x + dx, y = p.y + dy;
+                            return room.lookForAt(LOOK_STRUCTURES,x,y)
+                                .some(s => s.structureType === STRUCTURE_ROAD)
+                                || room.lookForAt(LOOK_CONSTRUCTION_SITES,x,y)
+                                .some(s => s.structureType === STRUCTURE_ROAD);
+                        });
+                    if (nearRoad) continue;
+                }
+            }
             const structures = room.lookForAt(LOOK_STRUCTURES,p.x,p.y);
             if (!pro.outerRoadCanShareTile(structures) || structures.some(s=>s.structureType===STRUCTURE_ROAD)) continue;
             if (room.lookForAt(LOOK_CONSTRUCTION_SITES, p.x, p.y).length) continue;
