@@ -674,6 +674,23 @@ if (!Creep.prototype._w31SafeZoneMoveWrapped) {
         return first && (first.pos || first);
     }
 
+    // Memory task objects are plain {x,y,roomName} data, not live RoomObjects.
+    // The native moveTo rejects them with "serialized game object" — convert
+    // them (and id-only task objects) before crossing the runtime boundary.
+    function nativeTarget(first, second, third, creep) {
+        let roomName = creep.room && creep.room.name;
+        if (typeof first === "number") return new RoomPosition(first, second, roomName);
+        if (!first) return first;
+        if (first.pos) return first;
+        if (Number.isInteger(first.x) && Number.isInteger(first.y))
+            return new RoomPosition(first.x, first.y, first.roomName || roomName);
+        if (first.id && Game.getObjectById) {
+            let live = Game.getObjectById(first.id);
+            if (live) return live;
+        }
+        return first;
+    }
+
     function protectedOptions(options, info, currentRoomName, currentPos) {
         let opts = Object.assign({}, options || {});
         const userCostCallback = opts.costCallback;
@@ -721,7 +738,7 @@ if (!Creep.prototype._w31SafeZoneMoveWrapped) {
                 && requestedPos.x >= info.cfg.safeZone.minX && requestedPos.x <= info.cfg.safeZone.maxX
                 && requestedPos.y >= info.cfg.safeZone.minY && requestedPos.y <= info.cfg.safeZone.maxY;
             let target = currentInside && requestedInside
-                ? (typeof first === "number" ? new RoomPosition(first, second, currentRoomName) : first)
+                ? nativeTarget(first, second, third, this)
                 : safeZoneAnchor(info);
             let inputOptions = typeof first === "number" ? third : second;
             let options = protectedOptions(inputOptions, info, currentRoomName, this.pos);

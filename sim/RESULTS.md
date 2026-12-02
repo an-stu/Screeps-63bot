@@ -42,17 +42,18 @@ high WORK with only 10 CARRY is not better once the trip is long.
 | 6W/6C/6M | 270 | 90 | 60 |
 | 9W/9C/9M | 390 | 135 | 90 |
 | 11W/11C/11M | 465 | 165 | 110 |
-| 15W/15C/15M | 675 | 225 | 150 |
-| 20W/10C/10M | 600 | 200 | 100 |
-| 30W/10C/10M | 750 | 300 | 150 |
-| 20W/15C/15M | 600 | 200 | 100 |
+| 15W/15C/15M (RCL7) | 675 | 225 | 150 |
+| 20W/10C/10M (RCL7) | 600 | 200 | 100 |
+| 30W/10C/10M (RCL8) | 750 | 300 | 150 |
+| 20W/15C/15M (RCL8) | 600 | 200 | 100 |
 
 Recommendations:
 
 - RCL6 outer worker: use the full affordable equal W/C/M body (11/11/11);
   current `getMiddleLevelWorkerBodyConfig` already does this.
-- RCL8 high-stock/save-CPU worker: 30W/10C/10M is still best near storage;
-  use it only for near work. Long-distance work should use balanced W/C/M.
+- RCL8 high-stock/save-CPU worker: 30W/10C/10M is still best at all tested
+  distances in this simple road-site scenario; keep it. Balanced W/C/M is only
+  preferable when the body is constrained by the smaller RCL6/7 capacity.
 - RCL4/5: keep the smaller affordable body; do not use a fixed 50-part body.
 - Next pass should measure the **actual task distances** from
   `stationSources`/`stationUpgrade` and choose a near vs far worker body,

@@ -1,9 +1,19 @@
+## v0.78.499 — 修复 Memory task 传给 moveTo 的序列化对象错误
+
+- 线上 shard2 控制台错误：`carryRes` 把 `lastTask()`（Memory 里的普通
+  `{x,y,roomName}`）传给 `moveTo`，W31 安全区包装器原样交给原生 moveTo，
+  触发 “serialized game object stored in Memory” 错误（约 700 次）。
+- `carryRes`/`fillRes` 改为移动 live `obj`；安全区包装器新增 `nativeTarget`，
+  把 task/坐标归一成 `RoomPosition`，id-only 任务先 `Game.getObjectById`。
+- 保留安全区 fencing；面板和模拟器代码不受影响。
+- 测试：全量回归；部署后以代码健康 errorCount/lastError 验证。
+
 ## v0.78.498 — 面板支持所有 shard2 主房；首轮搬运/建造模拟
 
 - `panel("all")` 已在 shard2 开启，为所有自有房绘制 RoomVisual 面板。
 - Screeps-Simulation 首轮参数矩阵：E58S29 双怪在≥1,800 容量仍选 4H/6M/2RA；
   搬运最大可负担体型在每个距离都最优；建造 11W/11C/11M（RCL6）平衡优于高 WORK 低 CARRY，
-  RCL8 30W/10C/10M 只在近距离占优。详见 `sim/RESULTS.md`。
+  RCL8 的 30W/10C/10M 在本场景各距离仍最优；RCL6/7 用满可负担的平衡体型。详见 `sim/RESULTS.md`。
 - 其余按 .498 原说明。
 
 ## v0.78.498 — 面板支持所有 shard2 主房一键开启
