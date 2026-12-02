@@ -11,6 +11,9 @@ function load(shard = "shard2") {
         console: {log() {}},
         Creep: function () {},
         STRUCTURE_RAMPART: "rampart",
+        STRUCTURE_TOWER: "tower",
+        STRUCTURE_SPAWN: "spawn",
+        STRUCTURE_EXTENSION: "extension",
         FIND_MY_STRUCTURES: 105,
         FIND_HOSTILE_CREEPS: 106,
         ATTACK: "attack",
@@ -187,8 +190,9 @@ const armed = {getActiveBodyparts: type => type === "attack" ? 1 : 0};
 
     const cached = makeCreep(ctx, "carrier", 45, 30, room,
         {roomName: "W31N51", x: 44, y: 30}, null);
-    assert.equal(ctx.StationDefense.safeZoneTick(cached), false,
-        "区内目标仍允许原任务执行");
+    assert.equal(ctx.StationDefense.safeZoneTick(cached), true,
+        "警戒期只做补墙/填 hive/填塔：普通区内任务也被挂起（用户 2026-12-03）");
+    cached.nativeMoveToCalls = [];
     cached.testCachedDirection = 5; // Simulate the old path's next step outside x=45.
     const ret = cached.moveTo(44, 30, {range: 0, reusePath: 25});
     assert.equal(ret, ctx.ERR_NO_PATH, "即使底层试图发出 cached step，也必须逐步拦截");
@@ -297,12 +301,12 @@ const armed = {getActiveBodyparts: type => type === "attack" ? 1 : 0};
     const worker = makeCreep(ctx, "worker", 38, 37, room,
         {roomName: "W31N51", x: 44, y: 29}, {pos: pos(44, 29)});
     worker.memory.dontPullMe = false;
-    assert.equal(ctx.StationDefense.safeZoneTick(worker), false,
-        "区内安全任务可以继续执行");
+    assert.equal(ctx.StationDefense.safeZoneTick(worker), true,
+        "警戒期普通任务挂起，只保留补墙/填 hive/填塔（用户 2026-12-03）");
     assert.equal(worker.memory.dontPullMe, true);
     room.getHostileCreeps = () => [];
     ctx.Game.time = 1005;
-    assert.equal(ctx.StationDefense.safeZoneTick(worker), false, "短警戒延續期间仍保护");
+    assert.equal(ctx.StationDefense.safeZoneTick(worker), true, "短警戒延續期间仍保持防御运营");
     const puller = makeCreep(ctx, "carrier", 38, 37, room, null, null);
     assert.equal(puller.pull(worker), ctx.ERR_BUSY, "其他爬不能 pull 受保护民用");
     assert.equal(puller.nativePullCalls || 0, 0);

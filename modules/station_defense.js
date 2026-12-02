@@ -374,30 +374,18 @@ let pro = {
         }
         let task = creep.lastTask && creep.lastTask();
         let obj = creep.lastTaskObj && creep.lastTaskObj();
-        let targetPos = obj && obj.pos;
-        if (!targetPos && task && typeof task.x === "number" && typeof task.y === "number") {
-            targetPos = {x: task.x, y: task.y, roomName: task.roomName || room.name};
-        }
-        // fillRes 的「服务位」可能贴在区外：W31N51 升级容器在 (45,28) 区内，
-        // deliveryPosition 却是 (45,27) 区外。只按容器位置判断会让 fillRes 的
-        // moveTo 被移动闸改写成 anchor，carrier 原地卡死（2026-12-03 现场）。
-        if (targetPos && inside(targetPos) && task && task.taskName === "fillRes"
-            && obj && typeof StationUpgrade !== "undefined"
-            && StationUpgrade.getDeliveryPosition) {
-            let delivery = StationUpgrade.getDeliveryPosition(room, obj);
-            if (delivery && !inside(delivery)) targetPos = delivery;
-        }
-        if (targetPos && (targetPos.roomName && targetPos.roomName !== room.name || !inside(targetPos))) {
-            if (safeZoneLogistics(creep, info, room)) return true;
-            creep.moveTo(anchor, {range: 1, reusePath: 0});
-            return true;
-        }
-        if (task && task.roomName && task.roomName !== room.name) {
-            if (safeZoneLogistics(creep, info, room)) return true;
-            creep.moveTo(anchor, {range: 1, reusePath: 0});
-            return true;
-        }
-        return false;
+        // 用户 2026-12-03：警戒期运营**只考虑补墙、填 hive、填塔**。worker 的
+        // 修墙在上一分支；这里只放行「向区内塔/spawn/extension 的 fillRes」，
+        // 其余任务（升级容器、link、控制器、外矿、搬运…）一律转区内后勤或
+        // 回 anchor，等警戒结束再恢复。
+        let defensiveFill = !!(task && task.taskName === "fillRes" && obj && obj.pos
+            && inside(obj.pos) && (obj.structureType === STRUCTURE_TOWER
+                || obj.structureType === STRUCTURE_SPAWN
+                || obj.structureType === STRUCTURE_EXTENSION));
+        if (defensiveFill) return false;
+        if (safeZoneLogistics(creep, info, room)) return true;
+        creep.moveTo(anchor, {range: 1, reusePath: 0});
+        return true;
     },
     /** 特殊房被武装敌人入侵时暂停 energykeeper / upgrader 等民用补员。 */
     civilianSpawnPaused(room) {
@@ -461,9 +449,10 @@ let pro = {
         let special = specialDefense(room);
         if (special) {
             if (!wall || !target) return 1;
-            // 警戒期间 spawn 优先补 carrier（塔/hive 补给是硬需求），修墙工
-            // 只留 1 只维持；和平期仍按缺口拉满（用户 2026-12-03）。
-            if (safeZoneAlertActive(room, room.name)) return 1;
+            // 警戒期间 spawn 要同时补 carrier（塔/hive 补给）和修墙工：修墙
+            // 编制降到 2 只，其余 spawn 窗口留给 carrier（用户 2026-12-03：
+            // 「产 carrier 和 worker 及时补墙」；和平期仍按缺口拉满 4 只）。
+            if (safeZoneAlertActive(room, room.name)) return 2;
             // 特殊防守房：缺口大时拉满修墙编制（默认 1~2 只）。
             return wall.hits < target * 0.6 ? (special.repairWorkerLimit || 2) : 1;
         }

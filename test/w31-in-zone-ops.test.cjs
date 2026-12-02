@@ -28,6 +28,8 @@ function loadDefense(shard = "shard2") {
         Creep: function () {},
         STRUCTURE_RAMPART: "rampart",
         STRUCTURE_TOWER: "tower",
+        STRUCTURE_SPAWN: "spawn",
+        STRUCTURE_EXTENSION: "extension",
         FIND_MY_STRUCTURES: 105,
         FIND_HOSTILE_CREEPS: 106,
         ATTACK: "attack",
@@ -205,9 +207,8 @@ function makeCreep(ctx, role, x, y, room, task, options = {}) {
     assert.equal(carrier.transferCalls[0][0], spawn, "塔满后才填 spawn（hive）");
 }
 
-// fillRes 的服务位（deliveryPosition）在区外：目标容器本身在区内也要按服务位
-// 判断，转去做区内后勤，而不是让 fillRes 的 moveTo 被改写回 anchor 卡死。
-// 现场：W31N51 升级容器 (45,28) 在区内，delivery 却在 (45,27)（2026-12-03）。
+// fillRes 指向升级容器（区内但非防御目标）：警戒期只做补墙/填 hive/填塔，
+// 其余任务一律转区内后勤（现场：升级容器 (45,28) 的补给会卡在 delivery (45,27)）。
 {
     const ctx = loadDefense();
     const S = ctx.StationDefense;
@@ -215,25 +216,27 @@ function makeCreep(ctx, role, x, y, room, task, options = {}) {
     const room = makeRoom(ctx, [armed], {towers: [tower]});
     const container = structure("container", 45, 28, 0, {capacity: 2000});
     ctx.__objects[container.id] = container;
-    ctx.StationUpgrade = {getDeliveryPosition: () => pos(45, 27)};
     const carrier = makeCreep(ctx, "carrier", 42, 33, room,
         {taskName: "fillRes", resType: "energy", id: container.id,
             roomName: "W31N51", x: 45, y: 28},
         {energy: 500, obj: container});
     assert.equal(S.safeZoneTick(carrier), true);
-    assert.equal(carrier.transferCalls.length, 1, "delivery 在区外时改做区内后勤（补塔）");
+    assert.equal(carrier.transferCalls.length, 1, "非防御目标（升级容器）改做区内后勤（补塔）");
     assert.equal(carrier.transferCalls[0][0], tower);
 }
 
-// 区内任务不被接管：carrier 的目标就在安全区内 → 走原任务链。
+// 防御目标放行：向区内塔/spawn/extension 的 fillRes 仍走原任务链。
 {
     const ctx = loadDefense();
     const S = ctx.StationDefense;
-    const room = makeRoom(ctx, [armed], {towers: [structure("tower", 43, 33, 0)]});
-    const carrier = makeCreep(ctx, "carrier", 40, 33, room,
-        {roomName: "W31N51", x: 44, y: 33}, {energy: 500});
-    assert.equal(S.safeZoneTick(carrier), false, "区内任务必须留给原任务链执行");
-    assert.equal(carrier.transferCalls.length, 0);
+    const tower = structure("tower", 43, 33, 100, {capacity: 1000});
+    const room = makeRoom(ctx, [armed], {towers: [tower]});
+    const carrier = makeCreep(ctx, "carrier", 42, 33, room,
+        {taskName: "fillRes", resType: "energy", id: tower.id,
+            roomName: "W31N51", x: 43, y: 33},
+        {energy: 500, obj: tower});
+    assert.equal(S.safeZoneTick(carrier), false, "向塔/ hive 的补给是警戒期允许的运营");
+    assert.equal(carrier.transferCalls.length, 0, "放行时不在安全闸里重复发动作");
 }
 
 // carrier 全灭 + hive 见底：载能 worker 先帮 hive 补能（否则付不起替补
@@ -275,7 +278,7 @@ function makeCreep(ctx, role, x, y, room, task, options = {}) {
     const wallIds = ["wall1"];
     wallIds.head = () => wallIds[0];
     S.needRepairWallMap = {W31N51: wallIds};
-    assert.equal(S.getRepairWorkerLimit(room), 1, "警戒期修墙工上限 1 只（spawn 留给 carrier）");
+    assert.equal(S.getRepairWorkerLimit(room), 2, "警戒期修墙工上限 2 只（兼顾 carrier 补给）");
 
     room.getHostileCreeps = () => [];
     room.memory._w31SafeZoneUntil = undefined;

@@ -194,6 +194,9 @@ let pro={
                         focus = lastTarget;
                     } else if (!hostiles.every(isNpc)
                         && hostiles.length > 1
+                        // W31N51 用自己的持续消耗窗口选目标，不走这个每 10 tick
+                        // 的通用轮换（用户 2026-12-03：被打时塔不要停）。
+                        && !strictW31TowerWindow
                         && totalTowerEnergy >= TOWER_PROBE_ENERGY_FLOOR
                         && Game.time % TOWER_PROBE_INTERVAL === 0) {
                         const ordered = hostiles.slice().sort((a, b) =>
@@ -205,11 +208,9 @@ let pro={
             }
 
             // W31N51 uses its own measured window below, not the generic
-            // every-ten-tick guess. Urgent healing remains first.
-            if (strictW31TowerWindow && focus && !canBreak(focus)) {
-                focus = undefined;
-                holdFire = true;
-            }
+            // every-ten-tick guess. Urgent healing remains first. Its focus is
+            // never cleared for being unbreakable: the room keeps consuming
+            // the attacker (用户 2026-12-03「多使用 tower 消耗对面，不要停下来」).
 
             // The opt-in cross-shard garrison scores the same target for all
             // RA defenders. Join that volley instead of splitting tower fire.
@@ -254,6 +255,27 @@ let pro={
                             probeMode="probe";
                         }
                     }
+                    // 用户 2026-12-03：被打时不要停火 —— 打不穿也持续消耗，
+                    // 优先追上一 tick 确实掉血的目标（治疗跟不上时能耗死），
+                    // 否则打治疗最弱（贴身奶妈最少）的那只，残血优先。
+                    // NPC 的免费治疗仍无意义，保持停火省电。
+                    if (!focus) {
+                        const last = state.lastShot;
+                        const observed = last && last.tick === Game.time - 1
+                            && hostiles.find(c => c.id === last.id && c.hits < last.hits);
+                        if (observed) {
+                            focus = observed;
+                            probeMode = "follow";
+                        } else {
+                            const attritable = hostiles.filter(c => !isNpc(c))
+                                .sort((a, b) => effectiveHeal(a) - effectiveHeal(b)
+                                    || a.hits - b.hits || String(a.id).localeCompare(String(b.id)));
+                            if (attritable.length) {
+                                focus = attritable[0];
+                                probeMode = "attrite";
+                            }
+                        }
+                    }
                 }
             }
 
@@ -293,8 +315,8 @@ let pro={
                     pro.lastUpdateMap[room.name]=3
                 }
             })
-            if(probeMode&&measuredShots>=2){
-                const state=w31Volley[room.name];
+            if(probeMode&&measuredShots>0){
+                const state=w31Volley[room.name] ||= {};
                 state.lastShot={tick:Game.time,id:focus.id,hits:focus.hits};
                 if(probeMode==="probe")state.previousProbe=focus.id;
             }

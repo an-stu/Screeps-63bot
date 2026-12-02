@@ -232,8 +232,8 @@ Array.prototype.minBy = function (fn) {
         roomName: "W31N51", shard: "shard2", towers: 3, towerDamage: 280,
         towerEnergy: 600, hostiles, garrisonFocus: hostiles[0],
     });
-    assert.equal(attacked.length, 0,
-        "驻军 focus 无法靠本轮塔火力破防时，W31N51 应停火，不以 focus 覆盖伤害判断/玩家 probe");
+    assert.deepEqual(Array.from(attacked), Array(3).fill("hydra-20-20"),
+        "本轮塔火力破不了防也持续消耗（用户 2026-12-03「不要停下来」），打治疗最弱的目标");
     const coordinated = runTower({
         roomName: "W31N51", shard: "shard2", towers: 3, towerDamage: 280,
         towerEnergy: 600, hostiles, garrisonFocus: hostiles[0], combinedBreakable: true,
@@ -278,21 +278,22 @@ Array.prototype.minBy = function (fn) {
         "一个不能破防的驻军目标不能抹掉另一个已确认可击穿的 tower focus");
 }
 
-// 两塔对有 T3 TOUGH 的 hydralisk 能破单奶，但总治疗上限仍太高：
-// 实测触发后只追实际掉血的目标；治疗恢复时停火，下个试探窗才换目标。
+// 两塔对有 T3 TOUGH 的 hydralisk 打不穿总治疗，但也不停火：先追实际掉血的
+// 目标（治疗跟不上时能耗死），否则持续打治疗最弱的那只（用户 2026-12-03）。
 {
     const makeGroup=()=>Array.from({length:6},(_,i)=>hostile({id:"hydra-"+i,hits:5000,heal:4,healBoost:4,
         ranged:33,x:47+i%2,y:24+Math.floor(i/2),body:Array.from({length:3},()=>({type:"tough",hits:100,boost:"XGHO2"}))}));
     const frames=[{tick:100024},{tick:100025,hits:{"hydra-0":4904}},{tick:100026},{tick:100049}];
     const measured=runTower({roomName:"W31N51",shard:"shard2",towers:2,towerDamage:480,
         towerEnergy:700,hostiles:makeGroup(),frames});
-    assert.deepEqual(measured,[["hydra-0","hydra-0"],["hydra-0","hydra-0"],[],["hydra-1","hydra-1"]]);
+    assert.deepEqual(measured,[["hydra-0","hydra-0"],["hydra-0","hydra-0"],["hydra-0","hydra-0"],["hydra-1","hydra-1"]]);
+    // 低电也不再为 probe 保留 400：有 10 能量就继续消耗。
     const tired=runTower({roomName:"W31N51",shard:"shard2",towers:2,towerDamage:480,
         towerEnergy:390,hostiles:makeGroup(),frames:[frames[0]]});
-    assert.deepEqual(tired,[[]],"不足 400 的塔优先留能，不能触发换目标试探");
+    assert.deepEqual(tired,[["hydra-0","hydra-0"]],"不足 400 也持续开火，不再为试探保留");
     const shield=runTower({roomName:"W31N51",shard:"shard2",towers:2,towerDamage:300,
         towerEnergy:700,hostiles:makeGroup(),frames:[frames[0]]});
-    assert.deepEqual(shield,[[]],"实伤180不能破单体192治疗，不白打一轮");
+    assert.deepEqual(shield,[["hydra-0","hydra-0"]],"实伤不够破治疗也持续消耗（用户 2026-12-03）");
 }
 
 // ── 12. 严格窗口只限 W31N51/shard2：其他房保留原 squadFocus 行为 ──
