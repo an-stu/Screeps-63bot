@@ -1,3 +1,16 @@
+## v0.78.497 — 外部模拟/面板接入与游戏内 RoomVisual 面板
+
+- 外部仓库以 git submodule 引用：
+  · `external/Screeps-Simulation`（ISC，固定提交 47c0cc8）用于本地战斗/参数模拟；
+  · `external/ScreepsDashboard`（GPL-3.0，固定提交 3da5585）保持外部 React/Tauri 应用，
+    不复制进 `modules/`、不进入部署 payload。
+- 新增 `helper_roomPanel.js`：`panel("ROOM")` 在游戏内绘制 RoomVisual 面板，
+  显示 tick/CPU/bucket、GCL/GPL、当前房 RCL/储能/hive/hostile/降级时间、角色统计
+  和前几个自有房摘要；`panel()` 关闭，只有启用 visual 且设置 Memory.roomPanel 时工作。
+- 新增 `sim/`：把 OuterInvaderPlan 源码注入轻量 fixture，用 Screeps-Simulation
+  的 `.sim.mjs` 用例验证 E58S29 双怪方案仍选出 4H/6M/2RA、成本≤2300、含 RA/HEAL。
+- `deploy/core-modules.json` 增加 room panel 模块；新增 `test/room-panel.test.cjs`。
+
 ## v0.78.496 — 外矿 legacy roadBuilder 任务缺 mineRoom 时也撤退
 
 - E58S29 的 outer carrier `shard2_78523945_2` 在 Invader 出现前已进矿房；

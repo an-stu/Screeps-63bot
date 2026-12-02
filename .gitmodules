@@ -1,0 +1,6 @@
+[submodule "external/Screeps-Simulation"]
+	path = external/Screeps-Simulation
+	url = https://github.com/KurohaneKaoruko/Screeps-Simulation.git
+[submodule "external/ScreepsDashboard"]
+	path = external/ScreepsDashboard
+	url = https://github.com/KurohaneKaoruko/ScreepsDashboard.git
