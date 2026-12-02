@@ -1056,10 +1056,6 @@ Creep.prototype.registerStationSourcesCarryOutRoom = function () {
 Creep.prototype.coreBuster = function () {
     let task = this.headTask();
     if (!task) return;
-    let core = Game.getObjectById(task.id);
-    if (!core) {
-        return this.popTask().addTask([UtilsTask.taskData("recycleCreep")]).execLastTask();
-    }
     // 行军段与攻击段必须用**两个不同的移动缓存目标**：若都指向 core 坐标，
     // 跨房路径缓存在跨过房间边界后会被攻击段的同目标 moveTo 复用，边界上
     // idx 错位导致爬**原地不动**，再被过路爬的对穿来回搬运 —— 实测在
@@ -1070,6 +1066,18 @@ Creep.prototype.coreBuster = function () {
     if (task.roomName != this.room.name) {
         this.moveTo(new RoomPosition(25, 25, task.roomName), { range: 20 });
         return;
+    }
+    // 取目标必须在**进房之后**：行军途中目标房无视野，Game.getObjectById 恒
+    // null，旧顺序会把它当成「core 没了」直接回收 —— 跨房拆核队永远到不了。
+    // 进房后若 id 失效（core 被换/旧记忆），按结构类型重新找一次。
+    let core = task.id ? Game.getObjectById(task.id) : undefined;
+    if (!core) {
+        core = this.room.find(FIND_STRUCTURES)
+            .find(e => e.structureType == STRUCTURE_INVADER_CORE);
+        if (core) task.id = core.id;
+    }
+    if (!core) {
+        return this.popTask().addTask([UtilsTask.taskData("recycleCreep")]).execLastTask();
     }
     // 压在 core 上的己方外的 rampart（core 自带的护盾）必须先拆。
     let barrier = core.pos.lookFor(LOOK_STRUCTURES)

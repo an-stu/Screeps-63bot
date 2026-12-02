@@ -67,12 +67,21 @@ function load(now = 100000, rooms = {}) {
 {
     // ⑦ 两个调用点都在（只测 helper 抓不到「helper 在、但没人调」）
     const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
-    assert.ok(code.includes('pro.orderOuterMines(room, ManagerFlags.getFlagsByPrefix("har"))'),
-        "派发必须使用已过滤的矿区列表");
+    assert.ok(code.includes('const harFlags = ManagerFlags.getFlagsByPrefix("har")')
+        && code.includes("const rows = pro.orderOuterMines(room, harFlags)"),
+        "经济派发必须使用已过滤的矿区列表");
+    // 用户 2026-12-02：拆核专队必须绕开这道闸门（否则有 core 的矿永远不派拆核队），
+    // 但仍受 stopRemote 旗约束。
+    const early = code.indexOf("if (!rows.length) return;");
+    const coreCall = code.indexOf("pro.spawnCoreBuster(targetRoomName, room);");
+    assert.ok(early > 0 && coreCall > 0 && coreCall < early,
+        "拆核派发必须在 rows 早退之前独立执行");
+    assert.ok(code.indexOf("hasStopRemoteFlag(targetRoomName)") < coreCall,
+        "拆核派发仍须尊重 stopRemote 旗");
     const blocked = load(100000, {W34N55:{invaderCore:{lastSeen:100000,deployAt:104000}}});
     assert.equal(blocked.orderOuterMines({name:"W33N55"},
         [{name:"har_W33N55",pos:{roomName:"W34N55"}}]).length, 0,
-        "核心警戒中的矿区不得进入派发列表");
+        "核心警戒中的矿区不得进入经济派发列表");
     const observer = fs.readFileSync(path.join(root, "modules", "station_observer.js"), "utf8")
         .replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
     assert.ok(/invaderCore = \{\s*lastSeen: Game\.time,\s*deployAt: Game\.time \+ \(core\.ticksToDeploy \|\| 0\),/.test(observer),

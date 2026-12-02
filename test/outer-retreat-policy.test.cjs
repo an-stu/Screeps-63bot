@@ -103,8 +103,12 @@ assert.ok(/outerRetreatCheck\(task\.mineRoom\)[\s\S]{0,180}?!pro\.outerCarrierRe
         "defenser pre-pass 必须排在 reserver / keeper / carrier 之前（外矿最高优先）");
     assert.ok(/row\.needsDefense \|\| !!row\.retreat/.test(strat),
         "有威胁或撤退状态下都要尝试 defenser 派发（双怪由派兵函数评估）");
-    assert.ok(/if \(!outerRetreat\) \{[\s\S]{0,300}spawnCoreBuster/.test(strat),
-        "core/tower 专队只在未撤退时派");
+    assert.ok(/if \(!outerRetreat\) pro\.spawnTowerBuster\(targetRoomName, spawnRoom\);/.test(strat),
+        "tower 专队仍只在未撤退时派");
+    // 用户 2026-12-02：core 必须及时打掉 —— 拆核派发不受撤退/invaderCoreBlocks 影响。
+    const coreCall = strat.indexOf("pro.spawnCoreBuster(targetRoomName, room);");
+    assert.ok(coreCall > 0 && coreCall < strat.indexOf("if (!rows.length) return;"),
+        "core 专队在 rows 早退前独立派发，撤退状态也照派");
 }
 
 // ⑤ 撤退期不再派 scouter：有 defenser 直接确认，没 defenser 等 TTL 自然到期

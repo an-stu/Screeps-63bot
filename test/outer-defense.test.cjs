@@ -261,10 +261,51 @@ function makeCreep(ctx, { x, y, hits = 5000, hitsMax = 5000, body = [], memory =
     // core 没了 → 弹任务回收
     ctx.Game.getObjectById = () => null;
     const done = makeCreep(ctx, { x: 12, y: 43 });
-    done.room = { name: "W34N55" };
+    done.room = { name: "W34N55", find: () => [] };
     ctx.Creep.prototype.coreBuster.call(done);
     assert.ok(done.calls.some(c => c[0] === "pop") && done.calls.some(c => c[0] === "add") && done.calls.some(c => c[0] === "exec"),
         "a dead core must pop the bust task and recycle the creep");
+}
+
+{
+    // === coreBuster：跨房行军时目标房无视野（getObjectById 恒 null）===
+    // 旧顺序先取 core 再判行军：null 即弹任务回收，拆核队永远到不了矿区。
+    const ctx2 = loadStation();
+    ctx2.Game.getObjectById = () => null;
+    const travel = makeCreep(ctx2, { x: 2, y: 2 });
+    travel.room = { name: "W33N55", find: () => [] };
+    ctx2.Creep.prototype.coreBuster.call(travel);
+    assert.ok(!travel.calls.some(c => c[0] === "pop"),
+        "目标房无视野的行军段不能回收");
+    const mv = travel.calls.find(c => c[0] === "moveTo");
+    assert.ok(mv && mv[1] === 25 && mv[2] === 25, "行军段照常走向目标房中心");
+
+    // 进房后 id 失效（旧记忆/换 core）：按结构类型重新找到并攻击
+    const found = { id: "core9", structureType: "invaderCore", pos: makePos(20, 20, "W34N55") };
+    const reacquire = makeCreep(ctx2, { x: 19, y: 20, body: [{ type: "attack" }] });
+    reacquire.room = { name: "W34N55", find: type => (type === 107 ? [found] : []) };
+    const reacquireTask = { taskName: "coreBuster", id: "stale", roomName: "W34N55" };
+    reacquire.headTask = () => reacquireTask;
+    ctx2.Creep.prototype.coreBuster.call(reacquire);
+    assert.ok(reacquire.calls.some(c => c[0] === "attack" && c[1] === "core9"),
+        "进房后必须按结构类型重新锁定 core");
+    assert.equal(reacquireTask.id, "core9", "重新锁定后回写任务 id");
+}
+
+{
+    // === 拆核派发独立于经济闸门（invaderCoreBlocks 会把矿从 rows 剔除）===
+    // 用户 2026-12-02：外矿遇到 invader core 及时打掉。
+    const code = harvestSource.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
+    const early = code.indexOf("if (!rows.length) return;");
+    const spawnCall = code.indexOf("pro.spawnCoreBuster(targetRoomName, room);");
+    assert.ok(early > 0 && spawnCall > 0 && spawnCall < early,
+        "spawnCoreBuster 必须在 rows 早退之前独立派发");
+    assert.equal((code.match(/pro\.spawnCoreBuster\(/g) || []).length, 1,
+        "spawnCoreBuster 只允许一个调用点（旧的 rows 循环内调用已移除）");
+    const flagLoop = code.lastIndexOf("for (const flag of harFlags)", spawnCall);
+    assert.ok(flagLoop > 0 && flagLoop < spawnCall, "派发必须在 harFlags 循环里");
+    assert.ok(code.indexOf("if (flag.memory.spawnRoom !== room.name) continue;") < spawnCall,
+        "只有归属本出兵房的矿才派拆核队");
 }
 
 {

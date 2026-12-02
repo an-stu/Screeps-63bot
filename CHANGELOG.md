@@ -1,3 +1,22 @@
+## v0.78.492 — 外矿 invader core 及时拆：派发不再被经济闸门吞掉
+
+- 用户 2026-12-02：外矿遇到 invader core 要**及时打掉**，近战 ATTACK 即可。
+- 根因一：`spawnCoreBuster` 的调用点藏在 `orderOuterMines` 返回的 rows 循环里，
+  而 `invaderCoreBlocks`（core 出现/临近成熟）会把整行矿从 rows 剔除 ⇒ 有 core
+  的矿永远派不出拆核队。现在拆核专队在 rows 计算后、`!rows.length` 早退**之前**
+  对全部归属本房的 har 矿独立派发（无视野/无 core 时自然跳过）。
+- 根因二：`Creep.prototype.coreBuster` 原先**先**取 `Game.getObjectById(task.id)`
+  再判行军段；跨房途中目标房无视野时该调用恒 null，拆核爬刚出门就被判「core
+  没了」回收。现在先行军、进房后再取目标；id 失效时按 `STRUCTURE_INVADER_CORE`
+  重新锁定并回写任务 id。
+- `spawnCoreBuster` 开孵前解掉本 tick 经济孵化留下的 `spawnFailure`（与防守
+  pre-pass 同口径），避免拆核尝试被前面的失败吞掉；仍受 stopRemote 旗约束。
+- 一级 core 仍是单只 [ATTACK:15, MOVE:15] 近战（到达即拆，10 万血 450 dps
+  ≈222 tick）；二级起沿用 T3 远程方案（塔伤下近战站不住）。未部署的无敌期
+  仍等 `CORE_BUSTER_DEPLOY_LEAD=600` 再派，避免到场空站。
+- 回归：`outer-defense` 新增无视野行军不回收、进房重新锁定 core、拆核派发在
+  rows 早退之前且只有一个调用点；全量测试通过。
+
 ## v0.78.491 — 跨片搬运爬返程自动换货
 
 - 自动补给爬交付后寿命够就返程。源片先继续有货可运的原单，否则把空车的同一在役名额转给另一种实际缺货的资源；没有可补货物或走不完下一趟才回收。仍最多三只、同种资源不重复派车，保留源房留存及路线安全闸。

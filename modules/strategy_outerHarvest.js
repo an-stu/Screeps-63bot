@@ -120,7 +120,6 @@ let pro = {
      * 规模按 core 等级（见 coreBusterPlan）：一级只上 ATTACK；更高等级补 HEAL。
      */
     spawnCoreBuster(targetRoomName, spawnRoom) {
-        if (spawnRoom.spawnFailure) return;
         let harRoom = Game.rooms[targetRoomName];
         if (!harRoom) return;   // 没视野就无从判断，也不该盲派
         let hostileStructures = harRoom.getHostileStructures?.() ?? harRoom.find(FIND_HOSTILE_STRUCTURES);
@@ -165,6 +164,9 @@ let pro = {
             if (!global.StationLab || !StationLab.boostAble(spawnRoom, boostRes)) return;
             tasks.unshift(StationLab.generatorBoostResTask(boostRes).head());
         }
+        // 拆核优先级高：本 tick 前面经济孵化失败留下的 spawnFailure 不该吞掉
+        // 这次尝试（与防守 pre-pass 同口径：只解标记，不动能量缓存）。
+        spawnRoom.spawnFailure = false;
         StationHive.trySpawn(spawnRoom, spawnRoom.name, body, "coreBuster", tasks);
     },
 
@@ -406,7 +408,22 @@ let pro = {
         // （实测整条 `trySpawnOuterHarCarrier` 0.168 CPU，每 pass 一次 ≈ 0.01 CPU/tick）。
         if (room._outerPassTick === Game.time) return;
         room._outerPassTick = Game.time;
-        const rows = pro.orderOuterMines(room, ManagerFlags.getFlagsByPrefix("har"));
+        const harFlags = ManagerFlags.getFlagsByPrefix("har");
+        const rows = pro.orderOuterMines(room, harFlags);
+        // 拆核专队不受经济闸门影响（用户 2026-12-02：外矿遇到 invader core
+        // 及时打掉，ATTACK 近战即可）。invaderCoreBlocks 会把整行矿从 rows 里
+        // 剔掉，旧调用点藏在 rows 循环里 ⇒ 有 core 的矿永远派不出拆核队。
+        // 必须放在 `if (!rows.length) return` 之前：只剩 core 矿时 rows 为空。
+        for (const flag of harFlags) {
+            const targetRoomName = flag.pos.roomName;
+            if (pro.hasStopRemoteFlag(targetRoomName)) continue;
+            if (!flag.memory.spawnRoom) {
+                const home = StationHive.getClosestSpawnRoom(targetRoomName, 7, 3, 15);
+                if (home) flag.memory.spawnRoom = home.name;
+            }
+            if (flag.memory.spawnRoom !== room.name) continue;
+            pro.spawnCoreBuster(targetRoomName, room);
+        }
         if (!rows.length) return;
         // 外矿 defenser 是本房**外矿相关爬里的最高优先**（用户 2026-11-29）：
         // 先把所有受威胁 / 撤退中的矿的防守爬各要一遍，再轮到 reserver、
@@ -476,13 +493,9 @@ let pro = {
             // 不派撤退侦察爬：有视野看到 0 即恢复，无视野用最后一次目击的 TTL。
             if (Memory.rooms[targetRoomName]) {
                 // 防守已在循环前的 pre-pass 统一派发（外矿最高优先）；
-                // 这里只处理拆核心/拆塔专队。
-                if (!outerRetreat) {
-                    // core 专队：房里有 invaderCore 就派一队去拆（规模按 core 等级）。
-                    pro.spawnCoreBuster(targetRoomName, spawnRoom);
-                    // invader 塔（lv2 core 部署后留下）：派小近战专职拆掉。
-                    pro.spawnTowerBuster(targetRoomName, spawnRoom);
-                }
+                // 拆 core 也已在循环前独立派发（不受 invaderCoreBlocks 影响）；
+                // 这里只处理 invader 塔（lv2 core 部署后留下）。
+                if (!outerRetreat) pro.spawnTowerBuster(targetRoomName, spawnRoom);
             }
             if (outerRetreat) {
                 // 有 defenser 就由它确认 0；否则由最后记录的 TTL 到期解除。
