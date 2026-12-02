@@ -201,11 +201,9 @@ function makeContext(src) {
     assert.ok(/memory\.holdPos/.test(body), "待命格要缓存，不能每 tick 重扫一片区域");
 }
 
-// ── ⑤ 动态平衡（0.78.225，用户：「carrier 有点不平衡，动态平衡」）────────────
-// 车与源静态绑死，负载不均/重启期会摆出「一个容器 1896 满仓、另一个 16 空仓」
-// 的错位（W26N59 实测 2026-11-08）。空手 + 绑定容器 <400 + 同房另一容器 ≥800
-// ⇒ 任务就地换绑（id/x/y/stationId 一起改，returnPathIndex 作废）；两边都低
-// 时不动（防两辆空车互相倒腾抖动）。
+// ── ⑤ 动态平衡：永久改绑必须经过 home 的真实 roster / carryNeed 判定 ─────────
+// 保留旧的任务迁移行为（含 roadBuilder 子任务）；但光看容器库存不够：候选离开后
+// 旧源仍须满足最近一次 carryNeed，目标也必须确实缺 CARRY 运力。
 {
     const C = makeContext(raw);
     const ctA = { id: "ctA", store: { energy: 100 }, pos: { x: 29, y: 5, roomName: "W26N59" } };
@@ -213,18 +211,37 @@ function makeContext(src) {
     // Duplicate stale registration models memory written before retasking began
     // migrating carryCreeps. Stale copies at the pinned source and destination are
     // cleaned immediately; older target registrations are pruned during quota reads.
-    const srcA = { id: "srcA", container: "ctA", roomName: "W26N59", x: 29, y: 4, carryCreeps: ["c1", "c1"] };
-    const srcB = { id: "srcB", container: "ctB", roomName: "W26N59", x: 27, y: 29, carryCreeps: ["c1", "c1"] };
+    const srcA = {
+        id: "srcA", container: "ctA", roomName: "W26N59", x: 29, y: 4,
+        carryNeed: 21, carryNeedAt: C.Game.time, pathTime: 100, pathOriginRoom: "W25N59",
+        carryCreeps: ["c1", "c1"],
+    };
+    const srcB = {
+        id: "srcB", container: "ctB", roomName: "W26N59", x: 27, y: 29,
+        carryNeed: 21, carryNeedAt: C.Game.time, pathTime: 100, pathOriginRoom: "W25N59",
+        carryCreeps: ["c1", "c1"],
+    };
     C.Memory.rooms.W26N59 = { stationSources: { srcA: srcA, srcB: srcB } };
     C.Game.getObjectById = id => (id == "ctA" ? ctA : id == "ctB" ? ctB : null);
 
     const creep = new C.Creep();
+    const carryTask = {
+        taskName: "harvestEnergyOuterCarry", id: "srcA", roomName: "W26N59", x: 29, y: 4,
+        returnPathIndex: 7, outerRoadMovePos: "old-pos", outerRoadMoveTarget: "old-target",
+        outerRoadStuck: true, outerRoadStuckTick: 99,
+    };
+    const roadTask = {
+        taskName: "harvestEnergyOuterCarryRoadBuilder", mineRoom: "W26N59", stationId: "srcA", roadDir: 1,
+        returnPathIndex: 8, outerRoadMovePos: "builder-pos", outerRoadMoveTarget: "builder-target",
+        outerRoadStuck: true, outerRoadStuckTick: 100,
+    };
     Object.assign(creep, {
         id: "c1",
-        memory: { tasks: [
-            { taskName: "harvestEnergyOuterCarry", id: "srcA", roomName: "W26N59", x: 29, y: 4 },
-            { taskName: "harvestEnergyOuterCarryRoadBuilder", mineRoom: "W26N59", stationId: "srcA", roadDir: 1 },
-        ] },
+        memory: { roomName: "W25N59", tasks: [carryTask, roadTask] },
+        ticksToLive: 1400,
+        body: { length: 8 },
+        getPartCnt(part) { return part === C.WORK ? 0 : part === C.CARRY ? 3 : 0; },
+        getActiveBodyparts(part) { return this.getPartCnt(part); },
         store: { getUsedCapacity: () => 0, getFreeCapacity: () => 1600 },
         storeEmpty() { return this.store.getUsedCapacity() == 0; },
         room: { name: "W26N59" },
@@ -240,19 +257,36 @@ function makeContext(src) {
         pickup() { return 0; },
         say() {},
     });
-    C.Game.creeps = { c1: creep };
+    const support = {
+        id: "supportA", name: "supportA", memory: { roomName: "W25N59", tasks: [
+            { taskName: "harvestEnergyOuterCarry", id: "srcA", roomName: "W26N59" },
+        ] },
+        room: { name: "W26N58" }, ticksToLive: 1400, body: { length: 42 },
+        getPartCnt(part) { return part === C.CARRY ? 21 : 0; },
+        getActiveBodyparts(part) { return this.getPartCnt(part); },
+        headTask() { return this.memory.tasks[0]; },
+    };
+    const home = {
+        name: "W25N59",
+        creeps(role, includeSpawning) {
+            assert.equal(role, "outerHarvestEnergyCarrier");
+            assert.equal(includeSpawning, false);
+            return [creep, support];
+        },
+    };
+    C.Game.rooms.W25N59 = home;
+    C.Game.creeps = { c1: creep, supportA: support };
     creep.room.find = () => [];
 
-    C.StationSources && C.StationSources;   // no-op
-    const S = C.StationSources;
     creep.harvestEnergyOuterCarry();
 
-    const carryTask = creep.memory.tasks[0];
-    const roadTask = creep.memory.tasks[1];
-    assert.equal(carryTask.id, "srcB", "绑定容器没货而另一容器 ≥800 ⇒ carry 任务换绑到有货矿点");
+    assert.equal(carryTask.id, "srcB", "绑定容器 100、另一容器 1200 且 donor 保留 21/21 CARRY ⇒ carry 任务换绑");
     assert.equal(carryTask.x, 27, "换绑必须连坐标一起改（goTo/路线用 x/y）");
     assert.equal(roadTask.stationId, "srcB", "roadBuilder 子任务的 stationId 也要同步换绑");
-    assert.ok(!("returnPathIndex" in carryTask), "换绑后旧路线缓存索引必须作废");
+    for (const routeKey of ["returnPathIndex", "outerRoadMovePos", "outerRoadMoveTarget", "outerRoadStuck", "outerRoadStuckTick"]) {
+        assert.ok(!(routeKey in carryTask), "carry task 换绑后必须作废 " + routeKey);
+        assert.ok(!(routeKey in roadTask), "roadBuilder task 换绑后必须作废 " + routeKey);
+    }
     assert.equal(srcA.carryCreeps.length, 0, "动态换绑必须清除旧源的全部 stale 重复登记，避免压住旧源补员");
     assert.equal(srcB.carryCreeps.length, 1, "新源必须恰好登记一次，不因已有 stale 重复而重复计车");
     assert.equal(srcB.carryCreeps[0], "c1", "新源保留当前 creep 的唯一登记");
@@ -264,16 +298,24 @@ function makeContext(src) {
     const C = makeContext(raw);
     const ctA = { id: "ctA", store: { energy: 100 }, pos: { x: 29, y: 5, roomName: "W26N59" } };
     const ctB = { id: "ctB", store: { energy: 300 }, pos: { x: 28, y: 30, roomName: "W26N59" } };
-    const srcA = { id: "srcA", container: "ctA", roomName: "W26N59", x: 29, y: 4 };
-    const srcB = { id: "srcB", container: "ctB", roomName: "W26N59", x: 27, y: 29 };
+    const srcA = {
+        id: "srcA", container: "ctA", roomName: "W26N59", x: 29, y: 4,
+        carryNeed: 21, carryNeedAt: C.Game.time, pathTime: 100, pathOriginRoom: "W25N59",
+    };
+    const srcB = {
+        id: "srcB", container: "ctB", roomName: "W26N59", x: 27, y: 29,
+        carryNeed: 21, carryNeedAt: C.Game.time, pathTime: 100, pathOriginRoom: "W25N59",
+    };
     C.Memory.rooms.W26N59 = { stationSources: { srcA: srcA, srcB: srcB } };
     C.Game.getObjectById = id => (id == "ctA" ? ctA : id == "ctB" ? ctB : null);
 
     const creep = new C.Creep();
+    const task = { taskName: "harvestEnergyOuterCarry", id: "srcA", roomName: "W26N59", x: 29, y: 4 };
     Object.assign(creep, {
-        memory: { tasks: [
-            { taskName: "harvestEnergyOuterCarry", id: "srcA", roomName: "W26N59", x: 29, y: 4 },
-        ] },
+        id: "c1", memory: { roomName: "W25N59", tasks: [task] },
+        ticksToLive: 1400, body: { length: 8 },
+        getPartCnt(part) { return part === C.WORK ? 0 : part === C.CARRY ? 3 : 0; },
+        getActiveBodyparts(part) { return this.getPartCnt(part); },
         store: { getUsedCapacity: () => 0, getFreeCapacity: () => 1600 },
         storeEmpty() { return true; },
         room: { name: "W26N59" },
@@ -289,11 +331,28 @@ function makeContext(src) {
         pickup() { return 0; },
         say() {},
     });
-    C.Game.creeps = { c1: creep };
+    const support = {
+        id: "supportA", name: "supportA", memory: { roomName: "W25N59", tasks: [
+            { taskName: "harvestEnergyOuterCarry", id: "srcA", roomName: "W26N59" },
+        ] },
+        room: { name: "W26N58" }, ticksToLive: 1400, body: { length: 42 },
+        getPartCnt(part) { return part === C.CARRY ? 21 : 0; },
+        getActiveBodyparts(part) { return this.getPartCnt(part); },
+        headTask() { return this.memory.tasks[0]; },
+    };
+    C.Game.rooms.W25N59 = {
+        name: "W25N59",
+        creeps(role, includeSpawning) {
+            assert.equal(role, "outerHarvestEnergyCarrier");
+            assert.equal(includeSpawning, false);
+            return [creep, support];
+        },
+    };
+    C.Game.creeps = { c1: creep, supportA: support };
     creep.room.find = () => [];
 
     creep.harvestEnergyOuterCarry();
-    assert.equal(creep.memory.tasks[0].id, "srcA",
+    assert.equal(task.id, "srcA",
         "另一容器只有 300（<800 防抖线）⇒ 不许换绑，否则两辆空车互相倒腾");
 }
 

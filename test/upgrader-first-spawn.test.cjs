@@ -76,6 +76,11 @@ const outBody = srcSrc.match(/\n {4}trySpawnOuterHarCarrier\(roomName, spawnRoom
 assert.ok(outBody, "trySpawnOuterHarCarrier 必须存在");
 const carrierBudgetBody = srcSrc.match(/\n {4}outerCarrierSpawnBudget\(spawnRoom, spawnAvail\) \{[\s\S]*?\n {4}\},/);
 assert.ok(carrierBudgetBody, "outerCarrierSpawnBudget 必须存在");
+const carrierHelpers = ["outerCarrierCovers", "noteOuterCarrierQueued"].map(name => {
+    const method = srcSrc.match(new RegExp("\\n {4}" + name + "\\([^\\n]*\\) \\{[\\s\\S]*?\\n {4}\\},"));
+    assert.ok(method, name + " 必须存在");
+    return method[0];
+});
 const outCode = strip(outBody[0]);
 assert.ok(!/currentEnergyAvailable\s*=\s*undefined/.test(outCode),
     "外矿 carrier 补员也不能清 currentEnergyAvailable");
@@ -108,7 +113,8 @@ harness.__spawned = [];
 Array.prototype.head = function () { return this.length ? this[0] : undefined; };
 vm.runInNewContext(
     "Array.prototype.head = function(){ return this.length ? this[0] : undefined; };"
-    + "var pro = {" + carrierBudgetBody[0] + outBody[0] + "\n};", harness, { filename: "trySpawnOuterHarCarrier.js" });
+    + "var pro = {" + carrierBudgetBody[0] + carrierHelpers.join("") + outBody[0] + "\n};",
+    harness, { filename: "trySpawnOuterHarCarrier.js" });
 
 const makeSpawnRoom = upgraderCnt => ({
     name: "W26N58",

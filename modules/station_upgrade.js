@@ -206,7 +206,8 @@ Creep.prototype.upgradeKeeper = function () {
     // `pathTime×1.5`：pathTime 是 spawn→controller 的整段周期（含孵化/排队），
     // 会被放大到 200+；E41S29 实测 pathTime=198 ⇒ 旧门槛 297，而 lab 容器
     // 距离升级位只有 ~32 格（约 45 tick），导致还有 250+ tick 寿命就跑去卸强化。
-    // 阈值按用户定稿：到 lab 的路程 × 1.5；没有卸强化容器时才退回旧口径
+    // 到容器的直线距离 × 1.5 只估行走时间，再留 20 tick 给用完能量、绕路和
+    // 等 lab：E34S29 实测 14 格，旧阈值 21，新阈值 41。没有容器时仍用旧兜底
     // （此时 generatorUnboostTask 也是空，不会真的派任务）。
     let unboostContainer = typeof StationLab != "undefined" && StationLab
         && typeof StationLab.getUnboostContainer == "function"
@@ -215,7 +216,7 @@ Creep.prototype.upgradeKeeper = function () {
     if (unboostContainer && unboostContainer.pos) {
         let range = this.pos && this.pos.roomName == unboostContainer.pos.roomName
             ? this.pos.getRangeTo(unboostContainer.pos) : 50;
-        unboostLead = Math.max(1, Math.ceil(range * 1.5));
+        unboostLead = Math.max(35, Math.ceil(range * 1.5) + 20);
     } else {
         unboostLead = (ms.pathTime || 0) * 1.5;
     }

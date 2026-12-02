@@ -1802,7 +1802,7 @@ Creep.prototype.harvestEnergyOuterCarry = function () {
         // 空车在半路按容器瞬时波动反复掉头，远的矿点 drain 慢更常满而把车吸过去，
         // 近的矿点反而缺车。途中先按自己的绑定抵达矿区，到了再看要不要换边；
         // rebindAt 冷却防止到达新矿点后又立刻换回去）。
-        if (this.storeEmpty() && this.pos.roomName == task.roomName
+        if (this.storeEmpty() && this.pos.roomName == task.roomName && !this.getPartCnt?.(WORK)
             && !(task.rebindAt && Game.time - task.rebindAt < OUTER_REBIND_COOLDOWN)) {
             let pinnedId = task.id;   // 先捕获：carry 任务就地改写后 task.id 会变
             let myData = rm[pro.stationName][pinnedId];
@@ -1825,16 +1825,16 @@ Creep.prototype.harvestEnergyOuterCarry = function () {
             // 否则两个都接近顶格时会每趟来回倒腾。
             let lowMine = !myCt || myE < 400;
             let best = null, bestE = lowMine ? 800 : 1900;
+            const home = Game.rooms[this.memory.roomName];
             for (let sid in rm[pro.stationName]) {
                 if (sid == pinnedId) continue;
                 let d = rm[pro.stationName][sid];
                 if (!d || !d[STRUCTURE_CONTAINER] || d.roomName != task.roomName) continue;
                 let c2 = Game.getObjectById(d[STRUCTURE_CONTAINER]);
                 let e2 = c2 ? (c2.store[RESOURCE_ENERGY] || 0) : 0;
-                if (e2 >= bestE) { best = d; bestE = e2; }
+                if (e2 >= bestE && (lowMine || e2 >= myE + 200)
+                    && pro.canRebindOuterCarrier(home,this,myData,d)) { best = d; bestE = e2; }
             }
-            // 反方向追加滞回：只有「明显更满」才值得改绑（本矿点见底时不受此限）。
-            if (best && !lowMine && bestE < myE + 200) best = null;
             if (best) {
                 (this.memory.tasks || []).forEach(function (t) {
                     if ((t.taskName == 'harvestEnergyOuterCarry' && t.id == pinnedId)
@@ -1843,7 +1843,11 @@ Creep.prototype.harvestEnergyOuterCarry = function () {
                         t.x = best.x;
                         t.y = best.y;
                         if (t.stationId !== undefined) t.stationId = best.id;
-                        if (t.returnPathIndex !== undefined) delete t.returnPathIndex;
+                        delete t.returnPathIndex;
+                        delete t.outerRoadMovePos;
+                        delete t.outerRoadMoveTarget;
+                        delete t.outerRoadStuck;
+                        delete t.outerRoadStuckTick;
                     }
                 });
                 // The registration is the source of truth for replacement demand.
@@ -1853,6 +1857,8 @@ Creep.prototype.harvestEnergyOuterCarry = function () {
                 // at still earlier targets are pruned in the quota-time validation.
                 pro.migrateOuterCarrierRegistration(myData, best, this.id);
                 task.rebindAt = Game.time;
+                this.memory.carryWait=0;
+                this.memory.holdWait=0;
                 return this.execLastTask();
             }
         }
@@ -5267,6 +5273,43 @@ let pro = {
         return !!(creep && creep.memory && Array.isArray(creep.memory.tasks)
             && creep.memory.tasks.some(t => t && t.taskName == "recycleCreep"));
     },
+    outerCarrierCovers(c, pathTime) {
+        return c.spawning || !Number.isFinite(c.ticksToLive)
+            || c.ticksToLive > (c.body?.length||0)*3 + pathTime + OUTER_CARRIER_PRESPAWN;
+    },
+    outerCarrierNeedKnown(data) {
+        return Number.isFinite(data?.pathTime) && data.pathTime>0 && Number.isFinite(data.carryNeed)
+            && data.carryNeed>0 && (!Number.isFinite(data.carryNeedAt) || Game.time-data.carryNeedAt<=300);
+    },
+    /** Count current head assignments, not container registration or just creeps in sight. */
+    outerCarrierBoundParts(home, data, except, includeQueued=true) {
+        let parts=includeQueued ? home?._outerCarrierQueuedParts?.[data.id]||0 : 0;
+        const seen=new Set();
+        for (const c of home?.creeps?.("outerHarvestEnergyCarrier",false)||[]) {
+            const key=c.id||c.name||c, task=c.headTask?.();
+            if(c===except||(except?.id&&c.id===except.id)||seen.has(key)||!task
+                ||task.roomName!==data.roomName||task.id!==data.id
+                ||pro.outerCarrierRetiring(c)||!pro.outerCarrierCovers(c,data.pathTime)) continue;
+            seen.add(key);
+            parts+=c.getActiveBodyparts?.(CARRY)??c.getPartCnt(CARRY);
+        }
+        return parts;
+    },
+    noteOuterCarrierQueued(home,data,body) {
+        home._outerCarriersQueued=(home._outerCarriersQueued||0)+1;
+        const parts=home._outerCarrierQueuedParts||=(Object.create(null));
+        parts[data.id]=(parts[data.id]||0)+body.filter(p=>p===CARRY).length;
+    },
+    canRebindOuterCarrier(home, creep, from, to) {
+        if(!home||!pro.outerCarrierNeedKnown(from)||!pro.outerCarrierNeedKnown(to)
+            ||(from.pathOriginRoom&&from.pathOriginRoom!==home.name)
+            ||(to.pathOriginRoom&&to.pathOriginRoom!==home.name)
+            ||!(creep.ticksToLive>2*to.pathTime+30)) return false;
+        // A full container can be waiting for its own truck already on the road.
+        // Never move a truck just because of a temporary load difference.
+        return pro.outerCarrierBoundParts(home,to)<to.carryNeed
+            && pro.outerCarrierBoundParts(home,from,creep,false)>=from.carryNeed;
+    },
     /** Reassign at most one idle home truck before opening any new slots. */
     rebalanceOuterCarriers(home, eligibleRooms) {
         const mines=new Map(), surplus=[];
@@ -5274,12 +5317,12 @@ let pro = {
         for (const name of new Set(eligibleRooms)) {
             if (!Game.rooms[name]) continue; // never guess the cargo or safety of a blind room
             for (const data of Object.values(Memory.rooms[name]?.[pro.stationName]||{})) {
-                if (!data?.id || !data.container || !(data.carryNeed>0) || !data.roadPathStr
-                    || data.pathOriginRoom&&data.pathOriginRoom!==home.name
-                    || Number.isFinite(data.carryNeedAt)&&Game.time-data.carryNeedAt>300) continue;
+                if (!data?.id || !data.container || !pro.outerCarrierNeedKnown(data) || !data.roadPathStr
+                    || data.pathOriginRoom&&data.pathOriginRoom!==home.name) continue;
                 const container=Game.getObjectById(data.container);
                 if (!container?.store) continue;
-                mines.set(key(name,data.id),{data,name,parts:0,waiting:container.store[RESOURCE_ENERGY]||0});
+                const queued=home._outerCarrierQueuedParts?.[data.id]||0;
+                mines.set(key(name,data.id),{data,name,parts:0,queued,waiting:container.store[RESOURCE_ENERGY]||0});
             }
         }
         if (mines.size<2) return;
@@ -5288,19 +5331,20 @@ let pro = {
             const mine=mines.get(key(task?.roomName,task?.id));
             if (!mine || pro.outerCarrierRetiring(creep)) continue;
             const parts=creep.getActiveBodyparts?.(CARRY)??creep.getPartCnt(CARRY);
-            mine.parts+=parts;
+            const counted=pro.outerCarrierCovers(creep,mine.data.pathTime) ? parts : 0;
+            mine.parts+=counted;
             if (!parts || creep.spawning || creep.room?.name!==home.name || creep.getPartCnt(WORK)>0
                 || !creep.storeEmpty?.() || creep.lastTask?.()!==task
                 || Game.time-(task.rebindAt??-Infinity)<400) continue;
-            surplus.push({creep,mine,parts});
+            surplus.push({creep,mine,parts,counted});
         }
         if (!surplus.length) return;
-        const targets=[...mines.values()].filter(m=>m.parts<m.data.carryNeed)
+        const targets=[...mines.values()].filter(m=>m.parts+m.queued<m.data.carryNeed)
             .sort((a,b)=>Number(!b.parts)-Number(!a.parts)
                 || (b.data.carryNeed-b.parts)-(a.data.carryNeed-a.parts) || b.waiting-a.waiting);
         for (const to of targets) {
-            const from=surplus.find(({creep,mine,parts})=>mine!==to
-                && mine.parts-parts>=mine.data.carryNeed && mine.waiting<parts*50
+            const from=surplus.find(({creep,mine,parts,counted})=>mine!==to
+                && mine.parts-counted>=mine.data.carryNeed && mine.waiting<parts*50
                 && to.waiting>=parts*50*0.75
                 && creep.ticksToLive>2*(to.data.pathTime||150)+30);
             if (!from) continue;
@@ -5504,11 +5548,7 @@ let pro = {
                 // 注释）。这里发现就立刻把搬运任务派回去，比事后在控制台里一只只
                 // 救省事得多。
                 //
-                // **空车派活按「存货最满的容器」而不是注册归属**（Overmind 式按需
-                // 调度）：空车重派固定回注册矿点时，重生期同批孵化挤在一个矿点的
-                // 偏斜永不自愈——实测 W26N59：src0 挂 4 只车（容器 16）、src1 只有
-                // 2 只（容器 2000 满 + 地面 1994 在烂）。选最满容器并把注册一并
-                // 迁过去，配额/缺口统计（carryCreeps 口径）保持真实。
+                // 仍按积压恢复任务，但别把空栈车重派给已有足够运力的其他矿点。
                 (data["carryCreeps"] || []).map(e => Game.getObjectById(e))
                     .filter(e => e && (!e.memory.tasks || !e.memory.tasks.length))
                     .forEach(e => {
@@ -5518,6 +5558,8 @@ let pro = {
                             if (!d2 || !d2.container) return;
                             let c2 = Game.getObjectById(d2.container);
                             let e2 = c2 ? (c2.store.energy || 0) : 0;
+                            if (d2!==data && (!pro.outerCarrierNeedKnown(d2)
+                                || pro.outerCarrierBoundParts(spawnRoom,d2)>=d2.carryNeed)) return;
                             if (e2 > best) { best = e2; target = d2; }
                         });
                         if (target != data) {
@@ -5650,8 +5692,7 @@ let pro = {
                 let registeredIds = Object.create(null);
                 let normalizedCarryCreeps = [];
                 let carrierCreeps = [];
-                const usable = c => c.spawning || !Number.isFinite(c.ticksToLive)
-                    || c.ticksToLive > (c.body?.length||0)*3 + pathTime + OUTER_CARRIER_PRESPAWN;
+                const usable = c => pro.outerCarrierCovers(c,pathTime);
                 for (let id of storedCarryCreeps) {
                     if (registeredIds[id]) continue;
                     registeredIds[id] = true;
@@ -5812,7 +5853,7 @@ let pro = {
                     const spawned = StationHive.trySpawn(spawnRoom, spawnRoom.name, carrierBody, "outerHarvestEnergyCarrier", tasks);
                     if (spawned) {
                         spawnedForMine=true;
-                        spawnRoom._outerCarriersQueued=(spawnRoom._outerCarriersQueued||0)+1;
+                        pro.noteOuterCarrierQueued(spawnRoom,data,carrierBody);
                     }
                     if (stockRecovery && spawned) {
                         spawnRoom._outerStockRecoverySpawned = true;
@@ -5830,7 +5871,7 @@ let pro = {
                         spawnRoom.spawnFailure=false;
                         if(StationHive.trySpawn(spawnRoom,spawnRoom.name,body,"outerHarvestEnergyCarrier",
                             pro.generatorOuterHarCarryTask(data)))
-                            spawnRoom._outerCarriersQueued=(spawnRoom._outerCarriersQueued||0)+1;
+                            pro.noteOuterCarrierQueued(spawnRoom,data,body);
                     }
                 }
             }

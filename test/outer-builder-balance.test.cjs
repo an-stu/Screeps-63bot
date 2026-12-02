@@ -13,6 +13,12 @@ const outBody = srcSrc.match(/\n {4}trySpawnOuterHarCarrier\(roomName, spawnRoom
 assert.ok(outBody, "trySpawnOuterHarCarrier 必须存在");
 const budgetBody = srcSrc.match(/\n {4}outerCarrierSpawnBudget\(spawnRoom, spawnAvail\) \{[\s\S]*?\n {4}\},/);
 assert.ok(budgetBody, "outerCarrierSpawnBudget 必须存在");
+const coversBody = srcSrc.match(/\n {4}outerCarrierCovers\(c, pathTime\) \{[\s\S]*?\n {4}\},/);
+const needKnownBody = srcSrc.match(/\n {4}outerCarrierNeedKnown\(data\) \{[\s\S]*?\n {4}\},/);
+const boundPartsBody = srcSrc.match(/\n {4}outerCarrierBoundParts\(home, data, except, includeQueued=true\) \{[\s\S]*?\n {4}\},/);
+const noteQueuedBody = srcSrc.match(/\n {4}noteOuterCarrierQueued\(home,\s*data,\s*body\) \{[\s\S]*?\n {4}\},/);
+assert.ok(coversBody && needKnownBody && boundPartsBody && noteQueuedBody,
+    "outer-carrier spawn dependencies must exist");
 
 // ── Source guard: the spawn pass has no automatic recycle branch. ──────────
 {
@@ -84,7 +90,9 @@ function makeHarness(opts) {
     Array.prototype.head = function () { return this.length ? this[0] : undefined; };
     vm.runInNewContext(
         "Array.prototype.head = function(){ return this.length ? this[0] : undefined; };"
-        + "var pro = {" + budgetBody[0] + (opts.mutate ? opts.mutate(outBody[0]) : outBody[0]) + "\n};",
+        + "var OUTER_CARRIER_PRESPAWN = 100; var pro = {"
+        + budgetBody[0] + coversBody[0] + needKnownBody[0] + boundPartsBody[0] + noteQueuedBody[0]
+        + (opts.mutate ? opts.mutate(outBody[0]) : outBody[0]) + "\n};",
         harness, { filename: "trySpawnOuterHarCarrier.js" });
     Object.assign(harness.pro, {
         stationName: "stationSources",

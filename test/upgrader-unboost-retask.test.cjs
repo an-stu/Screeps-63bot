@@ -109,6 +109,7 @@ function mkCreep(opts) {
     creep.popTask = function () { this.memory.tasks.pop(); return this; };
     creep.addTask = function (t) {
         if (!t) return this;
+        if (Array.isArray(t)) { t.forEach(task => this.addTask(task)); return this; }
         if (t.taskName) this.memory.tasks.push(t);
         return this;
     };
@@ -142,7 +143,7 @@ retaskCalls = 0;
     vm.runInNewContext("(function(){const pro={stationName:'stationUpgrade',getUpgradePosition:()=>null};\n"
         + raw.slice(start, end) + "\n})();", ctx);
     let scheduled = 0;
-    ctx.StationLab.generatorUnboostTask = () => { scheduled++; return unboostTask; };
+    ctx.StationLab.generatorUnboostTask = () => { scheduled++; return [unboostTask]; };
     const prepare = (tasks,body) => {
         const c = mkCreep({role:"upgrader",tasks,body});
         c.room.memory.stationUpgrade = {pathTime:170,creeps:[]};
@@ -172,17 +173,45 @@ retaskCalls = 0;
     assert.equal(lostContainer.memory.needUnboost,1,"absence of the container is not successful unboost");
     assert.equal(lostContainer.memory.tasks.at(-1).taskName,"upgradeKeeper");
 
-    // 到阈值但身上还有能量：先 upgrade 消耗，不马上安排 unboost。
+    // E34S29-like：当前位置到 unboost 容器 14 格，lead=max(35, ceil(14×1.5)+20)=41。
     ctx.Game.getObjectById = id => id === "cnt9"
         ? {id:"cnt9", pos:{x:5, y:5, roomName:"W26N58"}} : null;
-    const spend = prepare([{taskName:"upgradeKeeper"}], [{type:"work", boost:"GH"}]);
-    spend.room.memory.stationLab = {unboostContainer:"cnt9"};
-    spend.pos = {x:5, y:5, roomName:"W26N58", inRangeTo:()=>true, getRangeTo:()=>32};
-    spend.lastTaskObj = () => ({id:"ctrl", pos:{x:5, y:5, roomName:"W26N58"}});
-    spend.store = {energy:50, getUsedCapacity:()=>0};
+    ctx.StationLab.getUnboostContainer = room => ctx.Game.getObjectById(room.memory.stationUpgrade.unboostContainer);
+    const prepareNearUnboostContainer = energy => {
+        const c = prepare([{taskName:"upgradeKeeper"}], [{type:"work", boost:"GH"}]);
+        c.room.memory.stationUpgrade.unboostContainer = "cnt9";
+        c.pos = {x:5, y:5, roomName:"W26N58", inRangeTo:()=>true, getRangeTo:()=>14};
+        c.lastTaskObj = () => ({id:"ctrl", pos:{x:5, y:5, roomName:"W26N58"}});
+        c.store = {energy, getUsedCapacity:()=>0};
+        // Observe dispatch without invoking the lab's movement/intent implementation.
+        c.UnboostCreepBodyPart = function () { this.unboostDispatched = true; return this; };
+        return c;
+    };
+
+    // Strict `<`: at TTL 41 the creep must keep its upgrade task and not schedule unboost.
+    const atThreshold = prepareNearUnboostContainer(0);
+    atThreshold.ticksToLive = 41;
+    scheduled = 0;
+    atThreshold.execLastTask();
+    assert.equal(scheduled, 0, "TTL equal to the 41-tick lead must not schedule unboost");
+    assert.equal(atThreshold.memory.unboostCheck, undefined);
+    assert.equal(atThreshold.memory.tasks.at(-1).taskName, "upgradeKeeper");
+
+    // One tick inside the lead with an empty load schedules and dispatches the unboost task.
+    const empty = prepareNearUnboostContainer(0);
+    empty.ticksToLive = 40;
+    scheduled = 0;
+    empty.execLastTask();
+    assert.equal(scheduled, 1, "TTL 40 at range 14 must schedule unboost");
+    assert.equal(empty.memory.unboostCheck, true);
+    assert.equal(empty.memory.tasks.at(-1), unboostTask);
+    assert.equal(empty.unboostDispatched, true, "the scheduled task must be dispatched this tick");
+
+    // At the same threshold, carried energy is spent on upgrading before unboost is scheduled.
+    const spend = prepareNearUnboostContainer(50);
     let upgraded = 0;
     spend.upgradeController = () => { upgraded++; };
-    spend.ticksToLive = 40;                       // lead = ceil(32×1.5)=48
+    spend.ticksToLive = 40;
     scheduled = 0;
     spend.execLastTask();
     assert.equal(upgraded, 1, "到阈值时应先把手里能量 upgrade 掉");
@@ -337,12 +366,15 @@ retaskCalls = 0;
 }
 
 // ⑧ 卸强化提前量：按当前位置到 unboost 容器的距离算，不能再用 pathTime×1.5。
-// E41S29 实测 pathTime=198（旧门槛 297），而 lab 容器距离升级位只有 ~32 格。
+// E34S29-like 的 14 格距离阈值为 max(35, ceil(14×1.5)+20)=41。
 {
     const upRaw = fs.readFileSync(path.join(root, "modules", "station_upgrade.js"), "utf8")
         .replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
     assert.ok(upRaw.includes("StationLab.getUnboostContainer"), "必须读取 unboost 容器位置");
-    assert.ok(/range \* 1\.5/.test(upRaw), "提前量必须按到 lab 的路程×1.5");
+    assert.ok(/Math\.max\(\s*35\s*,\s*Math\.ceil\(range\s*\*\s*1\.5\)\s*\+\s*20\s*\)/.test(upRaw),
+        "有容器时提前量必须为 max(35, ceil(距离×1.5)+20)");
+    assert.ok(/unboostLead\s*=\s*\(ms\.pathTime\s*\|\|\s*0\)\s*\*\s*1\.5/.test(upRaw),
+        "没有 unboost 容器时必须保留 pathTime×1.5 fallback");
     assert.ok(upRaw.includes("this.ticksToLive < unboostLead"), "门槛必须使用 unboostLead");
     assert.ok(!/ticksToLive < \(ms\.pathTime \|\| 0\) \* 1\.5/.test(upRaw),
         "负对照：不得再用 pathTime×1.5 作为卸强化门槛");
