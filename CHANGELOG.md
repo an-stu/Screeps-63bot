@@ -12,6 +12,9 @@
   STRUCTURE_ROAD，这段时间不修路。
 - 修复安全区移动闸的方向映射（1=TOP…8=TOP_LEFT；此前 8 被当成右下）：
   南边界向北（方向 8）会被误判为区外而拦截，worker 卡在 (43,39) 挂机。
+- 用户 2026-12-03（收尾）：对方撤兵，恢复正常运营 —— 解除
+  `SPECIAL_DEFENSE.shard2.W31N51.noRoadRepair`（道路维护恢复）；
+  警戒 50 tick 后自然失效，出兵白名单、区内后勤与修墙工编制全部恢复和平期。
 - 用户 2026-12-03（追加）：区内后勤改为 **hive 优先**（不要一直补塔）；
   警戒期出兵白名单：`StationHive.trySpawn` 统一过
   `StationDefense.spawnAllowedDuringAlert` —— 只允许 carrier/worker 与

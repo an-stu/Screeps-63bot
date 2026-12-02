@@ -64,9 +64,6 @@ const SPECIAL_DEFENSE = {
             // 用户 2026-12-01：无敌人时至少 3 只 upgrader 快速升级；
             // 武装入侵时 civilianSpawnPaused 会先挡住补给。
             minUpgraders: 3,
-            // 用户 2026-12-03：这段时间禁止修路 —— 塔的能量优先消耗敌人/守墙，
-            // 道路维修暂停（塔维护列表里排除 STRUCTURE_ROAD）。
-            noRoadRepair: true,
             // rampart/核心区：北侧 y=31 一排 rampart、东侧 (45,28)，
             // 存储/终端/塔/控制器都在矩形内。入侵时 worker/carrier 等
             // 不离开这个区域，worker 只修区内 rampart。
