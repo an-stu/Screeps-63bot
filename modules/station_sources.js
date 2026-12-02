@@ -800,21 +800,11 @@ Creep.prototype.harvestEnergyKeeper = function () {
         if (link && link2 && (link.store.getUsedCapacity(RESOURCE_ENERGY) > link2.store.getUsedCapacity(RESOURCE_ENERGY)) && link.store[RESOURCE_ENERGY] == 800) link = link2
         let freeEnergyCapacity = this.store.getFreeCapacity(RESOURCE_ENERGY);
         let notLinkFull = link && link.store[RESOURCE_ENERGY] != 800;
-        // **满仓且无处可倒就别挖**（2026-11-11，E53S21 实测 26/tick 掉地衰减）。
-        //
-        // keeper 站在矿点容器上挖矿，自己 store 满后的溢出会先进入脚下容器；容器
-        // 也满了就直接掉在地上衰减。RCL8 房 0 只 upgrader 时 link 链条是死胡同
-        // （升级 link 没人抽 → hub link 永不清空 → 矿点 link 恒 800），只要容器被
-        // 顶满，此后每一 tick 的产量都是纯损失：E53S21 容器 2000/2000 + link 800/800
-        // 时地面 26/tick 稳定上涨。
-        //
-        // 判据只看「这一 tick 的溢出有没有地方去」：自己身上有余量、矿点 link 没满、
-        // 或脚下容器还有余量，三者任一成立就照常挖（能量被接住，不是浪费）。
-        // 三处全满时停手——源里的能量留着不会烂，等容器/link 被抽空后自动恢复。
-        let harvestSinkFree = freeEnergyCapacity > 0
-            || (notLinkFull && !!container)
-            || !!(container && container.store.getFreeCapacity(RESOURCE_ENERGY) > 0);
-        if (harvestSinkFree && (source.energy + 300) / source.energyCapacity > (source.ticksToRegeneration || 300) / 300 && source.energy) {
+        // 引擎 harvest 在满载时仍会先把产量加进 store，再把超出容量那部分
+        // `drop` 到爬脚下；keeper 站在 container 上，落点就是容器格。
+        // 所以**不能因为自身/容器/link 满就停止 harvest**，否则源里的能量
+        // 永远采不完（用户 2026-11-30）。容器不需要 keeper 主动 transfer。
+        if ((source.energy + 300) / source.energyCapacity > (source.ticksToRegeneration || 300) / 300 && source.energy) {
             if (!pro.skipKeeperHarvestForCpu(this, source, station)) this.harvest(source);
         }
         if (this.ticksToLive % 3 == 0 || freeEnergyCapacity <= 0) {
@@ -835,19 +825,12 @@ Creep.prototype.harvestEnergyKeeper = function () {
                     this.repair(link);
                 }
             }
-            if (notLinkFull && container) {
-                if (nearFull) this.transfer(link, RESOURCE_ENERGY);
+            // 只往 link 倒；link 满就不倒，原地产出的多余能量由引擎落脚下。
+            // 容器里的积压仍可 withdraw 给 link（不是 transfer 到容器）。
+            if (notLinkFull && container && nearFull) {
+                this.transfer(link, RESOURCE_ENERGY);
                 if (container.store.getUsedCapacity(RESOURCE_ENERGY) > this.getPartCnt(CARRY) * 50)
-                    this.withdraw(container, RESOURCE_ENERGY)
-            } else if (container && nearFull
-                && container.store.getFreeCapacity(RESOURCE_ENERGY) > 0
-                && this.pos.isNearTo(container)) {
-                // link 已满（或本房没有 link）时，容器是唯一出口。旧代码只在
-                // `!link` 时倒容器；link 一满，keeper 满载后 harvest 返回
-                // ERR_FULL、又不往有空间的容器倒 —— 源里的能量就采不完。
-                // transfer 与 harvest 是独立意图：本 tick 先倒容器腾出容量，
-                // 后面的 harvest 仍会执行（引擎 transfer 先于 harvest）。
-                this.transfer(container, RESOURCE_ENERGY);
+                    this.withdraw(container, RESOURCE_ENERGY);
             }
         }
 

@@ -1,3 +1,20 @@
+## v0.78.481 — 采集不因 link/容器满而停，容器只是站位
+
+- 用户 2026-11-30：检查的是 shard2 的 6W keeper（E34S29 等均为
+  6 WORK / 1 CARRY / 3 MOVE），不是 shard3；容器不需要 keeper transfer，
+  采集溢出的能量会落在脚下。
+- 引擎 `harvest` 在满载时仍会先加入 store，再把超容量部分 `drop` 到爬脚下
+  （`processor/intents/creeps/harvest.js`），不会返回 ERR_FULL。旧
+  `harvestSinkFree` 在自身/container/link 全满时停止 harvest，反而让源
+  采不完；已删除该闸门，只保留源再生速率闸。
+- 移除 v0.78.480 的「link 满时 transfer 容器」分支：container 只是站位。
+  link 未满时仍 transfer link，并可 withdraw 容器积压；link 满则不倒，
+  多余能量落到脚下。
+- `transfer` 与 `harvest` 是独立意图，同 tick 可同时执行（引擎先处理
+  transfer 再 harvest）；所以不需要增加 1M2W。
+- 回归：`keeper-container-deposit`/`keeper-cpu`/`keeper-link-full` 改为
+  「满仓仍 harvest、容器不接收 transfer」。
+
 ## v0.78.480 — link 满时 keeper 改倒容器，继续采完源
 
 - 用户 2026-11-30：检查 W26N58 的 energykeeper。现场两个源 link 都

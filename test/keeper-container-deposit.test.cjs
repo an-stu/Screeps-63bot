@@ -136,24 +136,23 @@ function makeFixture({ containerEnergy = 10, containerCap = 2000, freeCapacity =
     return { ctx, creep, container, actions, run() { ctx.Creep.prototype.harvestEnergyKeeper.call(creep); } };
 }
 
-// 1. The bug: no link + full keeper + container headroom => the keeper must hand
-//    its load to the container, otherwise it stays full forever (ERR_FULL).
+// 1. No link: the keeper does not need to transfer into the container. Harvest
+//    still runs when full; the engine drops the overflow under its feet.
 {
     const f = makeFixture({ freeCapacity: 0, containerEnergy: 10 });
     f.run();
-    const transfer = f.actions.find(a => a[0] === "transfer");
-    assert.ok(transfer, "full keeper in a link-less room transfers into its container");
-    assert.equal(transfer[1], "container", "the container under the keeper is the deposit target");
-    assert.ok(f.actions.some(a => a[0] === "harvest"), "harvesting keeps running once the store is emptied");
+    assert.ok(!f.actions.some(a => a[0] === "transfer" && a[1] === "container"),
+        "container is a stand tile, not a transfer target");
+    assert.ok(f.actions.some(a => a[0] === "harvest"), "full keeper still harvests");
 }
 
-// 2. A full container must NOT receive the deposit (energy would decay on the
-//    ground); the keeper stops harvesting instead.
+// 2. A full container must not stop the source from being harvested: the
+//    engine drops the overflow underfoot instead of ERR_FULL.
 {
     const f = makeFixture({ freeCapacity: 0, containerEnergy: 2000, containerCap: 2000 });
     f.run();
     assert.ok(!f.actions.some(a => a[0] === "transfer"), "no deposit into a full container");
-    assert.ok(!f.actions.some(a => a[0] === "harvest"), "full keeper + full container stops harvesting");
+    assert.ok(f.actions.some(a => a[0] === "harvest"), "full store/container still harvests");
 }
 
 // 3. A keeper that still has room keeps harvesting and does not transfer early.
@@ -173,27 +172,22 @@ function makeFixture({ containerEnergy = 10, containerCap = 2000, freeCapacity =
     assert.equal(transfers[0][1], "link", "a non-full link still takes priority over the container");
 }
 
-// 5. A full link is also a dead end: the keeper must use the container
-//    (2026-11-30 W26N58), otherwise it stays full/ERR_FULL while the source
-//    still has energy. The link itself must not receive a transfer.
+// 5. A full link must not receive a transfer and must not require a container
+//    transfer either. Harvest keeps running; overflow lands underfoot.
 {
     const f = makeFixture({ freeCapacity: 0, containerEnergy: 10, link: true, linkEnergy: 800 });
     f.run();
-    const transfer = f.actions.find(a => a[0] === "transfer");
-    assert.ok(transfer, "full link + free container: keeper spills into the container");
-    assert.equal(transfer[1], "container");
-    assert.ok(f.actions.some(a => a[0] === "harvest"), "harvest continues after the container transfer");
-    assert.ok(!f.actions.some(a => a[0] === "transfer" && a[1] === "link"),
-        "the already-full link must not receive another deposit");
+    assert.ok(!f.actions.some(a => a[0] === "transfer"), "full link: no link/container transfer");
+    assert.ok(f.actions.some(a => a[0] === "harvest"), "full link: harvest continues");
 }
 
-// 5b. Full link + full container: no deposit and no harvest (would decay).
+// 5b. Full link + full container: still harvest; the engine drops the excess.
 {
     const f = makeFixture({ freeCapacity: 0, containerEnergy: 2000, containerCap: 2000,
         link: true, linkEnergy: 800 });
     f.run();
     assert.ok(!f.actions.some(a => a[0] === "transfer"), "no deposit when both link and container are full");
-    assert.ok(!f.actions.some(a => a[0] === "harvest"), "full keeper stops harvesting when all sinks are full");
+    assert.ok(f.actions.some(a => a[0] === "harvest"), "harvest continues even when all sinks are full");
 }
 
 // 6. Source below the regeneration gate: no harvest, and no pointless deposit

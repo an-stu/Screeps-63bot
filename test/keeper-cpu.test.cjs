@@ -269,17 +269,16 @@ function makeFixture({
         "link repair remains fallback when container is healthy");
 }
 
-// A saturated mine must not keep harvesting: a keeper standing on its container
-// spills what it cannot hold into that container, and once the container is full
-// the spill lands on the ground and decays (E53S21 measured a steady 26/tick).
-// The gate is deliberately narrow: any single free sink keeps the harvest going.
+// Saturated sinks must not stall the source: engine harvest still deposits the
+// yield and drops what exceeds the creep's store underfoot, so the keeper keeps
+// harvesting; only the full link is skipped.
 {
     const saturated = makeFixture({
         ttl: 90, freeCapacity: 0, containerEnergy: 2000, containerCap: 2000, linkEnergy: 800,
     });
     saturated.run();
-    assert.ok(!saturated.creepActions.some(a => a[0] === "harvest"),
-        "full keeper stops harvesting when its store, the container and the source link are all full");
+    assert.ok(saturated.creepActions.some(a => a[0] === "harvest"),
+        "full store/container/link still harvests; overflow drops underfoot");
     assert.ok(!saturated.creepActions.some(a => a[0] === "transfer"),
         "no transfer is attempted into a full source link");
 

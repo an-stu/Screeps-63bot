@@ -113,11 +113,9 @@ function keeper(ctx, linkEnergy) {
     const ctx = load();
     const {creep, calls} = keeper(ctx, 800);
     ctx.Creep.prototype.harvestEnergyKeeper.call(creep);
-    assert.ok(calls.some(c => c[0] === "harvest"), "满载时仍要尝试 harvest（供 next tick 或 transfer 后使用）");
-    assert.ok(calls.some(c => c[0] === "transfer" && c[1] === "cnt"),
-        "link 满时必须把能量倒进有空间的容器，不能停在 ERR_FULL");
-    assert.ok(!calls.some(c => c[0] === "transfer" && c[1] === "link"),
-        "link 已满时不能继续 transfer link");
+    assert.ok(calls.some(c => c[0] === "harvest"), "满载时仍要 harvest；引擎会把溢出落到脚下");
+    assert.ok(!calls.some(c => c[0] === "transfer"),
+        "link 满且容器只是站位：不 transfer link，也不 transfer 容器");
 }
 
 {
@@ -131,4 +129,4 @@ function keeper(ctx, linkEnergy) {
         "link 未满时不应改倒容器");
 }
 
-console.log("keeper link-full fallback: harvest + container transfer");
+console.log("keeper link-full: harvest continues; no container transfer");
