@@ -195,6 +195,55 @@ function blockedMoveCode() {
     return typeof ERR_NO_PATH === "undefined" ? -2 : ERR_NO_PATH;
 }
 
+/**
+ * 警戒期间民用爬的区内后勤（用户 2026-12-03）：
+ *   「carrier 正常内部运营，只是不离开安全区 —— 填 hive、填塔照常进行，
+ *    甚至 worker 可以继续修墙。」
+ * 任务目标被安全区拦下（在区外/外房）时，载能的爬先补核心区的塔和 hive，
+ * 空手的爬回核心取能，而不是全部站到 anchor 上等警戒结束。
+ * 只接管本来就要出区的动作；有搬运能力的爬才参与，区内任务不受影响。
+ */
+function safeZoneLogistics(creep, info, room) {
+    let store = creep.store || {};
+    let energy = store[RESOURCE_ENERGY] || 0;
+    let capacity = store.getCapacity
+        ? store.getCapacity(RESOURCE_ENERGY)
+        : (typeof creep.carryCapacity == "number" ? creep.carryCapacity : 0);
+    if (!capacity || capacity <= 0) return false;
+    let energyOf = s => s && s.store ? (s.store[RESOURCE_ENERGY] || 0) : (s && s.energy || 0);
+    let freeOf = s => s && s.store && s.store.getFreeCapacity
+        ? s.store.getFreeCapacity(RESOURCE_ENERGY)
+        : Math.max(0, (s && s.energyCapacity || 0) - energyOf(s));
+    let usable = s => !!(s && s.pos && !s._used && pro.inSafeZone(room, s.pos));
+    // 用户 2026-12-03：被打时**先填塔，再补 hive**。塔能打退敌人，hive 保证
+    // 有替补可孵；两座塔都满之前不去动 hive。
+    let fillTowers = (room.tower || []).filter(t => usable(t) && freeOf(t) > 0)
+        .sort((a, b) => energyOf(a) - energyOf(b));
+    let hive = [];
+    for (let list of [room.spawn || [], room.extension || []]) {
+        for (let s of list) {
+            if (usable(s) && freeOf(s) > 0) hive.push(s);
+        }
+    }
+    hive.sort((a, b) => creep.pos.getRangeTo(a.pos) - creep.pos.getRangeTo(b.pos));
+    let target = fillTowers[0] || hive[0];
+    if (energy > 0) {
+        if (!target && usable(room.storage) && room.storage.store
+            && room.storage.store.getFreeCapacity
+            && room.storage.store.getFreeCapacity(RESOURCE_ENERGY) > 0) target = room.storage;
+        if (!target) return false;
+        if (creep.pos.getRangeTo(target.pos) <= 1) creep.transfer(target, RESOURCE_ENERGY);
+        else creep.moveTo(target, {range: 1, reusePath: 10});
+        return true;
+    }
+    if (!target) return false;
+    let source = [room.storage, room.terminal].find(s => usable(s) && energyOf(s) > 0);
+    if (!source) return false;
+    if (creep.pos.getRangeTo(source.pos) <= 1) creep.withdraw(source, RESOURCE_ENERGY);
+    else creep.moveTo(source, {range: 1, reusePath: 10});
+    return true;
+}
+
 function nextRoomPosition(pos, direction) {
     const offsets = {
         1: [-1, -1], 2: [0, -1], 3: [1, -1], 4: [-1, 0],
@@ -285,6 +334,15 @@ let pro = {
                 else creep.moveTo(room.storage, {range: 1, reusePath: 10});
                 return true;
             }
+            // 警戒期 carrier 全灭/老死时，修墙工先帮 hive 补能：付不起替补
+            // carrier 的体型就没人再填 hive，警戒拖得越久房越空
+            // （2026-12-03 现场：唯一 carrier 老死后 hive 只剩零头）。
+            let noCarrier = typeof room.creeps == "function"
+                && room.creeps("carrier", false).length === 0;
+            let hiveStarved = creep.store && creep.store[RESOURCE_ENERGY] > 0
+                && noCarrier && (room.energyCapacityAvailable || 0) > 0
+                && room.energyAvailable < room.energyCapacityAvailable * 0.98;
+            if (hiveStarved && safeZoneLogistics(creep, info, room)) return true;
             let ramparts = room.find(FIND_MY_STRUCTURES, {filter: s =>
                 s.structureType === STRUCTURE_RAMPART && s.hits < s.hitsMax && inside(s.pos)})
                 .sort((a, b) => a.hits - b.hits);
@@ -320,11 +378,22 @@ let pro = {
         if (!targetPos && task && typeof task.x === "number" && typeof task.y === "number") {
             targetPos = {x: task.x, y: task.y, roomName: task.roomName || room.name};
         }
+        // fillRes 的「服务位」可能贴在区外：W31N51 升级容器在 (45,28) 区内，
+        // deliveryPosition 却是 (45,27) 区外。只按容器位置判断会让 fillRes 的
+        // moveTo 被移动闸改写成 anchor，carrier 原地卡死（2026-12-03 现场）。
+        if (targetPos && inside(targetPos) && task && task.taskName === "fillRes"
+            && obj && typeof StationUpgrade !== "undefined"
+            && StationUpgrade.getDeliveryPosition) {
+            let delivery = StationUpgrade.getDeliveryPosition(room, obj);
+            if (delivery && !inside(delivery)) targetPos = delivery;
+        }
         if (targetPos && (targetPos.roomName && targetPos.roomName !== room.name || !inside(targetPos))) {
+            if (safeZoneLogistics(creep, info, room)) return true;
             creep.moveTo(anchor, {range: 1, reusePath: 0});
             return true;
         }
         if (task && task.roomName && task.roomName !== room.name) {
+            if (safeZoneLogistics(creep, info, room)) return true;
             creep.moveTo(anchor, {range: 1, reusePath: 0});
             return true;
         }
@@ -392,6 +461,9 @@ let pro = {
         let special = specialDefense(room);
         if (special) {
             if (!wall || !target) return 1;
+            // 警戒期间 spawn 优先补 carrier（塔/hive 补给是硬需求），修墙工
+            // 只留 1 只维持；和平期仍按缺口拉满（用户 2026-12-03）。
+            if (safeZoneAlertActive(room, room.name)) return 1;
             // 特殊防守房：缺口大时拉满修墙编制（默认 1~2 只）。
             return wall.hits < target * 0.6 ? (special.repairWorkerLimit || 2) : 1;
         }

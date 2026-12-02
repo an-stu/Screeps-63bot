@@ -51,8 +51,8 @@ assert.equal(starved(null), false, "空输入不炸");
 
 // ── 2. 两个调用点必须真的用这道闸（源码层，剥注释后看调用形状） ────────────
 const hlCode = strip(hlSrc);
-assert.ok(/needBuildWall\(room\) && !MIN_CPU && !pro\.upgraderStarved\(room\)/.test(hlCode),
-    "修墙 worker 的孵化分支必须被 upgraderStarved 挡住（它 33 部件 / 2,200 能量会抽干 hive）");
+assert.ok(/needBuildWall\(room\) && !MIN_CPU\s+&& \(!pro\.upgraderStarved\(room\)\s*\|\| \(StationDefense\.safeZoneActive/.test(hlCode),
+    "修墙 worker 的孵化分支必须被 upgraderStarved 挡住（唯一例外：特殊防守房警戒期，用户 2026-12-03）");
 
 const srcCode = strip(srcSrc);
 assert.ok(/high\.upgraderStarved\(spawnRoom\)/.test(srcCode),

@@ -1,3 +1,52 @@
+## v0.78.505 — W31N51 区内后勤：被打先填塔再 hive；无 carrier 时 worker 帮补 hive
+
+- 用户 2026-12-03：「被打优先填塔，之后是 hive。」
+- `safeZoneLogistics` 目标顺序改为：区内未满的塔（能量最低优先）→
+  spawn/extension → storage 倒回/anchor；不再「hive 先、塔后」。
+- worker 区内分支：警戒期 carrier 全灭（含老死）且 hive < 98% 容量时，
+  载能 worker 先帮 hive 补能 —— 否则付不起替补 carrier 的体型，警戒
+  拖得越久房间越空（现场：唯一 carrier tick 78527902 老死，hive 只剩
+  worker 孵化的尾数）。
+- 测试：`w31-in-zone-ops` 增加「塔未满先补塔」「塔满才补 hive」「无
+  carrier 时 worker 补 hive / 有 carrier 时继续修墙」用例；全量回归。
+
+## v0.78.504 — W31N51 fillRes 服务位在区外时改走区内后勤
+
+- 用户 2026-12-03（v0.78.503 上线后回读）：W31N51 的 carrier 仍停在 storage
+  旁不动。现场任务为 `fillRes` → 升级容器 (45,28)（区内），但
+  `StationUpgrade.getDeliveryPosition` 返回的服务位是 (45,27)（区外）。
+- 根因：安全区只按**任务目标**判断；fillRes 的 `moveTo(delivery)` 目标在区外，
+  被移动闸改写成 anchor（storage），爬已在锚点旁 → 原地卡死。
+- `safeZoneTick`：fillRes（能量）任务在目标位于区内时再核对服务位，
+  服务位在区外就按区外处理 → 转入区内后勤（补塔/hive、空手回取能）。
+- 测试：`w31-in-zone-ops` 增加 delivery 在区外的用例（容器区内 + delivery
+  区外 → 改补区内塔）；全量回归通过。
+
+## v0.78.503 — W31N51 警戒期区内继续运营（carrier 补塔/hive、worker 修墙）
+
+- 用户 2026-12-03：shard2/W31N51「被打就卡住」；要求 carrier 正常内部运营，
+  只是不离开安全区 —— 填 hive 和塔照常进行，worker 可以继续修墙。
+- 现场（shard2 tick ~78527645）：zGeneral 10 只 T3 hydralisk 驻在东墙外持续
+  拆 (45,28) rampart（5.39M/30M），两塔 0/110 能量、spawn 300 + extension
+  共 979，storage 8 万却没人补；房内只剩 1 carrier + 1 keeper，警戒把民用
+  补员和 spawn 全部冻住，经济停摆。
+- 根因两层：
+  ① `safeZoneTick` 把载能 carrier 的任务改成回 anchor 站桩，不补塔/hive；
+  ② 警戒期 upgrader 补员被 `civilianSpawnPaused` 暂停 ⇒ `upgraderStarved`
+     恒真 ⇒ workerManager 修墙分支自锁，一只 worker 都孵不出。
+- `StationDefense.safeZoneTick`：任务目标在区外/外房时先做区内后勤 ——
+  塔 <300 优先补塔，否则补 spawn/extension，塔 <800 再补；空手回
+  storage/terminal 取能；都满了载能爬倒回 storage。区内任务不受影响；
+  worker 修区内 rampart 的既有路径不变。
+- `getRepairWorkerLimit`：警戒期修墙工上限 1 只（spawn 优先补 carrier）；
+  和平期仍按缺口拉满 4 只。
+- `workerManager` 修墙分支：特殊防守房警戒期绕过 `upgraderStarved`
+  （upgrader 补给此时本来就暂停，再要求有 upgrader 就是自锁）。
+- 测试：新增 `w31-in-zone-ops`（载能补塔、空手回取能、hive 优先、区内
+  任务不接管、警戒修墙编制、0 upgrader 出工及和平期负对照）；`repair-wall`
+  mock 补 `getHostileCreeps`；`upgrader-first-spawn` 源码 pin 按新语义更新。
+- 全量测试通过。
+
 ## v0.78.502 — 面板改用源仓库深色卡片/HTML 格式
 
 - 用户 2026-12-02：使用 ScreepsDashboard 源仓库格式绘制；旧 RoomVisual 文本太丑。

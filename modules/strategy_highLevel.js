@@ -250,7 +250,12 @@ let pro = {
             if (room.creeps("worker", false).length < 3 && num >= 3 && room.level == 8) {// 如果一个都没有就生一个（保证有人去修工地,如果能量够可以多生几个
                 spawnWorker();
             }
-        } else if (StationDefense.needBuildWall(room) && !MIN_CPU && !pro.upgraderStarved(room)) {
+        } else if (StationDefense.needBuildWall(room) && !MIN_CPU
+            && (!pro.upgraderStarved(room)
+                // 警戒期 upgrader 补给本来就被 civilianSpawnPaused 暂停，再要求
+                // 「有 upgrader 才派修墙工」就是自锁（用户 2026-12-03：W31N51
+                // 被打后 0 worker 修墙、塔也断粮）。
+                || (StationDefense.safeZoneActive && StationDefense.safeZoneActive(room)))) {
             // 修墙是后台的「无限下沉」：RCL6 的修墙 worker 体型（33 部件 / 2,200 能量）
             // 会把 2,300 的 hive 一次抽到 100，并占住 spawn 99 tick。所以
             // 「本房一只 upgrader 都没有」时先不派它（见 `upgraderStarved` 的实测）。

@@ -69,8 +69,9 @@ function load({ storage = undefined, wallHits = undefined, marketSettings = {}, 
 
 function makeRoom(ctx, { name = "E53S21", level = 8, storageEnergy = 50000, hasStorage = true } = {}) {
     return {
-        name, level,
+        name, level, memory: {},
         storage: hasStorage ? { store: { energy: storageEnergy } } : undefined,
+        getHostileCreeps: () => [],
     };
 }
 
