@@ -63,11 +63,17 @@ let pro={
             roadPos.forEach(e=>roadNeedRepair[e.x*50+e.y] = 1)
         }
 
+        // 特殊防守房（用户 2026-12-03）：这段时间禁止修路 —— 塔电优先用于
+        // 消耗敌人/守墙，道路不进维护列表（SPECIAL_DEFENSE.noRoadRepair）。
+        const specialDefense = global.StationDefense && StationDefense.specialConfig
+            ? StationDefense.specialConfig(room) : null;
+        const noRoadRepair = !!(specialDefense && specialDefense.noRoadRepair);
         // 记录要修理的 东西
         // getStructures() 复用 prototype_room 的每 tick 扫描缓存：同一个
         // refreshRoom tick 里 Defense.update 也要全房结构，省一次重复扫描。
         pro.needRepairsRoomMap[room.name] = room.getStructures()
             .filter(e => e.structureType != STRUCTURE_WALL && e.structureType != STRUCTURE_RAMPART)
+            .filter(e => !(noRoadRepair && e.structureType == STRUCTURE_ROAD))
             .filter(e => e.hits / e.hitsMax < 0.8 && e.hits < 10000000)
             .filter(e => (!roadNeedRepair||roadNeedRepair[e.pos.x*50+e.pos.y])||e.structureType != STRUCTURE_ROAD)
             .sort((a, b) => a.hits / a.hitsMax - b.hits / b.hitsMax)
