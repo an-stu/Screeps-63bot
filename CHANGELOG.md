@@ -1,3 +1,17 @@
+## v0.78.482 — keeper 采集优先于修容器/工地
+
+- 用户 2026-11-30：shard2/E41S29 的 6W keeper 在 transfer 那一 tick 不
+  harvest。核对引擎意图优先级后确认：`transfer` 与 `harvest` 不冲突，
+  真正顶掉 harvest 的是 **repair/build**（两者在冲突表中高于 harvest）。
+- E41S29 的源容器 hits 约 202k/250k（<90%），keeper 近满载时每 3 tick
+  调一次 `repair(container)`；那几个 tick 的 repair 意图把同 tick 的
+  harvest 顶掉，源少采一轮。transfer 只是同时发生的动作，不是原因。
+- 修复：只有**本 tick 没有可采源能量**（source 空/未到再生水位）时才做
+  build/repair；有源可采时优先 harvest。transfer link/withdraw 容器积压
+  不变，仍可与 harvest 同 tick。
+- 回归：`keeper-cpu` 覆盖「有源时 repair/build 让路 harvest」，无源时
+  build > 容器维修 > link 维修顺序不变；`keeper-site-index` 同理。
+
 ## v0.78.481 — 采集不因 link/容器满而停，容器只是站位
 
 - 用户 2026-11-30：检查的是 shard2 的 6W keeper（E34S29 等均为

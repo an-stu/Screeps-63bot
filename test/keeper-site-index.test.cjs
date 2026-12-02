@@ -233,7 +233,7 @@ function makeFixture({ sites = [], ttl = 90, containerHits = 1000, x = 10, y = 1
         id: "container", pos: makePos(10, 10), hits: containerHits, hitsMax: 1000,
         store: { energy: 0, getUsedCapacity: () => 0, getFreeCapacity: () => 2000 },
     };
-    const source = { id: "src", pos: makePos(11, 10), energy: 3000, energyCapacity: 3000, ticksToRegeneration: 300 };
+    const source = { id: "src", pos: makePos(11, 10), energy: 0, energyCapacity: 3000, ticksToRegeneration: 300 };
     const link = { id: "link", hits: 1000, hitsMax: 1000, store: { energy: 800, getUsedCapacity: () => 800 } };
     objects.src = source; objects.container = container; objects.link = link;
     for (const s of sites) objects[s.id] = s;

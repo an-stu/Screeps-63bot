@@ -804,12 +804,22 @@ Creep.prototype.harvestEnergyKeeper = function () {
         // `drop` 到爬脚下；keeper 站在 container 上，落点就是容器格。
         // 所以**不能因为自身/容器/link 满就停止 harvest**，否则源里的能量
         // 永远采不完（用户 2026-11-30）。容器不需要 keeper 主动 transfer。
-        if ((source.energy + 300) / source.energyCapacity > (source.ticksToRegeneration || 300) / 300 && source.energy) {
-            if (!pro.skipKeeperHarvestForCpu(this, source, station)) this.harvest(source);
+        let canHarvest = (source.energy + 300) / source.energyCapacity
+            > (source.ticksToRegeneration || 300) / 300 && source.energy;
+        let harvested = false;
+        if (canHarvest) {
+            if (!pro.skipKeeperHarvestForCpu(this, source, station)) {
+                this.harvest(source);
+                harvested = true;
+            }
         }
         if (this.ticksToLive % 3 == 0 || freeEnergyCapacity <= 0) {
             let nearFull = freeEnergyCapacity < this.getPartCnt(WORK) * 2;
-            if (nearFull) {
+            // 引擎优先级：repair/build 高于 harvest，同 tick 下 repair/build 会把
+            // harvest 顶掉。E41S29 复现：container hits<90%、keeper 近满载时每 3 tick
+            // 修一次容器，那几个 tick 源就少采一轮。这里让采集优先，维护留到本房
+            // 没有可采能量（source 空/未到再生水位）时再做。
+            if (nearFull && !harvested) {
                 // 工地扫描按 9 tick 节流（附近工地几乎不变），避免每 tick filter 全房工地
                 if (this.ticksToLive % 9 == 0 || !this.memory.keeperCsId) {
                     let cs = keeperNearestSite(this.room, this.pos);

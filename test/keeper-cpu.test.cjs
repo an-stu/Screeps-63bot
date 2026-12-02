@@ -74,7 +74,7 @@ function makePos(x, y, roomName = "W1N1", lookFor = () => []) {
 }
 
 function makeFixture({
-    x = 10, y = 10, ttl = 90, freeCapacity = 0, energy = 100,
+    x = 10, y = 10, ttl = 90, freeCapacity = 0, energy = 100, sourceEnergy = 3000,
     bucket = 10000, containerEnergy = 0, containerHits = 1000, linkEnergy = 800,
     linkHits = 1000, link2Energy, containerOccupied = false, sites = [], sourceX = 11, sourceY = 10,
     containerCap = 2000, shard = "shard3", saveCpu = false, workParts = 2,
@@ -96,7 +96,7 @@ function makeFixture({
     };
     const containerPos = makePos(10, 10, "W1N1", lookFor);
     const source = {
-        id: "src", pos: makePos(sourceX, sourceY), energy: 3000, energyCapacity: 3000,
+        id: "src", pos: makePos(sourceX, sourceY), energy: sourceEnergy, energyCapacity: 3000,
         ticksToRegeneration: 300,
     };
     const container = {
@@ -189,7 +189,7 @@ function makeFixture({
 // Empty room scans are shared within a tick, but a construction site appearing
 // on the next tick is immediately found and built (no Memory negative cache).
 {
-    const f = makeFixture();
+    const f = makeFixture({ sourceEnergy: 0 });
     const secondKeeper = { ...f.creep, memory: {}, ticksToLive: 99, pos: makePos(10, 10) };
     f.run();
     f.ctx.Creep.prototype.harvestEnergyKeeper.call(secondKeeper);
@@ -246,27 +246,39 @@ function makeFixture({
         "full primary link still redirects transfer to the less-full secondary link");
 }
 
-// Maintenance priority remains build > container repair > link repair.
+// Maintenance priority remains build > container repair > link repair when
+// there is no harvestable source energy. (With source energy, harvest wins:
+// repair/build would otherwise cancel the harvest intent.)
 {
     const site = { id: "site-build", pos: makePos(11, 10) };
-    const buildFirst = makeFixture({ sites: [site], containerHits: 500, linkHits: 500 });
+    const buildFirst = makeFixture({ sites: [site], containerHits: 500, linkHits: 500, sourceEnergy: 0 });
     buildFirst.run();
     assert.ok(buildFirst.creepActions.some(a => a[0] === "build" && a[1] === "site-build"),
         "nearby construction site keeps highest maintenance priority");
     assert.ok(!buildFirst.creepActions.some(a => a[0] === "repair"),
         "building suppresses lower-priority repairs");
 
-    const containerFirst = makeFixture({ containerHits: 500, linkHits: 500 });
+    const containerFirst = makeFixture({ containerHits: 500, linkHits: 500, sourceEnergy: 0 });
     containerFirst.run();
     assert.ok(containerFirst.creepActions.some(a => a[0] === "repair" && a[1] === "container"),
         "damaged container is repaired before link");
     assert.ok(!containerFirst.creepActions.some(a => a[0] === "repair" && a[1] === "link"),
         "container repair suppresses lower-priority link repair");
 
-    const linkFallback = makeFixture({ containerHits: 1000, linkHits: 500 });
+    const linkFallback = makeFixture({ containerHits: 1000, linkHits: 500, sourceEnergy: 0 });
     linkFallback.run();
     assert.ok(linkFallback.creepActions.some(a => a[0] === "repair" && a[1] === "link"),
         "link repair remains fallback when container is healthy");
+}
+
+// Harvest wins over maintenance: a damaged container near a live source must
+// not make repair cancel harvest (E41S29 regression).
+{
+    const f = makeFixture({ containerHits: 500, linkHits: 500, sourceEnergy: 2900 });
+    f.run();
+    assert.ok(f.creepActions.some(a => a[0] === "harvest"), "live source keeps harvest");
+    assert.ok(!f.creepActions.some(a => a[0] === "repair" || a[0] === "build"),
+        "repair/build must wait while the source is harvestable");
 }
 
 // Saturated sinks must not stall the source: engine harvest still deposits the
