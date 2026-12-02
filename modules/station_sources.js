@@ -81,9 +81,9 @@ const OUTER_ROAD_SOURCE_CONTAINER_COST = 40;
  *   蓝图内的 road              **1**（最低，主房只认自己的路网）
  *   蓝图外的 road / road 工地   **2**
  *   空地                       **3**
- *   沼泽                       5
- *   主房 container / rampart    **2**（可走，与蓝图外 road 同档）
- *   矿区源/升级容器工作格       40（软惩罚，keeper/upgrader 站桩位）
+ *   沼泽                       **10**
+ *   主房 rampart               **2**（可走，与「可走建筑」同档）
+ *   源/升级容器工作格          40（软惩罚，keeper/upgrader 站桩位）
  *   不可走建筑 / 墙            255
  *
  * 「road 比草地便宜」是复用已有路、不再铺平行线的**唯一机制**（E58S25/E58S26
@@ -94,15 +94,17 @@ const OUTER_ROAD_SOURCE_CONTAINER_COST = 40;
 const OUTER_ROAD_PLAN_ROAD_COST = 1;
 const OUTER_ROAD_ROAD_COST = 2;
 const OUTER_ROAD_PLAIN_COST = 3;
+/** 沼泽底价：明显高于空地，避免为省几格去踩沼泽（用户 2026-12-02 定为 10）。 */
+const OUTER_ROAD_SWAMP_COST = 10;
 /**
- * 主房的 container —— 以及 rampart —— 一律可走并定档 2（用户 2026-12-02）。
+ * 主房的 rampart 一律可走，按「可走建筑」计 2（用户 2026-12-02）。
  *
  * rampart 不再按「规划建筑 = 墙」处理：主房墙体/墙环上的 rampart 是我们自己
  * 的防护结构，路线必须能通过（原来蓝图里的 rampart 会被写成 255，把主房
- * 内部切成一堆不可走的格子）。container 也按 2 计：它是工位，不该被当成
- * 高速路（1）吸路线，也不该像矿区容器那样按 40 罚。
+ * 内部切成一堆不可走的格子）。**容器不在这里特判**：容器是工位，统一按
+ * 源/升级容器工作格 40 处理（用户 2026-12-02 明确否掉「主房容器固定 2」）。
  */
-const OUTER_ROAD_HOME_CONTAINER_COST = 2;
+const OUTER_ROAD_HOME_RAMPART_COST = 2;
 /**
  * 巡逻时在每个 keeperLair 驻守点停留多久（tick）。
  *
@@ -2458,14 +2460,15 @@ let pro = {
      * `outerRoadComplete` 也就永远为假 —— 路看起来"永远修不完"。
      *
      * 代价约定（决定了路线长什么样，用户 2026-12-02 定案）：
-     *   蓝图内 road 1 < 蓝图外 road / road 工地 2 < 空地 3 < 沼泽 5 <
-     *   主房 container / rampart 2（可走）< 矿区容器工作格 40 < 不可走建筑 255
+     *   蓝图内 road 1 < 蓝图外 road / road 工地 2 < 主房 rampart 2 <
+     *   空地 3 < 沼泽 10 < 源/升级容器工作格 40 < 不可走建筑 255
      *
      * 「路比草地便宜」是复用已有路、不再另铺一条平行线**唯一**的机制：
      * 老版本 road 1 / 空地 2，E58S25/E58S26 证实把蓝图外旧路抬到空地上方，
      * 重算就会绕草地、再沿新线铺一条平行路。蓝图内 road 再低一档的效果是
      * 主房内部尽量收进规划路网，但偏离蓝图的格子仍有 2 的路可走，不会被判成墙。
-     * 主房的 rampart 一律可走、container 定档 2（都不再是墙/高速路）。
+     * 主房的 rampart 一律可走（按可走建筑记 2）；容器不分主房/矿区，
+     * 统一按工位 40 罚（用户 2026-12-02）。
      *
      * useBlueprint=true：首选搜索，按主房蓝图路网走。
      * useBlueprint=false：兜底搜索，不要蓝图，但**必须**保留「已建成建筑不可走」。
@@ -2829,11 +2832,11 @@ let pro = {
         for (let y = 0; y < 50; y++) {
             for (let x = 0; x < 50; x++) {
                 let t = terrain.get(x, y);
-                // 地形底价（用户 2026-12-02）：空地 3、沼泽 5、墙 255。
+                // 地形底价（用户 2026-12-02）：空地 3、沼泽 10、墙 255。
                 // 下面每一层「可走建筑」都比空地便宜，寻路才会优先复用已有路；
-                // 沼泽仍高于空地，避免无谓地踩沼泽。
+                // 沼泽明显高于空地：宁可绕几格走草地，也别一大段踩沼泽。
                 cm.set(x, y, t == TERRAIN_MASK_WALL ? 255
-                    : (t == TERRAIN_MASK_SWAMP ? 5 : OUTER_ROAD_PLAIN_COST));
+                    : (t == TERRAIN_MASK_SWAMP ? OUTER_ROAD_SWAMP_COST : OUTER_ROAD_PLAIN_COST));
             }
         }
         // **合并激励**（Overmind RoadPlanner.encourageRoadMerging）：重算某条矿点
@@ -2855,11 +2858,11 @@ let pro = {
             if (structMap) {
                 for (let type in structMap) {
                     // 蓝图代价（用户 2026-12-02）：
-                    //   road                      → 1（最低）
-                    //   主房 container / rampart  → 2（可走）
-                    //   其他房的 container        → 1（原行为）
-                    //   其他房的 rampart          → 255（规划墙不引导路线穿墙）
-                    //   其余任何规划建筑          → 255 当墙
+                    //   road                → 1（最低）
+                    //   container           → 1（所有房，主房也一样；工位靠 40 罚）
+                    //   主房 rampart        → 2（可走）
+                    //   其他房的 rampart    → 255（规划墙不引导路线穿墙）
+                    //   其余任何规划建筑    → 255 当墙
                     //
                     // 原来非路建筑给的是软代价 50（担心"硬墙会让房间唯一出口不可达"），
                     // 真正导致 incomplete 的是「storage 自己是建筑、目标格不可站」；
@@ -2867,8 +2870,8 @@ let pro = {
                     // 路线穿过规划中还没盖的建筑，nuker/塔一盖好缓存路线当场废掉。
                     let planned;
                     if (type == 'road') planned = OUTER_ROAD_PLAN_ROAD_COST;
-                    else if (type == 'container') planned = isHomeRoom ? OUTER_ROAD_HOME_CONTAINER_COST : 1;
-                    else if (type == 'rampart') planned = isHomeRoom ? OUTER_ROAD_HOME_CONTAINER_COST : 255;
+                    else if (type == 'container') planned = 1;
+                    else if (type == 'rampart') planned = isHomeRoom ? OUTER_ROAD_HOME_RAMPART_COST : 255;
                     else planned = 255;
                     pro.structMapPositions(structMap[type]).forEach(p => {
                         let x = p.x != undefined ? p.x : p[0];
@@ -2924,26 +2927,20 @@ let pro = {
             if (current <= OUTER_ROAD_ROAD_COST) return;
             cm.set(site.pos.x, site.pos.y, OUTER_ROAD_ROAD_COST);
         });
-        // 源/升级容器（含蓝图和工地）：主房固定 2（用户 2026-12-02），
-        // 矿区房保持软惩罚 40；仍可走，邻格道路继续复用。
-        let containerTiles = pro.outerRoadSourceContainerTileSet(room);
-        let containerTileCost = isHomeRoom ? OUTER_ROAD_HOME_CONTAINER_COST : OUTER_ROAD_SOURCE_CONTAINER_COST;
-        containerTiles.forEach(key => {
+        // 源/升级容器（含蓝图和工地）软惩罚 40，主房与矿区同一口径
+        // （用户 2026-12-02 否掉「主房容器固定 2」）。仍可走，邻格道路继续复用。
+        pro.outerRoadSourceContainerTileSet(room).forEach(key => {
             let xy = key.split(":");
             let x = Number(xy[0]), y = Number(xy[1]);
-            let current = cm.get(x, y);
-            if (current >= 254) return;
-            if (containerTileCost == OUTER_ROAD_HOME_CONTAINER_COST) { cm.set(x, y, containerTileCost); return; }
-            if (current < containerTileCost) cm.set(x, y, containerTileCost);
+            if (cm.get(x, y) < OUTER_ROAD_SOURCE_CONTAINER_COST) cm.set(x, y, OUTER_ROAD_SOURCE_CONTAINER_COST);
         });
-        // 动态 upgrader 站位另加轻惩罚；容器格（主房固定 2）不再抬价。
+        // 动态 upgrader 站位另加轻惩罚，不覆盖容器格上的高代价。
         room.find(FIND_MY_CREEPS).forEach(creep => {
             // 只保护**专职 upgrader** 的站位：worker 的临时 upgradePosition
             // （降级应急升级等）不该把 road 抬价、逼外矿路线绕行（用户 2026-11-18）。
             if (!creep.memory || creep.memory.role != "upgrader") return;
             let pos = creep.memory.upgradePosition;
             if (!pos || !room.controller || pos.controllerId != room.controller.id) return;
-            if (containerTiles.has(pos.x + ":" + pos.y)) return;
             if (cm.get(pos.x, pos.y) >= OUTER_ROAD_WORK_TILE_COST) return;
             cm.set(pos.x, pos.y, OUTER_ROAD_WORK_TILE_COST);
         });
@@ -3302,7 +3299,7 @@ let pro = {
             // 实测 W33N55 (1,25)/(2,25) 就是这么留下的两个永久缺口。
             //
             // 「复用已有道路」由代价矩阵保证：主房内外的既有路、road 工地一律代价 1，
-            // 空地 2、沼泽 5，寻路自然优先走旧路。**不要再给主房蓝图外的路抬价**：
+            // 空地 3、沼泽 10，寻路自然优先走旧路。**不要再给主房蓝图外的路抬价**：
             // 那会让重算绕到旁边草地，进而铺出平行路（E58S25/E58S26 实测）。
             // 冗余路要衰减就让它没有流量自然掉血，不能靠外矿路线绕开它。
             // 所以主房也走下面那套通用判据（边界 / 已有建筑 / 已有工地 / 蓝图占位），

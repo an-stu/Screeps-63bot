@@ -49,7 +49,9 @@ class CostMatrix {
 
 const WALL = 1, SWAMP = 2;
 const walls = new Set(["37:12"]);
-const terrain = {get: (x, y) => walls.has(x + ":" + y) ? WALL : 0};
+const swamps = new Set(["38:12"]);
+const terrain = {get: (x, y) => walls.has(x + ":" + y) ? WALL
+    : (swamps.has(x + ":" + y) ? SWAMP : 0)};
 
 const structures = [
     {structureType: "container", pos: {x: 33, y: 11}},
@@ -100,7 +102,7 @@ const sandbox = {
     OUTER_ROAD_WORK_TILE_COST: 8,
     OUTER_ROAD_SOURCE_CONTAINER_COST: 40,
     OUTER_ROAD_PLAN_ROAD_COST: 1, OUTER_ROAD_ROAD_COST: 2,
-    OUTER_ROAD_PLAIN_COST: 3, OUTER_ROAD_HOME_CONTAINER_COST: 2,
+    OUTER_ROAD_PLAIN_COST: 3, OUTER_ROAD_SWAMP_COST: 10, OUTER_ROAD_HOME_RAMPART_COST: 2,
     PathFinder: {CostMatrix},
     Utils: {decodePosArray: value => ({
         planned: [{x: 19, y: 20}, {x: 29, y: 18}],
@@ -199,13 +201,15 @@ assert.equal(homeCm.get(24, 20), 1, "蓝图内 road 仍是最低的 1");
 assert.equal(homeCm.get(32, 16), 3, "主房空地 = 3");
 assert.equal(homeCm.get(37, 12), 255, "墙仍然封死");
 
-// 3b2) 主房 container / rampart 一律可走且定档 2（不再是墙，也不是高速路）
-assert.equal(homeCm.get(33, 11), 2, "主房源容器格 = 2（不再按矿区 40 罚）");
-assert.equal(homeCm.get(30, 16), 2, "主房升级容器格 = 2");
+// 3b2) 主房 rampart 一律可走（2）；容器不分主房/矿区，统一按工位 40 罚
+assert.equal(homeCm.get(33, 11), 40, "主房源容器格仍是工位 40（不因主房而特判）");
+assert.equal(homeCm.get(30, 16), 40, "主房升级容器格同样是 40");
 assert.equal(homeCm.get(25, 20), 2, "主房已建成 rampart 可走 = 2");
 assert.equal(homeCm.get(27, 20), 2, "主房蓝图内 rampart 也可走 = 2（不再是 255 墙）");
 assert.equal(homeCm.get(22, 20), 255, "蓝图里的其他建筑仍是硬墙");
-assert.equal(homeCm.get(31, 16), 8, "专职 upgrader 站位仍按 8 保护（只在容器格上让位给 2）");
+assert.equal(homeCm.get(31, 16), 8, "专职 upgrader 站位仍按 8 保护");
+assert.equal(homeCm.get(38, 12), 10, "沼泽底价 = 10（用户 2026-12-02）");
+assert.equal(cm.get(38, 12), 10, "沼泽底价对矿区房同样是 10");
 
 // E52S29: cached-route repair is local, preserves the already-built cross-room
 // suffix, and never falls back to a full search for a merely occupied work tile.
