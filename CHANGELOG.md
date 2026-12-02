@@ -10,8 +10,19 @@
   治疗最弱目标），通用 10 tick probe 不再抢占 W31 目标选择。
 - `SPECIAL_DEFENSE.shard2.W31N51.noRoadRepair = true`：塔维护列表排除
   STRUCTURE_ROAD，这段时间不修路。
+- 修复安全区移动闸的方向映射（1=TOP…8=TOP_LEFT；此前 8 被当成右下）：
+  南边界向北（方向 8）会被误判为区外而拦截，worker 卡在 (43,39) 挂机。
 - 测试：新增 w31-in-zone-ops / w31-no-road-repair，更新 tower-target-breakable
   与 w31-safe-zone；全量回归通过。
+
+## v0.78.507 — raL1 跨片在目标分片 combat 暂停时仍能派兵
+
+- 现场：shard2 `Memory.cpuFeatures.combat` 未开启（crossShard=true），`TeamRaL1.exec`
+  被 combat 闸整体挡住；旗和 pathData 都正确时，shard2 上的跨片旗仍不会生成出兵请求。
+- `main.js` 在 combat 关闭但 crossShard 开启时调用 `TeamRaL1.execCrossShard()`；
+  只处理名称含 `crossShard` 的 raL1–raL5 旗，不恢复本地 RaL 出兵/不绕过 combat 暂停。
+- 跨片出兵请求仍发往 route 出发分片，目标仍是旗的实际位置。
+- 回归：`team-ral1` 增加「combat 暂停时只派 crossShard 旗、不派本地旗」用例。
 
 ## v0.78.506 — raL1 跨片：按路径首段分片出兵，目标=旗的实际位置
 

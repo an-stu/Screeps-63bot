@@ -248,9 +248,12 @@ function safeZoneLogistics(creep, info, room) {
 }
 
 function nextRoomPosition(pos, direction) {
+    // Screeps 方向常量：1=TOP, 2=TOP_RIGHT, 3=RIGHT, 4=BOTTOM_RIGHT,
+    // 5=BOTTOM, 6=BOTTOM_LEFT, 7=LEFT, 8=TOP_LEFT（此前映射写反，
+    // 8 被当成右下，南边界向北一步被误判成区外 → worker 卡死，2026-12-03）。
     const offsets = {
-        1: [-1, -1], 2: [0, -1], 3: [1, -1], 4: [-1, 0],
-        5: [1, 0], 6: [-1, 1], 7: [0, 1], 8: [1, 1],
+        1: [0, -1], 2: [1, -1], 3: [1, 0], 4: [1, 1],
+        5: [0, 1], 6: [-1, 1], 7: [-1, 0], 8: [-1, -1],
     };
     let delta = offsets[direction];
     if (!delta) return null;

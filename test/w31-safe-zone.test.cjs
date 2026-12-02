@@ -174,26 +174,26 @@ const armed = {getActiveBodyparts: type => type === "attack" ? 1 : 0};
 
     const boundaryWorker = makeCreep(ctx, "worker", 45, 30, room,
         {roomName: "W31N51", id: "wall"}, {pos: pos(45, 28)});
-    assert.equal(boundaryWorker.move(5), ctx.ERR_NO_PATH,
-        "直接 move 到矩形外必须被 move-intent guard 拒绝");
+    assert.equal(boundaryWorker.move(3), ctx.ERR_NO_PATH,
+        "直接 move 到矩形外必须被 move-intent guard 拒绝（3=RIGHT，x=46 区外）");
     assert.equal(boundaryWorker.nativeMoveCalls, undefined);
-    assert.equal(boundaryWorker.move(4), 0, "边界向内的一步仍然允许");
-    assert.deepEqual(boundaryWorker.nativeMoveCalls, [4]);
+    assert.equal(boundaryWorker.move(7), 0, "边界向内的一步仍然允许（7=LEFT）");
+    assert.deepEqual(boundaryWorker.nativeMoveCalls, [7]);
 
     const retreating = makeCreep(ctx, "carrier", 20, 20, room,
         {roomName: "W31N51", x: 20, y: 20}, null);
-    assert.equal(retreating.move(2), ctx.ERR_NO_PATH,
-        "区外往远离核心方向一步被拒绝");
     assert.equal(retreating.move(7), ctx.ERR_NO_PATH,
-        "区外等距横移也不算回核心");
-    assert.equal(retreating.move(5), 0, "区外朝矩形严格靠近的一步允许");
+        "区外往远离核心方向一步被拒绝（7=LEFT，距矩形更远）");
+    assert.equal(retreating.move(1), ctx.ERR_NO_PATH,
+        "区外等距/不靠近的移动也不算回核心（1=TOP，距离不变）");
+    assert.equal(retreating.move(3), 0, "区外朝矩形严格靠近的一步允许（3=RIGHT）");
 
     const cached = makeCreep(ctx, "carrier", 45, 30, room,
         {roomName: "W31N51", x: 44, y: 30}, null);
     assert.equal(ctx.StationDefense.safeZoneTick(cached), true,
         "警戒期只做补墙/填 hive/填塔：普通区内任务也被挂起（用户 2026-12-03）");
     cached.nativeMoveToCalls = [];
-    cached.testCachedDirection = 5; // Simulate the old path's next step outside x=45.
+    cached.testCachedDirection = 3; // Simulate the old path's next step outside x=45 (RIGHT).
     const ret = cached.moveTo(44, 30, {range: 0, reusePath: 25});
     assert.equal(ret, ctx.ERR_NO_PATH, "即使底层试图发出 cached step，也必须逐步拦截");
     assert.equal(cached.nativeMoveCalls, undefined);
@@ -207,7 +207,7 @@ const armed = {getActiveBodyparts: type => type === "attack" ? 1 : 0};
 
     const cachedApi = makeCreep(ctx, "carrier", 45, 30, room,
         {roomName: "W31N51", x: 44, y: 30}, null);
-    cachedApi.testCachedDirection = 5;
+    cachedApi.testCachedDirection = 3;
     assert.equal(cachedApi.$moveTo(pos(44, 30), {range: 0}), ctx.ERR_NO_PATH,
         "$moveTo 旧缓存别名也不能绕过安全闸");
     assert.equal(cachedApi.cachedMoveToCalls || 0, 0,
