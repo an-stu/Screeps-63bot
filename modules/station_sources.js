@@ -1008,8 +1008,12 @@ Creep.prototype.outerOccupy = function () {
         && c.owner.username !== "Invader" && c.owner.username !== "Source Keeper");
     if (targets.length) {
         delete this.memory.occupyClearSince;
+        // 对方带武装时先清武装：防守爬会在我们打 reserver/矿工时反杀。
+        let armed = targets.filter(c => typeof c.getActiveBodyparts === "function"
+            && (c.getActiveBodyparts(ATTACK) > 0 || c.getActiveBodyparts(RANGED_ATTACK) > 0));
         let reserver = targets.find(c => c.getActiveBodyparts(CLAIM) > 0);
-        let target = reserver || this.pos.findClosestByRange(targets);
+        let target = armed.length ? this.pos.findClosestByRange(armed)
+            : (reserver || this.pos.findClosestByRange(targets));
         let code = this.attack(target);
         if (code == ERR_NOT_IN_RANGE) this.moveTo(target, {range: 1});
         else if (code != OK && code != ERR_NO_BODYPART
@@ -5549,6 +5553,24 @@ let pro = {
         return !!occ && Game.time - occ.at <= 500;
     },
     /**
+     * 占矿爬体型（用户 2026-12-03）：
+     *   - 对方无武装：小 A:M 1:1（2~6 对），够杀掉 reserver/矿工即可；
+     *   - 对方带 ATTACK/RANGED：重近战，TOUGH 前置吃伤害 + A:M 1:1 拉满容量
+     *     （HEAL 不放：攻击与 heal 同 tick 互斥，纯近战对拼时奶不出去）。
+     */
+    occupierBody(capacity, armed) {
+        capacity = capacity || 0;
+        let pairCost = BODYPART_COST[ATTACK] + BODYPART_COST[MOVE];
+        if (!armed) {
+            let pairs = Math.max(2, Math.min(6, Math.floor(capacity / pairCost)));
+            return ManagerCreeps.calcBodyPart({[MOVE]: pairs, [ATTACK]: pairs});
+        }
+        let tough = Math.min(4, Math.floor(capacity * 0.02 / BODYPART_COST[TOUGH]));
+        let pairs = Math.min(Math.floor((50 - tough) / 2), Math.max(8, Math.floor(capacity / pairCost)));
+        while (pairs > 2 && tough * BODYPART_COST[TOUGH] + pairs * pairCost > capacity) pairs--;
+        return ManagerCreeps.calcBodyPart({[TOUGH]: tough, [ATTACK]: pairs, [MOVE]: pairs});
+    },
+    /**
      * 占矿（用户 2026-12-03）：Memory.contestRooms[room] 显式开启的矿房，
      * 若被别人 reserved 或有他方采集爬，派一只小 ATTACK 驻守清场，随后
      * 由 reserver 接管控制器；占矿期间 strategy 暂停该矿的 keeper/carrier，
@@ -5563,7 +5585,10 @@ let pro = {
                 && room.controller.reservation.username != WHO_AM_I;
             let foreignCreeps = room.find(FIND_HOSTILE_CREEPS).filter(c => c.owner
                 && c.owner.username !== "Invader" && c.owner.username !== "Source Keeper");
-            if (foreignRes || foreignCreeps.length) mem.outerOccupied = {at: Game.time, resv: foreignRes};
+            let armed = foreignCreeps.filter(c => typeof c.getActiveBodyparts === "function"
+                ? (c.getActiveBodyparts(ATTACK) > 0 || c.getActiveBodyparts(RANGED_ATTACK) > 0)
+                : true).length;
+            if (foreignRes || foreignCreeps.length) mem.outerOccupied = {at: Game.time, resv: foreignRes, armed};
             else delete mem.outerOccupied;
         }
         let occ = mem.outerOccupied;
@@ -5575,13 +5600,11 @@ let pro = {
         if (mem.occupierRetryAt && Game.time < mem.occupierRetryAt) return;
         let capacity = spawnRoom.getEnergyCapacityAvailable
             ? spawnRoom.getEnergyCapacityAvailable() : spawnRoom.energyCapacityAvailable;
-        let pairCost = BODYPART_COST[ATTACK] + BODYPART_COST[MOVE];
-        let pairs = Math.max(2, Math.min(6, Math.floor((capacity || 0) / pairCost)));
-        let body = ManagerCreeps.calcBodyPart({[MOVE]: pairs, [ATTACK]: pairs});
+        let body = pro.occupierBody(capacity, occ.armed > 0);
         let tasks = [UtilsTask.taskOutView(undefined, targetRoomName, 25, 25, "outerOccupy")];
         spawnRoom.spawnFailure = false;
         let name = StationHive.trySpawn(spawnRoom, spawnRoom.name, body, "outerOccupier", tasks);
-        if (!name) mem.occupierRetryAt = Game.time + 50;
+        if (!name) mem.occupierRetryAt = Game.time + (occ.armed > 0 ? 100 : 50);
         return name;
     },
     /**

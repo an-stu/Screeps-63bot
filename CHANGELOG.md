@@ -1,3 +1,18 @@
+## v0.78.512 — 占矿爬武装对抗：TOUGH 前置重近战，先杀对方防守爬
+
+- 用户 2026-12-03：对面会派防守爬，占矿必须派“合适的近战”打掉并驻守。
+- 占矿体型（`StationSources.occupierBody`）：
+  - 对方无武装：仍为 2~6 对 A:M 小体型；
+  - 对方带 ATTACK/RANGED：重近战，TOUGH 前置（按容量 2%，最多 4 个）承伤，
+    A:M 1:1 按容量拉满（上限 50 部件），低容量保底 8 ATTACK。
+    HEAL 不放进纯近战：attack 与 heal 同 tick 互斥，对拼时奶不出去。
+- 占矿记忆 `outerOccupied.armed` 记录他方武装数量（无视野 500 tick 内仍按此选型）；
+  武装房孵化失败重试间隔 50→100 tick。
+- `outerOccupy` 目标优先级改为：武装防守爬（最近）→ 带 CLAIM 的 reserver →
+  最近其它他方爬；清场后驻守/回收逻辑不变。
+- 回归：`outer-defense` 新增武装优先击杀、TOUGH 前置、容量拉满、1:1 配比、
+  低容量保底断言；全量 159 个测试通过。
+
 ## v0.78.511 — 外矿占矿：小 ATTACK 驻守清场，reserver 接管（contestRooms）
 
 - 用户 2026-12-03：对外人 reserved/在采的外矿房，派一只小 ATTACK 驻守清场并占领。

@@ -1340,6 +1340,31 @@ console.log("outer defense adjacent combat: stay put and attack");
         "占矿爬必须优先点掉带 CLAIM 的 reserver");
     assert.equal(fight.memory.occupyClearSince, undefined);
 
+    // ②-b 对方带武装：先杀武装防守爬（哪怕 reserver 带 CLAIM）
+    const defender = mkTarget("enemyDef");
+    defender.getActiveBodyparts = t => (t === "attack" ? 10 : 0);
+    room.hostiles = [resv, defender];
+    const brawl = makeCreep(ctx, {x: 24, y: 24, body: [{type: "attack"}, {type: "move"}]});
+    brawl.room = room;
+    brawl.headTask = () => ({taskName: "outerOccupy", roomName: "E46S29"});
+    ctx.Creep.prototype.outerOccupy.call(brawl);
+    assert.ok(brawl.calls.some(c => c[0] === "attack" && c[1] === "enemyDef"),
+        "对方带武装时必须先杀武装防守爬");
+    room.hostiles = [];
+
+    // ②-c 占矿体型：无武装小 A:M；武装对手 TOUGH 前置并拉满容量
+    ctx.BODYPART_COST = {attack: 80, move: 50, tough: 10, heal: 250};
+    const small = ctx.StationSources.occupierBody(2300, false);
+    assert.equal(small.filter(p => p === "attack").length, 6, "无武装：最多 6 对 A:M");
+    assert.ok(!small.includes("tough"));
+    const heavy = ctx.StationSources.occupierBody(2300, true);
+    const heavyAtk = heavy.filter(p => p === "attack").length;
+    assert.equal(heavy[0], "tough", "武装对手：TOUGH 必须前置承伤");
+    assert.ok(heavyAtk >= 17, "武装对手：按容量拉满近战（2300 容量 ≥17 ATTACK）");
+    assert.equal(heavy.filter(p => p === "move").length, heavyAtk, "A:M 保持 1:1");
+    const lowCap = ctx.StationSources.occupierBody(1300, true);
+    assert.ok(lowCap.filter(p => p === "attack").length >= 8, "低容量也保底 8 ATTACK");
+
     // ③ 清场 + 对方 reservation 仍在：驻守控制器旁等 reserver 磨完（不回收）
     room.hostiles = [];
     ctx.Memory.contestRooms = {E46S29: true};
