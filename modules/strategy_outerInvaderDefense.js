@@ -201,7 +201,17 @@ function dispatch(name, home, room, makeTasks) {
         if (!canDecideWithoutVision) return handled;
     }
     if (!intel || !guardLegacy(name, room)) return {handled:false};
-    if (!op || (op.result && !retry)) return handled;
+    if (!op) return handled;
+    if (op.result && !retry) {
+        // 用户 2026-12-04：外矿第一优先级是 defenser。这一波已经失败/结束
+        // （如 E57S29 的 kiter「no-safe-kite」）后，只要还有活着的威胁，就
+        // 交回旧通道重新派兵（旧通道按实际对手重新拟合体型），而不是用
+        // handled:true 把后续出兵永久吞掉。
+        const liveThreats = Array.isArray(intel.units)
+            && intel.units.some(u => u && u.until > Game.time && dangerous(u));
+        if (liveThreats) return {handled:false};
+        return handled;
+    }
     const until = retry ? confirmedDeadline(intel, op.roster) : refreshDeadline(op, intel);
     if (until === null || until <= Game.time) return handled;
     if (!mem.stationSources && room) global.StationSources?.update?.(room);

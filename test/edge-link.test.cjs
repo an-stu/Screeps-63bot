@@ -90,7 +90,7 @@ function makeContext(extra = {}) {
         console,
         isSaveCpu: true,
         Memory: { rooms: {} },
-        Game: { time: 100000, shard: { name: "shard3" }, getObjectById: () => null, map: {}, creeps: {}, rooms: {} },
+        Game: { time: 100000, shard: { name: "shard3" }, getObjectById: () => null, map: { getRoomLinearDistance: () => 1 }, creeps: {}, rooms: {} },
         Room: { Terrain: function () { this.get = () => 0; } },
         RoomPosition: function (x, y, roomName) { this.x = x; this.y = y; this.roomName = roomName; },
         StationCarry: { stationName: "stationCarry" },

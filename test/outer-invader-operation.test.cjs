@@ -414,6 +414,28 @@ function runScout(ctx, creep, task) {
         assert.equal(f.ctx.Memory.rooms[f.roomName].outerInvaderOperation.attempt, 1);
     }
 
+    // 用户 2026-12-04：失败的波次（no-safe-kite/engaged）只要敌人还活着，就不能
+    // 用 handled:true 把后续出兵吞掉 —— 必须交回旧通道重新派 defenser。
+    {
+        const f = makeFixture("E31S35");
+        const old = f.ctx.Memory.rooms[f.roomName].outerInvaderOperation;
+        old.result = "no-safe-kite";
+        old.engaged = f.ctx.Game.time - 10;
+        nextTick(f.ctx);
+        const result = f.ctx.OuterInvaderDefense.dispatch(f.roomName, f.home, f.room, f.makeTasks);
+        assert.equal(result.handled, false,
+            "finished failed wave with live threats must fall back to the legacy dispatcher");
+        assert.equal(f.world.spawnCalls.length, 0,
+            "this module must not respawn a lost wave by itself");
+
+        // 敌人清空后旧通道自然无事可做（guardLegacy 判负 → handled:false）。
+        f.room.setHostiles([]);
+        nextTick(f.ctx);
+        const before = f.world.spawnCalls.length;
+        f.ctx.OuterInvaderDefense.dispatch(f.roomName, f.home, f.room, f.makeTasks);
+        assert.equal(f.world.spawnCalls.length, before, "no live threats → nothing to respawn");
+    }
+
     // A partial/subset roster is not the same encounter; do not retry a pair
     // operation after one member of the NPC roster has disappeared.
     {

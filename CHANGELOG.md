@@ -1,3 +1,34 @@
+## v0.78.524 — 防御波次失败后交回旧通道：defenser 不再被 handled 吞掉
+
+- 用户 2026-12-04 排查 E57S29「有 invader 却不孵 defenser」的最终根因：
+  `OuterInvaderDefense.dispatch` 在 operation 已结束（E57S29 的 kiter
+  `result:"no-safe-kite"`、`engaged`）且不可重试时恒返回 `handled:true`，
+  把后续出兵永久吞掉 —— 即便 `trySpawnOuterDefenser`（v0.78.523 已把
+  ≥2 只 Invader 的旧硬闸拆掉）有能力按实际对手重新拟合体型出兵。
+- 修法：ended 波次只要 `intel.units` 还有活着的威胁，dispatch 返回
+  `{handled:false}` 交回旧通道重派 defenser；没有活威胁时行为不变。
+  operation 自身的 retry/去重语义（engaged 不重试、roster 精确匹配、
+  同 tick 单发）全部保留。
+- 测试：`outer-invader-operation` 增加「failed wave + live threats →
+  handled:false 且本模块不自派」用例；全量回归通过。
+
+## v0.78.523 — 外矿 defenser 第一优先：≥2 只 Invader 不再等自然死亡
+
+- 用户 2026-12-04：shard2/E57S29 有 invader 却不孵 defenser；外矿优先级
+  第一就应该是 defenser。
+- 根因：`trySpawnOuterDefenser` 对 ≥2 只 Invader 有硬闸 —— 只有可辨识
+  duo（近战+heal）或「两只未强化 RA」组合才继续，其余一律 `return null`
+  「等自然死亡」。E57S29 当时是 2 只**强化混合** Invader（profile
+  ranged4/attack1/boosted），既非 duo 也非未强化 RA 对 → 永远不派兵，
+  只剩采运爬在撤退。
+- 修法：删除该硬闸；2 只以上交给既有体型拟合（可见时按实际对手算
+  melee 可胜体型 / rangedKiter / squad，含 TTL 预算）决定，打不过或
+  赶不上才不派。保留：duo 专队快路径、敌对塔/rampart/invaderCore 不派
+  单兵、以及新增的「入侵者自然死亡窗口不够出兵+赶路」通用 TTL 闸
+  （原只有 duo 有，防临死前白烧一个兵）。
+- 测试：`outer-defense` 更新「larger groups still wait」为「大队也优先
+  派 defenser」；补 VM realm 的 head/sum 预置与 mock 缺口；全量回归通过。
+
 ## v0.78.522 — 外矿途经房避让 Invader；塔打 Invader 不停火
 
 - 用户 2026-12-03：

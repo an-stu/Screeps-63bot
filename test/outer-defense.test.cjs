@@ -192,7 +192,14 @@ function loadStation(extra) {
         ...extra,
     };
     context.global = context;
-    vm.runInNewContext(stationSource, context, { filename: "station_sources.js" });
+    vm.createContext(context);
+    // VM realm 的 Array.prototype 也要有项目里的 lodash 扩展（head/sum 等），
+    // 否则 VM 内部新建的数组（如 outerDefenseAssignments）调用会 TypeError。
+    vm.runInContext(`
+Array.prototype.head = function(){ return this.length ? this[0] : undefined; };
+Array.prototype.sum = function(){ return this.reduce((a,b)=>a+b,0); };
+`, context, { filename: "vm-prelude.js" });
+    vm.runInContext(stationSource, context, { filename: "station_sources.js" });
     return context;
 }
 
@@ -904,7 +911,7 @@ assert.ok(!/defenseLairIds === undefined && cnt\[g\] > least/.test(stationSource
     assert.equal(memCfg.body.filter(p => p === "ranged_attack").length, 2);
     assert.equal(memCfg.body.filter(p => p === "heal").length, 3);
     assert.ok(/state\?\.count >= 2/.test(stationSource)
-        && /isUnboostedRangedPairMemory\(targetName\)/.test(stationSource),
+        && /isUnboostedRangedPair\(harRoom, hostiles\)/.test(stationSource),
         "纯 RA 组合（无 duo）不能被 duo 早退挡住，必须继续走 rangedKiter");
 
     // 无视野、单只未强化小 Invader（E52S29：1RA+1A）→ 小型 6A/6M/1H，
@@ -1208,13 +1215,21 @@ console.log("outer defense adjacent combat: stay put and attack");
         ...parts("ranged_attack",1,"KO"),...parts("work",1,"ZH"),...parts("attack",1,"UH")]);
     const healer = invader("healer",5,10,[...parts("move",5),...parts("heal",5,"LO")]);
     let hostiles = [striker,healer], structures = [], spawns = [];
-    const room = {name:roomName,find(type) {
+    const room = {name:roomName,
+        getHostileCreeps: () => hostiles,
+        find(type) {
         return type === CONSTANTS.FIND_HOSTILE_CREEPS ? hostiles : type === CONSTANTS.FIND_HOSTILE_STRUCTURES ? structures : [];
     }};
     const ctx = loadStation({
-        STRUCTURE_TOWER:"tower", BODYPART_COST:{move:50,attack:80,heal:250},
+        STRUCTURE_TOWER:"tower", BODYPART_COST:{move:50,attack:80,heal:250,tough:10,ranged_attack:150},
         BOOSTS:{attack:{UH:{attack:2}},ranged_attack:{KO:{rangedAttack:2}},tough:{GO:{damage:0.7}},heal:{LO:{heal:2}}},
-        ManagerCreeps:{calcBodyPart:counts=>counts.flatMap(([type,n])=>Array(n).fill(type))},
+        BOOST_RES:{damage:[null,"KH","KH2O","XKH2O"],heal:[null,"LH","LH2O","XLH2O"],
+            rangedAttack:[null,"KO","XKHO2","XKHO2"]},
+        StationLab:{boostAble:()=>false},
+        _:{values:Object.values,keys:Object.keys},
+        ManagerCreeps:{calcBodyPart:counts=>Array.isArray(counts)
+            ? counts.flatMap(([type,n])=>Array(n).fill(type))
+            : Object.keys(counts).flatMap(k=>Array(counts[k]).fill(k))},
         UtilsTask:{taskOutView:(id,roomName,x,y,taskName,reg,ops)=>({id,roomName,x,y,taskName,...ops})},
         StationHive:{trySpawn(_room,_home,body,role,tasks){spawns.push({body,role,tasks});return "duo1";}},
     });
@@ -1270,7 +1285,8 @@ console.log("outer defense adjacent combat: stay put and attack");
     tick();
     assert.equal(station.trySpawnOuterDefenser(roomName,home,true),null,"only one spawn per identical duo");
     hostiles = [striker,healer,invader("extra",3,12,parts("attack",10))];tick();
-    assert.equal(station.trySpawnOuterDefenser(roomName,home,true),null,"larger groups still wait");
+    assert.equal(station.trySpawnOuterDefenser(roomName,home,true),"duo1",
+        "用户 2026-12-04：大队也优先派 defenser（体型/TTL 预算允许时不再等自然死亡）");
 
     // 只剩 heal-only Invader：房间视为安全，不需要等它们全部阵亡。
     hostiles = [healer]; ctx.Game.creeps = {}; tick();

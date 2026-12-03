@@ -6894,13 +6894,12 @@ let pro = {
         if (retreat?.count >= 2 || (harRoom && pro.outerInvaderCount(harRoom) >= 2)) {
             const state = harRoom ? pro.outerRetreatCheck(harRoom) : retreat;
             if (state?.count >= 2) {
-                // 近战+heal 双怪走 duo 专队；纯 RA 双怪（E53S22）没有 duo，
-                // 但允许继续走后面的 rangedKiter；3 只及以上仍然只等专项判定。
+                // 近战+heal 双怪走 duo 专队。
                 if (state.duo) return pro.trySpawnOuterInvaderDuo(targetName, spawnRoom, state);
-                let pair = state.count === 2 && (harRoom
-                    ? pro.isUnboostedRangedPair(harRoom, pro.defenseHostiles(harRoom))
-                    : pro.isUnboostedRangedPairMemory(targetName));
-                if (!pair) return null;
+                // 用户 2026-12-04：外矿第一优先级就是 defenser —— 其余 2 只以上
+                // 的入侵小队不再「等自然死亡」，交给下面的体型拟合（可见时按
+                // 实际对手算最小可胜体型）与 TTL 预算决定；纯 RA 双怪继续走
+                // rangedKiter（见 getOuterHarDefenseBodyConfig）。
             }
         }
         let sourceMemory = Memory.rooms[targetName];
@@ -6968,6 +6967,22 @@ let pro = {
             const travel=(data.keeperTravelTime||data.pathTime
                 || Game.map.getRoomLinearDistance(spawnRoom.name,targetName)*50+25)*cfg.meleeBudget.travelFactor;
             if(!(cfg.body.length*3+travel+cfg.rounds+35<ttl)) return;
+        }
+        // 入侵者塔（invader core 部署后的防塔）/核心不派单兵试探：交给拆核/专项逻辑。
+        if (harRoom && pro.defenseHostileStructures(harRoom)
+            .some(s => [STRUCTURE_TOWER, STRUCTURE_RAMPART, STRUCTURE_INVADER_CORE]
+                .includes(s.structureType))) return null;
+        // 自然死亡窗口不够出兵+赶路+接战就不派（与 duo 预算同口径）：
+        // 「defenser 优先」只针对值得打的局面，临死前的入侵者不值得再烧一个兵。
+        if (harRoom) {
+            let invaderTtl = Infinity;
+            for (let c of pro.defenseHostiles(harRoom)) {
+                if (!c.owner || c.owner.username !== "Invader") continue;
+                if (Number.isFinite(c.ticksToLive) && c.ticksToLive < invaderTtl) invaderTtl = c.ticksToLive;
+            }
+            let travel = data.keeperTravelTime || data.pathTime
+                || Game.map.getRoomLinearDistance(spawnRoom.name, targetName) * 50 + 25;
+            if (Number.isFinite(invaderTtl) && cfg.body.length * 3 + travel + 35 >= invaderTtl) return null;
         }
         // 出生即定岗：接替兵**继承**被接替者的岗位（它接的就是这个岗），补员兵挑
         // 当时人最少的那组。岗位连同「离这组窝最近的矿点」一起写进任务，见
