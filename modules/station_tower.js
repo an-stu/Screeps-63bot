@@ -15,6 +15,40 @@ StructureTower.prototype.getDamageTo = function (target){
     return global.WarDamageCal ? WarDamageCal.calTowerDamage(range) : 0
 }
 
+// 核弹防护抢修目标（用户 2026-12-04）：nuke 落点 5x5 内的我方 rampart，
+// 命中低于抗伤阈值就从低到高抢修。中心格吃 10M、周边吃 5M，各留余量。
+// 每 tick 缓存（room 对象每 tick 重建）；无核弹时只多一次 FIND_NUKES。
+const NUKE_CENTER_HITS = 12000000;
+const NUKE_RING_HITS = 6000000;
+function nukeRepairTarget(room) {
+    let nukes = room._nukeScan;
+    if (nukes === undefined) nukes = room._nukeScan = room.find(FIND_NUKES);
+    if (!nukes.length) return null;
+    let cache = room._nukeRepairTargets;
+    if (!cache || cache.tick !== Game.time) {
+        cache = room._nukeRepairTargets = {tick: Game.time, list: []};
+        let seen = new Set();
+        for (let nuke of nukes) {
+            for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++) {
+                let x = nuke.pos.x + dx, y = nuke.pos.y + dy;
+                if (x < 0 || x > 49 || y < 0 || y > 49) continue;
+                let key = x * 50 + y;
+                if (seen.has(key)) continue;
+                let structures = room.lookForAt(LOOK_STRUCTURES, x, y) || [];
+                let ramp = structures.find(s => s.structureType === STRUCTURE_RAMPART && s.my);
+                if (!ramp) continue;
+                let need = dx === 0 && dy === 0 ? NUKE_CENTER_HITS : NUKE_RING_HITS;
+                if (ramp.hits < need) {
+                    seen.add(key);
+                    cache.list.push(ramp);
+                }
+            }
+        }
+        cache.list.sort((a, b) => a.hits - b.hits);
+    }
+    return cache.list.head() || null;
+}
+
 let lastAttackCreepMap={}
 
 // 和平房间的敌对扫描/安全模式检查不需要每 tick 全量执行。
@@ -313,6 +347,16 @@ let pro={
                     return;
                 }
 
+                // 核弹防护（用户 2026-12-04）：落点 5x5 内的 rampart 是挡核弹
+                // 的关键（rampart 吸收伤害、保住其上的建筑）。未达抗伤阈值
+                // （中心 12M / 周边 6M，均含余量）时塔每 tick 抢修，优先于
+                // 日常维护；有敌人时仍先战斗（上面已 return）。
+                let nukeTarget = nukeRepairTarget(room);
+                if (nukeTarget) {
+                    tower.repair(nukeTarget);
+                    pro.lastUpdateMap[room.name]=0;
+                    return;
+                }
                 if (!maintenanceTick) return;
                 if (!pro.needRepairsRoomMap[room.name]) pro.needRepairsRoomMap[room.name] =[]
                 let id = this.towerRepairMap[tower.id] = this.towerRepairMap[tower.id] || pro.needRepairsRoomMap[room.name].shift();

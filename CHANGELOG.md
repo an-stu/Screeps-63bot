@@ -33,6 +33,22 @@
 - 用户这次已插的两面旗不会被重建；等完整 scouter 生命周期确认撤退后才删。
 - 测试：`raL1-watch` 覆盖双旗创建、单旗补缺、确认撤退删两面、
   敌人在场取消删除；全量回归通过。
+## v0.78.529 — W31N51 核弹防御：rampart 抢修保建筑 + 落地前全员撤离
+
+- 用户 2026-12-04：shard2/W31N51 被核弹瞄准（W34N53 发射，落点 (38,37)
+  即 storage 格，tick 78600390 落地）。要求全力修 rampart 保住落点 5x5
+  内的重要建筑。
+- 现场：落点 5x5 内重要建筑 storage/spawn/terminal 均无 rampart；rampart
+  吸收核弹伤害、保住其上建筑（wiki：inner structures can be protected by
+  ramparts；中心格 10M、周边 5M 伤害）。已在线放置 3 个 rampart 工地
+  （(38,37)/(37,35)/(39,38)）并写入 structMap，随 29M 维护目标持续修。
+- 代码：
+  - `station_tower`：和平期塔每 tick 抢修核弹落点 5x5 内低于抗伤阈值
+    （中心 12M / 周边 6M，含余量）的 rampart，先于日常维护；有敌时仍先战斗。
+  - `station_defense.nukeEvacTick`：特殊房核弹 timeToLand ≤ 120 时全员
+    （含守军）撤到最近相邻房等待，落地后自动恢复；`civilianSpawnPaused`
+    与 worker/carrier 补员在撤离窗口内暂停（孵化中的爬落地时会被抹掉）。
+- 测试：新增 `nuke-defense`（撤离/补员暂停/塔抢修两态）；全量回归通过。
 
 ## v0.78.528 — 两个视野哨按 1500t 槽位再生；完整生命周期无敌人确认撤退
 

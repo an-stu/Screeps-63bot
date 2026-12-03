@@ -73,6 +73,16 @@ function specialDefense(room) {
     return roomName && SPECIAL_DEFENSE[Game.shard.name] && SPECIAL_DEFENSE[Game.shard.name][roomName];
 }
 
+// 核弹撤离（用户 2026-12-04）：落地会把房里所有 creep 直接抹掉（无视
+// rampart），最后 NUKE_EVAC_LEAD tick 全员必须离房。
+const NUKE_EVAC_LEAD = 120;
+function imminentNuke(room) {
+    if (!room || typeof room.find !== "function") return null;
+    let nukes = room._nukeScan;
+    if (nukes === undefined) nukes = room._nukeScan = room.find(FIND_NUKES);
+    return (nukes || []).find(n => Number.isFinite(n.timeToLand) && n.timeToLand <= NUKE_EVAC_LEAD) || null;
+}
+
 const SAFE_ZONE_ALERT_TICKS = 50;
 const SAFE_ZONE_ALERT_MEMORY = "_w31SafeZoneUntil";
 const SAFE_ZONE_PULL_MEMORY = "_w31SafeZonePullState";
@@ -391,7 +401,32 @@ let pro = {
     },
     /** 特殊房被武装敌人入侵时暂停 energykeeper / upgrader 等民用补员。 */
     civilianSpawnPaused(room) {
-        return pro.safeZoneActive(room);
+        return pro.safeZoneActive(room) || pro.nukeEvacActive(room);
+    },
+    /** 核弹即将落地（特殊房）：暂停补员，孵化中的爬落地前也救不回来。 */
+    nukeEvacActive(room) {
+        return !!(specialDefense(room) && imminentNuke(room));
+    },
+    /**
+     * 核弹落地前撤离：特殊房里所有 creep（含守军）在最后 NUKE_EVAC_LEAD
+     * tick 走到最近的相邻房间等待；落地后核弹对象消失、自动恢复任务。
+     */
+    nukeEvacTick(creep) {
+        let room = creep && creep.room;
+        if (!room || !room.name || !specialDefense(room)) return false;
+        if (!imminentNuke(room)) return false;
+        let exits = Game.map && Game.map.describeExits ? Game.map.describeExits(room.name) : null;
+        let bestRoom = null, bestRange = Infinity;
+        for (let dir in exits || {}) {
+            let tiles = typeof room.find === "function" ? room.find(Number(dir)) : [];
+            for (let tile of tiles || []) {
+                let range = creep.pos.getRangeTo(tile);
+                if (range < bestRange) { bestRange = range; bestRoom = exits[dir]; }
+            }
+        }
+        if (!bestRoom) bestRoom = "W31N52";
+        creep.moveTo(new RoomPosition(25, 25, bestRoom), {range: 22, reusePath: 10});
+        return true;
     },
     /**
      * 警戒期出兵白名单（用户 2026-12-03：「被打战时就只 spawn carrier 和

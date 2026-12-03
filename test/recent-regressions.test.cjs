@@ -319,6 +319,7 @@ function towerScene({ injured, markTick, lastHostileTime }) {
         Creep: function () {},
         StructureTower: function () {},
         FIND_MY_CREEPS: "FIND_MY_CREEPS", FIND_MY_POWER_CREEPS: "FIND_MY_POWER_CREEPS",
+        FIND_NUKES: "FIND_NUKES",
         LOOK_STRUCTURES: "structures", LOOK_CONSTRUCTION_SITES: "constructionSite",
         STRUCTURE_WALL: "constructedWall", STRUCTURE_RAMPART: "rampart", STRUCTURE_ROAD: "road",
         isCpuFeatureEnabled: () => false,
