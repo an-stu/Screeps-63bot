@@ -10,6 +10,11 @@ const MIN_BATCH = 250;
 const MAX_COURIERS = 3;
 const TERMINAL_HEADROOM = BATCH * MAX_COURIERS;
 const MAX_RECENT_RECEIPTS = 24;
+// 跨片能量：目标片每房储能低于 targetPerRoom 时，按缺口折算电池进口
+// （工厂解压 50 battery -> 500 energy，即 1 battery = 10 energy）。
+// 显式开关 Memory.crossShardEnergy.enabled === true（两片都要开）。
+const ENERGY_TARGET_PER_ROOM = 400000;
+const ENERGY_MIN_DEFICIT = 50000;
 const FACTORY_BARS = ["utrium_bar","lemergium_bar","keanium_bar","zynthium_bar"];
 const COMPRESSED_INPUTS = new Set([...FACTORY_BARS,"ghodium_melt"]);
 const LOCAL_BALANCE = ["LH","LH2O","GH2O","GH",...COMPRESSED_INPUTS];
@@ -128,6 +133,23 @@ function selectPair(local, remote) {
     return best;
 }
 
+function energyTargetPerRoom() {
+    const value = Number(Memory.crossShardEnergy && Memory.crossShardEnergy.targetPerRoom);
+    return Number.isFinite(value) && value > 0 ? value : ENERGY_TARGET_PER_ROOM;
+}
+
+function energyBatteryDemand(terminals) {
+    if (!Memory.crossShardEnergy || Memory.crossShardEnergy.enabled !== true) return 0;
+    if (!terminals || !terminals.length) return 0;
+    const energy = terminals.reduce((sum, room) => sum
+        + (room.storage && room.storage.store ? room.storage.store[RESOURCE_ENERGY] || 0 : 0)
+        + (room.terminal && room.terminal.store ? room.terminal.store[RESOURCE_ENERGY] || 0 : 0), 0);
+    const configured = Number(Memory.crossShardEnergy.minDeficit);
+    const minDeficit = Number.isFinite(configured) && configured > 0 ? configured : ENERGY_MIN_DEFICIT;
+    const deficit = terminals.length * energyTargetPerRoom() - energy;
+    return deficit >= minDeficit ? Math.floor(deficit / 10) : 0;
+}
+
 function demands(terminals) {
     const result = [];
     for (const row of POLICIES) {
@@ -137,11 +159,28 @@ function demands(terminals) {
         const shortage = wanted - current;
         if (shortage >= MIN_BATCH) result.push({resource, shortage, score:weight * shortage / wanted});
     }
+    // 能量缺口折算成电池需求，并且排在所有普通补给之前（缺能优先级最高）。
+    const batteryNeed = energyBatteryDemand(terminals);
+    if (batteryNeed >= MIN_BATCH) {
+        let row = result.find(entry => entry.resource === RESOURCE_BATTERY);
+        if (row) {
+            row.shortage = Math.max(row.shortage, batteryNeed);
+            row.score = row.shortage;
+        } else {
+            result.push({resource: RESOURCE_BATTERY, shortage: batteryNeed, score: batteryNeed});
+        }
+    }
     // Finished commodities are opportunistic; compressed inputs compete on
     // actual shortfall alongside raw minerals because they avoid compression.
     const optional = row => POLICY[row.resource][4] === "factory" && !COMPRESSED_INPUTS.has(row.resource) ? 1 : 0;
-    return result.sort((a,b) => optional(a) - optional(b)
+    const sorted = result.sort((a,b) => optional(a) - optional(b)
         || b.score - a.score || a.resource.localeCompare(b.resource));
+    // 缺能电池需求必须排最前：排序对它不适用（它带着 factory 门禁却是最高优先）。
+    if (batteryNeed >= MIN_BATCH) {
+        const index = sorted.findIndex(entry => entry.resource === RESOURCE_BATTERY);
+        if (index > 0) sorted.unshift(sorted.splice(index, 1)[0]);
+    }
+    return sorted;
 }
 
 function readIntel() {
@@ -416,6 +455,20 @@ global.StrategyCrossShardSupply = {
     recordReceipt(resource, amount, at) {
         noteReceipt(state(),resource,amount,at);
     },
+    /** 目标片能量缺口（折算电池数）：仅 shard2 且开关打开时非 0。 */
+    energyDeficit() {
+        if (Game.shard.name !== DESTINATION) return 0;
+        return energyBatteryDemand(rooms());
+    },
+    /** 源片工厂/供给用：目标片当前还需要多少 battery（无 intel 时为 0）。 */
+    batteryExportNeed() {
+        if (Game.shard.name !== ORIGIN || !Memory.crossShardEnergy
+            || Memory.crossShardEnergy.enabled !== true) return 0;
+        const intel = readIntel();
+        if (!intel) return 0;
+        return netShortage(state(), intel, RESOURCE_BATTERY);
+    },
+    energyBatteryDemand,
     courierCap,
     courierSeen(name) {
         return !!Game.creeps[name] || !!readIntel()?.couriers?.includes(name);

@@ -26,6 +26,8 @@ function load({shard = "shard3", time = 100, now = NOW, routes = {}, intel = nul
         STRUCTURE_PORTAL: "portal",
         OK: 0,
         Date: {now:() => now},
+        RESOURCE_ENERGY: "energy",
+        RESOURCE_BATTERY: "battery",
         Memory: {crossShardSupply:{}, crossShardHauls:{}},
         Game: {
             time,
@@ -678,3 +680,35 @@ function assignmentRun({demand, terminals, free = 10000, now = NOW} = {}) {
 }
 
 console.log("cross-shard supply regressions: OK");
+
+
+// === 跨片能量：缺口折算电池进口（Memory.crossShardEnergy 显式开关） ===
+{
+    const rooms = [makeRoom("E41S31", {terminal:{}, storage:{energy:0}})];
+    const {ctx, world} = load({shard:"shard2", terminals:rooms});
+    ctx.Memory.crossShardEnergy = {enabled:true, targetPerRoom:100000, minDeficit:10000};
+    ctx.StrategyCrossShardSupply.exec();
+    const demand = world.published[0].demand;
+    assert.equal(demand[0].resource, "battery", "缺能电池需求必须排在补给队列最前");
+    assert.equal(demand[0].shortage, 10000, "100000 能量缺口 ⇒ 10000 电池（1 电池=10 能量）");
+    assert.equal(ctx.StrategyCrossShardSupply.energyDeficit(), 10000, "目标片能量缺口口径一致");
+
+    ctx.Memory.crossShardEnergy.minDeficit = 200000;
+    assert.equal(ctx.StrategyCrossShardSupply.energyBatteryDemand(rooms), 0,
+        "缺口低于门槛时不进口");
+}
+
+// === 源片：按 intel 的 battery shortage 给出导出/压缩需求 ===
+{
+    const run = load({shard:"shard3", intel:intel([{resource:"battery", shortage:1250}], {})});
+    run.ctx.Memory.crossShardEnergy = {enabled:true};
+    assert.equal(run.ctx.StrategyCrossShardSupply.batteryExportNeed(), 1250,
+        "源片按目标片的电池缺口准备压缩/导出");
+    run.ctx.Game.shard.name = "shard2";
+    assert.equal(run.ctx.StrategyCrossShardSupply.batteryExportNeed(), 0,
+        "只有源片计算导出需求");
+    run.ctx.Game.shard.name = "shard3";
+    run.ctx.Memory.crossShardEnergy.enabled = false;
+    assert.equal(run.ctx.StrategyCrossShardSupply.batteryExportNeed(), 0,
+        "开关关闭时不做跨片能量");
+}

@@ -189,11 +189,26 @@ let pro={
     energyCheck(room) {
         let energyCnt = StationCarry.roomMassStoreCnt(room,RESOURCE_ENERGY);
         let batteryCnt = StationCarry.roomMassStoreCnt(room,RESOURCE_BATTERY);
+        // 跨片能量策略（Memory.crossShardEnergy.enabled === true）：
+        //   · 源片被要货：本房能量超过 15 万就把富余压成电池导出（不等 70 万门槛）；
+        //   · 目标片缺能：解压阈值抬到 targetPerRoom（默认 40 万）。
+        let exportNeed = global.StrategyCrossShardSupply && StrategyCrossShardSupply.batteryExportNeed
+            ? StrategyCrossShardSupply.batteryExportNeed() : 0;
+        if (exportNeed > 0 && batteryCnt < exportNeed + 1000
+            && energyCnt > Math.min(minimum_compression_requires_energy_cnt, 150000))
+            return {produceResType:RESOURCE_BATTERY,needs:[[RESOURCE_ENERGY,6000]]}
+        let deficit = global.StrategyCrossShardSupply && StrategyCrossShardSupply.energyDeficit
+            ? StrategyCrossShardSupply.energyDeficit() : 0;
+        let decompressBelow = minimum_decompression_requires_energy_cnt;
+        if (deficit > 0) {
+            let target = Number(Memory.crossShardEnergy && Memory.crossShardEnergy.targetPerRoom);
+            decompressBelow = Math.max(decompressBelow, Number.isFinite(target) && target > 0 ? target : 400000);
+        }
         if(energyCnt>minimum_compression_requires_energy_cnt && batteryCnt < maximum_battery_cnt)
             // FACTORY_CAPACITY=50000（官方文档）：6000 的进料需求远在容量内，
             // 无需压缩批次大小
             return {produceResType:RESOURCE_BATTERY,needs:[[RESOURCE_ENERGY,6000]]}
-        if(energyCnt<minimum_decompression_requires_energy_cnt&&batteryCnt>=300)
+        if(energyCnt<decompressBelow&&batteryCnt>=300)
             return {produceResType:RESOURCE_ENERGY,needs:[[RESOURCE_BATTERY,300]]}
         return undefined;
     },
