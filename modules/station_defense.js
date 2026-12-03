@@ -483,6 +483,9 @@ let pro = {
         let special = specialDefense(room);
         if (special && special.repairEnergyFloor !== undefined)
             floor = Math.min(floor, special.repairEnergyFloor);
+        // 核弹在途（用户 2026-12-04）：修墙=保命，能量地板降到 5k，
+        // 30k 地板会在半程把修墙工补员掐断（核弹窗口 ~49.4k tick）。
+        if (special && roomNukes(room).length) floor = Math.min(floor, 5000);
         return (room.storage.store[RESOURCE_ENERGY] || 0) >= floor;
     },
     levelWallHits: {

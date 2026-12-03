@@ -23,7 +23,7 @@ const memory={};
 const ctx={Game:{rooms:{[room.name]:room},getObjectById:id=>objects[id]},Memory:{rooms:{[room.name]:memory}},
     StationCarry:{stationName:"stationCarry"},STRUCTURE_CONTAINER:"container",STRUCTURE_LINK:"link",RESOURCE_ENERGY:"energy",
     UtilsTask:{task:o=>({target:o.id})}};
-vm.runInNewContext(`const pro={stationName:"stationUpgrade",${method}};this.fill=pro.generatorFillEnergyTask;`,ctx);
+vm.runInNewContext(`const pro={stationName:"stationUpgrade",nukeUpgradePaused:()=>false,${method}};this.fill=pro.generatorFillEnergyTask;`,ctx);
 const fill=(name=room.name)=>Array.from(ctx.fill(name,1200),t=>t.target);
 assert.deepEqual(fill(),[],"站点尚未初始化时不抛错");
 memory.stationUpgrade={container:"container",link:"link"};

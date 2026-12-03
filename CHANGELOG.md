@@ -13,6 +13,25 @@
 - 两面 keeper 旗、确认撤退后删除两面的逻辑不变。
 - 测试：单只收编不补第二只、早死等 1500t、3000t 边界、单只确认、
   双旗删除/敌人取消删除；全量回归通过。
+## v0.78.535 — 核弹期暂停升级：能量全让给修墙
+
+- 用户 2026-12-04：「正常修，除非实在来不及，你计算一下」——能量账：
+  shard2/W31N51 本地收入仅 ~20/tick（2 个 keeper），升级吃 ~25-30/tick，
+  修墙 ~22/tick。升级不停的话，库存 ~11.5 万（storage+terminal）只够
+  ~4k tick，修墙会在中心 rampart 到 10M 之前断粮 —— 时间来得及、能量来不及。
+- `station_upgrade.nukeUpgradePaused(room)`：核弹在途时暂停升级 ——
+  `spawnUpgrader` / `rescueIdleUpgraders` / `generatorUpgradeTask` /
+  `generatorUpgradeKeeperTask` / `generatorFillEnergyTask` 五处全闸。
+  `controller.ticksToDowngrade` 实测 12 万 ≫ 核弹窗口 4.95 万，全程停也
+  不降级；另留 1.5 万「续命阀」（任意升级即重置计时）。
+- `station_defense.repairWallAffordable`：核弹在途时特殊房能量地板
+  3 万 → 5k，避免半程掐断修墙工补员（地板只挡孵化，挡不住已出工的人）。
+- 现场实测（.534 部署后）：塔能量 890/890 不再为核弹烧电；粘在 (45,28)
+  20.3M 普通墙上的 worker 已改派中心 rampart (38,37)；两工合计修速
+  ~2,030 hits/tick。
+- 预算：余量目标（12M/6M）缺口 ≈2,330 万 hits → ~1.06 万 tick，
+  剩余窗口 4.94 万 tick，余量 4.6 倍。
+
 ## v0.78.534 — 核弹防护改回 worker 常规修墙：先修低 hits 墙
 
 - 用户 2026-12-04：**不需要塔浪费能量修核弹**（有 worker）；「不需要扎堆，

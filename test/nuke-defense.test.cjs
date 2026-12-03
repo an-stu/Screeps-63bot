@@ -205,4 +205,43 @@ function makeCreep(ctx, room, x, y, role = "worker") {
     delete S.needRepairWallMap["W31N51"];
 }
 
+// ⑤ 核弹期升级暂停（用户 2026-12-04 能量账）：本地收入 ~20/tick 撑不起
+//    升级 25-30 + 修墙 ~22 同时进行；暂停升级、能量全给修墙；控制器降级
+//    计时实测 12 万 > 核弹窗口 4.95 万，全程停也不降级，另留 1.5 万续命阀。
+{
+    const upgSrc = fs.readFileSync(path.join(root, "modules/station_upgrade.js"), "utf8");
+    const guard = /if \(pro\.nukeUpgradePaused\(room\)\) return/.test(upgSrc)
+        && /spawnUpgrader\(room\) \{[\s\S]{0,300}nukeUpgradePaused/.test(upgSrc)
+        && /rescueIdleUpgraders\(room\) \{[\s\S]{0,120}nukeUpgradePaused/.test(upgSrc)
+        && /generatorUpgradeTask\(room\) \{\s*if \(pro\.nukeUpgradePaused\(room\)\) return \[\];/.test(upgSrc)
+        && /generatorUpgradeKeeperTask\(room\) \{\s*if \(pro\.nukeUpgradePaused\(room\)\) return \[\];/.test(upgSrc)
+        && /generatorFillEnergyTask\(roomName, carryCap\) \{[\s\S]{0,400}nukeUpgradePaused/.test(upgSrc);
+    assert.ok(guard, "孵化/救援/升级任务/升级补给四处都必须挂 nukeUpgradePaused");
+
+    const method = upgSrc.match(/\n {4}nukeUpgradePaused\(room\) \{[\s\S]*?\n {4}\},/);
+    assert.ok(method, "nukeUpgradePaused 必须存在");
+    const ctx = {FIND_NUKES: 117, Game: {time: 1}};
+    vm.runInNewContext("var pro = {" + method[0] + "\n};", ctx, {filename: "nukeUpgradePaused.js"});
+    const paused = room => ctx.pro.nukeUpgradePaused(room);
+    const nuked = (ttlDown) => ({controller: {ticksToDowngrade: ttlDown},
+        find: t => t === 117 ? [{pos: makePos(38, 37), timeToLand: 40000}] : []});
+    assert.equal(paused(nuked(120000)), true, "核弹在途且计时充足 ⇒ 升级暂停");
+    assert.equal(paused(nuked(12000)), false, "降级计时 < 15k ⇒ 放行续命（任意升级即重置）");
+    assert.equal(paused({controller: {ticksToDowngrade: 120000}, find: () => []}), false,
+        "无核弹 ⇒ 正常升级");
+    assert.equal(paused({controller: {}}, undefined), false, "空输入不炸");
+}
+
+// ⑥ 核弹期修墙能量地板降到 5k：30k 地板会在半程掐断修墙工补员。
+{
+    const ctx = loadDefense();
+    const S = ctx.StationDefense;
+    const room = makeRoom(ctx, {nukes: [{pos: makePos(38, 37), timeToLand: 40000}]});
+    room.storage.store.energy = 20000;
+    assert.equal(S.repairWallAffordable(room), true, "核弹在途 + 2 万库存 ⇒ 继续派修墙工");
+    const calm = makeRoom(ctx, {nukes: []});
+    calm.storage.store.energy = 20000;
+    assert.equal(S.repairWallAffordable(calm), false, "平时 2 万低于 3 万地板 ⇒ 不派");
+}
+
 console.log("nuke defense checks passed");
