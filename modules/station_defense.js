@@ -57,13 +57,10 @@ const SPECIAL_DEFENSE = {
             // 不能再用 5 万当硬闸；同时允许 worker boost。
             // 用户 2026-11-30（后续）：6 只 worker 会互相堵路，回落编制到 4，
             // 并让修墙目标按 worker 分配，不集中到同一面 rampart。
+            // 用户 2026-12-03：不再给 W31N51 特殊编制 —— 修墙/worker/upgrader
+            // 数量全部走普通公式（只保留 29M 维护目标、能量地板、safeZone 与 boost）。
             repairEnergyFloor: 30000,
-            repairWorkerLimit: 4,
-            workerCap: 4,
             repairWorkerBoost: true,
-            // 用户 2026-12-01：无敌人时至少 3 只 upgrader 快速升级；
-            // 武装入侵时 civilianSpawnPaused 会先挡住补给。
-            minUpgraders: 3,
             // rampart/核心区：北侧 y=31 一排 rampart、东侧 (45,28)，
             // 存储/终端/塔/控制器都在矩形内。入侵时 worker/carrier 等
             // 不离开这个区域，worker 只修区内 rampart。
@@ -466,10 +463,10 @@ let pro = {
             if (!wall || !target) return 1;
             // 警戒期间 spawn 要同时补 carrier（塔/hive 补给）和修墙工：修墙
             // 编制降到 2 只，其余 spawn 窗口留给 carrier（用户 2026-12-03：
-            // 「产 carrier 和 worker 及时补墙」；和平期仍按缺口拉满 4 只）。
+            // 「产 carrier 和 worker 及时补墙」）。
             if (safeZoneAlertActive(room, room.name)) return 2;
-            // 特殊防守房：缺口大时拉满修墙编制（默认 1~2 只）。
-            return wall.hits < target * 0.6 ? (special.repairWorkerLimit || 2) : 1;
+            // 用户 2026-12-03：数量走普通公式（缺口大 2 / 平时 1），不再特批 4 只。
+            return wall.hits < target * 0.6 ? 2 : 1;
         }
         if (!wall || !target || energy < 1000000) return 1;
         // Two workers are reserved for a material defensive deficit, never

@@ -284,7 +284,7 @@ function makeCreep(ctx, role, x, y, room, task, options = {}) {
     room.getHostileCreeps = () => [];
     room.memory._w31SafeZoneUntil = undefined;
     ctx.Game.time += 51;
-    assert.equal(S.getRepairWorkerLimit(room), 4, "和平期按缺口拉满特殊房编制");
+    assert.equal(S.getRepairWorkerLimit(room), 2, "和平期也按普通公式（缺口大 2 只），不再特批 4 只");
 }
 
 // ── ② workerManager：警戒期 0 upgrader 也要能孵修墙工 ─────────────────────

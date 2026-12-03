@@ -1,3 +1,13 @@
+## v0.78.517 — W31N51 取消特殊编制，worker/upgrader 恢复普通数量
+
+- 用户 2026-12-03：W31N51 worker 太多，恢复正常水平，不要特殊给数量。
+- 删除特殊配置 `repairWorkerLimit:4` / `workerCap:4` / `minUpgraders:3`；
+  修墙编制回到普通公式（警戒 2 / 缺口大 2 / 平时 1），worker 上限与升级器
+  数量走各房通用逻辑。保留 29M 维护目标、3 万能量地板、safeZone 与 worker boost。
+- 已有超编 worker 按 1500 tick 寿命自然退役，不再补员。
+- 回归：repair-wall / w31-in-zone-ops 的特殊编制断言改为普通口径（2 只、0 强制
+  upgrader）；全量 159 个测试通过。
+
 ## v0.78.516 — 修墙允许同墙多工，目标固定、站位错开（W31N51 反复横跳）
 
 - 用户 2026-12-03：允许 worker 重复修一面 rampart；W31N51 修墙工一直反复横跳。
