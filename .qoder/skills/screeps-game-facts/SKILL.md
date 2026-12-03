@@ -19,6 +19,21 @@ description: Screeps 官方 API/机制硬事实与 63bot 项目约定。用于�
 - 部件成本（`BODYPART_COST`）：TOUGH 10 / MOVE 50 / CARRY 50 / ATTACK 80 / WORK 100 / RANGED_ATTACK 150 / HEAL 250 / CLAIM 600。
 - CARRY 容量 50/部件；creep 总 hits = 100×存活部件数，伤害按 body 数组从前到后结算。
 
+## 修复 / 核弹（引擎源码 + 运行时实测，2026-12-04）
+
+- `REPAIR_POWER = 100`（每 WORK 部件每 tick 修复 100 hits），`REPAIR_COST = 0.01`
+  （每 hit 0.01 能量）—— 实测 console 返回值；修墙很快、耗能是主要约束。
+  `BUILD_POWER = 5` 才是建造速度（2 万差距，勿混淆）。
+- 核弹落地（引擎 `processor/intents/nukes/tick.js`）：
+  - `damage`：落点格 10,000,000；5x5 内（Chebyshev ≤2）其它格 5,000,000。
+  - rampart 吸收：先对 rampart 结算 `damage`，再 `damage -= rampartHits`
+    —— rampart **现有 hits ≥ 打击值**（中心 10M / 环 5M）就完整吸收、保住
+    底下所有建筑；不足则 rampart 毁、残余伤害打到该格所有建筑。
+  - 全房 creep / 工地 / 掉落资源 / 墓碑 / 遗迹直接清除（无视 rampart），
+    生成中 spawn 的 `spawning` 被清空。
+- RCL6 控制器 `ticksToDowngrade` 上限实测 **120,000**（核弹 5 万 tick 窗口
+  全程不升级也不会降级）。
+
 ## 移动与疲劳（官方 creeps.html）
 
 - 每个**非 MOVE** 部件移动时产生疲劳：道路 1、平原 2、沼泽 10 点；每个 MOVE 部件每 tick 抵消 2 点。
