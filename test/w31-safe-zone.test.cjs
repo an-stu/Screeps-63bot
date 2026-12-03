@@ -138,7 +138,7 @@ const armed = {getActiveBodyparts: type => type === "attack" ? 1 : 0};
     assert.equal(fenced.get(38, 37), 7, "矩形内仍保留原始结构/道路代价");
 }
 
-// 多只 worker 不能全部挤在同一面 rampart（用户 2026-11-30：worker 太多互相堵路）。
+// 多只 worker 允许同修一面 rampart，但目标固定、站位错开（用户 2026-12-03）。
 {
     const ctx = load();
     const S = ctx.StationDefense;
@@ -157,8 +157,13 @@ const armed = {getActiveBodyparts: type => type === "attack" ? 1 : 0};
     S.safeZoneTick(workerB);
     assert.ok(workerA.repairCalls.length + (workerA.nativeMoveToCalls?.length || 0) > 0);
     assert.ok(workerB.repairCalls.length + (workerB.nativeMoveToCalls?.length || 0) > 0);
-    assert.equal(workerA.memory.repairWallTarget !== workerB.memory.repairWallTarget, true,
-        "两只 worker 必须分到不同的 rampart");
+    assert.equal(workerA.memory.repairWallTarget, "rA");
+    assert.equal(workerB.memory.repairWallTarget, "rA",
+        "允许同修最低血的同一面墙（不再按名字槽拆散导致目标横跳）");
+    const standA = workerA.memory.repairWallStand, standB = workerB.memory.repairWallStand;
+    if (standA && standB)
+        assert.notEqual(standA.x + ":" + standA.y, standB.x + ":" + standB.y,
+            "同墙时必须使用不同的工作位置");
 }
 
 // A worker repairs only from a core-facing position. A cached/blocked direct

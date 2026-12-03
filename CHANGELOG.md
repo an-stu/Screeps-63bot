@@ -1,3 +1,17 @@
+## v0.78.516 — 修墙允许同墙多工，目标固定、站位错开（W31N51 反复横跳）
+
+- 用户 2026-12-03：允许 worker 重复修一面 rampart；W31N51 修墙工一直反复横跳。
+  根因是「同墙去重」：`repairWallClaim` 每 tick 按名字序把后一名改派到别的墙、
+  没墙就等待；`safeZoneTick` 又按 hits 排序取名字槽，血量一变目标就换。
+- 现在：
+  - `repairWallClaim` 不再改派，保留各自 `repairWallTarget`，多工可同墙；
+  - `generatorRepairTask` 优先沿用自己记住的墙（即使别人在修），否则选第一面；
+  - `safeZoneTick` 改用 sticky 目标（记忆里的墙仍受损就一直修），不再按名字槽；
+  - `repairWallApproachPos` 给同墙多工分配**不同工作格**：避开队友已缓存的
+    `repairWallStand`，确实无空位时才允许共用（用户：肯定有其他位置）。
+- 回归：repair-wall 目标分配/claim 改为允许重复，新增同墙不同站位断言；
+  W31N51 safe-zone 目标改为固定同墙。全量 159 个测试通过。
+
 ## v0.78.515 — 跨片能量：按缺口进口电池并在目标片解压
 
 - 用户 2026-12-03：shard2 极缺能量、能量价格过高；一片缺、一片富余时跨片运电池

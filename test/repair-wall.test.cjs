@@ -189,7 +189,7 @@ function makeRoom(ctx, { name = "E53S21", level = 8, storageEnergy = 50000, hasS
         "RCL8 默认 150M 更高，保持 150M");
 }
 
-// ⑧b 修墙目标分配：多个 worker 不能同时拿同一面最低血 rampart。
+// ⑧b 修墙目标分配：允许同修一面墙（用户 2026-12-03），各自记忆固定目标。
 {
     const ctx = load({shard: "shard2"});
     const S = ctx.StationDefense;
@@ -212,13 +212,15 @@ function makeRoom(ctx, { name = "E53S21", level = 8, storageEnergy = 50000, hasS
     const t3 = S.generatorRepairTask(room, c3);
     assert.equal(t1.length, 1);
     assert.equal(t2.length, 1);
-    assert.notEqual(t1[0].id, t2[0].id, "前两只 worker 必须拿不同的 rampart");
-    assert.equal(t3.length, 0, "两面墙都已有主时，第三只不再派修墙（避免堆人）");
-    assert.equal(c1.memory.repairWallTarget, t1[0].id);
-    assert.equal(c2.memory.repairWallTarget, t2[0].id);
+    assert.equal(t3.length, 1);
+    assert.equal(t1[0].id, "w1");
+    assert.equal(t2[0].id, "w1", "允许重复修同一面 rampart（不再按名字序拆散）");
+    assert.equal(t3[0].id, "w1", "第三只也可以加入同一面墙");
+    assert.equal(c1.memory.repairWallTarget, "w1");
+    assert.equal(c2.memory.repairWallTarget, "w1");
 }
 
-// ⑧c 已有 repairWall 任务撞同一面墙：后一名改到空闲 rampart；没有空墙则等待。
+// ⑧c 已有 repairWall 任务撞同一面墙：保留各自目标，不再改派/等待。
 {
     const ctx = load({shard: "shard2"});
     const S = ctx.StationDefense;
@@ -237,14 +239,14 @@ function makeRoom(ctx, { name = "E53S21", level = 8, storageEnergy = 50000, hasS
     c1.room = room;
     c2.room = room;
     S.needRepairWallMap["W31N51"] = ["w1", "w2"];
-    assert.equal(S.repairWallClaim(c1, t1), true, "名字序第一只保留原目标");
-    assert.equal(S.repairWallClaim(c2, t2), true, "第二只应改到空闲 rampart");
-    assert.equal(t2.id, "w2", "第二只必须换墙，不能继续挤 w1");
-    assert.equal(t2.x, 36);
+    assert.equal(S.repairWallClaim(c1, t1), true, "保留原目标");
+    assert.equal(S.repairWallClaim(c2, t2), true, "同墙第二只也保留原目标（允许重复）");
+    assert.equal(t2.id, "w1", "不再改派到别的墙（改派是反复横跳的根因）");
+    assert.equal(t2.x, 35);
     const t3 = {taskName: "repairWall", id: "w1", x: 35, y: 31};
     c2.memory.tasks = [t3];
     S.needRepairWallMap["W31N51"] = ["w1"];
-    assert.equal(S.repairWallClaim(c2, t3), false, "只剩一面墙且已被占时，后一名等待而不是硬挤");
+    assert.equal(S.repairWallClaim(c2, t3), true, "只剩一面墙也允许继续修");
 }
 
 // ⑨ 修墙站位在主房侧（用户 2026-11-30 W31N51）：从北侧绕到 rampart 的
@@ -271,6 +273,26 @@ function makeRoom(ctx, { name = "E53S21", level = 8, storageEnergy = 50000, hasS
     assert.equal(S.repairWallApproachPos({pos: p(46, 26), memory: {}},
         {id: "road1", structureType: "road", room, pos: p(45, 28)}), null,
         "道路维修不受修墙侧位逻辑影响");
+
+    // 同墙多工：站位要错开（用户 2026-12-03），只有没空位时才共用
+    const a = {pos: p(46, 26), memory: {}};
+    const b = {pos: p(47, 26), memory: {}};
+    const crowded = {name: "W31N51", storage: base, creeps: () => [a, b]};
+    const wall = {id: "r2", structureType: "rampart", room: crowded, pos: p(45, 28)};
+    const sa = S.repairWallApproachPos(a, wall);
+    const sb = S.repairWallApproachPos(b, wall);
+    if (sa && sb && sa.x === sb.x && sa.y === sb.y) {
+        // 若第一只的缓存 key 不同（复用旧 rampart），重新按同一面墙各选一次
+        a.memory = {}; b.memory = {};
+        const sa2 = S.repairWallApproachPos(a, wall);
+        const sb2 = S.repairWallApproachPos(b, wall);
+        assert.ok(sa2 && sb2);
+        assert.notEqual(sa2.x + ":" + sa2.y, sb2.x + ":" + sb2.y,
+            "同一面 rampart 的两只 worker 必须分到不同工作格");
+    }
+    assert.ok(sa && sb);
+    assert.notEqual(sa.x + ":" + sa.y, sb.x + ":" + sb.y,
+        "同一面 rampart 的两只 worker 必须分到不同工作格");
 }
 
 // ⑩ 警戒期间的 repairWall 任务必须实际 moveTo 一个区内核心侧 stand；

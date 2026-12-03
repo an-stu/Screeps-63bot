@@ -357,17 +357,12 @@ let pro = {
                 s.structureType === STRUCTURE_RAMPART && s.hits < s.hitsMax && inside(s.pos)})
                 .sort((a, b) => a.hits - b.hits);
             if (ramparts.length) {
-                // 按 worker 名字序分配不同 rampart。旧逻辑每只都选
-                // hits 最低的那面，6 只修墙工会挤在同一格互相堵路；
-                // 多出来的 worker 在核心区等待，不参与同一面墙。
-                let mates = typeof room.creeps === "function"
-                    ? room.creeps("worker", false).map(c => c.name).sort() : [];
-                let slot = Math.max(0, mates.indexOf(creep.name));
-                if (slot >= ramparts.length) {
-                    creep.moveTo(anchor, {range: 1, reusePath: 10});
-                    return true;
-                }
-                let rampart = ramparts[slot];
+                // 用户 2026-12-03：允许同修一面墙，但每只 worker 固定自己的目标
+                // （按 hits 排序取名字槽会让目标随血量每 tick 互换 → 反复横跳），
+                // 站位由 repairWallApproachPos 分配成不同格子。
+                let pinned = creep.memory.repairWallTarget
+                    && ramparts.find(r => r.id === creep.memory.repairWallTarget);
+                let rampart = pinned || ramparts[0];
                 creep.memory.repairWallTarget = rampart.id;
                 let base = room.storage || room.controller;
                 let coreSide = !!(base && base.pos
@@ -378,7 +373,7 @@ let pro = {
                     let stand = pro.repairWallApproachPos(creep, rampart);
                     if (stand) creep.moveTo(stand, {range: 0, reusePath: 0});
                     else creep.moveTo(anchor, {range: 1, reusePath: 0});
-            }
+                }
                 return true;
             }
         }
@@ -535,7 +530,22 @@ let pro = {
             if (!useSafeZone || (pro.inSafeZone(room, cachedPos)
                 && cachedPos.getRangeTo(base.pos) < objDist)) return cachedPos;
         }
-        let best, bestScore = Infinity;
+        // 同一面 rampart 允许多只 worker，但站位要错开：避开队友已记住的
+        // 工作格；实在没有空位时才允许共用（用户 2026-12-03：尽量不同位置）。
+        let taken = null;
+        try {
+            let mateRoom = creep.room && typeof creep.room.creeps === "function"
+                ? creep.room : room;
+            if (mateRoom && typeof mateRoom.creeps === "function") {
+                taken = new Set();
+                for (let mate of mateRoom.creeps("worker", false)) {
+                    if (!mate || mate === creep || !mate.memory) continue;
+                    let stand = mate.memory.repairWallStand;
+                    if (stand && stand.key === key) taken.add(stand.x + ":" + stand.y);
+                }
+            }
+        } catch (e) { taken = null; }
+        let best, bestScore = Infinity, fallback, fallbackScore = Infinity;
         for (let dx = -3; dx <= 3; dx++) {
             for (let dy = -3; dy <= 3; dy++) {
                 if ((!dx && !dy) || Math.max(Math.abs(dx), Math.abs(dy)) > 3) continue;
@@ -546,65 +556,28 @@ let pro = {
                 if (useSafeZone && !pro.inSafeZone(room, pos)) continue;
                 if (typeof pos.walkable == "function" && !pos.walkable()) continue;
                 let score = pos.getRangeTo(base.pos) * 10 + creep.pos.getRangeTo(pos);
+                if (taken && taken.has(x + ":" + y)) {
+                    if (score < fallbackScore) { fallbackScore = score; fallback = pos; }
+                    continue;
+                }
                 if (score < bestScore) {
                     bestScore = score;
                     best = pos;
                 }
             }
         }
+        if (!best) best = fallback;
         if (!best) return null;
         if (creep.memory) creep.memory.repairWallStand = {key: key, x: best.x, y: best.y};
         return best;
     },
     /**
-     * 给一只 worker 分配一面**未被其他工人占用**的 rampart。
-     *
-     * 旧实现每次从共享 map 头部 shift；map 每 tick 重建，不同 tick 来领活的
-     * worker 会反复拿到同一面最低血墙，最终一堆人挤在同一格。现在优先用
-     * worker 自己记住的目标，其次按 map 顺序找没被别人占用的目标；都占满
-     * 就不派修墙任务，让多余 worker 去做别的事（用户 2026-11-30：不要集中
-     * 修一面墙、互相堵路）。
-     */
-    /**
-     * 已有 repairWall 任务的目标去重：同墙多工只留名字序最靠前的一只，
-     * 其余改到没人占用的受损 rampart；没有第二面可去就返回 false 让其等待。
-     * 这是对旧任务（部署前已经生成）的在线纠偏，不依赖重新派工。
+     * 目标不再去重（用户 2026-12-03）：允许几只 worker 同修一面 rampart，
+     * 各自保留自己的修墙任务与站位；此前的「同墙只留名字序第一只、其余改派/
+     * 等待」会在 W31N51 造成目标每 tick 互换 → 反复横跳。
      */
     repairWallClaim(creep, task) {
-        if (!creep || !task || !task.id || !creep.room) return true;
-        let target = Game.getObjectById(task.id);
-        if (!target || target.structureType !== STRUCTURE_RAMPART) return true;
-        let room = creep.room;
-        let workers = typeof room.creeps === "function" ? room.creeps("worker", false) : [];
-        let same = workers.filter(c => c && c !== creep && c.memory
-            && (c.memory.tasks || []).some(t => t.taskName === "repairWall" && t.id === target.id));
-        if (!same.length) {
-            if (creep.memory) creep.memory.repairWallTarget = target.id;
-            return true;
-        }
-        let first = [creep.name].concat(same.map(c => c.name)).sort()[0];
-        if (first === creep.name) {
-            if (creep.memory) creep.memory.repairWallTarget = target.id;
-            return true;
-        }
-        let used = new Set();
-        for (let c of workers) {
-            if (!c || c === creep || !c.memory) continue;
-            for (let t of c.memory.tasks || []) {
-                if (t.taskName === "repairWall") used.add(t.id);
-            }
-        }
-        let candidate = (pro.needRepairWallMap[room.name] || [])
-            .map(id => Game.getObjectById(id))
-            .find(w => w && w.id !== target.id && w.hits < pro.wallHitsTarget(room) && !used.has(w.id));
-        if (!candidate) return false;
-        task.id = candidate.id;
-        task.x = candidate.pos.x;
-        task.y = candidate.pos.y;
-        if (creep.memory) {
-            creep.memory.repairWallTarget = candidate.id;
-            delete creep.memory.repairWallStand;
-        }
+        if (creep && creep.memory && task && task.id) creep.memory.repairWallTarget = task.id;
         return true;
     },
     generatorRepairTask(room, creep) {
@@ -613,16 +586,10 @@ let pro = {
         let target = pro.wallHitsTarget(room);
         let candidates = map.map(Game.getObjectById).filter(w => w && w.hits < target);
         if (!candidates.length) return [];
-        let mates = typeof room.creeps === "function" ? room.creeps("worker", false) : [];
-        let used = new Set();
-        for (let mate of mates) {
-            if (!mate || mate === creep || !mate.memory) continue;
-            if (mate.memory.repairWallTarget) used.add(mate.memory.repairWallTarget);
-        }
+        // 优先沿用自己记住的墙（即使别人也在修），没有再做统一选择。
         let current = creep && creep.memory && creep.memory.repairWallTarget;
-        let wall = current && candidates.find(w => w.id === current && !used.has(w.id));
-        if (!wall) wall = candidates.find(w => !used.has(w.id));
-        if (!wall) return [];
+        let wall = current && candidates.find(w => w.id === current);
+        if (!wall) wall = candidates[0];
         if (creep && creep.memory) creep.memory.repairWallTarget = wall.id;
         return [UtilsTask.task(wall, "repairWall", "registerUsed")];
     },
