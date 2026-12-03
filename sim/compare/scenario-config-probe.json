@@ -1,0 +1,45 @@
+{
+  "name": "config-probe",
+  "seed": 1,
+  "ticks": 3,
+  "cpu": {
+    "limit": 100,
+    "bucket": 10000
+  },
+  "memory": "{\"__sim\": {\"configProbe\": [[800, 3], [1300, 4], [1800, 5], [2300, 6], [4300, 7], [12300, 8]]}}",
+  "rooms": [
+    {
+      "name": "W1N1",
+      "terrain": {
+        "kind": "flat"
+      },
+      "sources": {
+        "count": 1,
+        "energy": 3000
+      },
+      "controller": {
+        "level": 1,
+        "pos": [
+          25,
+          25
+        ]
+      },
+      "structures": [
+        {
+          "type": "spawn",
+          "pos": [
+            24,
+            25
+          ],
+          "energy": 300
+        }
+      ],
+      "creeps": []
+    }
+  ],
+  "asserts": [
+    {
+      "kind": "noErrors"
+    }
+  ]
+}

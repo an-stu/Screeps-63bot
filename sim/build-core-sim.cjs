@@ -82,6 +82,26 @@ exports.loop = function () {
     __simShims();
     __patchStores();
     var simCfg = Memory.__sim;
+    if (simCfg && simCfg.configProbe && !Memory.__configProbe) {
+        var probeOut = {};
+        simCfg.configProbe.forEach(function (cfg) {
+            var cap = cfg[0], lv = cfg[1];
+            try {
+                var kBody = global.StationSources.getHarvesterBodyConfig(cap, true, lv,
+                    {lastPowerTime: 0, lastPowerLevel: 0});
+                var cBody = global.StationSources.getOuterHarCarrierBodyConfig(cap, 50);
+                var cost = function (b) { return b.reduce(function (n, p) {
+                    return n + (BODYPART_COST[p] || 0); }, 0); };
+                var cnt = function (b, t) { return b.filter(function (p) { return p === t; }).length; };
+                probeOut["L" + lv] = {cap: cap,
+                    keeper: {w: cnt(kBody, WORK), c: cnt(kBody, CARRY), m: cnt(kBody, MOVE),
+                        parts: kBody.length, cost: cost(kBody)},
+                    carrier: {c: cnt(cBody, CARRY), m: cnt(cBody, MOVE),
+                        parts: cBody.length, cost: cost(cBody)}};
+            } catch (e) { probeOut["L" + lv] = String(e); }
+        });
+        Memory.__configProbe = probeOut;
+    }
     if (simCfg && simCfg.seed && !Memory.__simSeedDone) {
         Memory.__simSeedDone = true;
         // Sim-only mature start: give the seeded creeps their real role tasks so
