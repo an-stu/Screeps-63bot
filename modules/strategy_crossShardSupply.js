@@ -444,7 +444,11 @@ global.StrategyCrossShardSupply = {
         if (job.enabled === false || job.done || local?.enabled === false || local?.route?.portal !== job.returnRoom
             || local.route.from !== job.sourceRoom || local.route.to !== job.targetRoom
             || end?.room !== job.targetRoom || end.free < TERMINAL_HEADROOM) return 0;
-        return Math.min(BATCH, netShortage(local,intel,job.resource));
+        // 用户 2026-12-04：**一定要搬满**。只要目标还有缺口，每趟就按满编
+        // 批量（1250）装载，不按缺口裁剪 —— 「只缺 500 就搬 500」会让管道
+        // 永远贴着缺口跑、一直缺。出发房存量不够时由下游
+        // availableStock / withdraw 的 min() 自然减量。
+        return netShortage(local,intel,job.resource) > 0 ? BATCH : 0;
     },
     nextAssignment,
     wantsAnotherLoad(resource) {

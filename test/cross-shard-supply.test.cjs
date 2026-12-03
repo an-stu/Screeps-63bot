@@ -457,14 +457,19 @@ function assignmentRun({demand, terminals, free = 10000, now = NOW} = {}) {
 
     ctx.StrategyCrossShardSupply.recordReceipt("XGH2O", 300, NOW + 1);
     ctx.StrategyCrossShardSupply.recordReceipt("L", 500, NOW + 1);
-    assert.equal(ctx.StrategyCrossShardSupply.loadLimit(job), 700,
-        "only newer actual receipts for the same resource reduce the current quote");
+    assert.equal(ctx.StrategyCrossShardSupply.loadLimit(job), 1250,
+        "有缺口（1000-300=700）就按满编批量装，不按缺口裁剪（用户 2026-12-04）");
 
     ctx.ManagerCrossShard.shardData.shard2[INTEL_KEY] = intel([{resource:"XGH2O", shortage:1000}], {
         E40S30:{room:"E42S31", distance:1, free:10000},
     }, NOW + 2);
-    assert.equal(ctx.StrategyCrossShardSupply.loadLimit(job), 1000,
-        "a newer snapshot already includes the receipt and must not be debited twice");
+    assert.equal(ctx.StrategyCrossShardSupply.loadLimit(job), 1250,
+        "新快照仍缺 1000 ⇒ 继续满编装");
+
+    // 缺口被实际回执完全覆盖后停止装货（不再有新单）。
+    ctx.StrategyCrossShardSupply.recordReceipt("XGH2O", 1000, NOW + 3);
+    assert.equal(ctx.StrategyCrossShardSupply.loadLimit(job), 0,
+        "回执覆盖缺口后 loadLimit 归零");
 }
 
 // A retired lifetime cannot reopen against the same intel snapshot. A fresh

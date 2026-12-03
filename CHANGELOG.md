@@ -1,3 +1,18 @@
+## v0.78.525 — 跨 shard 搬运必须搬满：有缺口就按 1250 满编装
+
+- 用户 2026-12-04：「就算只缺 500 L，体型满编能搬 1250 也必须搬 1250；
+  除非主房间不够 1250。不要只是补缺口，不然一直缺。」
+- 根因：`StrategyCrossShardSupply.loadLimit` 返回
+  `min(BATCH, netShortage)` —— 每趟装载被裁到当前缺口（缺 500 装 500），
+  管道永远贴着缺口跑。
+- 修法：只要 `netShortage > 0` 就返回满编 `BATCH(1250)`；缺口被回执完全
+  覆盖后才归零停发。出发房存量不足由下游 `availableStock` / `withdraw`
+  的 `min()` 自然减量；`wantsAnotherLoad`（≥MIN_BATCH 才发新车）与
+  `maxInFlight` 等发车闸门保持不变。
+- 测试：`cross-shard-supply` 更新 loadLimit 用例（缺 700 也返回 1250；
+  新快照仍缺 ⇒ 1250；回执覆盖缺口 ⇒ 0）；`strategy_crossShardHaul` 头注
+  更新批量语义；全量回归通过。
+
 ## v0.78.524 — 防御波次失败后交回旧通道：defenser 不再被 handled 吞掉
 
 - 用户 2026-12-04 排查 E57S29「有 invader 却不孵 defenser」的最终根因：
