@@ -1308,3 +1308,66 @@ console.log("outer defense adjacent combat: stay put and attack");
     assert.equal(intel.mixed,false,"a harmless scout does not change an actual Invader's rating");
     assert.equal(intel.units.length,1);
 }
+
+{
+    // === outerOccupy：小 ATTACK 驻守占矿（用户 2026-12-03） ===
+    const ctx = loadStation({CLAIM: "claim", WHO_AM_I: "an_w"});
+    const mkTarget = (id, claim = 0) => ({
+        id, owner: {username: "Rival"},
+        getActiveBodyparts(t) { return t === "claim" ? claim : 0; },
+    });
+    const controller = {id: "ctrl", pos: makePos(25, 25, "E46S29"),
+        reservation: {username: "Rival", ticksToEnd: 3000}};
+    const room = {name: "E46S29", controller,
+        find(type) { return type === 101 ? room.hostiles : []; }, hostiles: []};
+
+    // ① 行军：目标房外 → 走房间中心，不攻击
+    const travel = makeCreep(ctx, {x: 0, y: 24});
+    travel.room = {name: "E47S29", find: () => []};
+    travel.headTask = () => ({taskName: "outerOccupy", roomName: "E46S29"});
+    ctx.Creep.prototype.outerOccupy.call(travel);
+    assert.ok(travel.calls.some(c => c[0] === "moveTo" && c[1] === 25 && c[2] === 25),
+        "占矿爬在房外必须走向目标房中心");
+
+    // ② 房内：优先攻击带 CLAIM 的对方 reserver
+    const resv = mkTarget("enemyResv", 2), worker = mkTarget("enemyWorker");
+    room.hostiles = [worker, resv];
+    const fight = makeCreep(ctx, {x: 24, y: 24, body: [{type: "attack"}, {type: "move"}]});
+    fight.room = room;
+    fight.headTask = () => ({taskName: "outerOccupy", roomName: "E46S29"});
+    ctx.Creep.prototype.outerOccupy.call(fight);
+    assert.ok(fight.calls.some(c => c[0] === "attack" && c[1] === "enemyResv"),
+        "占矿爬必须优先点掉带 CLAIM 的 reserver");
+    assert.equal(fight.memory.occupyClearSince, undefined);
+
+    // ③ 清场 + 对方 reservation 仍在：驻守控制器旁等 reserver 磨完（不回收）
+    room.hostiles = [];
+    ctx.Memory.contestRooms = {E46S29: true};
+    const guard = makeCreep(ctx, {x: 24, y: 24});
+    guard.room = room;
+    guard.headTask = () => ({taskName: "outerOccupy", roomName: "E46S29"});
+    ctx.Creep.prototype.outerOccupy.call(guard);
+    assert.ok(!guard.calls.some(c => c[0] === "pop"), "对方 reservation 还在时不得回收");
+    assert.ok(guard.calls.some(c => c[0] === "moveTo"), "驻守应靠向控制器");
+
+    // ④ 清场且 reservation 归我方：满 120 tick 后回收；contest 关闭立即回收
+    controller.reservation = {username: "an_w", ticksToEnd: 3000};
+    const retire = makeCreep(ctx, {x: 25, y: 24});
+    retire.room = room;
+    retire.memory = {occupyClearSince: ctx.Game.time - 121};
+    retire.headTask = () => ({taskName: "outerOccupy", roomName: "E46S29"});
+    ctx.Creep.prototype.outerOccupy.call(retire);
+    assert.ok(retire.calls.some(c => c[0] === "pop") && retire.calls.some(c => c[0] === "add"),
+        "清场 120 tick 后驻守爬应回收");
+
+    ctx.Memory.contestRooms = {};
+    const stop = makeCreep(ctx, {x: 25, y: 24});
+    stop.room = room;
+    stop.headTask = () => ({taskName: "outerOccupy", roomName: "E46S29"});
+    ctx.Creep.prototype.outerOccupy.call(stop);
+    assert.ok(stop.calls.some(c => c[0] === "pop"), "关掉 contest 后驻守爬立即回收");
+
+    // ⑤ 策略接线：占矿派发 + 占矿期经济闸
+    assert.ok(harvestSource.includes("trySpawnOuterOccupier"), "策略必须派占矿爬");
+    assert.ok(harvestSource.includes("outerContested(targetRoomName)"), "占矿期必须跳过经济补员");
+}

@@ -450,6 +450,14 @@ let pro = {
             StationSources.trySpawnOuterDefenser(targetRoomName, room,
                 row.needsDefense || !!row.retreat);
         }
+        // 占矿（用户 2026-12-03）：Memory.contestRooms[room] 显式开启的矿房，
+        // 不论对方是否武装都先派小 ATTACK 驻守（armed 时同时保留上面的常规防御）。
+        for (const row of rows) {
+            const targetRoomName = row.flag.pos.roomName;
+            if (!Memory.contestRooms || !Memory.contestRooms[targetRoomName]) continue;
+            if (Memory.outerPaused && Memory.outerPaused[targetRoomName] > Game.time) continue;
+            StationSources.trySpawnOuterOccupier(targetRoomName, room);
+        }
         const carrierRows = [];
         const atHome = room.find(FIND_MY_CREEPS);
         for (const {flag, rank, retreat:outerRetreat, needsDefense:isInvader, needsScout} of rows) {
@@ -532,6 +540,9 @@ let pro = {
                 if ((Game.time + spawnRoom.hashCode()) % 30 == 0 && harRoom) {
                     StationSources.update(harRoom)
                 }
+                // 占矿期暂停该矿经济补员：让别人容器/矿区替我们“养对方”不划算，
+                // 清场且控制器归我方后 outerOccupied 过期，自动恢复。
+                if (StationSources.outerContested && StationSources.outerContested(targetRoomName)) continue;
                 // 普通外矿不依赖当前视野：任务中已有 source 坐标，keeper 会自行
                 // 进入目标房。reserve 仍只在看得见 controller 时决策。
                 if (!isInvader) {

@@ -1,3 +1,20 @@
+## v0.78.511 — 外矿占矿：小 ATTACK 驻守清场，reserver 接管（contestRooms）
+
+- 用户 2026-12-03：对外人 reserved/在采的外矿房，派一只小 ATTACK 驻守清场并占领。
+- 开关：`Memory.contestRooms[roomName] = true`（逐房显式开启，默认关闭）。
+- `trySpawnOuterOccupier`（station_sources）：房间可见时刷新 `outerOccupied`
+  （外人 reservation 或他方采集爬，Invader/Source Keeper 除外）；有占用记忆
+  500 tick 内（无视野也能续派）派一只 `outerOccupier`：
+  - 体型 A:M = 1:1，最高 6 对，按出兵房容量收缩（与 coreBusterMeleeBody 同口径）；
+  - 失败 50 tick 重试；同房同时只保留 1 只。
+- `outerOccupy` 处理器：优先点掉带 CLAIM 的 reserver，其次最近的其它他方爬；
+  清场后驻守控制器（本爬无 CLAIM，磨 reservation 由 reserver 负责）；
+  清场且 reservation 归我方/消失满 120 tick，或关闭 contest 后回收。
+- `strategy_outerHarvest`：contest 房每 pass 派占矿爬（不受撤退闸影响）；
+  占矿期跳过该矿 keeper/carrier，避免替对方喂容器；reserver 补员照常。
+- 回归：`outer-defense` 新增占矿爬行军/目标优先级/驻守/回收四组断言与策略接线
+  断言；全量 159 个测试通过。
+
 ## v0.78.510 — 外矿补员防御性守卫 + 双方 bot 仿真对比脚手架
 
 - `trySpawnOuterHarKeeper`：外矿房刚拿视野、`StationSources.update` 还没建立

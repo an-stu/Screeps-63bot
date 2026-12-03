@@ -988,6 +988,48 @@ Creep.prototype.harvestEnergy = function () {
 };
 
 /** 预定 */
+/**
+ * 占矿：Memory.contestRooms[room] 显式开启后，对「别人 reserved / 别人在采」的
+ * 外矿房派一只小 ATTACK 驻守：
+ *   - 目标优先级：带 CLAIM 的 reserver > 最近的其它他方爬；Invader / Source Keeper
+ *     不归它管（现有 outer defense 负责）。
+ *   - 清场后驻守控制器；reservation 仍是别人的时由我方 reserver 磨（本爬无 CLAIM）。
+ *   - 清场且 reservation 归我方/为空满 120 tick → 回收，经济补员恢复。
+ * 经济（keeper/carrier）在占矿期间由 strategy 跳过，避免替对方喂容器。
+ */
+Creep.prototype.outerOccupy = function () {
+    let task = this.headTask();
+    if (!task) return;
+    if (task.roomName != this.room.name) {
+        this.moveTo(new RoomPosition(25, 25, task.roomName), {range: 18});
+        return;
+    }
+    let targets = this.room.find(FIND_HOSTILE_CREEPS).filter(c => c.owner
+        && c.owner.username !== "Invader" && c.owner.username !== "Source Keeper");
+    if (targets.length) {
+        delete this.memory.occupyClearSince;
+        let reserver = targets.find(c => c.getActiveBodyparts(CLAIM) > 0);
+        let target = reserver || this.pos.findClosestByRange(targets);
+        let code = this.attack(target);
+        if (code == ERR_NOT_IN_RANGE) this.moveTo(target, {range: 1});
+        else if (code != OK && code != ERR_NO_BODYPART
+            && this.hits < this.hitsMax && this.getActiveBodyparts(HEAL)) this.heal(this);
+        return;
+    }
+    let controller = this.room.controller;
+    if (controller && controller.reservation && controller.reservation.username != WHO_AM_I) {
+        // 没有 CLAIM 帮不上忙，驻守等 reserver 磨掉。
+        delete this.memory.occupyClearSince;
+        return this.moveTo(controller, {range: 3});
+    }
+    this.memory.occupyClearSince = this.memory.occupyClearSince || Game.time;
+    if (!Memory.contestRooms || !Memory.contestRooms[task.roomName]
+        || Game.time - this.memory.occupyClearSince > 120) {
+        return this.popTask().addTask([UtilsTask.taskData("recycleCreep")]).execLastTask();
+    }
+    if (controller) this.moveTo(controller, {range: 3});
+};
+
 Creep.prototype.reserveOuterHar = function () {
     let task = this.headTask();
     if (task && pro.outerRetreatCheck(task.roomName)) return pro.outerRetreatMove(this, false);
@@ -5500,6 +5542,47 @@ let pro = {
         let quota = Math.floor(pro.outerMineEnergyWaiting(spawnRoom, roomFilter) / pro.outerCarrierTripCapacity(spawnRoom));
         cache[cacheKey] = quota;
         return quota;
+    },
+    /** 占矿目标房当前是否“被别人占着”（记忆由 trySpawnOuterOccupier 在有视野时刷新）。 */
+    outerContested(roomName) {
+        let occ = Memory.rooms?.[roomName]?.outerOccupied;
+        return !!occ && Game.time - occ.at <= 500;
+    },
+    /**
+     * 占矿（用户 2026-12-03）：Memory.contestRooms[room] 显式开启的矿房，
+     * 若被别人 reserved 或有他方采集爬，派一只小 ATTACK 驻守清场，随后
+     * 由 reserver 接管控制器；占矿期间 strategy 暂停该矿的 keeper/carrier，
+     * 避免替对方喂容器。
+     */
+    trySpawnOuterOccupier(targetRoomName, spawnRoom) {
+        if (!Memory.contestRooms || !Memory.contestRooms[targetRoomName]) return;
+        let room = Game.rooms[targetRoomName];
+        let mem = Memory.rooms[targetRoomName] || (Memory.rooms[targetRoomName] = {});
+        if (room && room.controller && !room.controller.my) {
+            let foreignRes = !!room.controller.reservation
+                && room.controller.reservation.username != WHO_AM_I;
+            let foreignCreeps = room.find(FIND_HOSTILE_CREEPS).filter(c => c.owner
+                && c.owner.username !== "Invader" && c.owner.username !== "Source Keeper");
+            if (foreignRes || foreignCreeps.length) mem.outerOccupied = {at: Game.time, resv: foreignRes};
+            else delete mem.outerOccupied;
+        }
+        let occ = mem.outerOccupied;
+        if (!occ || Game.time - occ.at > 500) return;
+        if (spawnRoom.creeps("outerOccupier", false).some(e => {
+            let t = e.headTask && e.headTask();
+            return t && t.roomName == targetRoomName;
+        })) return;
+        if (mem.occupierRetryAt && Game.time < mem.occupierRetryAt) return;
+        let capacity = spawnRoom.getEnergyCapacityAvailable
+            ? spawnRoom.getEnergyCapacityAvailable() : spawnRoom.energyCapacityAvailable;
+        let pairCost = BODYPART_COST[ATTACK] + BODYPART_COST[MOVE];
+        let pairs = Math.max(2, Math.min(6, Math.floor((capacity || 0) / pairCost)));
+        let body = ManagerCreeps.calcBodyPart({[MOVE]: pairs, [ATTACK]: pairs});
+        let tasks = [UtilsTask.taskOutView(undefined, targetRoomName, 25, 25, "outerOccupy")];
+        spawnRoom.spawnFailure = false;
+        let name = StationHive.trySpawn(spawnRoom, spawnRoom.name, body, "outerOccupier", tasks);
+        if (!name) mem.occupierRetryAt = Game.time + 50;
+        return name;
     },
     /**
      * 外矿保留者（reserver）补员 —— **外矿产量的总开关**。
