@@ -441,7 +441,8 @@ Creep.prototype.harvestEnergyOuterKeeper = function () {
         // 去程沿缓存路径走（路径方向 source→storage，去程是反向 -1），不脱离路线
         let data = Memory.rooms[task.roomName] && Memory.rooms[task.roomName][pro.stationName]
             && Memory.rooms[task.roomName][pro.stationName][task["id"]];
-        if (!pro.moveOuterCarrierOnRoad(this, task, data, -1)) this.goTo(task);
+        if (!pro.moveOuterCarrierOnRoad(this, task, data, -1)
+            && !pro.outerTransitHold(this, task.roomName)) this.goTo(task);
     } else {
         // Overmind 式撤离（miner.flee + dropEnergy 的等价实现）：keeper 的命比
         // 一包能量值钱。敌对爬逼近 OUTER_KEEPER_FLEE_RANGE 且本房防守爬不在其
@@ -1614,7 +1615,8 @@ Creep.prototype.harvestEnergyOuterCarryRoadBuilder = function () {
             && task.x >= 0 && task.x < 50 && task.y >= 0 && task.y < 50) {
             const dir = task.roadDir === -1 ? -1 : 1;
             if (!data || !pro.moveOuterCarrierOnRoad(this, task, data, dir)) {
-                this.moveTo(new RoomPosition(task.x, task.y, task.roomName), {reusePath:20});
+                if (!pro.outerTransitHold(this, task.roomName))
+                    this.moveTo(new RoomPosition(task.x, task.y, task.roomName), {reusePath:20});
             }
         } else this.popTask();
         return;
@@ -1964,7 +1966,8 @@ Creep.prototype.harvestEnergyOuterCarry = function () {
             // Return trips use the same cached road in reverse. Apart from
             // keeping roads unique, this avoids a fresh cross-room PathFinder
             // search whenever a carrier leaves Storage for the source.
-            if (!pro.moveOuterCarrierOnRoad(this, task, data, -1)) this.goTo(task);
+            if (!pro.moveOuterCarrierOnRoad(this, task, data, -1)
+                && !pro.outerTransitHold(this, task.roomName)) this.goTo(task);
         } else {
             let sm = rm[pro.stationName][this.headTask().id];
             let container = Game.getObjectById(sm[STRUCTURE_CONTAINER]);
@@ -4267,7 +4270,76 @@ let pro = {
      * Returns false only when the cache cannot be used, allowing the caller
      * to take one native-path fallback and trigger a later route rebuild.
      */
+    /** 外矿路上的「下一房」缓存（Game 每 tick 重建，天然按 tick 失效）。 */
+    outerNextRoomToward(fromRoom, toRoom) {
+        if (!fromRoom || !toRoom || fromRoom === toRoom) return null;
+        let cache = Game._outerNextRoomCache || (Game._outerNextRoomCache = {});
+        let key = fromRoom + ">" + toRoom;
+        if (key in cache) return cache[key];
+        let route = Game.map && Game.map.findRoute ? Game.map.findRoute(fromRoom, toRoom) : null;
+        let next = route && route !== ERR_NO_PATH && route.length ? route[0].room : null;
+        cache[key] = next;
+        return next;
+    },
+    /** 战斗爬（防守/清怪）不拦：它们就是去处理敌人的。 */
+    outerTransitExempt(creep) {
+        return !!(creep && creep.getActiveBodyparts
+            && (creep.getActiveBodyparts(ATTACK) > 0 || creep.getActiveBodyparts(RANGED_ATTACK) > 0));
+    },
+    /**
+     * 途经房当前是否有 Invader 威胁（用户 2026-12-03）：
+     *   「外矿房间必经之路上存在 invader 时也不要进入该房间」。
+     * 有视野按活体武装 Invader 判并顺手把情报落盘（outerInvaderSeen 含
+     * expireAt，失视野后可继续拦截）；无视野按同源情报的 TTL 到期推算。
+     */
+    outerTransitThreat(roomName) {
+        if (!roomName) return false;
+        let room = Game.rooms && Game.rooms[roomName];
+        if (room) {
+            pro.outerInvaderCount(room);
+            let hit = Game._outerInvaderCnt && Game._outerInvaderCnt[room.name];
+            return !!(hit && (hit.threatCount || 0) > 0);
+        }
+        let state = pro.outerRetreatState(roomName);
+        if (state) return (state.threatCount || state.count || 0) > 0;
+        let mem = Memory.rooms && Memory.rooms[roomName];
+        let seen = mem && mem.outerInvaderSeen;
+        if (seen && seen.n > 0) {
+            if (Number.isFinite(seen.expireAt)) return Game.time <= seen.expireAt;
+            return Game.time - (Number.isFinite(seen.t) ? seen.t : 0)
+                < OUTER_INVADER_LIFE_FALLBACK + OUTER_INVADER_EXPIRE_MARGIN;
+        }
+        return false;
+    },
+    /** 停在当前房内、朝危险房出口的边界外等待（不进入该房间）。 */
+    outerTransitWait(creep, dangerRoom) {
+        let dir = creep.room && creep.room.findExitTo ? creep.room.findExitTo(dangerRoom) : ERR_NO_PATH;
+        if (typeof dir !== "number" || dir < 0) return false;
+        let exit = creep.pos.findClosestByRange(dir);
+        if (!exit) return false;
+        let ret = creep.moveTo(exit, {range: 1, reusePath: 10, maxRooms: 1});
+        return typeof ERR_NO_PATH == "undefined" || ret !== ERR_NO_PATH;
+    },
+    /**
+     * 目标路上（下一房）有 Invader 时接管移动：停在边界外等待。
+     * 返回 true 表示已接管（调用方不要再发起跨房移动）。
+     */
+    outerTransitHold(creep, toRoomName) {
+        if (!creep || !creep.room || !toRoomName || creep.room.name === toRoomName) return false;
+        if (pro.outerTransitExempt(creep)) return false;
+        let next = pro.outerNextRoomToward(creep.room.name, toRoomName);
+        if (!next || !pro.outerTransitThreat(next)) return false;
+        pro.outerTransitWait(creep, next);
+        return true;
+    },
     moveOuterCarrierOnRoad(creep, task, data, direction) {
+        // 途经房情报留档：外矿爬路过时把当前房的 Invader 情况写进
+        // outerInvaderSeen（含 expireAt）—— 途经房没有常驻视野，只有靠
+        // 路过的爬留档，后面的车（以及失视野后）才能据此在边界外等待。
+        if (creep && creep.room && !pro.outerTransitExempt(creep)
+            && (creep.room.getHostileCreeps || creep.room.find)) {
+            pro.outerTransitThreat(creep.room.name);
+        }
         let path = data && pro.getOuterRoadPath(data);
         if (!path || !path.length) return false;
         let index = task.returnPathIndex;
@@ -4332,6 +4404,13 @@ let pro = {
         index = Math.max(0, Math.min(index, path.length - 1));
         task.returnPathIndex = index;
         point = path[index];
+        // 途经房有 Invader：不进入该房间，停在边界外等待（用户 2026-12-03）。
+        // 战斗爬（防守/清怪）例外 —— 它们必须进去处理敌人。
+        if (point.roomName !== creep.pos.roomName && !pro.outerTransitExempt(creep)
+            && pro.outerTransitThreat(point.roomName)) {
+            pro.outerTransitWait(creep, point.roomName);
+            return true;
+        }
         let code = pro.moveToOuterRoadPoint(creep, task, point);
         if (code != ERR_NO_PATH && code != ERR_NO_BODYPART) {
             pro.clearOuterRoadPathFail(data);

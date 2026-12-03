@@ -198,6 +198,14 @@ let pro={
                     const lastTarget = last && hostiles.find(h => h.id === last.id);
                     if (lastTarget && last.hits > lastTarget.hits) {
                         focus = lastTarget;
+                    } else if (hostiles.every(c => c.owner && c.owner.username == "Invader")) {
+                        // 用户 2026-12-03：打 Invader 不要停火休息 —— 打不穿也
+                        // 持续集火、一次性打死，优先治疗最弱/残血的那只。
+                        // 超过 20 格塔根本打不到，先从候选剔除避免空烧能量。
+                        focus = hostiles.filter(c => towerDmgOn(c) > 0)
+                            .sort((a, b) => effectiveHeal(a) - effectiveHeal(b)
+                                || a.hits - b.hits || String(a.id).localeCompare(String(b.id)))
+                            .head();
                     } else if (!hostiles.every(isNpc)
                         && hostiles.length > 1
                         // W31N51 用自己的持续消耗窗口选目标，不走这个每 10 tick

@@ -189,15 +189,18 @@ Array.prototype.minBy = function (fn) {
     assert.equal(attacked[0], "big", "没有奶妈时按威胁（对我们造成的伤害）排序，不是按残血比例");
 }
 
-// ── 5. 奶妈贴身奶着攻击手（有效自愈 300 > 单塔 150）⇒ NPC 也打不穿，必须停火省电 ──
+// ── 5. 打不穿的 Invader 小队：不许停火休息，持续集火（用户 2026-12-03） ──
 //
-// 实测后果：E56S29 的塔在 100 tick 内从 730 打到 0，15,000 伤害全被奶回去，
-// 房间彻底没有防御；停下来存电，等它们走进 ≤5 格（600 伤）才打才是正解。
+// 用户实测：「tower 打 invader 不一次性打死，还要休息导致打的很慢」。
+// 旧政策（2026-11-25）是打不穿就停火省电；现在是每 tick 都打、一次性打死，
+// 优先治疗最弱/残血的目标。NPC 治疗目标切换不完美时持续火力能耗死它们。
 {
     const healer = hostile({ id: "healer", hits: 5000, hitsMax: 5000, heal: 25, owner: "Invader", x: 10, y: 10 });
     const attacker = hostile({ id: "attacker", hits: 5000, hitsMax: 5000, attack: 2, ranged: 3, owner: "Invader", x: 11, y: 10 });
-    const attacked = runTower({ towers: 1, towerDamage: 150, hostiles: [healer, attacker] });
-    assert.equal(attacked.length, 0, "NPC 全体打不穿时必须停火，不许把电打空（旧代码这里每 tick 都在打 healer）");
+    const frames = [{tick: 100000}, {tick: 100001}, {tick: 100002}];
+    const attacked = runTower({ towers: 1, towerDamage: 150, hostiles: [healer, attacker], frames });
+    assert.deepEqual(attacked, [["attacker"], ["attacker"], ["attacker"]],
+        "Invader 打不穿也不停火：每 tick 持续集火治疗最弱/残血的目标");
 }
 
 // ── 6. 打不穿的玩家部队 ⇒ 不持续烧电，但每 10 tick 换目标试探 ──

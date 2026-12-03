@@ -1,3 +1,25 @@
+## v0.78.522 — 外矿途经房避让 Invader；塔打 Invader 不停火
+
+- 用户 2026-12-03：
+  ① 外矿房间的**必经之路**上有 Invader 时也不要进入该房间，而是在外面等待
+  （例：shard2/E42S29 有 invader 时 E43S29 的爬不进入 E42S29）；
+  ② shard2/E56S29 的塔打 invader 不一次性打死、还要休息，打得太慢。
+- 途经房避让（station_sources）：
+  - `moveOuterCarrierOnRoad` 在下一步路点将进入别的房间时先查该房情报：
+    有武装 Invader ⇒ `outerTransitWait` 停在朝该出口的边界外（当前房内、
+    出口格旁边）等待；有视野现场判定并顺手落盘 `outerInvaderSeen`
+    （含 expireAt），失视野后按 TTL 到期继续拦截。
+  - 去程 keeper/carrier/修路爬的 `goTo` 兜底同样接 `outerTransitHold`；
+    战斗爬（带 ATTACK/RANGED_ATTACK）豁免 —— 它们必须进去清怪。
+  - 外矿爬路过任意房间时顺手记录当前房情报，途经房没有常驻视野也能量到。
+- 塔不停火（station_tower）：打不穿的 **Invader** 小队不再停火休息 ——
+  每 tick 持续集火，优先治疗最弱/残血目标（一次性打死为止）；超 20 格
+  塔打不到的目标先从候选剔除，避免空烧能量。玩家/SK 的既有 probe、
+  停火策略不变。
+- 测试：新增 `outer-transit-avoid`（下一房缓存/情报过期/边界等待/战斗
+  豁免/路点级拦截）；`tower-target-breakable` 更新 NPC 持续集火用例；
+  全量回归通过。
+
 ## v0.78.521 — 视野哨每 tick 抢 W31N51 spawn，不再等空窗
 
 - 现场（2026-12-03 22:20）：0.78.520 已上线 `strategy_raL1Watch`，但
