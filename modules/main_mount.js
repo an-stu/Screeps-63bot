@@ -39,7 +39,7 @@ global.isCpuFeatureEnabled = name => {
 // the online cross-shard feature gate is temporarily disabled.
 global.LOCAL_SHARD_NAME = Game.shard.name
 global.RUNTIME_PROFILE = {
-    version: "0.78.519",
+    version: "0.78.521",
     uploadedModules: 81,
     restoredSnapshotModules: 69,
     intentionallyExcluded: []
@@ -134,6 +134,8 @@ require('strategy_defenserHighWay');
 require('strategy_raLCombat');
 require('team_raL1');
 require('strategy_raL6');
+require('strategy_raL1Watch');
+require('strategy_raL1Siege');
 
 // 闲聊（creep 气泡）。语料 = 模块顶部那一行 `global.Talk = [...]`，换语料只改那里。
 // 默认开；`Memory.cpuFeatures.chat = false` 可关。调用点在 main.js 的 exec() 尾巴上。

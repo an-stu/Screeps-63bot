@@ -1,3 +1,44 @@
+## v0.78.521 — 视野哨每 tick 抢 W31N51 spawn，不再等空窗
+
+- 现场（2026-12-03 22:20）：0.78.520 已上线 `strategy_raL1Watch`，但
+  `Memory.raL1Watch.lastSpawn` 仍是 10.8 万 tick 前的 78536795；W31N51 的
+  单 spawn 一直在孵 45 部件的 carrier/worker，哨兵只在 `%5==0` 检查，
+  永远碰不到“spawn 空闲的那一 tick”。
+- `RaL1Watch.exec` 改为每 tick 调 `ensureScout`（`main.js` 中该调用在
+  ManagerRooms 经济 pass 之前），用 50 能量 `[MOVE]` 的 3 tick 小爬抢在
+  大型经济爬之前占用 spawn；`lastSpawn` 只在 `spawnCreep == OK` 时更新，
+  失败不留 50 tick 冷却，下一 tick 继续抢。
+- 视野扫描仍每 5 tick 一次；一次性旗清理仍每 10 tick。
+- 测试：`raL1-watch` 增加“失败后下一 tick 重试、成功后 lastSpawn 才更新”
+  用例；全量回归通过。
+
+## v0.78.520 — 恢复 W31N52 视野哨/跨片 raL1，并加 reserve/claim 拆迁伤害模型
+
+- 现场（2026-12-03）：`Memory.raL1Watch` 停在 `lastSpawn 78536795`，
+  线上 `0.78.518` 的 `main_mount/main.js` 已经没有 `raL1Watch` 入口，
+  `team_raL1` 也丢掉了 v0.78.506/507 的跨片出兵修复。原因是这些改动
+  一直在未提交的本地工作区里，后续并行 0.78.511–.518 从 main 重新构建
+  时把它们覆盖了；哨兵只在 0.78.510 短暂孵过一只，死后没人补派。
+- 在 `0.78.519` 上重新合入并提交：
+  - `team_raL1.execSpawnCrossShard` 恢复“出兵分片取 `pathData.path[0].shard`、
+    目标=旗实际位置、校验目标分片”的修复，并内置 s2/s3 已验证虫洞路径；
+    `main.js` 在 combat 关闭但 crossShard 开启时调用 `execCrossShard()`。
+  - 新增 `strategy_raL1Watch`：shard2/W31N51 直接孵 50 能量 `[MOVE]` 哨兵，
+    常驻 W31N52；看到 `hydralisk*` 或任意非 NPC 武装爬就按需在
+    W30N52 (3,18) 插回 `raL1_..._keeper_1`，已有旗不重复。
+  - 一次性 raL1 旗：`noRespawn` + `landedAt`，落地后死亡删旗；从未落地
+    按 1600 tick 兜底删旗，不续派。
+  - 新增 `strategy_raL1Siege`：目标房被别人 reserve/claim 时，按
+    塔 → spawn → 资源建筑 → 其它建筑 → wall/rampart 拆；先算塔/敌对爬
+    伤害、TOUGH 减伤和 HEAL，净掉血为正时要求拆完仍留 800 血，否则撤到
+    塔射程外并 hold 100 tick；被 rampart 盖住的先拆 rampart。
+- 测试：`team-ral1`（跨片 origin/任意目标房）、`raL1-watch`、`raL1-siege`、
+  `changelog-integrity`、`ral6-*`、`ral-room-combat`、`cross-shard-path`；
+  全量回归通过。
+- 说明：本次同步基于 `origin/main 0.78.519`；本地旧工作区里
+  `station_sources/tests/sim` 的未提交改动未合入（与本次 raL1 无关），
+  已保留在原工作区。
+
 ## v0.78.519 — CPU 券安全续期、外矿首车与接班按路况配体型
 
 - CPU Unlock 改为只由 shard3 检查账号墙钟到期时间：严格少于 3 天且库存大于 0 时用 1 张，成功之间至少隔 24 小时。订阅、PTR、不支持的运行时和重复状态不扣券；不买券、不改分配。`Memory.autoCpuUnlock = false` 可停用；`Memory.cpuUnlockRenewal` 查看时间、库存及结果。上线前账号剩约 4 天、库存 50 张。

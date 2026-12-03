@@ -11,7 +11,24 @@
 
 global.raL1Target = ""
 
-global.pathData= {}
+// Verified shard2 <-> shard3 portal pairs, mirrored from
+// strategy_crossShardSupply.PORTALS. Keys are "<originShard><originRoom>-
+// <targetShard><targetRoom>"; the flag's actual position remains the target,
+// so a flag placed in any room (W30N51, W30N52, ...) walks there after landing.
+const DEFAULT_CROSS_SHARD_PATHS = {
+    "s3E50S30-s2E50S30": {path:[{shard:"shard3",roomName:"E50S30",x:15,y:5}]},
+    "s2E50S30-s3E50S30": {path:[{shard:"shard2",roomName:"E50S30",x:42,y:27}]},
+    "s3E40S30-s2E40S30": {path:[{shard:"shard3",roomName:"E40S30",x:14,y:8}]},
+    "s2E40S30-s3E40S30": {path:[{shard:"shard2",roomName:"E40S30",x:30,y:37}]},
+    "s3E50S20-s2E50S20": {path:[{shard:"shard3",roomName:"E50S20",x:22,y:5}]},
+    "s2E50S20-s3E50S20": {path:[{shard:"shard2",roomName:"E50S20",x:4,y:15}]},
+    "s3W30N50-s2W30N50": {path:[{shard:"shard3",roomName:"W30N50",x:30,y:8}]},
+    "s2W30N50-s3W30N50": {path:[{shard:"shard2",roomName:"W30N50",x:4,y:21}]},
+};
+global.pathData = Object.assign({}, DEFAULT_CROSS_SHARD_PATHS,
+    (Memory.pathData && typeof Memory.pathData === "object" && !Array.isArray(Memory.pathData))
+        ? Memory.pathData : {},
+    global.pathData || {});
 
 // Keep persisted cross-shard tasks inert until manager_crossShard is restored.
 // The full manager replaces this placeholder when it is mounted first.
@@ -27,6 +44,10 @@ Creep.prototype.registerRaL1=function () {
     let flag= Game.flags[this.headTask().id];
     if(flag&&flag.memory){
         flag.memory.creepName = this.name
+        // Landing proof for one-shot flags: the watcher cleanup only deletes a
+        // flag after the creep has actually run on the destination shard and
+        // then disappeared from Game.creeps.
+        flag.memory.landedAt = Game.time
         if(this.spawning)flag.memory.spawnTime = Game.time
     }
 }
@@ -73,6 +94,8 @@ Creep.prototype.raL1=function () {
         this.suicide();
         return;
     }
+    // 目标房被别人 reserve/claim：先算塔/敌对爬伤害，拆得动才拆，拆不动就撤。
+    if (global.RaL1Siege && RaL1Siege.tick(this, flag)) return;
     if(flag&&flag.memory.roundRoom)funChangePos(flag,this);
     const focus=global.RaLCombat?.focus(this);
     // Only the attack intent is shared. The flag, movement, and retreat below
@@ -307,6 +330,10 @@ let pro = {
             if (Game.time % 100 == 0) Logger.log("TeamRaL1", flag.name + ": cross-shard manager is disabled");
             return;
         }
+        // One-shot flags (currently the two W30N52 raL1s): never enqueue a
+        // replacement. The watcher cleanup removes the flag after the creep
+        // dies; a later hydralisk sighting creates a fresh keeper flag.
+        if (flag.memory && flag.memory.noRespawn) return;
         if(flag.name.indexOf("_keeper")>=0){
             if(flag.memory.taskId && flag.memory.spawnTime+1400<Game.time){
                 delete flag.memory.taskId;
@@ -319,7 +346,18 @@ let pro = {
         if(!flag.memory.taskId){
             let crossData = flag.getCrossShardParams()[0]
             let pathData = global.pathData[crossData]
-            if(!pathData)return Logger.log("TeamRaL1", " path error: "+crossData)
+            let originShard = pathData && pathData.path && pathData.path[0]
+                && pathData.path[0].shard
+            if(!originShard || !/^shard\d+$/.test(originShard))
+                return Logger.log("TeamRaL1", " path error: "+crossData)
+            // The flag must live on the route's final destination shard: after
+            // the last crossing the creep looks up Game.flags[task.id] there.
+            let shardTokens = String(crossData).match(/s\d+/g) || []
+            let destShard = shardTokens.length > 1
+                ? "shard" + shardTokens[shardTokens.length - 1].slice(1) : undefined
+            if(destShard && destShard !== Game.shard.name)
+                return Logger.log("TeamRaL1", flag.name + " is on " + Game.shard.name
+                    + ", destination is " + destShard)
             let mission = {
                 func:"spawnCreepCressShard",
                 // callBack:"setFlagMemory",
@@ -329,6 +367,7 @@ let pro = {
                     //     spawnTime:Game.time+150
                     // },
                     spawnRoom:flag.getRoomName(),
+                    // Target is wherever the user placed the flag, not a fixed room.
                     targetRoomName:flag.pos.roomName,
                     body:raBody,
                     role:"raL1",
@@ -340,7 +379,7 @@ let pro = {
             }
             if(raBoost)mission.data.tasks.push(StationLab.generatorBoostResTask(raBoost).head())
             flag.memory.spawnTime = Game.time
-            flag.memory.taskId = ManagerCrossShard.addCrossShardRequest("shard2",mission)
+            flag.memory.taskId = ManagerCrossShard.addCrossShardRequest(originShard,mission)
         }
     },
     /**
@@ -458,6 +497,25 @@ let pro = {
             else
                 pro.execSpawn(flag,pro.raBody5)
         });
+    },
+    // Cross-shard RaL flags live on the target shard. Dispatching one only
+    // writes a spawn request to the origin shard, so it must keep working on a
+    // target shard that has combat paused but crossShard enabled. Local RaL
+    // spawns stay behind the combat switch in exec().
+    execCrossShard () {
+        if(global.taskDispatchThrottle !== false && Game.time%3!=0)return;
+        const teams = [
+            ["raL1", pro.raBody1, pro.raBoost1()],
+            ["raL2", pro.raBody2, pro.raBoost2()],
+            ["raL3", pro.raBody3, pro.raBoost3()],
+            ["raL4", pro.raBody4, undefined],
+            ["raL5", pro.raBody5, undefined],
+        ];
+        for (const [prefix, body, boost] of teams)
+            ManagerFlags.getFlagsByPrefix(prefix).forEach(flag=>{
+                if(flag.name.indexOf("crossShard")>0)
+                    pro.execSpawnCrossShard(flag,body,boost)
+            });
     }
 }
 

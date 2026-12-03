@@ -13,7 +13,7 @@ const vm = require("node:vm");
 const root = path.resolve(__dirname, "..");
 const src = fs.readFileSync(path.join(root, "modules/team_raL1.js"), "utf8");
 
-function load({ time = 1000, creeps = {} } = {}) {
+function load({ time = 1000, creeps = {}, memory = {}, shard = "shard2" } = {}) {
     const ctx = {
         console: { log() {} },
         Creep: function () {},
@@ -22,6 +22,12 @@ function load({ time = 1000, creeps = {} } = {}) {
         TOUGH: "tough", ATTACK: "attack", RANGED_ATTACK: "ranged_attack",
         HEAL: "heal", MOVE: "move", WORK: "work", CARRY: "carry",
         CLAIM: "claim", OK: 0, ERR_NOT_IN_RANGE: -9,
+        BOOST_RES: {
+            damage: ["UH", "UHO2", "XUHO2"],
+            rangedAttack: ["KH", "KHO2", "XKHO2"],
+            fatigue: ["ZH", "ZHO2", "XZHO2"],
+            heal: ["LH", "LHO2", "XLHO2"],
+        },
         FIND_HOSTILE_CREEPS: 1, FIND_HOSTILE_STRUCTURES: 2,
         FIND_HOSTILE_POWER_CREEPS: 3, FIND_HOSTILE_CONSTRUCTION_SITES: 4,
         FIND_STRUCTURES: 5, FIND_EXIT: 6, LOOK_STRUCTURES: "structure",
@@ -29,8 +35,8 @@ function load({ time = 1000, creeps = {} } = {}) {
         STRUCTURE_POWER_BANK: "powerBank", STRUCTURE_SPAWN: "spawn",
         STRUCTURE_RAMPART: "rampart", STRUCTURE_INVADER_CORE: "invaderCore",
         STRUCTURE_CONTROLLER: "controller", STRUCTURE_ROAD: "road",
-        Game: { time, creeps, map: { getRoomLinearDistance: () => 1 } },
-        Memory: { creeps: {} },
+        Game: { time, creeps, shard: { name: shard }, map: { getRoomLinearDistance: () => 1 } },
+        Memory: Object.assign({ creeps: {} }, memory),
         global: null,
     };
     ctx.global = ctx;
@@ -41,6 +47,44 @@ function load({ time = 1000, creeps = {} } = {}) {
 function makeFlag({ name = "raL1_E59S38_1", memory = {} } = {}) {
     const calls = [];
     return { name, memory, calls, remove() { calls.push("remove"); } };
+}
+
+function makeCrossShardFlag({ name = "raL1_W31N55_crossShard&s3W30N50-s2W30N50_1",
+    room = "W30N51", x = 10, y = 6, memory = {} } = {}) {
+    const parts = name.split("_");
+    return {
+        name, memory, pos: { roomName: room, x, y },
+        getCrossShardParams() {
+            const cs = parts.find(p => p.indexOf("crossShard") === 0);
+            return cs ? cs.split("&").slice(1) : [];
+        },
+        getRoomName() { return parts[1]; },
+    };
+}
+
+function installCrossStubs(ctx) {
+    const captured = { calls: [], logs: [] };
+    ctx.ManagerCrossShard = {
+        addCrossShardRequest(shard, mission) {
+            captured.calls.push({ shard, mission });
+            return "shard3:test";
+        },
+    };
+    ctx.StationLab = {
+        generatorBoostResTask(data) {
+            return { head: () => ({ taskName: "boostCreepBodyPart", data }) };
+        },
+    };
+    ctx.UtilsTask = {
+        taskFlag(flag, taskName, regFun, ops = {}) {
+            return Object.assign({ taskName, id: flag.name, regFun }, ops);
+        },
+        taskData(taskName, regFun, ops = {}) {
+            return Object.assign({ taskName, regFun }, ops);
+        },
+    };
+    ctx.Logger = { log(...args) { captured.logs.push(args); } };
+    return captured;
 }
 
 function makeCombatFixture({ currentRoom = "battle", flagRoom = currentRoom, focus, rivalRange = 1 } = {}) {
@@ -181,4 +225,92 @@ function makeCombatFixture({ currentRoom = "battle", flagRoom = currentRoom, foc
     assert.deepEqual(f.attacks, [["ranged", "rival"]]);
 }
 
+// Cross-shard dispatch: the flag lives on the target shard, but the spawn
+// request must go to the shard named by the route's first waypoint. The target
+// is flag.pos.roomName, so any room the user places the flag in is valid.
+{
+    const ctx = load();
+    const captured = installCrossStubs(ctx);
+    const flag = makeCrossShardFlag({ room: "W30N51", x: 10, y: 6 });
+    ctx.TeamRaL1.execSpawnCrossShard(flag, ["move"], { XKHO2: 30 });
+    assert.equal(captured.calls.length, 1);
+    const { shard, mission } = captured.calls[0];
+    assert.equal(shard, "shard3", "must dispatch to the route origin shard, not hardcoded shard2");
+    assert.equal(mission.data.spawnRoom, "W31N55");
+    assert.equal(mission.data.targetRoomName, "W30N51", "target is the flag's actual room");
+    assert.equal(mission.data.tasks[0].id, flag.name);
+    assert.equal(mission.data.tasks[1].taskName, "moveCrossShardByPath");
+    assert.equal(mission.data.tasks[1].path[0].roomName, "W30N50");
+    assert.equal(mission.data.tasks[2].taskName, "boostCreepBodyPart");
+    assert.equal(flag.memory.taskId, "shard3:test");
+    assert.equal(captured.logs.length, 0);
+}
+
+{
+    // Same route id, different flag rooms: W30N52 must not be special.
+    const ctx = load();
+    const captured = installCrossStubs(ctx);
+    for (const [room, x, y] of [["W30N51", 10, 6], ["W30N52", 3, 18], ["W29N51", 25, 25]]) {
+        const flag = makeCrossShardFlag({ room, x, y });
+        ctx.TeamRaL1.execSpawnCrossShard(flag, ["move"]);
+        assert.equal(captured.calls.at(-1).shard, "shard3");
+        assert.equal(captured.calls.at(-1).mission.data.targetRoomName, room);
+    }
+}
+
+{
+    // A flag on the wrong shard cannot find itself after the last crossing.
+    const ctx = load({ shard: "shard3" });
+    const captured = installCrossStubs(ctx);
+    const flag = makeCrossShardFlag({ room: "W30N51", x: 10, y: 6 });
+    ctx.TeamRaL1.execSpawnCrossShard(flag, ["move"]);
+    assert.equal(captured.calls.length, 0);
+    assert.equal(flag.memory.taskId, undefined);
+    assert.ok(captured.logs.some(a => String(a.join(" ")).includes("destination")));
+}
+
+{
+    // Unknown route: no request, explicit path error.
+    const ctx = load();
+    const captured = installCrossStubs(ctx);
+    const flag = makeCrossShardFlag({
+        name: "raL1_W31N55_crossShard&s3W30N51-s2W30N51_1", room: "W30N51",
+    });
+    delete ctx.global.pathData["s3W30N51-s2W30N51"];
+    ctx.TeamRaL1.execSpawnCrossShard(flag, ["move"]);
+    assert.equal(captured.calls.length, 0);
+    assert.ok(captured.logs.some(a => String(a.join(" ")).includes("path error")));
+}
+
+{
+    // Memory.pathData persists custom portal coordinates across global resets.
+    const ctx = load({ memory: { pathData: {
+        "s3W30N50-s2W30N50": { path: [{ shard: "shard3", roomName: "W30N50", x: 31, y: 9 }] },
+    } } });
+    const captured = installCrossStubs(ctx);
+    const flag = makeCrossShardFlag({ room: "W30N51", x: 10, y: 6 });
+    ctx.TeamRaL1.execSpawnCrossShard(flag, ["move"]);
+    assert.equal(captured.calls[0].shard, "shard3");
+    assert.equal(captured.calls[0].mission.data.tasks[1].path[0].x, 31);
+    assert.equal(captured.calls[0].mission.data.targetRoomName, "W30N51");
+}
+
+{
+    // Target shard has combat paused but crossShard enabled: execCrossShard
+    // must dispatch cross-shard flags only, never local RaL flags.
+    const ctx = load();
+    ctx.taskDispatchThrottle = false;
+    const captured = installCrossStubs(ctx);
+    const cross = makeCrossShardFlag({ room: "W30N51", x: 10, y: 6 });
+    const local = makeFlag({ name: "raL1_W30N51_1", memory: {} });
+    ctx.ManagerFlags = {
+        getFlagsByPrefix(prefix) { return prefix === "raL1" ? [cross, local] : []; },
+    };
+    ctx.TeamRaL1.execCrossShard();
+    assert.equal(captured.calls.length, 1, "only cross-shard flags are dispatched");
+    assert.equal(captured.calls[0].shard, "shard3");
+    assert.equal(captured.calls[0].mission.data.targetRoomName, "W30N51");
+}
+
 console.log("raL1 dead-team flag checks passed");
+console.log("raL1 cross-shard dispatch checks passed");

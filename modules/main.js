@@ -67,6 +67,15 @@ let pro = {
             && ManagerFlags.hasAnyPrefix(["raL1", "raL2", "raL3", "raL4", "raL5"])) {
             HelperError.catchError(() => TeamRaL1.exec());
         }
+        // Cross-shard RaL flags live on the target shard and only enqueue a
+        // spawn request on the origin shard. Keep that path alive when this
+        // shard has combat paused but crossShard enabled; local RaL spawns
+        // remain behind the combat switch above.
+        if (global.TeamRaL1 && !isCpuFeatureEnabled("combat")
+            && isCpuFeatureEnabled("crossShard")
+            && ManagerFlags.hasAnyPrefix(["raL1", "raL2", "raL3", "raL4", "raL5"])) {
+            HelperError.catchError(() => TeamRaL1.execCrossShard());
+        }
         if (global.WarDefenseCore && isCpuFeatureEnabled("combat") && ManagerFlags.hasAnyPrefix(["defense","defenseAH","defenseRA"])) HelperError.catchError(() => WarDefenseCore.exec());
         if (global.WarPowerCreepOperator && isCpuFeatureEnabled("combat") && ManagerFlags.hasAnyPrefix(["disCtrl","OPSCarry","PCAtk","showDisSpawn"])) HelperError.catchError(() => WarPowerCreepOperator.exec());
         // 跨 shard T3 RA 驻守由 Memory.crossShardGarrisons 显式开启；目标 shard 上
@@ -75,6 +84,9 @@ let pro = {
             && Memory.crossShardGarrisons) HelperError.catchError(() => CrossShardGarrison.exec());
         if (global.RaL6Keeper && isCpuFeatureEnabled("crossShard"))
             HelperError.catchError(() => RaL6Keeper.exec(), "raL6Keeper");
+        // shard2/W31N52 视野哨 + hydralisk 触发插回 raL1 keeper 旗。
+        if (global.RaL1Watch && isCpuFeatureEnabled("crossShard"))
+            HelperError.catchError(() => RaL1Watch.exec(), "raL1Watch");
 
         // 配置资源
         let warTeamEnabled = global.WarTeamFlag && isCpuFeatureEnabled("combat")
