@@ -134,23 +134,6 @@ function moduleStatus() {
         + `</div>`;
 }
 
-function metricCards(health, rooms) {
-    let cards = [
-        ["CPU", Game.cpu.getUsed().toFixed(2) + "/" + Game.cpu.limit, "avg " + Number(health.averageCpu || 0).toFixed(2)],
-        ["Bucket", String(Game.cpu.bucket), Game.cpu.bucket >= 6000 ? "healthy" : "watch"],
-        ["GCL / GPL", Game.gcl.level + " / " + Game.gpl.level,
-            "creeps " + Object.keys(Game.creeps).length],
-        ["Rooms", String(rooms.length),
-            rooms.reduce((n, r) => n + r.find(FIND_HOSTILE_CREEPS).length, 0) + " hostiles"],
-    ];
-    return `<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:8px 0;font:12px/1.35 monospace">`
-        + cards.map(([label, value, sub], i) => `<div style="background:${COLORS.panel};border:1px solid ${COLORS.line};border-radius:8px;padding:10px 12px;min-width:0">`
-            + `<div style="color:${COLORS.dim};font-size:10px;letter-spacing:.06em">${escapeHtml(label)}</div>`
-            + `<div style="color:${i === 0 && Number(health.averageCpu || 0) > Game.cpu.limit ? COLORS.bad : COLORS.text};font-size:18px;font-weight:600;margin:4px 0 2px">${escapeHtml(value)}</div>`
-            + `<div style="color:${COLORS.dim};font-size:10px">${escapeHtml(sub)}</div></div>`).join("")
-        + `</div>`;
-}
-
 function overview() {
     // The old value was a single 97-tick snapshot and could catch a pathing
     // spike. The persisted aggregate gives a stable room-level value.
@@ -158,7 +141,6 @@ function overview() {
     let profile = (HelperCpuUsed.profileSummary() || {}).rooms || {};
     let rooms = Object.values(Game.rooms).filter(room => room.controller && room.controller.my)
         .sort((a, b) => a.name.localeCompare(b.name));
-    let health = Memory.codeHealth || {};
     let rows = rooms.map(room => {
         let units = unitsForRoom(room.name);
         let hostiles = room.find(FIND_HOSTILE_CREEPS).length;
@@ -184,7 +166,7 @@ function overview() {
             + ["Room ⓘ", "RCL", "Hive energy", "Total energy", "Storage", "Creeps (+spawn)", "Hostiles", "avg profile CPU"]
             .map((name, index) => `<th style="${index ? style.th : style.th + ";text-align:left"}">${name}</th>`).join("")
         + `</tr></thead><tbody>${rows}</tbody></table>`;
-    return header("Screeps Room Dashboard") + metricCards(health, rooms) + table + moduleStatus()
+    return header("Screeps Room Dashboard") + table + moduleStatus()
         + `<div style="color:${COLORS.dim};font:11px monospace">hover or click ⓘ for details · detail: dash("ROOM") · profile CPU is the persisted sampled average</div>`;
 }
 

@@ -1,3 +1,15 @@
+## v0.78.509 — 移除游戏内 dashboard（room panel + 控制台卡片）
+
+- 用户 2026-12-03：删除最近提交里的 dashboard。移除 v0.78.497~.502 加入的
+  游戏内面板：删除 `modules/helper_roomPanel.js`（`panel()` 全局）、
+  `main_mount` 的 require、`deploy/core-modules.json` 条目与
+  `test/room-panel.test.cjs`。
+- 撤销 v0.78.502 给 `dash()` 加的「source-style」指标卡片（metricCards），
+  控制台总览恢复为原有的房间表格 + 模块状态，不再从 tick 循环重绘任何面板。
+- 保留 `external/ScreepsDashboard` 与 `external/Screeps-Simulation` 子模块
+  作为参考实现（不进入部署载荷）；本机未跟踪的 `dashboard/`（旧 8787
+  监控服务）未动。
+
 ## v0.78.508 — W31N51 警戒期防御运营 + 禁止修路
 
 - 用户 2026-12-03：「被打了运营只考虑补墙和填 hive 填塔」「多使用 tower
