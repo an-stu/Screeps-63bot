@@ -888,6 +888,7 @@ let pro = {
         let sm = room.memory[pro.stationName];
         // 先救「在位的爬」再做孵化决策：这道闸门只该管「要不要再派一只」。
         pro.rescueIdleUpgraders(room);
+        if (!sm) return; // 等 stationUpgrade.update 建好站点，再派升级爬。
         if (!sm["creeps"]) sm["creeps"] = []
         // 容器被拆/退化时，只要升级 link 还在，upgradeKeeper 仍能取能量升级；
         // 只有 container 和 link 都没了才放弃本 tick，等 stationUpgrade.update 重建。
@@ -1021,29 +1022,24 @@ let pro = {
         room.memory[pro.stationName] = objs;
     },
     generatorFillEnergyTask(roomName, carryCap) {
-        let rm = Memory.rooms[roomName];
-        let room = Game.rooms[roomName.name || roomName]
-        room.used = room.used || {}
-        if (rm) {
-            let container = Game.getObjectById(rm[pro.stationName][STRUCTURE_CONTAINER]);
-            let upgradeLink = Game.getObjectById(rm[pro.stationName][STRUCTURE_LINK]);
-                // **容器是缓冲，不再要求「link 完全空」才补**（2026-11-05，Overmind 模式）。
-                // 旧逻辑把容器填充整个塞进「link 为空」分支 ⇒ link 有 582 时容器恒 0、
-                // carrier 闲着没任务；upgrader 抽空 link 后要等 transformLink 链条
-                // （center 空 → 逐级单发）慢慢单发，期间 4 只 upgrader（52 work）0/tick 空转。
-                // Overmind 的 Controller Manager：专用 upgrader + 控制器旁容器，
-                // 容器常备缓冲；upgrader 优先吃 link，link 断供吃容器，两条补给线并行。
-                if (container
-                    && ((room.used[container.id] || 0) + container.store[RESOURCE_ENERGY]
-                        + Math.min(1000, Math.max((carryCap || 0) - 400, 0)) < 2000)) {
-                    return [UtilsTask.task(container, "fillRes", "registerStationUpgradeCarryInRoom", { resType: RESOURCE_ENERGY })]
-                }
-                if (!upgradeLink || upgradeLink.store.isEmpty()) {
-                    let centerLink = Game.getObjectById(rm[StationCarry.stationName][STRUCTURE_LINK]);
-                    if (centerLink && upgradeLink && upgradeLink.store.isEmpty() && centerLink.store.isEmpty()) {
-                        return [UtilsTask.task(centerLink, "fillRes", "registerStationUpgradeCarryInRoom", { resType: RESOURCE_ENERGY })]
-                    }
-                }
+        const name=roomName?.name || roomName;
+        const rm=Memory.rooms[name];
+        const room=Game.rooms[name];
+        const station=rm?.[pro.stationName];
+        if (!room || !station) return [];
+        room.used ||= {};
+        const container=Game.getObjectById(station[STRUCTURE_CONTAINER]);
+        // 容器是缓冲：与 controller link 并行，不要等 link 完全空才补。
+        if (container && (room.used[container.id] || 0) + container.store[RESOURCE_ENERGY]
+            + Math.min(1000, Math.max((carryCap || 0) - 400, 0)) < 2000) {
+            return [UtilsTask.task(container, "fillRes", "registerStationUpgradeCarryInRoom", {resType:RESOURCE_ENERGY})];
+        }
+        const upgradeLink=Game.getObjectById(station[STRUCTURE_LINK]);
+        if (upgradeLink?.store.isEmpty()) {
+            const centerId=rm[StationCarry.stationName]?.[STRUCTURE_LINK];
+            const centerLink=centerId && Game.getObjectById(centerId);
+            if (centerLink?.store.isEmpty())
+                return [UtilsTask.task(centerLink, "fillRes", "registerStationUpgradeCarryInRoom", {resType:RESOURCE_ENERGY})];
         }
         return [];
     }

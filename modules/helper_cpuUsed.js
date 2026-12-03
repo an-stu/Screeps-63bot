@@ -244,6 +244,134 @@ let pro={
             rooms: summarize(telemetry.rooms),
         };
     },
+    renewAccountUnlock() {
+        const hour = 60 * 60 * 1000;
+        const day = 24 * hour;
+        const threeDays = 3 * day;
+
+        let diagnostic = Memory.cpuUnlockRenewal;
+        if (!diagnostic || typeof diagnostic !== "object" || Array.isArray(diagnostic)) {
+            diagnostic = Memory.cpuUnlockRenewal = {
+                checkedAt: null,
+                expiresAt: null,
+                stock: 0,
+                state: "idle",
+                lastAttemptAt: null,
+                lastSuccessAt: null,
+                result: null
+            };
+        } else {
+            // Keep this account-level note deliberately small and primitive-only.
+            // In particular, never carry arbitrary values (such as credentials)
+            // through this diagnostic object.
+            for (let key in diagnostic) {
+                if (key !== "checkedAt" && key !== "expiresAt" && key !== "stock" && key !== "state"
+                    && key !== "lastAttemptAt" && key !== "lastSuccessAt" && key !== "result") delete diagnostic[key];
+            }
+            if (!Number.isFinite(diagnostic.checkedAt)) diagnostic.checkedAt = null;
+            if (!Number.isFinite(diagnostic.expiresAt)) diagnostic.expiresAt = null;
+            if (!Number.isFinite(diagnostic.stock) || diagnostic.stock < 0) diagnostic.stock = 0;
+            if (!Number.isFinite(diagnostic.lastAttemptAt)) diagnostic.lastAttemptAt = null;
+            if (!Number.isFinite(diagnostic.lastSuccessAt)) diagnostic.lastSuccessAt = null;
+            if (!Number.isFinite(diagnostic.result) && diagnostic.result !== "exception" && diagnostic.result !== "unknown")
+                diagnostic.result = null;
+            const state = diagnostic.state;
+            if (state !== "idle" && state !== "disabled" && state !== "wrong_shard" && state !== "unsupported"
+                && state !== "pending" && state !== "subscription" && state !== "not_due" && state !== "no_stock"
+                && state !== "cooldown" && state !== "retry_wait" && state !== "failed" && state !== "renewed")
+                diagnostic.state = "idle";
+        }
+
+        if (!Game.shard || Game.shard.name !== "shard3" || Game.shard.ptr) {
+            diagnostic.state = "wrong_shard";
+            return diagnostic;
+        }
+        if (Memory.autoCpuUnlock === false) {
+            if (diagnostic.state !== "pending") diagnostic.state = "disabled";
+            return diagnostic;
+        }
+
+        const now = Date.now();
+        if (!Number.isFinite(now)) {
+            diagnostic.state = "unsupported";
+            return diagnostic;
+        }
+        if (diagnostic.checkedAt !== null && now - diagnostic.checkedAt < hour) return diagnostic;
+
+        // A persisted pending attempt means the process may have stopped after
+        // the API accepted it but before its result was saved. Never risk charging
+        // the shared account twice to resolve that ambiguity.
+        if (diagnostic.state === "pending") return diagnostic;
+
+        diagnostic.checkedAt = now;
+        const cpu = Game.cpu;
+        if (!cpu || typeof cpu.unlock !== "function" || typeof cpu.unlocked !== "boolean") {
+            diagnostic.state = "unsupported";
+            return diagnostic;
+        }
+
+        const resourceKey = typeof RESOURCE_CPU_UNLOCK !== "undefined" ? RESOURCE_CPU_UNLOCK : "cpuUnlock";
+        const rawStock = Game.resources && Game.resources[resourceKey];
+        const stock = typeof rawStock === "number" && Number.isFinite(rawStock) ? rawStock : 0;
+        diagnostic.stock = Math.max(0, stock);
+
+        const unlockTime = cpu.unlockedTime;
+        const hasExpiry = typeof unlockTime === "number" && Number.isFinite(unlockTime);
+        diagnostic.expiresAt = hasExpiry ? unlockTime : null;
+        if (cpu.unlocked === true && !hasExpiry) {
+            diagnostic.state = "subscription";
+            return diagnostic;
+        }
+
+        const expired = cpu.unlocked === false && !hasExpiry;
+        if (!expired && (!hasExpiry || unlockTime >= now + threeDays)) {
+            diagnostic.state = "not_due";
+            return diagnostic;
+        }
+
+        if (stock < 1) {
+            diagnostic.state = "no_stock";
+            return diagnostic;
+        }
+
+        if (diagnostic.lastSuccessAt !== null
+            && (now < diagnostic.lastSuccessAt || now - diagnostic.lastSuccessAt < day)) {
+            diagnostic.state = "cooldown";
+            return diagnostic;
+        }
+        const retryDelay=diagnostic.result === "exception" || diagnostic.result === "unknown" ? day : hour;
+        if (diagnostic.lastAttemptAt !== null
+            && (now < diagnostic.lastAttemptAt || now - diagnostic.lastAttemptAt < retryDelay)) {
+            diagnostic.state = "retry_wait";
+            return diagnostic;
+        }
+
+        // Persist the lock before making the consumable API call. A reset between
+        // this point and recording the return value leaves a conservative pending
+        // record rather than allowing a duplicate purchase on the next tick.
+        diagnostic.lastAttemptAt = now;
+        diagnostic.state = "pending";
+        diagnostic.result = null;
+
+        let result;
+        try {
+            result = cpu.unlock();
+        } catch (error) {
+            diagnostic.state = "failed";
+            diagnostic.result = "exception";
+            return diagnostic;
+        }
+
+        const ok = typeof OK !== "undefined" ? OK : 0;
+        diagnostic.result = typeof result === "number" && Number.isFinite(result) ? result : "unknown";
+        if (result === ok) {
+            diagnostic.lastSuccessAt = now;
+            diagnostic.state = "renewed";
+        } else {
+            diagnostic.state = "failed";
+        }
+        return diagnostic;
+    },
     show(){
         let output = cpuEcharts(Game.time, this.series(this.cpu), this.series(this.bucket));
         if (typeof console.logUnsafe == "function") console.logUnsafe(output);

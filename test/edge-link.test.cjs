@@ -236,8 +236,8 @@ function makeStore(contents, capacity) {
     const sizedCnt = bcnt(sized);
     assert.deepEqual({
         carry: sizedCnt(CONSTANTS.CARRY), move: sizedCnt(CONSTANTS.MOVE), cost: bodyCost(sized),
-    }, { carry: 17, move: 9, cost: 1300 }, "targetCarry=16 应得到约 17C9M / 1300，而不是满编 33C17M");
-    assert.equal(sized.length, 26, "17C9M 共 26 部件，spawn 78 tick");
+    }, { carry: 16, move: 8, cost: 1200 }, "targetCarry=16 正好满足，无须额外 1C1M 尾件");
+    assert.equal(sized.length, 24, "16C8M 共 24 部件，spawn 72 tick");
 }
 
 // ── 1b) 外矿撤退停在相邻房内两格，不跑回 storage ────────────────────────

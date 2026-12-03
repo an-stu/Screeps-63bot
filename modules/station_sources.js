@@ -471,7 +471,8 @@ Creep.prototype.harvestEnergyOuterKeeper = function () {
             return;
         }
         let source = Game.getObjectById(task["id"]);
-        let station = Memory.rooms[this.headTask().roomName][pro.stationName][task["id"]];
+        const station = Memory.rooms[task.roomName]?.[pro.stationName]?.[task.id];
+        if (!station) return; // 可见矿房的站点刚初始化时，等待登记再工作。
         let container = Game.getObjectById(station["container"]);
         if (container && !container.pos.isEqualTo(this)) {
             // Do not issue an exact-tile task when the outgoing keeper still
@@ -796,7 +797,8 @@ Creep.prototype.harvestEnergyKeeper = function () {
     if (task.roomName != this.room.name) {
         this.goTo(task);
     } else {
-        let station = Memory.rooms[task.roomName][pro.stationName][task.id];
+        const station = Memory.rooms[task.roomName]?.[pro.stationName]?.[task.id];
+        if (!station) return;
         let container = Game.getObjectById(station["container"]);
 
         if (container && !container.pos.isEqualTo(this)) {
@@ -1618,6 +1620,10 @@ Creep.prototype.harvestEnergyOuterCarryRoadBuilder = function () {
         return;
     }
     let complete = !data || pro.outerRoadComplete(data);
+    if (data && complete) {
+        const root=this.headTask?.();
+        if (root?.roadBootstrap) delete root.roadBootstrap;
+    }
     let canBuild = this.getPartCnt(WORK) > 0 && this.getActiveBodyparts(WORK) > 0;
     // 修路把能量修光时，不能继续空手往主房 storage 走：掉头回该矿点的
     // container 补能，补到能量后再沿路回程继续修。只有已经在回矿方向的
@@ -2180,7 +2186,8 @@ let pro = {
         return Game.shard?.name === "shard3" && typeof isSaveCpu !== "undefined" && isSaveCpu;
     },
     getHarvesterBodyConfig(energy, isOutRoom, level, data) {
-        let maxGroups = 3; // 6 WORK, 3 MOVE, 1 CARRY (800 energy).
+        // 4,000 源在 300 tick 内要挖完，6W 不够；普通远矿仍用 6W。
+        let maxGroups = isOutRoom && data?.keeperSource ? 4 : 3;
         if (pro.usesLargeEnergyKeeper()) {
             const configured = Number(Memory.marketSettings?.outerMaxPartCnt);
             maxGroups = level < 8 ? 4 : isOutRoom
@@ -2267,7 +2274,8 @@ let pro = {
         let body = [];
         for (let i = 0; i < triples; i++) body.push(CARRY, CARRY, MOVE);
         let extraCost = BODYPART_COST[CARRY] + BODYPART_COST[MOVE];
-        if (body.length + 2 <= partLimit && triples * (BODYPART_COST[CARRY] * 2 + BODYPART_COST[MOVE]) + extraCost <= budget) {
+        const needsTail=!Number.isFinite(targetCarry)||targetCarry<=0||triples*2<targetCarry;
+        if (needsTail && body.length + 2 <= partLimit && triples * (BODYPART_COST[CARRY] * 2 + BODYPART_COST[MOVE]) + extraCost <= budget) {
             body.push(CARRY, MOVE);
         }
         return body;
@@ -2300,6 +2308,33 @@ let pro = {
             body.splice(body.length - 3, 3, CARRY, CARRY, MOVE, MOVE);
         }
         return body;
+    },
+    /** Cold-start exception: exactly one compact WORK hauler, not a fleet-wide budget change. */
+    getOuterBootstrapCarrierBody(energy, longBareTail) {
+        for (const work of [4,2]) {
+            const carry=8;
+            const move=longBareTail ? work+carry : Math.ceil((work+carry)/2);
+            if (work*BODYPART_COST[WORK]+carry*BODYPART_COST[CARRY]+move*BODYPART_COST[MOVE] <= energy)
+                return [...Array(work).fill(WORK),...Array(carry).fill(CARRY),...Array(move).fill(MOVE)];
+        }
+    },
+    /** Approximate the loaded leg still unpaved after the source-nearest batch. */
+    outerBootstrapNeedsMoreMove(data) {
+        const path=pro.getOuterRoadPath(data);
+        if (!path?.length) return undefined;
+        let missing=0,tailWeight=0;
+        for (const p of path) {
+            if (p.x===0||p.x===49||p.y===0||p.y===49) continue;
+            const room=Game.rooms[p.roomName];
+            if (!room) return undefined;
+            const buildings=room.lookForAt(LOOK_STRUCTURES,p.x,p.y);
+            if (buildings.some(s=>s.structureType===STRUCTURE_ROAD||s.structureType===STRUCTURE_CONTAINER)
+                || !pro.outerRoadCanShareTile(buildings)) continue;
+            if (++missing<=OUTER_ROAD_SITE_BATCH) continue;
+            tailWeight+=room.getTerrain().get(p.x,p.y)===TERRAIN_MASK_SWAMP ? 5 : 1;
+            if (tailWeight>=12) return true;
+        }
+        return false;
     },
     /**
      * 外矿防守爬的体型与 boost 需求。
@@ -6048,8 +6083,23 @@ let pro = {
                     why("try:carry" + CarryPartCnt + ",avail" + spawnAvail + ",budget" + bodyBudget);
                     const needsBuilder=!carrierBuildCreep
                         && (!data.roadPathStr || !pro.outerRoadComplete(data) || hasRoadSites());
-                    const carrierBody=needsBuilder ? pro.getOuterHarCarrierBuildBodyConfig(bodyBudget,maxPart)
-                        : pro.getOuterHarCarrierBodyConfig(bodyBudget,maxPart,carrierTargetCarry);
+                    let bootstrapBody;
+                    if (needsBuilder && !stockRecovery && !physical.length && !assigned.size
+                        && targetName!==spawnRoom.name && data.roadPathStr && spawnAvail>=850
+                        && !spawnRoom._outerBootstrapQueued && !roomCarriers.some(c=>c.headTask?.()?.roadBootstrap)
+                        && (Game.getObjectById(data.container)?.store?.[RESOURCE_ENERGY]||0)>=800) {
+                        const mine=Game.rooms[targetName];
+                        if (mine?.controller && !mine.controller.owner && hasRoadSites()
+                            && spawnRoom.creeps("carrier",false).some(c=>!c.spawning)
+                            && spawnRoom.creeps("harvestEnergyKeeper",false).filter(c=>!c.spawning
+                                && c.headTask?.()?.roomName===spawnRoom.name).length>=ownSourceCnt
+                            && !pro.outerRetreatCheck(targetName) && !mine.find(FIND_HOSTILE_CREEPS).length) {
+                            const longBareTail=pro.outerBootstrapNeedsMoreMove(data);
+                            if (longBareTail!==undefined) bootstrapBody=pro.getOuterBootstrapCarrierBody(spawnAvail,longBareTail);
+                        }
+                    }
+                    const carrierBody=bootstrapBody || (needsBuilder ? pro.getOuterHarCarrierBuildBodyConfig(bodyBudget,maxPart)
+                        : pro.getOuterHarCarrierBodyConfig(bodyBudget,maxPart,carrierTargetCarry));
                     // 非救急阶段付不起满配就等 hive 回充，绝不再产 450 能量的 9 部件小爬。
                     let carrierCost = 0;
                     for (let part of carrierBody)
@@ -6058,6 +6108,7 @@ let pro = {
                         why("wait:fullCarrier" + carrierCost + ">" + spawnAvail);
                     } else {
                     let tasks = pro.generatorOuterHarCarryTask(data)
+                    if (bootstrapBody) tasks[0].roadBootstrap=true;
                     // `StationHive.trySpawn` 开头就是 `if (room.spawnFailure) return null`，
                     // 而这个标记的含义只是「本 tick 有过一次孵化尝试失败」——本房 keeper 付不起、
                     // spawn 正忙都会把它置真，于是我们这只**更便宜**的车连试都不试就被吞掉。
@@ -6077,6 +6128,7 @@ let pro = {
                     if (spawned) {
                         spawnedForMine=true;
                         pro.noteOuterCarrierQueued(spawnRoom,data,carrierBody);
+                        if (bootstrapBody) spawnRoom._outerBootstrapQueued=true;
                     }
                     if (stockRecovery && spawned) {
                         spawnRoom._outerStockRecoverySpawned = true;
@@ -6987,6 +7039,9 @@ let pro = {
             tmp[e.id]["creeps"] = tmp[e.id]["creeps"] || [];
             tmp[e.id]["spawnTime"] = tmp[e.id]["spawnTime"] || 0;
             tmp[e.id]["pathTime"] = tmp[e.id]["pathTime"] || undefined;
+            if (!room.controller && e.energyCapacity === (typeof SOURCE_ENERGY_KEEPER_CAPACITY==="number" ? SOURCE_ENERGY_KEEPER_CAPACITY : 4000))
+                tmp[e.id].keeperSource=true;
+            else delete tmp[e.id].keeperSource;
             tmp[e.id]["container"] = container ? container.id : undefined;
             tmp[e.id]["link"] = links[0] ? links[0].id : undefined;
             tmp[e.id]["link2"] = links[1] ? links[1].id : undefined;

@@ -19,7 +19,7 @@ const constants = {
     ERR_NOT_IN_RANGE: -9, ERR_NO_BODYPART: -12, ERR_NOT_ENOUGH_ENERGY: -6,
     MOVE: "move", WORK: "work", CARRY: "carry", TOUGH: "tough", CLAIM: "claim",
     ATTACK: "attack", HEAL: "heal", RANGED_ATTACK: "ranged_attack",
-    LOOK_STRUCTURES: "structures", LOOK_CREEPS: "creeps",
+    LOOK_STRUCTURES: "structures", LOOK_CREEPS: "creeps", LOOK_SOURCES: "sources",
     STRUCTURE_KEEPER_LAIR: "keeperLair", STRUCTURE_INVADER_CORE: "invaderCore",
     STRUCTURE_RAMPART: "rampart", STRUCTURE_CONTAINER: "container",
     STRUCTURE_EXTENSION: "extension", STRUCTURE_SPAWN: "spawn", STRUCTURE_TOWER: "tower",
@@ -61,9 +61,11 @@ function loadStation({shard = "shard2", saveCpu = true, bucket = 10000, marketSe
     return ctx;
 }
 
-function bodyFor(options, energy, isOutRoom, level = 8) {
+function bodyFor(options, energy, isOutRoom, level = 8, data = {
+    lastPowerTime: 0, lastPowerLevel: 0,
+}) {
     return loadStation(options).StationSources.getHarvesterBodyConfig(energy, isOutRoom, level, {
-        lastPowerTime: 0, lastPowerLevel: 0,
+        ...data,
     });
 }
 
@@ -78,6 +80,43 @@ function counts(body) {
 function assertBodyLimit(body, label) {
     assert.ok(body.length <= 50, `${label} must stay within Screeps' 50-part cap (got ${body.length})`);
 }
+
+function sourceData({roomName = "W1N1", sourceId = "source", energyCapacity = 3000, hasController = true} = {}) {
+    const ctx = loadStation();
+    const source = {
+        id: sourceId,
+        energyCapacity,
+        room: {name: roomName},
+        pos: {x: 10, y: 10},
+    };
+    const room = {
+        name: roomName,
+        controller: hasController ? {} : undefined,
+        memory: {},
+        [ctx.LOOK_SOURCES]: [source],
+        [ctx.STRUCTURE_CONTAINER]: [],
+        [ctx.STRUCTURE_LINK]: [],
+    };
+    ctx.StationSources.update(room);
+    return {ctx, data: room.memory.stationSources[sourceId]};
+}
+
+// Freshly visible controllerless 4,000-capacity sources are explicitly marked
+// as keeper sources. Only that remote source gets the fourth 2W+MOVE group.
+const keeperSource = sourceData({energyCapacity: 4000, hasController: false});
+assert.equal(keeperSource.data.keeperSource, true,
+    "a visible 4,000-capacity controllerless source must be tagged as keeperSource");
+const keeperAt1050 = bodyFor({shard: "shard2", saveCpu: true}, 1050, true, 8, keeperSource.data);
+const keeperAt800 = bodyFor({shard: "shard2", saveCpu: true}, 800, true, 8, keeperSource.data);
+assert.deepEqual(counts(keeperAt1050), {work: 8, move: 4, carry: 1},
+    "a keeper source can afford its fourth group at 1,050 energy");
+assert.deepEqual(counts(keeperAt800), {work: 6, move: 3, carry: 1},
+    "a keeper source must remain at 6 WORK when only 800 energy is available");
+const ordinarySource = sourceData({energyCapacity: 3000, hasController: false});
+assert.equal(ordinarySource.data.keeperSource, undefined,
+    "ordinary controllerless sources must not receive the keeper-source marker");
+assert.deepEqual(counts(bodyFor({shard: "shard2", saveCpu: true}, 1050, true, 8, ordinarySource.data)),
+    {work: 6, move: 3, carry: 1}, "ordinary remote sources stay at the existing 6-WORK profile");
 
 // Non-shard3 must stay at the standard 6W body even with isSaveCpu enabled and
 // a remote-size override configured. The same body is used at home and remotely.
@@ -117,6 +156,16 @@ for (const energy of [750, 300, 299]) {
     const expectedWork = energy === 750 ? 4 : energy === 300 ? 2 : 0;
     assert.equal(counts(body).work, expectedWork, `${energy} energy should yield ${expectedWork} WORK`);
     assertBodyLimit(body, `affordability ${energy}`);
+}
+
+// A newly visible outer room can reach keeper dispatch before StationSources.update
+// has registered its source table. Both a missing room entry and a missing table
+// must wait safely rather than aborting the outer-economy pass.
+for (const memory of [{}, {W1N1: {}}]) {
+    const ctx = loadStation();
+    ctx.Memory.rooms = memory;
+    assert.doesNotThrow(() => ctx.StationSources.trySpawnOuterHarKeeper("W1N1", {}),
+        "outer keeper dispatch must tolerate missing room/stationSources memory");
 }
 
 // CPU harvesting throttling must be inactive on shard2, and on shard3 may only

@@ -368,6 +368,7 @@ let main = function () {
     let profileTick = HelperCpuUsed.shouldRun(CPU_PROFILE_INTERVAL);
     let profileStart = profileTick ? Game.cpu.getUsed() : 0;
     pro.init();
+    if (LOCAL_SHARD_NAME === "shard3" && Game.time % 100 === 0) HelperCpuUsed.renewAccountUnlock();
     if (profileTick) Game._coreCpuProfile = {init: Game.cpu.getUsed() - profileStart};
     if (Game.cpu.bucket > 40 || !isSaveCpu) pro.exec();
     else {
@@ -393,11 +394,7 @@ let main = function () {
     HelperCpuUsed.recordLongTerm(Game.cpu.getUsed());
     updateCodeHealth();
     HelperTelemetrySegment.exec();
-    // CPU 账户管理（每个 shard 独立执行）：
-    //  - 满桶转 pixel：仅 shard0/1/2；shard3 保留满桶，不调用 generatePixel。
-    //  - **不自动续 CPU unlock**：实测每次 unlock 调用都会扣一张券（不是文档
-    //    暗示的"有效期内 ERR_FULL 不消耗"），而且代码在每个 shard 上各跑一次
-    //    ⇒ 2026-11-16 10 张券被连扣到 6 张。unlock 续期改为手动/监控触发。
+    // 满桶转 pixel 仍按分片执行，与上面的账号级单分片续期无关。
     if (shouldExchangePixel()
         && Game.cpu.bucket >= 10000 && typeof Game.cpu.generatePixel == "function") {
         Game.cpu.generatePixel();
