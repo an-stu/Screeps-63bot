@@ -1395,9 +1395,14 @@ console.log("outer defense adjacent combat: stay put and attack");
     ctx.Creep.prototype.outerOccupy.call(stop);
     assert.ok(stop.calls.some(c => c[0] === "pop"), "关掉 contest 后驻守爬立即回收");
 
-    // ⑤ 策略接线：占矿派发 + 占矿期经济闸
+    // ⑤ 策略接线：占矿派发 + 占矿期经济闸；占矿房不再叠常规防守爬
     assert.ok(harvestSource.includes("trySpawnOuterOccupier"), "策略必须派占矿爬");
     assert.ok(harvestSource.includes("outerContested(targetRoomName)"), "占矿期必须跳过经济补员");
+    const stationCode = fs.readFileSync(path.join(root, "modules", "station_sources.js"), "utf8");
+    assert.ok(stationCode.includes("Memory.contestRooms[targetName]"),
+        "占矿房的玩家敌对由占矿爬负责，常规防守不再叠一只");
+    assert.ok(stationCode.includes("if (!invaders.length) return 1;"),
+        "玩家敌对的普通外矿防守配额必须为 1");
 }
 
 
@@ -1419,4 +1424,18 @@ console.log("outer defense adjacent combat: stay put and attack");
     const state = ctx.StationSources.outerRetreatCheck(room);
     assert.ok(state && state.threatCount >= 1, "玩家武装爬必须触发外矿撤退");
     assert.equal(state.invadersOnly, false);
+}
+
+
+{
+    // === 玩家敌对：普通外矿防守配额 = 1（用户 2026-12-03：一只就行） ===
+    const ctx = loadStation({WHO_AM_I: "an_w"});
+    const player = {owner: {username: "Rival"}, body: [],
+        getActiveBodyparts: () => 0};
+    const mkRoom = (hostiles, structures = []) => ({name: "E46S29",
+        find: t => (t === 101 ? hostiles : (t === 107 ? structures : []))});
+    assert.equal(ctx.StationSources.outerDefenseQuota(mkRoom([player]), "E46S29"), 1,
+        "玩家敌对的普通外矿只需一只防守爬");
+    assert.equal(ctx.StationSources.outerDefenseQuota(mkRoom([]), "E46S29"), 1,
+        "无视野/无 lair 的普通外矿默认一只");
 }

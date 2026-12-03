@@ -6607,9 +6607,11 @@ let pro = {
         // 4 lair ⇒ ceil(4/2) = 2 只，正好是「一只盯两窝」的原始设计。
         let lairs = room.find(FIND_STRUCTURES).filter(s2 => s2.structureType == STRUCTURE_KEEPER_LAIR).length;
         if (lairs) return Math.max(base, Math.min(4, Math.ceil(lairs / 2)));
-        // 没视野 / 拿不到 lair 数据时退回旧口径
+        // 没视野 / 拿不到 lair 数据时按 Source Keeper 数退回旧口径。
         let keepers = hostiles.filter(c => c.owner && c.owner.username == "Source Keeper").length;
-        return Math.max(base, Math.min(4, keepers));
+        if (keepers) return Math.max(base, Math.min(4, keepers));
+        // 普通外矿房的玩家/其它敌对：一只近战就够（用户 2026-12-03）。
+        return 1;
     },
     /**
      * 该敌人贴在**哪个防守组的窝**边上（返回组号；不在任何窝的守卫半径内 → undefined）。
@@ -6738,6 +6740,13 @@ let pro = {
         // StationHive.trySpawn（没有空闲 spawn / 付不起时会自己置位）。
         let targetName = roomName.name || roomName;
         let harRoom = Game.rooms[targetName];
+        // 占矿房里的**玩家**敌对由占矿爬（AMH 近战）负责，不再叠一只常规防守爬；
+        // 只有确实有 Invader 时才保留常规防御（2026-12-03 用户：一只就够了）。
+        if (harRoom && Memory.contestRooms && Memory.contestRooms[targetName]) {
+            let hasInvader = harRoom.find(FIND_HOSTILE_CREEPS)
+                .some(c => c.owner && c.owner.username == "Invader");
+            if (!hasInvader) return null;
+        }
         let retreat = pro.outerRetreatState(targetName);
         if (global.OuterInvaderDefense) {
             const result = OuterInvaderDefense.dispatch(targetName, spawnRoom, harRoom, pro.generatorOuterHarDefenseTask);
