@@ -6,8 +6,12 @@
 // 本测试锁定：
 //   ① station_defense.nukeEvacTick：落地前 120 tick 全员撤到相邻房；
 //   ② civilianSpawnPaused / nukeEvacActive：临近落地暂停民用补员；
-//   ③ station_tower：和平期塔每 tick 优先抢修 5x5 内低于阈值
-//      （中心 12M / 周边 6M 余量）的 rampart。
+//   ③ 抢修走**常规修墙**（用户 2026-12-04）：
+//        · 塔不参与核弹抢修（不烧塔能量）；
+//        · 不设核弹特批编制（repairWorkerCap 仍按配置 4，无 10 只专线）；
+//        · 排序由 station_defense.update 的既有逻辑完成：
+//          rampart hits 减去核弹打击值（中心 10M / 5x5 环 5M）后升序，
+//          最薄弱的墙排最前。
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -138,58 +142,67 @@ function makeCreep(ctx, room, x, y, role = "worker") {
     assert.equal(S.civilianSpawnPaused(far), false, "平时不暂停");
 }
 
-// ③ 塔抢修：落点 5x5 内低于阈值的 rampart 每 tick 优先修；达标后不再抢修。
+// ③ 常规修墙 + 无特批（用户 2026-12-04）：塔不碰核弹；核弹在途也不改编制。
 {
-    const source = fs.readFileSync(path.join(root, "modules/station_tower.js"), "utf8");
-    function loadTower(ramp) {
-        const repaired = [];
-        const tower = {
-            id: "t1", _used: false, store: {energy: 900},
-            attack: () => 0, heal: () => 0,
-            repair: t => { repaired.push([t.id, t.hits]); return 0; },
-            getDamageTo: () => 600,
-        };
-        const room = {
-            name: "W31N51", memory: {}, tower: [tower],
-            getHostileCreeps: () => [],
-            getStructures: () => [],
-            hashCode: () => 1,
-            find: type => type === "FIND_NUKES" ? [{pos: makePos(38, 37), timeToLand: 40000}] : [],
-            lookForAt: (lookType, x, y) => x === 38 && y === 37 ? [ramp] : [],
-        };
-        const ctx = {
-            console: {log() {}},
-            global: null,
-            Game: {time: 1000, shard: {name: "shard2"}, getObjectById: () => null, _injuredRoomTick: {}},
-            Memory: {rooms: {W31N51: {}}},
-            Creep: function () {}, StructureTower: function () {},
-            FIND_NUKES: "FIND_NUKES", LOOK_STRUCTURES: "structures",
-            STRUCTURE_RAMPART: "rampart", STRUCTURE_WALL: "constructedWall", STRUCTURE_ROAD: "road",
-            RESOURCE_ENERGY: "energy",
-            isCpuFeatureEnabled: () => false,
-            StationDefense: {checkSafeMode: () => {}},
-            Utils: {decodePosArray: () => []},
-            WarDamageCal: {calTowerDamage: () => 600},
-            _: {values: o => Object.values(o || {}), keys: o => Object.keys(o || {})},
-        };
-        ctx.global = ctx;
-        vm.runInNewContext(`Array.prototype.head = function () { return this.length ? this[0] : undefined; };
-Array.prototype.minBy = function (f) { return this.reduce((b, x) => b === undefined || f(x) < f(b) ? x : b, undefined); };`, ctx);
-        vm.runInNewContext(source, ctx, {filename: "station_tower.js"});
-        ctx.StationTower.update(room);
-        ctx.StationTower.exec(room);
-        return repaired;
-    }
+    const towerSrc = fs.readFileSync(path.join(root, "modules/station_tower.js"), "utf8");
+    assert.ok(!/FIND_NUKES|nukeRepairTarget/.test(towerSrc),
+        "塔不得参与核弹抢修（用户：不需要 tower 浪费能量，有 worker）");
 
-    const low = {id: "ramp-center", structureType: "rampart", my: true, pos: makePos(38, 37),
-        hits: 3000000, hitsMax: 30000000};
-    const repaired = loadTower(low);
-    assert.deepEqual(repaired, [["ramp-center", 3000000]],
-        "落点中心 rampart 未到 12M ⇒ 塔每 tick 抢修");
+    const defenseSrc = fs.readFileSync(path.join(root, "modules/station_defense.js"), "utf8");
+    assert.ok(!/NUKE_REPAIR_WORKERS|nukeRepairTick|nukeRepairTarget/.test(defenseSrc),
+        "不得保留核弹特批编制/扎堆抢修专线（用户：正常修）");
 
-    const safe = {id: "ramp-center", structureType: "rampart", my: true, pos: makePos(38, 37),
-        hits: 13000000, hitsMax: 30000000};
-    assert.deepEqual(loadTower(safe), [], "达到抗伤阈值后不再抢修（回日常维护）");
+    // 排序逻辑保持既有实现：hits 减去核弹伤害后升序。
+    assert.ok(/sort\(\(a, b\) => a\.hits - \(nukeHitsMap\[a\.id\] \|\| 0\) - b\.hits \+ \(nukeHitsMap\[b\.id\] \|\| 0\)\)/.test(defenseSrc),
+        "needRepairWallMap 必须按 hits-核弹伤害 升序排（中心 10M / 环 5M 抵扣在前）");
+
+    // 行为层：核弹在途，repairWorkerCap 不放开（W31N51 自 2026-12-03 起无特批编制）。
+    const ctx = loadDefense();
+    const S = ctx.StationDefense;
+    const room = makeRoom(ctx, {nukes: [{pos: makePos(38, 37), timeToLand: 40000}]});
+    assert.equal(S.repairWorkerCap(room), 0, "核弹在途也没有特批编制（走普通公式）");
+    const noNuke = makeRoom(ctx, {nukes: []});
+    assert.equal(S.repairWorkerCap(noNuke), 0, "无核弹时同值（正常编制）");
+}
+
+// ④ 先修低 hits 墙（用户 2026-12-04）：排序值 = hits - 核弹打击值；
+//    核弹期不许粘在圈外的旧墙，修到保护阈值（中心 12M / 环 6M）后让位。
+{
+    const ctx = loadDefense();
+    const S = ctx.StationDefense;
+    const walls = {
+        c: {id: "c", structureType: "rampart", pos: makePos(38, 37), hits: 324491, hitsMax: 30000000},
+        r1: {id: "r1", structureType: "rampart", pos: makePos(37, 35), hits: 206041, hitsMax: 30000000},
+        r2: {id: "r2", structureType: "rampart", pos: makePos(39, 38), hits: 206841, hitsMax: 30000000},
+        n1: {id: "n1", structureType: "rampart", pos: makePos(45, 28), hits: 20305201, hitsMax: 30000000},
+    };
+    ctx.Game.getObjectById = id => walls[id] || null;
+    ctx.UtilsTask = {task: (obj, name) => ({id: obj.id, taskName: name})};
+    S.needRepairWallMap["W31N51"] = ["c", "r1", "r2", "n1"];
+    const makeWorker = (wallId) => ({name: "w", memory: {repairWallTarget: wallId}});
+
+    const room = makeRoom(ctx, {nukes: [{pos: makePos(38, 37), timeToLand: 40000}]});
+    room.level = 6;
+
+    assert.equal(S.generatorRepairTask(room, makeWorker("n1"))[0].id, "c",
+        "粘在圈外 (45,28) 20.3M 的 worker 必须改派到有效值最低的中心墙");
+    assert.equal(S.generatorRepairTask(room, makeWorker("c"))[0].id, "c", "已在最低墙上的不动");
+    assert.equal(S.generatorRepairTask(room, makeWorker("r2"))[0].id, "r2",
+        "圈内的墙允许各自保留（不来回横跳）");
+
+    walls.c.hits = 12000000;
+    assert.equal(S.generatorRepairTask(room, makeWorker("c"))[0].id, "r1",
+        "中心修到 12M 保余量后让位给下一面（环 r1）");
+    walls.r1.hits = 6000000;
+    walls.r2.hits = 6000000;
+    assert.equal(S.generatorRepairTask(room, makeWorker("r1"))[0].id, "n1",
+        "三面核弹墙都达标后回到常规维护目标");
+
+    const calm = makeRoom(ctx, {nukes: []});
+    calm.level = 6;
+    assert.equal(S.generatorRepairTask(calm, makeWorker("n1"))[0].id, "n1",
+        "无核弹时保持原有粘滞行为（正常修）");
+    delete S.needRepairWallMap["W31N51"];
 }
 
 console.log("nuke defense checks passed");

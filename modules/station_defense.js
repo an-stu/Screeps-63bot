@@ -76,6 +76,26 @@ function specialDefense(room) {
 // 核弹撤离（用户 2026-12-04）：落地会把房里所有 creep 直接抹掉（无视
 // rampart），最后 NUKE_EVAC_LEAD tick 全员必须离房。
 const NUKE_EVAC_LEAD = 120;
+// 核弹防护目标（用户 2026-12-04）：引擎落地判定是 `damage -= rampartHits`，
+// rampart 现有 hits ≥ 打击值（中心 10M / 5x5 环 5M）就能完整吸收、保住建筑。
+// 修到阈值以上留余量：中心 12M / 环 6M。
+const NUKE_PROTECT_CENTER_HITS = 12000000;
+const NUKE_PROTECT_RING_HITS = 6000000;
+function roomNukes(room) {
+    return room && typeof room.find === "function" && typeof FIND_NUKES !== "undefined"
+        ? (room.find(FIND_NUKES) || []) : [];
+}
+/** 该墙在核弹下的抢修目标 hits（中心 12M / 5x5 环 6M；不在圈内返回 0）。 */
+function nukeProtectHits(wall, nukes) {
+    if (!wall || !wall.pos || !nukes || !nukes.length) return 0;
+    let need = 0;
+    for (let n of nukes) {
+        let dist = Math.max(Math.abs(wall.pos.x - n.pos.x), Math.abs(wall.pos.y - n.pos.y));
+        if (dist === 0) need = Math.max(need, NUKE_PROTECT_CENTER_HITS);
+        else if (dist <= 2) need = Math.max(need, NUKE_PROTECT_RING_HITS);
+    }
+    return need;
+}
 function imminentNuke(room) {
     if (!room || typeof room.find !== "function") return null;
     let nukes = room._nukeScan;
@@ -616,11 +636,22 @@ let pro = {
         let map = pro.needRepairWallMap[room.name];
         if (!map || !map.length) return [];
         let target = pro.wallHitsTarget(room);
-        let candidates = map.map(Game.getObjectById).filter(w => w && w.hits < target);
+        // 核弹在途（用户 2026-12-04）：先修低 hits 墙 —— update() 已按
+        // 「hits - 核弹打击值」升序排好，头部即最危险的墙；每面墙修到
+        // 保护阈值（中心 12M / 环 6M）后从候选里移除，自然让位给下一面。
+        let nukes = roomNukes(room);
+        let candidates = map.map(Game.getObjectById).filter(w => {
+            if (!w) return false;
+            let protect = nukes.length ? nukeProtectHits(w, nukes) : 0;
+            return w.hits < (protect || target);
+        });
         if (!candidates.length) return [];
         // 优先沿用自己记住的墙（即使别人也在修），没有再做统一选择。
         let current = creep && creep.memory && creep.memory.repairWallTarget;
         let wall = current && candidates.find(w => w.id === current);
+        // 但核弹期不许粘在圈外的旧墙（实测一只 worker 卡在 (45,28) 20.3M
+        // 的普通墙上，中心 324k 的 storage rampart 没人修）。
+        if (wall && nukes.length && !nukeProtectHits(wall, nukes)) wall = null;
         if (!wall) wall = candidates[0];
         if (creep && creep.memory) creep.memory.repairWallTarget = wall.id;
         return [UtilsTask.task(wall, "repairWall", "registerUsed")];
