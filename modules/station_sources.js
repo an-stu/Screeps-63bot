@@ -1036,7 +1036,16 @@ Creep.prototype.outerOccupy = function () {
 
 Creep.prototype.reserveOuterHar = function () {
     let task = this.headTask();
-    if (task && pro.outerRetreatCheck(task.roomName)) return pro.outerRetreatMove(this, false);
+    if (task) {
+        // 用房间对象时 outerRetreatCheck 会**就地观测**并写入威胁记忆；
+        // 原来传字符串只读旧记忆 —— 经济被占矿闸停掉后没人观测，reserver
+        // 会带着过期状态直接走进有武装防守爬的房间。
+        let probe = this.room && this.room.name == task.roomName ? this.room : task.roomName;
+        if (pro.outerRetreatCheck(probe)) return pro.outerRetreatMove(this, false);
+        // 占矿期对方武装未清：在房外等待，由 occupier 先打。
+        let occ = Memory.rooms && Memory.rooms[task.roomName] && Memory.rooms[task.roomName].outerOccupied;
+        if (occ && occ.armed && Game.time - occ.at <= 500) return pro.outerRetreatMove(this, false);
+    }
     if (task.roomName != this.room.name) {
         this.goTo(task); // reserver 目标是控制器，不走矿区道路
     } else {
@@ -3811,6 +3820,11 @@ let pro = {
             let total = pro.outerInvaderCount(room);
             let threatCount = pro.outerInvaderThreatCount(room);
             let liveInfo = (Game._outerInvaderCnt && Game._outerInvaderCnt[room.name]) || {};
+            // 武装**玩家**爬同样是威胁：原来只有 Invader 的 threatCount 触发撤退，
+            // 玩家武装爬只记在 otherHostiles —— 结果 keeper/reserver 看着“无威胁”
+            // 直接走进别人的防守爬堆（E46S29 实测被反杀）。
+            let otherThreats = Number.isFinite(liveInfo.otherHostiles) ? liveInfo.otherHostiles : 0;
+            let effectiveThreat = threatCount + otherThreats;
             // 只剩没有攻击部件的 Invader（例如 heal-only）也视为安全；但其它敌对爬
             // （keeper/玩家）仍要保留威胁。Only write a marker if prior intel exists.
             if (threatCount === 0 && (liveInfo.otherHostiles || 0) === 0) {
@@ -3829,7 +3843,7 @@ let pro = {
                     pro.markOuterInvaderCleared(mem, Game.time);
                 }
             }
-            if (threatCount >= 1) {
+            if (effectiveThreat >= 1) {
                 let info = liveInfo;
                 let maxTtl = Number.isFinite(info.maxTtl) ? info.maxTtl : OUTER_INVADER_LIFE_FALLBACK;
                 let prev = mem.outerRetreat;
@@ -3842,8 +3856,8 @@ let pro = {
                         ? false : info.invadersOnly === true;
                     mem.outerRetreat = {
                         tick: Game.time,
-                        count: total,
-                        threatCount: threatCount,
+                        count: total + otherHostiles,
+                        threatCount: threatCount + otherHostiles,
                         firstSeen: firstSeen,
                         lastSeen: Game.time,
                         maxTtl: maxTtl,
@@ -5555,8 +5569,8 @@ let pro = {
     /**
      * 占矿爬体型（用户 2026-12-03）：
      *   - 对方无武装：小 A:M 1:1（2~6 对），够杀掉 reserver/矿工即可；
-     *   - 对方带 ATTACK/RANGED：重近战，TOUGH 前置吃伤害 + A:M 1:1 拉满容量
-     *     （HEAL 不放：攻击与 heal 同 tick 互斥，纯近战对拼时奶不出去）。
+     *   - 对方带 ATTACK/RANGED：AMH 近战，A:M 1:1、HEAL≈A/4，按出兵房容量
+     *     与 50 部件上限收缩（不放 TOUGH：用户定稿直接 AMH）。
      */
     occupierBody(capacity, armed) {
         capacity = capacity || 0;
@@ -5565,10 +5579,12 @@ let pro = {
             let pairs = Math.max(2, Math.min(6, Math.floor(capacity / pairCost)));
             return ManagerCreeps.calcBodyPart({[MOVE]: pairs, [ATTACK]: pairs});
         }
-        let tough = Math.min(4, Math.floor(capacity * 0.02 / BODYPART_COST[TOUGH]));
-        let pairs = Math.min(Math.floor((50 - tough) / 2), Math.max(8, Math.floor(capacity / pairCost)));
-        while (pairs > 2 && tough * BODYPART_COST[TOUGH] + pairs * pairCost > capacity) pairs--;
-        return ManagerCreeps.calcBodyPart({[TOUGH]: tough, [ATTACK]: pairs, [MOVE]: pairs});
+        let atk = Math.max(2, Math.floor(capacity / pairCost));
+        let healOf = n => Math.max(1, Math.ceil(n / 4));
+        while (atk > 2 && (atk + healOf(atk) + atk > 50
+            || atk * BODYPART_COST[ATTACK] + healOf(atk) * BODYPART_COST[HEAL]
+                + atk * BODYPART_COST[MOVE] > capacity)) atk--;
+        return ManagerCreeps.calcBodyPart({[ATTACK]: atk, [HEAL]: healOf(atk), [MOVE]: atk});
     },
     /**
      * 占矿（用户 2026-12-03）：Memory.contestRooms[room] 显式开启的矿房，
@@ -5641,6 +5657,9 @@ let pro = {
             }
             let roomMem = Memory.rooms[targetRoomName];
             if (!roomMem || !roomMem[pro.stationName]) continue;
+            // 占矿期对方武装未清：不再新派 reserver，等 occupier 打完再进场。
+            let occMem = roomMem.outerOccupied;
+            if (occMem && occMem.armed && Game.time - occMem.at <= 500) continue;
             let harRoom = Game.rooms[targetRoomName];
             if (!harRoom || !harRoom.controller || harRoom.controller.my) continue;
             let resv = harRoom.controller.reservation;

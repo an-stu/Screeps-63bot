@@ -23,10 +23,12 @@ const creepCode = strip(read("prototype_creep.js"));
     const m = /outerRetreatCheck\(roomOrName\) \{[\s\S]*?\n    \},/.exec(code);
     assert.ok(m, "outerRetreatCheck 必须存在");
     const body = m[0];
-    assert.ok(/if \(threatCount >= 1\) \{/.test(body) && /count: total/.test(body)
-        && /threatCount: threatCount/.test(body)
+    assert.ok(/if \(effectiveThreat >= 1\) \{/.test(body) && /count: total \+ otherHostiles/.test(body)
+        && /threatCount: threatCount \+ otherHostiles/.test(body)
         && /expireAt: Game\.time \+ maxTtl \+ OUTER_INVADER_EXPIRE_MARGIN/.test(body),
-        "有攻击部件的 Invader（threatCount>=1）才触发撤退，并记录自然死亡到期时间");
+        "有攻击部件的 Invader、或武装/未知体的玩家敌对都要触发撤退并记录到期时间");
+    assert.ok(/let effectiveThreat = threatCount \+ otherThreats/.test(body),
+        "玩家敌对必须并入撤退判据（2026-12-03 E46S29 反杀教训）");
     assert.ok(/threatCount === 0 && \(liveInfo\.otherHostiles \|\| 0\) === 0/.test(body),
         "只剩 heal-only Invader 且无其它敌对时按安全处理");
     assert.ok(/else if \(mem\.outerRetreat\) delete mem\.outerRetreat;/.test(body),

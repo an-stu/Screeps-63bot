@@ -1352,18 +1352,21 @@ console.log("outer defense adjacent combat: stay put and attack");
         "对方带武装时必须先杀武装防守爬");
     room.hostiles = [];
 
-    // ②-c 占矿体型：无武装小 A:M；武装对手 TOUGH 前置并拉满容量
+    // ②-c 占矿体型：无武装小 A:M；武装对手 AMH（无 TOUGH），按容量收缩
     ctx.BODYPART_COST = {attack: 80, move: 50, tough: 10, heal: 250};
     const small = ctx.StationSources.occupierBody(2300, false);
     assert.equal(small.filter(p => p === "attack").length, 6, "无武装：最多 6 对 A:M");
     assert.ok(!small.includes("tough"));
+    const countOf = (b, t) => b.filter(p => p === t).length;
     const heavy = ctx.StationSources.occupierBody(2300, true);
-    const heavyAtk = heavy.filter(p => p === "attack").length;
-    assert.equal(heavy[0], "tough", "武装对手：TOUGH 必须前置承伤");
-    assert.ok(heavyAtk >= 17, "武装对手：按容量拉满近战（2300 容量 ≥17 ATTACK）");
-    assert.equal(heavy.filter(p => p === "move").length, heavyAtk, "A:M 保持 1:1");
+    assert.deepEqual({a: countOf(heavy, "attack"), h: countOf(heavy, "heal"),
+        m: countOf(heavy, "move"), tough: heavy.includes("tough")},
+        {a: 11, h: 3, m: 11, tough: false}, "武装对手：AMH 近战（2300 容量 11A/3H/11M）");
+    assert.equal(heavy[0], "attack", "AMH 顺序：ATTACK 在前");
+    assert.equal(countOf(heavy, "move"), countOf(heavy, "attack"), "A:M 保持 1:1");
     const lowCap = ctx.StationSources.occupierBody(1300, true);
-    assert.ok(lowCap.filter(p => p === "attack").length >= 8, "低容量也保底 8 ATTACK");
+    assert.deepEqual({a: countOf(lowCap, "attack"), h: countOf(lowCap, "heal")},
+        {a: 6, h: 2}, "低容量同样按预算收缩（1300 容量 6A/2H）");
 
     // ③ 清场 + 对方 reservation 仍在：驻守控制器旁等 reserver 磨完（不回收）
     room.hostiles = [];
@@ -1395,4 +1398,25 @@ console.log("outer defense adjacent combat: stay put and attack");
     // ⑤ 策略接线：占矿派发 + 占矿期经济闸
     assert.ok(harvestSource.includes("trySpawnOuterOccupier"), "策略必须派占矿爬");
     assert.ok(harvestSource.includes("outerContested(targetRoomName)"), "占矿期必须跳过经济补员");
+}
+
+
+{
+    // === 玩家武装爬必须触发外矿撤退（E46S29 反杀教训） ===
+    const ctx = loadStation({WHO_AM_I: "an_w"});
+    const armed = {id: "p1", owner: {username: "Rival"}, ticksToLive: 800,
+        getActiveBodyparts: t => (t === "attack" ? 5 : 0),
+        body: [{type: "attack", hits: 100}, {type: "move", hits: 100}]};
+    const unarmed = {id: "p2", owner: {username: "Rival"}, ticksToLive: 800,
+        getActiveBodyparts: () => 0, body: [{type: "work", hits: 100}, {type: "move", hits: 100}]};
+    const room = {name: "E46S29", controller: {id: "c", pos: makePos(25, 25, "E46S29")},
+        find: type => (type === 101 ? room.hostiles : []), hostiles: [unarmed]};
+    ctx.Memory.rooms.E46S29 = {};
+    ctx.Game.rooms = {E46S29: room};
+    assert.equal(ctx.StationSources.outerRetreatCheck(room), null, "无武装玩家爬不触发撤退");
+    room.hostiles = [unarmed, armed];
+    ctx.Game._outerInvaderCnt = {};
+    const state = ctx.StationSources.outerRetreatCheck(room);
+    assert.ok(state && state.threatCount >= 1, "玩家武装爬必须触发外矿撤退");
+    assert.equal(state.invadersOnly, false);
 }

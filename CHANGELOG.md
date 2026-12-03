@@ -1,3 +1,18 @@
+## v0.78.513 — 占矿 AMH 体型 + 玩家敌对纳入撤退判据（E46S29 反杀修复）
+
+- 占矿体型定稿为 **AMH**（用户 2026-12-03：不放 TOUGH）：A:M 1:1、HEAL≈A/4，
+  按出兵房容量与 50 部件上限收缩；无武装对手仍是 2~6 对小 A:M。
+- **玩家武装/体型未知的敌对现在触发外矿撤退**：`outerRetreatCheck` 的判据
+  从 Invader-only 的 `threatCount` 改为 `effectiveThreat = Invader 威胁 +
+  otherHostiles`，状态里 count/threatCount 合并计数。E46S29 实测：对方防守爬
+  在场时 reserver 仍按“无威胁”进场被反杀；修复后 keeper/carrier/reserver 先撤。
+- reserver 在占矿武装期不进场：`reserveOuterHar` 用房内视野就地观测（传字符串
+  只读旧记忆的坑一并修掉），`outerOccupied.armed` 新鲜时在房外等待；
+  `trySpawnReservers` 在武装占用期不再新派。
+- 回归：恢复测试/撤退策略测试同步新语义（玩家敌对保留撤退、clear 标记仍只在
+  全清时落）；`outer-defense` 更新 AMH 断言（2300 容量 11A/3H/11M、无 TOUGH）。
+  全量 159 个测试通过。
+
 ## v0.78.512 — 占矿爬武装对抗：TOUGH 前置重近战，先杀对方防守爬
 
 - 用户 2026-12-03：对面会派防守爬，占矿必须派“合适的近战”打掉并驻守。

@@ -43,6 +43,8 @@ function invader(id = "invader") {
 }
 
 // A room with another hostile is not a full clear, even though no Invaders remain.
+// 2026-12-03：玩家 hostile（武装或体型未知）现在**保留**撤退状态 —— E46S29 实测
+// reserver 看着“无威胁”走进别人的防守爬堆被反杀；clear 标记仍只在全清时落。
 {
     const ctx = loadStation(100);
     const mem = ctx.Memory.rooms.W1N1 = {
@@ -50,9 +52,10 @@ function invader(id = "invader") {
         outerRetreat: { count: 1, tick: 98, lastSeen: 98, expireAt: 200 },
     };
     const player = { id: "player", owner: { username: "OtherPlayer" } };
-    assert.equal(ctx.StationSources.outerRetreatCheck(room("W1N1", [player])), null,
-        "zero Invaders still removes the Invader retreat state");
-    assert.equal(mem.outerRetreat, undefined);
+    const state = ctx.StationSources.outerRetreatCheck(room("W1N1", [player]));
+    assert.ok(state && state.otherHostiles === 1,
+        "a remaining player hostile keeps the retreat state (unknown body stays conservative)");
+    assert.ok(mem.outerRetreat, "retreat state is not removed while the player hostile remains");
     assert.equal(mem.outerInvaderClearedAt, undefined, "remaining player hostile prevents a clear marker");
     assert.equal(mem.lastHostileSeen, 99, "recent unrelated hostile evidence remains intact");
 }
