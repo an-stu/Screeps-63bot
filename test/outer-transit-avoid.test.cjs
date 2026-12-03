@@ -112,7 +112,7 @@ function makeCreep(ctx, {room = "E43S29", x = 40, y = 25, parts = {}} = {}) {
         memory: {role: "outerHarvestEnergyCarrier", roomName: "E41S29", tasks: []},
         room: {
             name: room,
-            findExitTo: target => target === "E42S29" ? 7 : -2,
+            findExitTo: target => ({"E42S29": 7, "E56S29": 7, "E57S29": 3})[target] ?? -2,
             lookForAt: () => [],
             find: () => [],
             getHostileCreeps: () => [],
@@ -189,6 +189,42 @@ function makeCreep(ctx, {room = "E43S29", x = 40, y = 25, parts = {}} = {}) {
     // 源码 pin：路点级守卫必须存在
     assert.ok(/point\.roomName !== creep\.pos\.roomName[\s\S]{0,120}outerTransitThreat\(point\.roomName\)/.test(source),
         "moveOuterCarrierOnRoad 必须按下一路点房间做 invader 拦截");
+}
+
+// ⑤ 已身处途经危险房内：向主房边界退出，不许继续深入（用户 2026-12-04）。
+{
+    const ctx = loadStation();
+    const S = ctx.StationSources;
+    ctx.Memory.rooms.E57S29 = {outerInvaderSeen: {n: 2, t: 99990, expireAt: 110000}};
+    const creep = makeCreep(ctx, {room: "E57S29", x: 30, y: 25});
+    creep.memory.roomName = "E56S29";
+    assert.equal(S.outerTransitHold(creep, "E58S29"), true,
+        "身在危险途经房 ⇒ 必须接管并退出（不能继续去矿）");
+    assert.equal(ctx.__moves.length, 1);
+    assert.equal(ctx.__moves[0][3].range, 0, "目标是朝主房的出口格（走出去）");
+
+    // 自己矿房里的危险由撤退政策处理，不走"途经退出"。
+    const own = makeCreep(ctx, {room: "E58S29", x: 10, y: 10});
+    own.memory.roomName = "E56S29";
+    assert.equal(S.outerTransitHold(own, "E58S29"), false, "自己矿房不套用途经退出");
+}
+
+// ⑥ 道路移动在危险房内同样退出：不得走向矿区路点。
+{
+    const ctx = loadStation();
+    const S = ctx.StationSources;
+    ctx.Memory.rooms.E57S29 = {outerInvaderSeen: {n: 2, t: 99990, expireAt: 110000}};
+    S.outerRoadPointOccupied = () => false;
+    S.moveToOuterRoadPoint = (creep, task, point) => { creep.__roadPoint = point; return 0; };
+    const creep = makeCreep(ctx, {room: "E57S29", x: 21, y: 25});
+    creep.memory.roomName = "E56S29";
+    const data = {roomName: "E58S29", id: "s1",
+        roadPath: [{roomName: "E57S29", x: 21, y: 25}, {roomName: "E58S29", x: 1, y: 25}]};
+    const ret = S.moveOuterCarrierOnRoad(creep, {roomName: "E58S29"}, data, 1);
+    assert.equal(ret, true);
+    assert.equal(creep.__roadPoint, undefined, "危险房内不得继续走向矿区路点");
+    assert.equal(ctx.__moves.length >= 1, true, "应发起朝主房边界的退出移动");
+    assert.equal(ctx.__moves[ctx.__moves.length - 1][3].range, 0, "退出移动落到出口格");
 }
 
 console.log("outer transit avoidance checks passed");

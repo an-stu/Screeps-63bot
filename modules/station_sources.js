@@ -4321,12 +4321,38 @@ let pro = {
         return typeof ERR_NO_PATH == "undefined" || ret !== ERR_NO_PATH;
     },
     /**
-     * 目标路上（下一房）有 Invader 时接管移动：停在边界外等待。
+     * 已身处危险房（途经房）内：朝主房一侧的边界**退出**，不许继续深入
+     * （用户 2026-12-04：清理完成前不要待在危险房里）。
+     */
+    outerTransitExit(creep, homeRoom) {
+        let dir = creep.room && creep.room.findExitTo ? creep.room.findExitTo(homeRoom) : ERR_NO_PATH;
+        if (typeof dir !== "number" || dir < 0) return false;
+        let exit = creep.pos.findClosestByRange(dir);
+        if (!exit) return false;
+        let ret = creep.moveTo(exit, {range: 0, reusePath: 0, maxRooms: 1});
+        return typeof ERR_NO_PATH == "undefined" || ret !== ERR_NO_PATH;
+    },
+    /** 民用外矿爬在「不是自己矿房」的 Invader 房里：true（应立刻退出）。 */
+    outerTransitInsideDanger(creep, targetRoomName) {
+        if (!creep || !creep.room || !creep.pos) return false;
+        let here = creep.pos.roomName;
+        if (!here || here === targetRoomName) return false;   // 自己矿房由撤退政策处理
+        let home = creep.memory && creep.memory.roomName;
+        if (!home || home === here) return false;              // 在自己出兵房里不算途经
+        return pro.outerTransitThreat(here);
+    },
+    /**
+     * 目标路上（下一房）有 Invader 时接管移动：停在边界外等待；
+     * 若已经身处途经危险房内，则朝主房边界退出（不许继续深入）。
      * 返回 true 表示已接管（调用方不要再发起跨房移动）。
      */
     outerTransitHold(creep, toRoomName) {
         if (!creep || !creep.room || !toRoomName || creep.room.name === toRoomName) return false;
         if (pro.outerTransitExempt(creep)) return false;
+        if (pro.outerTransitInsideDanger(creep, toRoomName)) {
+            pro.outerTransitExit(creep, creep.memory.roomName);
+            return true;
+        }
         let next = pro.outerNextRoomToward(creep.room.name, toRoomName);
         if (!next || !pro.outerTransitThreat(next)) return false;
         pro.outerTransitWait(creep, next);
@@ -4404,6 +4430,12 @@ let pro = {
         index = Math.max(0, Math.min(index, path.length - 1));
         task.returnPathIndex = index;
         point = path[index];
+        // 已经在途经危险房内（不是自己的矿）：朝主房边界退出，不许继续深入
+        // （用户 2026-12-04：清理完成前不要待在危险房里）。
+        if (!pro.outerTransitExempt(creep) && pro.outerTransitInsideDanger(creep, task.roomName)) {
+            pro.outerTransitExit(creep, creep.memory.roomName);
+            return true;
+        }
         // 途经房有 Invader：不进入该房间，停在边界外等待（用户 2026-12-03）。
         // 战斗爬（防守/清怪）例外 —— 它们必须进去处理敌人。
         if (point.roomName !== creep.pos.roomName && !pro.outerTransitExempt(creep)
