@@ -97,17 +97,17 @@ function armed(name, owner = "zGeneral", parts = 10) {
     assert.equal(ctx.Memory.raL1Watch.lastSpawn, 201);
 }
 
-// 2. One existing scout is adopted as slot0; the second slot is filled now.
+// 2. One existing scout is adopted; single-scout rotation does not add a second.
 {
     const {mod, game, spawnCalls} = load({
         creeps: {raL1Watch_100: {name: "raL1Watch_100", memory: {role: "raL1Watch"}}},
     });
     mod.exec();
-    assert.equal(spawnCalls.length, 1, "two-scout policy fills the missing slot");
+    assert.equal(spawnCalls.length, 0, "one scout is the whole rotation");
     assert.equal(game.creeps.raL1Watch_100.memory.role, "raL1Watch");
 }
 
-// 2b. Two existing scouts suppress a third spawn.
+// 2b. Even if an old extra scout is still around, only one slot is managed.
 {
     const {mod, spawnCalls} = load({
         creeps: {
@@ -126,7 +126,6 @@ function armed(name, owner = "zGeneral", parts = 10) {
     ctx.Memory.raL1Watch = {slots: [
         {name: "raL1Watch_100_s0", spawnedAt: 100, nextSpawnAt: 1600,
             sawEnemy: false, observedAt: 1500},
-        {name: null, spawnedAt: 0, nextSpawnAt: 99999, sawEnemy: false},
     ]};
     mod.exec();
     assert.equal(spawnCalls.length, 0, "killed early: no immediate replacement");
@@ -137,17 +136,14 @@ function armed(name, owner = "zGeneral", parts = 10) {
         "an incomplete lifecycle cannot confirm a retreat");
 }
 
-// 2d. Only after BOTH in-room scouts have a 3000t clean window is the
-//     retreat confirmed. 2999t is still not enough.
+// 2d. One rotating scout: only after its cleanSince spans 3000t (two
+//     consecutive 1500t generations) is the retreat confirmed.
 {
     const {ctx, mod} = load({time: 2999, creeps: {
         a: {name: "a", room: {name: "W31N52"}, memory: {role: "raL1Watch"}},
-        b: {name: "b", room: {name: "W31N52"}, memory: {role: "raL1Watch"}},
     }});
     ctx.Memory.raL1Watch = {slots: [
         {name: "a", spawnedAt: 0, nextSpawnAt: 1500, sawEnemy: false,
-            cleanSince: 0, observedAt: 2995},
-        {name: "b", spawnedAt: 0, nextSpawnAt: 1500, sawEnemy: false,
             cleanSince: 0, observedAt: 2995},
     ]};
     mod.exec();
@@ -157,7 +153,7 @@ function armed(name, owner = "zGeneral", parts = 10) {
     ctx.Game.time = 3000;
     mod.exec();
     assert.equal(ctx.Memory.raL1Watch.enemyRetreated.at, 3000);
-    assert.deepEqual([...ctx.Memory.raL1Watch.enemyRetreated.by], ["a", "b"]);
+    assert.deepEqual([...ctx.Memory.raL1Watch.enemyRetreated.by], ["a"]);
 }
 
 // 2e. Any enemy creep seen resets a previous retreat confirmation.
@@ -168,7 +164,6 @@ function armed(name, owner = "zGeneral", parts = 10) {
         slots: [
             {name: "raL1Watch_100_s0", spawnedAt: 100, nextSpawnAt: 1600,
                 sawEnemy: false, observedAt: 100},
-            {name: null, spawnedAt: 0, nextSpawnAt: 99999, sawEnemy: false},
         ],
     };
     ctx.Game.creeps.raL1Watch_100_s0 = {

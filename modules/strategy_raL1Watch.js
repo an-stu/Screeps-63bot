@@ -27,7 +27,7 @@ const ROLE = "raL1Watch";
 const TASK = "raL1Watch";
 const CLEAN_INTERVAL = 10;
 const TRIGGER_COOLDOWN = 100;
-const SLOT_COUNT = 2;
+const SLOT_COUNT = 1;
 const LIFECYCLE = 1500;
 const RETREAT_WINDOW = 3000;
 // 当前两只是 2026-12-03 这一次性任务孵化的（shard2 tick 78528341/78528471）。
@@ -71,16 +71,16 @@ const spawnTickFromName = name => {
 };
 
 /**
- * 两个固定槽位。每个槽位从上次 spawn 起 1500 tick 才允许再派：
+ * 单只 scouter 轮换。一次只有一只在岗，从 spawn 起 1500 tick 换班：
  *  · 被打死也停在 nextSpawnAt，绝不立刻补；
- *  · 撤退判定要求两只在役 scouter 各自连续 3000 tick 未见敌方爬；
- *  · 自然老死换班不影响 cleanSince，早死/看到敌人会把该槽的窗口清零。
+ *  · 3000t 的撤退判定由连续两代 1500t 接力完成（不是两只同时在岗）；
+ *  · 自然老死换班继承 cleanSince；早死/看到敌人清空窗口。
  */
 function initSlots() {
     const saved = Memory.raL1Watch || (Memory.raL1Watch = {});
     if (Array.isArray(saved.slots) && saved.slots.length === SLOT_COUNT) {
         for (const slot of saved.slots) {
-            if (slot.sawEnemy === undefined) slot.sawEnemy = true;
+            if (slot.sawEnemy === undefined) slot.sawEnemy = false;
             if (slot.observedAt === undefined) slot.observedAt = 0;
             if (slot.cleanSince === undefined)
                 slot.cleanSince = (slot.name && Game.creeps[slot.name]) ? Game.time : null;
@@ -88,42 +88,33 @@ function initSlots() {
         }
         return saved.slots;
     }
+    // 从旧的双槽/无槽配置迁移：只保留最新的一只在岗哨兵，旧爬自然老死；
+    // 3000t 窗口从本次部署重新起算，避免把“两只同时”的历史混进来。
     const existing = Object.values(Game.creeps)
         .filter(creep => creep.memory && creep.memory.role === ROLE)
-        .slice(0, SLOT_COUNT);
-    const slots = [];
-    for (let i = 0; i < SLOT_COUNT; i++) {
-        const creep = existing[i];
-        if (creep && creep.name) {
-            const spawnedAt = spawnTickFromName(creep.name) || Game.time;
-            slots.push({
-                name: creep.name, spawnedAt,
-                nextSpawnAt: spawnedAt + LIFECYCLE,
-                // 不知道它之前看过什么，保守地当作已经见过敌人；
-                // 3000t 窗口从本次部署/收编重新起算。
-                sawEnemy: true, cleanSince: Game.time,
-                diedAt: undefined, complete: false, observedAt: 0,
-            });
-        } else {
-            slots.push({
-                name: null, spawnedAt: 0,
-                // 有在役哨兵时立刻补第二只；两只都从零开始时也背靠背补，
-                // 保证“两个 scouter”尽快都在岗。
-                nextSpawnAt: Game.time + ((existing.length || i === 0) ? 0 : 1),
-                sawEnemy: false, cleanSince: null,
-                diedAt: undefined, complete: false, observedAt: 0,
-            });
-        }
-    }
+        .sort((a, b) => (spawnTickFromName(b.name) || 0) - (spawnTickFromName(a.name) || 0));
+    const creep = existing[0];
+    const slots = creep && creep.name
+        ? [{
+            name: creep.name,
+            spawnedAt: spawnTickFromName(creep.name) || Game.time,
+            nextSpawnAt: (spawnTickFromName(creep.name) || Game.time) + LIFECYCLE,
+            sawEnemy: false, cleanSince: Game.time,
+            diedAt: undefined, complete: false, observedAt: 0,
+        }]
+        : [{
+            name: null, spawnedAt: 0, nextSpawnAt: Game.time,
+            sawEnemy: false, cleanSince: null,
+            diedAt: undefined, complete: false, observedAt: 0,
+        }];
     saved.slots = slots;
     saved.slotInitAt = Game.time;
     return slots;
 }
 
 /**
- * 两只在役 scouter 都必须在 W31N52 持续观测，且各自 cleanSince 已满
- * 3000 tick，才确认撤退。任一槽早死或看到敌人都会把 cleanSince 推到
- * 当前 tick；自然老死换班则继承窗口。
+ * 单只在役 scouter 的 cleanSince 已满 3000t（即连续两代 1500t 都没看到
+ * 敌方爬），且当前在 W31N52 有视野，才确认撤退。早死/遇敌会清空窗口。
  */
 function maybeConfirmRetreat(cfg) {
     const saved = Memory.raL1Watch || (Memory.raL1Watch = {});
