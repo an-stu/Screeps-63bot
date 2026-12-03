@@ -45,7 +45,7 @@ function hostile(id, parts, options = {}) {
     add("work", options.work || 0);
     return {
         id,
-        hits: body.length * 100,
+        hits: options.hits ?? body.length * 100,
         ticksToLive: options.ttl ?? 1200,
         body,
     };
@@ -412,6 +412,27 @@ test("boosted hybrid + pure RA pair gets a ranged kiter instead of holding forev
     assert.ok(body.includes("ranged_attack") && body.includes("heal") && body.includes("move"));
     assert.ok(!body.includes("attack"), "pure ranged kiter, not a melee suicide run");
     assert.ok(plan.cost(body) <= 2300, "the answer must fit the RCL6 spawn capacity");
+});
+
+test("E57S29 live pair: unboosted kiter leans RA-heavy (13/2/15)", () => {
+    const {plan} = loadPlan();
+    // 线上 outerInvaderIntel：2T+3RA(KO)+5M (1000hp) 与 2T+1RA(KO)+1A(UH)+1W+5M (944hp)
+    const units = [
+        profile(plan, "e57-3ra", {ranged: 3}, {tough: 2, move: 5, rangedBoost: "KO", toughBoost: "GO"}),
+        profile(plan, "e57-hybrid", {attack: 1, ranged: 1}, {tough: 2, move: 5, work: 1,
+            attackBoost: "UH", rangedBoost: "KO", toughBoost: "GO", hits: 944}),
+    ];
+    const choice = plan.choose(units, 5600);
+    assert.ok(choice, "RCL7 出兵房必须为该对拿到计划");
+    const body = bodiesOf(choice)[0];
+    const counts = bodyCounts(body);
+    assert.equal(counts.ranged_attack, 13, "RA 尽量多：13 RA");
+    assert.equal(counts.heal, 2, "H 尽量少：2 HEAL（单 HEAL 容错太低）");
+    assert.equal(counts.move, 15, "RA+HEAL=MOVE 同速风筝");
+    assert.equal(plan.cost(body), 3200, "小体型上限 3,200（旧 squad 5,320 的 60%）");
+    assert.ok(!body.some(p => p === "attack" || p === "tough"), "纯 RA/HEAL/MOVE，不掺近战与护甲");
+    assertPlainSpeed(choice);
+    assertBodySafety(plan, choice, 5600);
 });
 
 test("does not downgrade unsupported, mixed, over-capacity, or oversized threats", () => {

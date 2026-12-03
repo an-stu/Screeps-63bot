@@ -2428,6 +2428,20 @@ let pro = {
             return {kind:"rangedKiter", body: ManagerCreeps.calcBodyPart({[HEAL]:3, [MOVE]:5, [RANGED_ATTACK]:2}), boostRes:{}};
         }
         if (isInvader && hostiles.filter(e => e.owner.username == "Invader").length >= 2) {
+            // 用户 2026-12-04：优先派「RA+HEAL=MOVE 的最小非强化 kiter」
+            // （按实际对手求最小可稳赢；sim/invader-kiter-matrix.mjs 标定，
+            // E57S29 双强化 Invader 对应 3RA/10HEAL/13MOVE = 3,600）。
+            // 老 2T/17RA/6H/25M 大 squad（5,320）只在拟合不出来时兜底。
+            const invaderProfiles = hostiles.filter(e => e.owner.username == "Invader")
+                .map(e => global.OuterInvaderPlan?.profile
+                    ? global.OuterInvaderPlan.profile(e) : null)
+                .filter(Boolean);
+            const kite = invaderProfiles.length >= 2 && global.OuterInvaderPlan?.boostedKiter
+                ? global.OuterInvaderPlan.boostedKiter(invaderProfiles) : null;
+            if (kite) {
+                kite.kind = "rangedKiter";
+                return kite;
+            }
             return squadBody();
         }
         let sumDamage = hostiles.map(e => e.possibleDamage(false, 2)).sum();      // 距离 2 时的全部伤害

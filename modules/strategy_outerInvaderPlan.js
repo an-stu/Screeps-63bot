@@ -297,9 +297,67 @@ function oipRangedCandidate(profile) {
  * 只远程输出、带足够 HEAL 的 kiter：按两只的远程总伤、有效血量和 TOUGH
  * 减伤选最小可胜体型，避免旧逻辑因为 profiles.some(boosted) 直接 null。
  */
-function oipBoostedHybridPairCandidate(profiles) {
-    if (!profiles.some(p => p.boosts.length)) return null;
-    if (!profiles.some(p => p.a > 0) || !profiles.some(p => p.r > 0)) return null;
+/**
+ * 用户 2026-12-04：非强化 kiter —— 约束 RA+HEAL=MOVE（同速 1:1 才能
+ * 稳定风筝），偏好「RA 尽量多、HEAL 尽量少」（用户当天追加要求）。
+ * 数值取非强化：RA 10/part、HEAL 12/part。
+ * sim/invader-kiter-matrix.mjs 对 E57S29 实测双强化 Invader 的蒙特卡洛
+ * （p=永久贴脸时的最差剩余血 / 击杀回合）：
+ *   3/10/13 剩 45% 71t；9/4/13 剩 15% 24t；10/3/13 剩 12% 22t；
+ *   11/2/13 剩 11% 20t；12/2/14 剩 25% 18t；13/1/14 剩 22% 17t。
+ * 判据（最差情况 = 每 tick 被贴身）：击杀回合 ≤ 60、最差受伤 ≤ HP − 300、
+ * 且至少剩 25% 血；在通过者中**取 RA 最多**（同 RA 比最差余量再比价格）。
+ */
+function oipUnboostedKiter(profiles) {
+    const list = (profiles || []).filter(p => p && oipFinite(p.hp) && p.hp > 0);
+    if (!list.length) return null;
+    const enemyHeal = list.reduce((n, p) => n + (p.heal || 0), 0);
+    const totalRanged = list.reduce((n, p) => n + (p.ranged || 0), 0);
+    const totalMelee = list.reduce((n, p) => n + (p.attack || 0), 0);
+    let effHp = 0;
+    for (const p of list) {
+        let toughHp = 0, armor = 1;
+        for (const use of p.boostProvenance || []) {
+            if (use.type !== OIP_PART.TOUGH) continue;
+            toughHp += 100;
+            const data = globalThis.BOOSTS && globalThis.BOOSTS[OIP_PART.TOUGH]
+                && globalThis.BOOSTS[OIP_PART.TOUGH][use.mineral];
+            if (data && oipFinite(data.damage) && data.damage > 0) armor = Math.min(armor, data.damage);
+        }
+        effHp += p.hp + (armor < 1 ? toughHp * (1 / armor - 1) : 0);
+    }
+    let best = null;
+    for (let heal = 1; heal + 1 <= 25; heal++) {
+        for (let ra = 1; ra + heal <= 25; ra++) {
+            const move = ra + heal;
+            const parts = ra + heal + move;
+            if (parts > 50) continue;
+            const dps = ra * 10 - enemyHeal;
+            if (!(dps > 0)) continue;
+            const rounds = Math.ceil(effHp / dps);
+            if (!oipFinite(rounds) || rounds < 1 || rounds > 60) continue;
+            if (heal < 2) continue;              // 单 HEAL 容错太低，底线 2 个
+            const hp = parts * 100;
+            const worst = Math.max(0, totalRanged + totalMelee - heal * 12) * rounds;
+            if (worst > hp - 300 || worst > hp * 0.75) continue;   // 最差仍剩 ≥25%
+            const cost = ra * 150 + heal * 250 + move * 50;
+            if (cost > 3200) continue;           // 保持小体型（旧 squad 的 60%）
+            if (!best || ra > best.ra
+                || ra === best.ra && (worst < best.worst
+                    || worst === best.worst && cost < best.cost))
+                best = {cost, parts, ra, heal, move, worst};
+        }
+    }
+    if (!best) return null;
+    const plan = oipPlan("boosted-hybrid-pair-kiter", "ranged", [
+        [OIP_PART.HEAL, best.heal], [OIP_PART.MOVE, best.move],
+        [OIP_PART.RANGED_ATTACK, best.ra]
+    ], "ranged", false);
+    plan.speedTie = true;   // RA+HEAL=MOVE：与敌人同速，风筝距离可保持
+    return plan;
+}
+
+function oipLegacyBoostedKiter(profiles) {
     const incoming = profiles.reduce((sum, p) => sum + p.ranged, 0);
     const enemyHeal = profiles.reduce((sum, p) => sum + p.heal, 0);
     let effectiveHp = 0;
@@ -344,7 +402,17 @@ function oipBoostedHybridPairCandidate(profiles) {
     ], "ranged", false);
 }
 
-function oipTwoCandidate(profiles) {
+function oipBoostedHybridPairCandidate(profiles, capacity) {
+    if (!profiles.some(p => p.boosts.length)) return null;
+    if (!profiles.some(p => p.a > 0) || !profiles.some(p => p.r > 0)) return null;
+    const stable = oipUnboostedKiter(profiles);
+    // 用户 2026-12-04：优先最小**非强化**稳赢体型；容量吃不下时退回旧的
+    // 小型搜索（由 oipChoose 的容量闸/fallbackPair 决定是否还能派）。
+    if (stable && (!oipFinite(capacity) || oipCost(stable.bodies[0]) <= capacity)) return stable;
+    return oipLegacyBoostedKiter(profiles);
+}
+
+function oipTwoCandidate(profiles, capacity) {
     if (!profiles.every(oipNoBoost)) {
         // 带 T1 KO/GO 的两只纯 RA：只有高 RCL 付得起一个 50 部件大 kiter。
         // 10 HEAL + 29 MOVE + 11 RA = 5,600 能量；对 120 ranged/tick 的
@@ -370,7 +438,7 @@ function oipTwoCandidate(profiles) {
                 ], "attack", true);
             }
         }
-        return oipBoostedHybridPairCandidate(profiles);
+        return oipBoostedHybridPairCandidate(profiles, capacity);
     }
     const [left, right] = profiles;
 
@@ -608,7 +676,7 @@ function oipChoose(units, capacity) {
         }
     } else {
         if (profiles.every(profile => profile.attack <= 0 && profile.ranged <= 0)) return null;
-        candidate = oipTwoCandidate(profiles);
+        candidate = oipTwoCandidate(profiles, capacity);
     }
     if (!candidate) return null;
 
@@ -648,5 +716,6 @@ global.OuterInvaderPlan = {
     cost: oipCost,
     plainSpeed: oipPlainSpeed,
     fitMelee: oipReducedMelee,
+    boostedKiter: oipUnboostedKiter,
     supportsMeleeBudget: oipSupportsMeleeBudget
 };

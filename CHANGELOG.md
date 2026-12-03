@@ -1,3 +1,22 @@
+## v0.78.532 — 外矿 kiter 改用非强化 RA 重型体型（13RA/2H/15M）
+
+- 用户 2026-12-04：继续 kiter 体型方案、**不要强化**；针对 E57S29 实测的
+  两只强化 Invader 求「R+H=M、RA 尽量多、H 尽量少」的最小非强化体型。
+- `sim/invader-kiter-matrix.mjs` 蒙特卡洛（非强化 RA 10/HEAL 12，
+  接触率 p=0/.25/.5/1 各 3000 次）：
+  - 3/10/13 剩 45% 但 71 tick；9/4/13 剩 15% 24t；10/3/13 剩 12% 22t；
+    11/2/13 剩 11% 20t；**12/2/14 剩 25% 18t**；**13/2/15 剩 34% 16t**。
+  - 判据：击杀 ≤60 tick、永久贴脸仍剩 ≥25%、成本 ≤3,200（旧 5,320
+    squad 的 60%）、HEAL 底线 2；在此之内取 RA 最多 → **13 RA / 2 HEAL /
+    15 MOVE，3,200 能量**（无任何强化）。
+- `strategy_outerInvaderPlan`：`oipBoostedHybridPairCandidate` 改为上述
+  非强化求解（RA+HEAL=MOVE 同速风筝）；容量吃不下时回退旧小型搜索。
+  旧的 2T/17RA/6H/25M（5,320，带 T3）squad 仅作拟拟合兜底。
+- `station_sources.getOuterHarDefenseBodyConfig`：≥2 只 Invader 时优先用
+  `OuterInvaderPlan.boostedKiter` 拟合的非强化 kiter。
+- 测试：`outer-invader-plan` 增加 E57S29 实况 profile 用例（13/2/15、
+  3,200、RA+HEAL=MOVE）；全量回归通过。
+
 ## v0.78.531 — 合并核弹防御（.529）与撤退判定（.530）
 
 - 并行会话版本对齐：.529（W31N51 核弹防御：塔优先抢修 rampart、落地前
