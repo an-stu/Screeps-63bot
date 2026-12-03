@@ -1046,6 +1046,10 @@ console.log("outer defense checks passed");
     assert.equal(S.hasStopRemoteFlag("W35N55"), false, "har 旗不是停用旗");
 
     assert.equal(S.hasStopRemoteFlag(undefined), false, "空房名不能炸");
+    ctx.Memory.stopOuterMines = {W35N55: true};
+    assert.equal(S.hasStopRemoteFlag("W35N55"), true, "Memory.stopOuterMines 也能停用矿房（无旗子）");
+    assert.equal(S.hasStopRemoteFlag("W34N55"), false);
+    delete ctx.Memory.stopOuterMines;
 }
 
 // ───────── 分组表的缓存键必须稳定：调用点不能传不同顺序的 lair 列表 ─────────
@@ -1312,6 +1316,7 @@ console.log("outer defense adjacent combat: stay put and attack");
 {
     // === outerOccupy：小 ATTACK 驻守占矿（用户 2026-12-03） ===
     const ctx = loadStation({CLAIM: "claim", WHO_AM_I: "an_w"});
+    ctx.Memory.contestRooms = {E46S29: true};
     const mkTarget = (id, claim = 0) => ({
         id, owner: {username: "Rival"},
         getActiveBodyparts(t) { return t === "claim" ? claim : 0; },
@@ -1367,6 +1372,17 @@ console.log("outer defense adjacent combat: stay put and attack");
     const lowCap = ctx.StationSources.occupierBody(1300, true);
     assert.deepEqual({a: countOf(lowCap, "attack"), h: countOf(lowCap, "heal")},
         {a: 6, h: 2}, "低容量同样按预算收缩（1300 容量 6A/2H）");
+
+    // ②-d 占矿开关撤销：立即回收，不再交战
+    room.hostiles = [resv, defender];
+    ctx.Memory.contestRooms = {};
+    const abort = makeCreep(ctx, {x: 24, y: 24, body: [{type: "attack"}]});
+    abort.room = room;
+    abort.headTask = () => ({taskName: "outerOccupy", roomName: "E46S29"});
+    ctx.Creep.prototype.outerOccupy.call(abort);
+    assert.ok(abort.calls.some(c => c[0] === "pop") && abort.calls.some(c => c[0] === "add"),
+        "contest 关闭后占矿爬必须立即回收");
+    room.hostiles = [];
 
     // ③ 清场 + 对方 reservation 仍在：驻守控制器旁等 reserver 磨完（不回收）
     room.hostiles = [];

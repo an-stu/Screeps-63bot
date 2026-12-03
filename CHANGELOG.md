@@ -1,3 +1,15 @@
+## v0.78.518 — 放弃 E46S29：记忆级停矿 + 占矿撤销即回收
+
+- 用户 2026-12-03：对方防守爬打不过，不要 E46S29 这个外矿了。
+- 新增记忆级停矿：`Memory.stopOuterMines[roomName] = true` 与 stopRemote 旗等价
+  （`hasStopRemoteFlag` 同时读 Memory，无视野也生效）：该矿不再派 keeper/carrier/
+  reserver/拆核/占矿。
+- 在役外矿爬立即回收：`harvestEnergyOuterKeeper` / `harvestEnergyOuterCarry`
+  看到停用标记就 `recycleCreep` 回主房；占矿爬在 `contestRooms` 撤销后
+  （`outerOccupy` 开头）立即回收，不再继续交战。
+- 线上已撤销 `Memory.contestRooms.E46S29` 并设置 `Memory.stopOuterMines.E46S29`。
+- 回归：outer-defense 新增 Memory 停矿、占矿撤销回收断言；全量 159 测试通过。
+
 ## v0.78.517 — W31N51 取消特殊编制，worker/upgrader 恢复普通数量
 
 - 用户 2026-12-03：W31N51 worker 太多，恢复正常水平，不要特殊给数量。

@@ -269,6 +269,9 @@ let pro = {
      */
     hasStopRemoteFlag(targetRoomName) {
         if (!targetRoomName) return false;
+        // 记忆停用（用户 2026-12-03）：不依赖旗子，`Memory.stopOuterMines[room]=true`
+        // 即可停派并让在役外矿爬回收（E46S29）。
+        if (Memory.stopOuterMines && Memory.stopOuterMines[targetRoomName]) return true;
         for (let name in Game.flags) {
             if (name.indexOf("stopRemote") != 0) continue;
             let flag = Game.flags[name];

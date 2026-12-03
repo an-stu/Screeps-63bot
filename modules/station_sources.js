@@ -434,6 +434,8 @@ Creep.prototype.concatStationSources = function () {
 
 Creep.prototype.harvestEnergyOuterKeeper = function () {
     let task = this.headTask();
+    if (task && global.StrategyOuterHarvest?.hasStopRemoteFlag?.(task.roomName))
+        return this.popTask().addTask([UtilsTask.taskData("recycleCreep")]).execLastTask();
     if (task && pro.outerRetreatCheck(task.roomName)) return pro.outerRetreatMove(this, true);
     if (task.roomName != this.room.name) {
         // 去程沿缓存路径走（路径方向 source→storage，去程是反向 -1），不脱离路线
@@ -1000,6 +1002,9 @@ Creep.prototype.harvestEnergy = function () {
 Creep.prototype.outerOccupy = function () {
     let task = this.headTask();
     if (!task) return;
+    // 占矿开关撤销（用户 2026-12-03）：立即回收，不再继续交战。
+    if (!Memory.contestRooms || !Memory.contestRooms[task.roomName])
+        return this.popTask().addTask([UtilsTask.taskData("recycleCreep")]).execLastTask();
     if (task.roomName != this.room.name) {
         this.moveTo(new RoomPosition(25, 25, task.roomName), {range: 18});
         return;
@@ -1867,6 +1872,8 @@ Creep.prototype.harvestEnergyOuterCarryRoadBuilder = function () {
 /** 搬运策略 */
 Creep.prototype.harvestEnergyOuterCarry = function () {
     let task = this.headTask();
+    if (task && global.StrategyOuterHarvest?.hasStopRemoteFlag?.(task.roomName))
+        return this.popTask().addTask([UtilsTask.taskData("recycleCreep")]).execLastTask();
     if (task && pro.outerRetreatCheck(task.roomName)) return pro.outerRetreatMove(this, false);
     let rm = Memory.rooms[this.headTask().roomName];
     // 载货 TTL 闸（用户 2026-11-29）：回程 pathTime + 余量都付不起的爬不再装货，
