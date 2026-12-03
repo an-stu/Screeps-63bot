@@ -137,18 +137,27 @@ function armed(name, owner = "zGeneral", parts = 10) {
         "an incomplete lifecycle cannot confirm a retreat");
 }
 
-// 2d. A full no-enemy lifecycle confirms the retreat.
+// 2d. Only after BOTH in-room scouts have a 3000t clean window is the
+//     retreat confirmed. 2999t is still not enough.
 {
-    const {ctx, mod, spawnCalls} = load({time: 1600});
+    const {ctx, mod} = load({time: 2999, creeps: {
+        a: {name: "a", room: {name: "W31N52"}, memory: {role: "raL1Watch"}},
+        b: {name: "b", room: {name: "W31N52"}, memory: {role: "raL1Watch"}},
+    }});
     ctx.Memory.raL1Watch = {slots: [
-        {name: "raL1Watch_100_s0", spawnedAt: 100, nextSpawnAt: 1600,
-            sawEnemy: false, observedAt: 1590},
-        {name: null, spawnedAt: 0, nextSpawnAt: 99999, sawEnemy: false},
+        {name: "a", spawnedAt: 0, nextSpawnAt: 1500, sawEnemy: false,
+            cleanSince: 0, observedAt: 2995},
+        {name: "b", spawnedAt: 0, nextSpawnAt: 1500, sawEnemy: false,
+            cleanSince: 0, observedAt: 2995},
     ]};
     mod.exec();
-    assert.equal(ctx.Memory.raL1Watch.enemyRetreated.at, 1600);
-    assert.equal(ctx.Memory.raL1Watch.enemyRetreated.by, "raL1Watch_100_s0");
-    assert.equal(spawnCalls.length, 1);
+    assert.equal(ctx.Memory.raL1Watch.enemyRetreated, undefined,
+        "2999t is below the 3000t window");
+
+    ctx.Game.time = 3000;
+    mod.exec();
+    assert.equal(ctx.Memory.raL1Watch.enemyRetreated.at, 3000);
+    assert.deepEqual([...ctx.Memory.raL1Watch.enemyRetreated.by], ["a", "b"]);
 }
 
 // 2e. Any enemy creep seen resets a previous retreat confirmation.
@@ -171,19 +180,23 @@ function armed(name, owner = "zGeneral", parts = 10) {
     assert.equal(ctx.Memory.raL1Watch.slots[0].sawEnemy, true);
 }
 
-// 3. A hydralisk in W31N52 creates the keeper flag at W30N52 (3,18), once.
+// 3. A hydralisk in W31N52 creates both keeper flags at W30N52 (3,18)/(3,19).
 {
     const {mod, watchRoom, flagCalls, ctx} = load();
     watchRoom.hostiles = [armed("hydralisk_9")];
     mod.exec();
-    assert.equal(flagCalls.length, 1);
+    assert.equal(flagCalls.length, 2);
     assert.equal(flagCalls[0].name, FLAG_1);
     assert.equal(flagCalls[0].x, 3);
     assert.equal(flagCalls[0].y, 18);
     assert.equal(flagCalls[0].roomName, "W30N52");
+    assert.equal(flagCalls[1].name, FLAG_2);
+    assert.equal(flagCalls[1].x, 3);
+    assert.equal(flagCalls[1].y, 19);
+    assert.equal(flagCalls[1].roomName, "W30N52");
     assert.equal(ctx.Memory.raL1Watch.lastTrigger, 100);
     mod.exec();
-    assert.equal(flagCalls.length, 1, "flag exists now; no duplicate");
+    assert.equal(flagCalls.length, 2, "both flags exist now; no duplicate");
 }
 
 // 4. Non-threat / NPC / unarmed hostiles do not trigger.
@@ -198,12 +211,46 @@ function armed(name, owner = "zGeneral", parts = 10) {
     assert.equal(flagCalls.length, 0);
 }
 
-// 5. A pre-existing flag is left alone even when a hydralisk is visible.
+// 5. A pre-existing flag gets its missing twin; a hydralisk still triggers it.
 {
     const {mod, watchRoom, flagCalls} = load({flags: {[FLAG_1]: flag(FLAG_1)}});
     watchRoom.hostiles = [armed("hydralisk_9")];
     mod.exec();
-    assert.equal(flagCalls.length, 0);
+    assert.equal(flagCalls.length, 1);
+    assert.equal(flagCalls[0].name, FLAG_2);
+    assert.equal(flagCalls[0].x, 3);
+    assert.equal(flagCalls[0].y, 19);
+}
+
+// 5b. A confirmed retreat removes exactly the two configured flags.
+{
+    const removed = [];
+    const flags = {
+        [FLAG_1]: flag(FLAG_1, {}, removed),
+        [FLAG_2]: flag(FLAG_2, {}, removed),
+    };
+    const {ctx, mod} = load({flags});
+    ctx.Memory.raL1Watch = {enemyRetreated: {at: 99, by: "raL1Watch_100_s0"}};
+    mod.exec();
+    assert.deepEqual(removed.sort(), [FLAG_1, FLAG_2].sort());
+    assert.deepEqual([...ctx.Memory.raL1Watch.lastRetreatRemoval.removed].sort(),
+        [FLAG_1, FLAG_2].sort());
+}
+
+// 5c. An enemy in the watch room cancels the deletion even if a stale
+//     confirmation is still in Memory.
+{
+    const removed = [];
+    const flags = {
+        [FLAG_1]: flag(FLAG_1, {}, removed),
+        [FLAG_2]: flag(FLAG_2, {}, removed),
+    };
+    const {ctx, mod, watchRoom} = load({flags});
+    ctx.Memory.raL1Watch = {enemyRetreated: {at: 99, by: "old"}};
+    watchRoom.hostiles = [armed("hydralisk_9")];
+    mod.exec();
+    assert.deepEqual(removed, []);
+    assert.equal(ctx.Memory.raL1Watch.enemyRetreated, undefined);
 }
 
 // 6. Only shard2 runs the watcher.

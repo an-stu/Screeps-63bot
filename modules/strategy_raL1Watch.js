@@ -17,14 +17,19 @@ const DEFAULT_WATCH = "W31N52";
 const DEFAULT_TARGET_ROOM = "W30N52";
 const DEFAULT_TARGET_X = 3;
 const DEFAULT_TARGET_Y = 18;
-const DEFAULT_FLAG = "raL1_W31N55_crossShard&s3W30N50-s2W30N50_keeper_1";
+const DEFAULT_FLAGS = [
+    {name: "raL1_W31N55_crossShard&s3W30N50-s2W30N50_keeper_1",
+        x: 3, y: 18, roomName: DEFAULT_TARGET_ROOM},
+    {name: "raL1_W31N55_crossShard&s3W30N50-s2W30N50_keeper_2",
+        x: 3, y: 19, roomName: DEFAULT_TARGET_ROOM},
+];
 const ROLE = "raL1Watch";
 const TASK = "raL1Watch";
 const CLEAN_INTERVAL = 10;
 const TRIGGER_COOLDOWN = 100;
 const SLOT_COUNT = 2;
 const LIFECYCLE = 1500;
-const MIN_OBSERVED_TAIL = 50;
+const RETREAT_WINDOW = 3000;
 // 当前两只是 2026-12-03 这一次性任务孵化的（shard2 tick 78528341/78528471）。
 // 之后哨兵重新插的旗 spawnTime 会大于该值，因此不会被标成 noRespawn。
 const LEGACY_ONESHOT_TICK = 78528600;
@@ -32,14 +37,20 @@ const MAX_UNLANDED = 1600;
 
 function config() {
     const saved = Memory.raL1Watch || {};
+    const flags = Array.isArray(saved.flags) && saved.flags.length
+        ? saved.flags.filter(item => item && typeof item.name === "string").map((item, index) => ({
+            name: item.name,
+            x: Number.isInteger(item.x) ? item.x : (DEFAULT_FLAGS[index] || DEFAULT_FLAGS[0]).x,
+            y: Number.isInteger(item.y) ? item.y : (DEFAULT_FLAGS[index] || DEFAULT_FLAGS[0]).y,
+            roomName: item.roomName || DEFAULT_TARGET_ROOM,
+        }))
+        : DEFAULT_FLAGS.map(item => ({...item}));
     return {
         enabled: saved.enabled !== false,
         home: saved.home || DEFAULT_HOME,
         watch: saved.watch || DEFAULT_WATCH,
         targetRoom: saved.targetRoom || DEFAULT_TARGET_ROOM,
-        x: Number.isInteger(saved.x) ? saved.x : DEFAULT_TARGET_X,
-        y: Number.isInteger(saved.y) ? saved.y : DEFAULT_TARGET_Y,
-        flag: typeof saved.flag === "string" && saved.flag ? saved.flag : DEFAULT_FLAG,
+        flags,
     };
 }
 
@@ -62,8 +73,8 @@ const spawnTickFromName = name => {
 /**
  * 两个固定槽位。每个槽位从上次 spawn 起 1500 tick 才允许再派：
  *  · 被打死也停在 nextSpawnAt，绝不立刻补；
- *  · 槽位内爬活满一个生命周期、且没有看到任何敌方爬，才确认对方撤退。
- * 已有的单只哨兵会被收编为 slot0；slot1 立即补，之后各自 1500t 循环。
+ *  · 撤退判定要求两只在役 scouter 各自连续 3000 tick 未见敌方爬；
+ *  · 自然老死换班不影响 cleanSince，早死/看到敌人会把该槽的窗口清零。
  */
 function initSlots() {
     const saved = Memory.raL1Watch || (Memory.raL1Watch = {});
@@ -71,6 +82,8 @@ function initSlots() {
         for (const slot of saved.slots) {
             if (slot.sawEnemy === undefined) slot.sawEnemy = true;
             if (slot.observedAt === undefined) slot.observedAt = 0;
+            if (slot.cleanSince === undefined)
+                slot.cleanSince = (slot.name && Game.creeps[slot.name]) ? Game.time : null;
             if (slot.diedAt === undefined) slot.diedAt = undefined;
         }
         return saved.slots;
@@ -86,8 +99,10 @@ function initSlots() {
             slots.push({
                 name: creep.name, spawnedAt,
                 nextSpawnAt: spawnedAt + LIFECYCLE,
-                // 不知道它之前看过什么，保守地当作已经见过敌人。
-                sawEnemy: true, diedAt: undefined, complete: false, observedAt: 0,
+                // 不知道它之前看过什么，保守地当作已经见过敌人；
+                // 3000t 窗口从本次部署/收编重新起算。
+                sawEnemy: true, cleanSince: Game.time,
+                diedAt: undefined, complete: false, observedAt: 0,
             });
         } else {
             slots.push({
@@ -95,7 +110,8 @@ function initSlots() {
                 // 有在役哨兵时立刻补第二只；两只都从零开始时也背靠背补，
                 // 保证“两个 scouter”尽快都在岗。
                 nextSpawnAt: Game.time + ((existing.length || i === 0) ? 0 : 1),
-                sawEnemy: false, diedAt: undefined, complete: false, observedAt: 0,
+                sawEnemy: false, cleanSince: null,
+                diedAt: undefined, complete: false, observedAt: 0,
             });
         }
     }
@@ -104,9 +120,25 @@ function initSlots() {
     return slots;
 }
 
-function confirmRetreat(slot) {
+/**
+ * 两只在役 scouter 都必须在 W31N52 持续观测，且各自 cleanSince 已满
+ * 3000 tick，才确认撤退。任一槽早死或看到敌人都会把 cleanSince 推到
+ * 当前 tick；自然老死换班则继承窗口。
+ */
+function maybeConfirmRetreat(cfg) {
     const saved = Memory.raL1Watch || (Memory.raL1Watch = {});
-    saved.enemyRetreated = {at: Game.time, by: slot.name};
+    if (saved.enemyRetreated) return;
+    const slots = initSlots();
+    if (slots.length !== SLOT_COUNT) return;
+    for (const slot of slots) {
+        if (!slot.name || slot.cleanSince === undefined || slot.cleanSince === null
+            || slot.sawEnemy) return;
+        if (Game.time - slot.cleanSince < RETREAT_WINDOW) return;
+        const creep = Game.creeps[slot.name];
+        if (!creep || !creep.room || creep.room.name !== cfg.watch) return;
+        if (!slot.observedAt || Game.time - slot.observedAt > 15) return;
+    }
+    saved.enemyRetreated = {at: Game.time, by: slots.map(slot => slot.name)};
     saved.retreatConfirmedAt = Game.time;
 }
 
@@ -121,17 +153,18 @@ function ensureScouts(cfg) {
         if (creep) {
             if (!slot.spawnedAt) slot.spawnedAt = spawnTickFromName(slot.name) || Game.time;
             if (!slot.nextSpawnAt) slot.nextSpawnAt = slot.spawnedAt + LIFECYCLE;
+            if (slot.cleanSince === undefined || slot.cleanSince === null)
+                slot.cleanSince = Game.time;
             continue;
         }
-        // The scout is gone. If it died before its full lifecycle, it cannot
-        // confirm a retreat; only a natural 1500t life with no enemy can.
+        // The scout is gone. A natural 1500t death keeps the slot's clean
+        // window; an early kill resets it to now, so the 3000t requirement
+        // cannot span a coverage gap.
         if (slot.spawnedAt && slot.diedAt === undefined) {
             slot.diedAt = Game.time;
             const natural = Game.time >= slot.spawnedAt + LIFECYCLE - 10;
             slot.complete = natural;
-            if (natural && !slot.sawEnemy && slot.observedAt
-                && slot.observedAt >= slot.spawnedAt + LIFECYCLE - MIN_OBSERVED_TAIL)
-                confirmRetreat(slot);
+            if (!natural) slot.cleanSince = null;
         }
         // Killed early: nextSpawnAt is still 1500t after spawn, so wait.
         if (Game.time < (slot.nextSpawnAt || 0)) continue;
@@ -155,6 +188,8 @@ function ensureScouts(cfg) {
             slot.diedAt = undefined;
             slot.complete = false;
             slot.observedAt = 0;
+            if (slot.cleanSince === undefined || slot.cleanSince === null)
+                slot.cleanSince = Game.time;
             saved.lastSpawn = Game.time;
             saved.scout = name;
             break; // one spawn per tick; the other slot retries next tick
@@ -216,20 +251,52 @@ function scan(cfg) {
         const creep = Game.creeps[slot.name];
         if (creep && creep.room && creep.room.name === cfg.watch) slot.observedAt = Game.time;
     }
-    // Any enemy creep in W31N52 invalidates a pending "retreat confirmed".
+    // Any enemy creep in W31N52 invalidates a pending "retreat confirmed"
+    // and restarts the 3000t clean window for BOTH slots, including a dead
+    // slot that has not respawned yet.
     if (hostiles.length) {
-        for (const slot of slots)
-            if (slot.name && Game.creeps[slot.name]) slot.sawEnemy = true;
+        for (const slot of slots) {
+            slot.sawEnemy = true;
+            slot.cleanSince = Game.creeps[slot.name] ? Game.time : null;
+        }
         saved.lastEnemyAt = Game.time;
         delete saved.enemyRetreated;
     }
-    if (Game.flags[cfg.flag]) return; // already armed; do not duplicate
     if (!hostiles.some(threatCreep)) return;
+    const missing = cfg.flags.filter(target => !Game.flags[target.name]);
+    if (!missing.length) return;
     if (Game.time - (saved.lastTrigger || -Infinity) < TRIGGER_COOLDOWN) return;
-    const result = new RoomPosition(cfg.x, cfg.y, cfg.targetRoom)
-        .createFlag(cfg.flag, COLOR_RED, COLOR_WHITE);
+    const results = [];
+    for (const target of missing) {
+        const result = new RoomPosition(target.x, target.y, target.roomName)
+            .createFlag(target.name, COLOR_RED, COLOR_WHITE);
+        results.push({name: target.name, result});
+    }
     saved.lastTrigger = Game.time;
-    saved.lastResult = result;
+    saved.lastResult = results;
+}
+
+/**
+ * 用户 2026-12-04：确认对方撤退后删除 W30N52 的两面 keeper 旗。
+ * 只删配置里的两个名字；如果同一 tick 的 scan 看到敌人，它会先清掉
+ * `enemyRetreated`，因此不会误删。
+ */
+function removeKeeperFlags(cfg) {
+    const saved = Memory.raL1Watch || (Memory.raL1Watch = {});
+    if (!saved.enemyRetreated) return;
+    const room = Game.rooms[cfg.watch];
+    if (room && room.find(FIND_HOSTILE_CREEPS).length) {
+        delete saved.enemyRetreated;
+        return;
+    }
+    const removed = [];
+    for (const target of cfg.flags) {
+        const flag = Game.flags[target.name];
+        if (!flag) continue;
+        flag.remove();
+        removed.push(target.name);
+    }
+    if (removed.length) saved.lastRetreatRemoval = {at: Game.time, removed};
 }
 
 const pro = {
@@ -240,6 +307,8 @@ const pro = {
     ensureScout: ensureScouts,
     ensureScouts,
     scan,
+    maybeConfirmRetreat,
+    removeKeeperFlags,
     exec() {
         if (Game.shard.name !== SHARD) return;
         const cfg = config();
@@ -253,6 +322,8 @@ const pro = {
         // 45-part carriers/workers. Each slot only respawns at spawn+1500.
         ensureScouts(cfg);
         if (Game.time % 5 === 0) scan(cfg);
+        maybeConfirmRetreat(cfg);
+        removeKeeperFlags(cfg);
     },
 };
 
