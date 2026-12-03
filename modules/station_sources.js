@@ -6609,9 +6609,10 @@ let pro = {
         if (lairs) return Math.max(base, Math.min(4, Math.ceil(lairs / 2)));
         // 没视野 / 拿不到 lair 数据时按 Source Keeper 数退回旧口径。
         let keepers = hostiles.filter(c => c.owner && c.owner.username == "Source Keeper").length;
-        if (keepers) return Math.max(base, Math.min(4, keepers));
+        let otherFoes = hostiles.some(c => !(c.owner && c.owner.username == "Invader"));
         // 普通外矿房的玩家/其它敌对：一只近战就够（用户 2026-12-03）。
-        return 1;
+        if (keepers == 0 && otherFoes) return 1;
+        return Math.max(base, Math.min(4, keepers));
     },
     /**
      * 该敌人贴在**哪个防守组的窝**边上（返回组号；不在任何窝的守卫半径内 → undefined）。

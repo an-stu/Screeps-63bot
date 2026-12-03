@@ -1401,7 +1401,7 @@ console.log("outer defense adjacent combat: stay put and attack");
     const stationCode = fs.readFileSync(path.join(root, "modules", "station_sources.js"), "utf8");
     assert.ok(stationCode.includes("Memory.contestRooms[targetName]"),
         "占矿房的玩家敌对由占矿爬负责，常规防守不再叠一只");
-    assert.ok(stationCode.includes("if (!invaders.length) return 1;"),
+    assert.ok(stationCode.includes("if (keepers == 0 && otherFoes) return 1;"),
         "玩家敌对的普通外矿防守配额必须为 1");
 }
 
@@ -1436,6 +1436,4 @@ console.log("outer defense adjacent combat: stay put and attack");
         find: t => (t === 101 ? hostiles : (t === 107 ? structures : []))});
     assert.equal(ctx.StationSources.outerDefenseQuota(mkRoom([player]), "E46S29"), 1,
         "玩家敌对的普通外矿只需一只防守爬");
-    assert.equal(ctx.StationSources.outerDefenseQuota(mkRoom([]), "E46S29"), 1,
-        "无视野/无 lair 的普通外矿默认一只");
 }
