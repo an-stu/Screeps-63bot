@@ -1,0 +1,559 @@
+{
+  "name": "outer-compare-rosmarin",
+  "description": "63bot vs Rosmarin-Bot: RCL7 home, two 2-source outer rooms",
+  "seed": 7,
+  "ticks": 10000,
+  "cpu": {
+    "limit": 100,
+    "bucket": 10000
+  },
+  "deterministic_random": true,
+  "always_visible": true,
+  "rooms": [
+    {
+      "name": "W5N8",
+      "terrain": {
+        "kind": "flat"
+      },
+      "sources": {
+        "positions": [
+          [
+            10,
+            10
+          ],
+          [
+            40,
+            40
+          ]
+        ]
+      },
+      "controller": {
+        "level": 7,
+        "pos": [
+          25,
+          25
+        ]
+      },
+      "structures": [
+        {
+          "type": "container",
+          "pos": [
+            11,
+            10
+          ]
+        },
+        {
+          "type": "container",
+          "pos": [
+            10,
+            11
+          ]
+        },
+        {
+          "type": "container",
+          "pos": [
+            41,
+            40
+          ]
+        },
+        {
+          "type": "container",
+          "pos": [
+            40,
+            41
+          ]
+        },
+        {
+          "type": "spawn",
+          "pos": [
+            24,
+            24
+          ],
+          "energy": 300
+        },
+        {
+          "type": "storage",
+          "pos": [
+            21,
+            21
+          ],
+          "store": {
+            "energy": 300000
+          }
+        },
+        {
+          "type": "terminal",
+          "pos": [
+            22,
+            21
+          ],
+          "store": {
+            "energy": 100000
+          }
+        },
+        {
+          "type": "container",
+          "pos": [
+            26,
+            25
+          ]
+        },
+        {
+          "type": "extension",
+          "pos": [
+            2,
+            30
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            3,
+            30
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            4,
+            30
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            5,
+            30
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            6,
+            30
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            7,
+            30
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            8,
+            30
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            2,
+            31
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            3,
+            31
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            4,
+            31
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            5,
+            31
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            6,
+            31
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            7,
+            31
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            8,
+            31
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            2,
+            32
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            3,
+            32
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            4,
+            32
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            5,
+            32
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            6,
+            32
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            7,
+            32
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            8,
+            32
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            2,
+            33
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            3,
+            33
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            4,
+            33
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            5,
+            33
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            6,
+            33
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            7,
+            33
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            8,
+            33
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            2,
+            34
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            3,
+            34
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            4,
+            34
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            5,
+            34
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            6,
+            34
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            7,
+            34
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            8,
+            34
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            2,
+            35
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            3,
+            35
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            4,
+            35
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            5,
+            35
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            6,
+            35
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            7,
+            35
+          ],
+          "energy": 100
+        },
+        {
+          "type": "extension",
+          "pos": [
+            8,
+            35
+          ],
+          "energy": 100
+        }
+      ],
+      "creeps": []
+    },
+    {
+      "name": "W4N8",
+      "terrain": {
+        "kind": "flat"
+      },
+      "sources": {
+        "positions": [
+          [
+            10,
+            10
+          ],
+          [
+            40,
+            40
+          ]
+        ]
+      },
+      "controller": {
+        "level": 0,
+        "pos": [
+          25,
+          25
+        ]
+      },
+      "structures": [
+        {
+          "type": "container",
+          "pos": [
+            11,
+            10
+          ]
+        },
+        {
+          "type": "container",
+          "pos": [
+            10,
+            11
+          ]
+        },
+        {
+          "type": "container",
+          "pos": [
+            41,
+            40
+          ]
+        },
+        {
+          "type": "container",
+          "pos": [
+            40,
+            41
+          ]
+        }
+      ],
+      "creeps": []
+    },
+    {
+      "name": "W6N8",
+      "terrain": {
+        "kind": "flat"
+      },
+      "sources": {
+        "positions": [
+          [
+            10,
+            10
+          ],
+          [
+            40,
+            40
+          ]
+        ]
+      },
+      "controller": {
+        "level": 0,
+        "pos": [
+          25,
+          25
+        ]
+      },
+      "structures": [
+        {
+          "type": "container",
+          "pos": [
+            11,
+            10
+          ]
+        },
+        {
+          "type": "container",
+          "pos": [
+            10,
+            11
+          ]
+        },
+        {
+          "type": "container",
+          "pos": [
+            41,
+            40
+          ]
+        },
+        {
+          "type": "container",
+          "pos": [
+            40,
+            41
+          ]
+        }
+      ],
+      "creeps": []
+    }
+  ],
+  "asserts": [
+    {
+      "kind": "noErrors"
+    }
+  ],
+  "memory": "{\"__sim\": {\"remoteRooms\": [\"W4N8\", \"W6N8\"], \"homeRooms\": [\"W5N8\"]}, \"rooms\": {\"W5N8\": {\"mode\": \"main\"}}, \"RosmarinBot\": {\"RoomData\": {\"W5N8\": {\"mode\": \"main\", \"layout\": \"auto\", \"center\": {\"x\": 25, \"y\": 25}}}, \"OutMineData\": {\"W5N8\": {\"energy\": [\"W4N8\", \"W6N8\"], \"centerRoom\": [], \"highway\": []}}}}"
+}

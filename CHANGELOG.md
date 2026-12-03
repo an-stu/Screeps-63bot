@@ -1,3 +1,18 @@
+## v0.78.510 — 外矿补员防御性守卫 + 双方 bot 仿真对比脚手架
+
+- `trySpawnOuterHarKeeper`：外矿房刚拿视野、`StationSources.update` 还没建立
+  矿点记忆时直接 `return`。旧代码会对 undefined 执行 `delete[...]` 抛
+  TypeError，把整轮外矿 exec 打断（仿真复现；线上靠 scouter 先建记忆没炸）。
+- 新增 `sim/build-core-sim.cjs` / `sim/build-rosmarin-sim.cjs`：把 63bot
+  （按 deploy/core-modules.json，二进制模块从 API 快照解码）与 Rosmarin-Bot
+  （pnpm build 产物）分别打成 Simulation 单文件 bundle，附带只读计量
+  （外矿源消耗=采集量、主房仓储净流入、spawn 占用）。
+- `sim/compare/`：同一 RCL7 主房 + 两个 2 源外矿房场景，两套 bot 分别跑
+  `screeps-sim` 并输出 JSON 报告；结果见 `sim/compare/results/`。
+- 结论（详见对比报告）：全盘照搬 Rosmarin 外矿配置不合理——它的策略与
+  mission 池/spawn pipeline/room mode 强耦合；只宜借鉴 backlog 定编、
+  搬运动态换房、挂单上限、离线工位记忆、控制器容器优先等机制。
+
 ## v0.78.509 — 移除游戏内 dashboard（room panel + 控制台卡片）
 
 - 用户 2026-12-03：删除最近提交里的 dashboard。移除 v0.78.497~.502 加入的

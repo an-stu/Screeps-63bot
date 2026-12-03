@@ -1,0 +1,65 @@
+{
+  "scenario": "outer-compare-63bot",
+  "ticks": 10000,
+  "seconds": 11.972250625000001,
+  "ticksPerSecond": 835.2648397719288,
+  "cpu": {
+    "avg": 1.7207,
+    "p50": 2.0,
+    "p95": 3.0,
+    "p99": 4.0,
+    "overLimitTicks": 0
+  },
+  "energy": {
+    "harvested": 176420,
+    "built": 3600,
+    "control": 0,
+    "spawned": 17000
+  },
+  "creeps": {
+    "produced": 22,
+    "lost": 21,
+    "alive": 3
+  },
+  "gcl": {
+    "level": 1,
+    "progress": 0,
+    "progressTotal": 1000000
+  },
+  "rclTimeline": {
+    "7": 0
+  },
+  "memoryPeakBytes": 14194,
+  "totalErrors": 0,
+  "stateHash": "0xfb1b0930c8b87c00",
+  "profile": {
+    "snapshot": {
+      "avgMs": 0.034
+    },
+    "js": {
+      "avgMs": 1.137,
+      "parseMs": 0.072,
+      "rebuildMs": 0.082,
+      "finishMs": 0.045
+    },
+    "engine": {
+      "avgMs": 0.023
+    }
+  },
+  "asserts": [
+    {
+      "kind": "noErrors",
+      "passed": true,
+      "detail": "错误 tick 数 0"
+    }
+  ],
+  "fatalError": false,
+  "final": {
+    "tick": 10000,
+    "rcl": 7,
+    "progress": 0,
+    "creeps": 3,
+    "energyAvailable": 624,
+    "storage": 290800
+  }
+}

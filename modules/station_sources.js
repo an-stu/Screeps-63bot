@@ -4822,6 +4822,10 @@ let pro = {
             // 老 keeper 死后要等新搬运爬长大才补 ⇒ 白丢一段挖矿。
             // 与 keeper 自己那条守卫同理：**有一个在路上就够了**。
             && spawnRoom.creeps("carrier", false).filter(e => e.spawning).length == 0;
+        // 外矿房刚拿视野、还没跑过 StationSources.update（sim/旗标直连也会这样）时
+        // 没有矿点记忆；旧代码会对 undefined 执行 delete[...] 抛 TypeError，
+        // 把整轮外矿 exec 打断。
+        if (!Memory.rooms[roomName] || !Memory.rooms[roomName][StationSources.stationName]) return;
         delete Memory.rooms[roomName][StationSources.stationName]["undefined"]
 
         for (let k in Memory.rooms[roomName][StationSources.stationName])
