@@ -21,8 +21,10 @@ const DEFAULT_FLAG = "raL1_W31N55_crossShard&s3W30N50-s2W30N50_keeper_1";
 const ROLE = "raL1Watch";
 const TASK = "raL1Watch";
 const CLEAN_INTERVAL = 10;
-const SPAWN_RETRY = 50;
 const TRIGGER_COOLDOWN = 100;
+const SLOT_COUNT = 2;
+const LIFECYCLE = 1500;
+const MIN_OBSERVED_TAIL = 50;
 // 当前两只是 2026-12-03 这一次性任务孵化的（shard2 tick 78528341/78528471）。
 // 之后哨兵重新插的旗 spawnTime 会大于该值，因此不会被标成 noRespawn。
 const LEGACY_ONESHOT_TICK = 78528600;
@@ -52,30 +54,111 @@ function threatCreep(creep) {
     return !!armed;
 }
 
-function scoutAlive() {
-    return Object.values(Game.creeps).some(creep => creep.memory && creep.memory.role === ROLE);
+const spawnTickFromName = name => {
+    const match = /^raL1Watch_(\d+)/.exec(name || "");
+    return match ? Number(match[1]) : 0;
+};
+
+/**
+ * 两个固定槽位。每个槽位从上次 spawn 起 1500 tick 才允许再派：
+ *  · 被打死也停在 nextSpawnAt，绝不立刻补；
+ *  · 槽位内爬活满一个生命周期、且没有看到任何敌方爬，才确认对方撤退。
+ * 已有的单只哨兵会被收编为 slot0；slot1 立即补，之后各自 1500t 循环。
+ */
+function initSlots() {
+    const saved = Memory.raL1Watch || (Memory.raL1Watch = {});
+    if (Array.isArray(saved.slots) && saved.slots.length === SLOT_COUNT) {
+        for (const slot of saved.slots) {
+            if (slot.sawEnemy === undefined) slot.sawEnemy = true;
+            if (slot.observedAt === undefined) slot.observedAt = 0;
+            if (slot.diedAt === undefined) slot.diedAt = undefined;
+        }
+        return saved.slots;
+    }
+    const existing = Object.values(Game.creeps)
+        .filter(creep => creep.memory && creep.memory.role === ROLE)
+        .slice(0, SLOT_COUNT);
+    const slots = [];
+    for (let i = 0; i < SLOT_COUNT; i++) {
+        const creep = existing[i];
+        if (creep && creep.name) {
+            const spawnedAt = spawnTickFromName(creep.name) || Game.time;
+            slots.push({
+                name: creep.name, spawnedAt,
+                nextSpawnAt: spawnedAt + LIFECYCLE,
+                // 不知道它之前看过什么，保守地当作已经见过敌人。
+                sawEnemy: true, diedAt: undefined, complete: false, observedAt: 0,
+            });
+        } else {
+            slots.push({
+                name: null, spawnedAt: 0,
+                // 有在役哨兵时立刻补第二只；两只都从零开始时也背靠背补，
+                // 保证“两个 scouter”尽快都在岗。
+                nextSpawnAt: Game.time + ((existing.length || i === 0) ? 0 : 1),
+                sawEnemy: false, diedAt: undefined, complete: false, observedAt: 0,
+            });
+        }
+    }
+    saved.slots = slots;
+    saved.slotInitAt = Game.time;
+    return slots;
 }
 
-function ensureScout(cfg) {
-    if (scoutAlive()) return;
+function confirmRetreat(slot) {
+    const saved = Memory.raL1Watch || (Memory.raL1Watch = {});
+    saved.enemyRetreated = {at: Game.time, by: slot.name};
+    saved.retreatConfirmedAt = Game.time;
+}
+
+function ensureScouts(cfg) {
+    const saved = Memory.raL1Watch || (Memory.raL1Watch = {});
+    const slots = initSlots();
     const home = Game.rooms[cfg.home];
     if (!home || !home.my || !home.spawn || !home.spawn.length) return;
-    const spawn = home.spawn.find(item => !item.spawning);
-    if (!spawn || !spawn.spawnCreep) return;
-    const name = "raL1Watch_" + Game.time;
-    if (Game.creeps[name]) return;
-    const task = UtilsTask.taskData(TASK, "registerRaL1Watch", {
-        roomName: cfg.watch, home: cfg.home,
-    });
-    const code = spawn.spawnCreep([MOVE], name, {
-        memory: {role: ROLE, roomName: cfg.watch, tasks: [task]},
-    });
-    Memory.raL1Watch = Object.assign(Memory.raL1Watch || {}, {
-        lastAttempt: Game.time, lastCode: code,
-    });
-    if (code === OK) {
-        Memory.raL1Watch.lastSpawn = Game.time;
-        Memory.raL1Watch.scout = name;
+    for (let i = 0; i < slots.length; i++) {
+        const slot = slots[i];
+        const creep = slot.name && Game.creeps[slot.name];
+        if (creep) {
+            if (!slot.spawnedAt) slot.spawnedAt = spawnTickFromName(slot.name) || Game.time;
+            if (!slot.nextSpawnAt) slot.nextSpawnAt = slot.spawnedAt + LIFECYCLE;
+            continue;
+        }
+        // The scout is gone. If it died before its full lifecycle, it cannot
+        // confirm a retreat; only a natural 1500t life with no enemy can.
+        if (slot.spawnedAt && slot.diedAt === undefined) {
+            slot.diedAt = Game.time;
+            const natural = Game.time >= slot.spawnedAt + LIFECYCLE - 10;
+            slot.complete = natural;
+            if (natural && !slot.sawEnemy && slot.observedAt
+                && slot.observedAt >= slot.spawnedAt + LIFECYCLE - MIN_OBSERVED_TAIL)
+                confirmRetreat(slot);
+        }
+        // Killed early: nextSpawnAt is still 1500t after spawn, so wait.
+        if (Game.time < (slot.nextSpawnAt || 0)) continue;
+        const spawn = home.spawn.find(item => !item.spawning);
+        if (!spawn || !spawn.spawnCreep) continue;
+        const name = "raL1Watch_" + Game.time + "_s" + i;
+        if (Game.creeps[name]) continue;
+        const task = UtilsTask.taskData(TASK, "registerRaL1Watch", {
+            roomName: cfg.watch, home: cfg.home,
+        });
+        const code = spawn.spawnCreep([MOVE], name, {
+            memory: {role: ROLE, roomName: cfg.watch, tasks: [task]},
+        });
+        saved.lastAttempt = Game.time;
+        saved.lastCode = code;
+        if (code === OK) {
+            slot.name = name;
+            slot.spawnedAt = Game.time;
+            slot.nextSpawnAt = Game.time + LIFECYCLE;
+            slot.sawEnemy = false;
+            slot.diedAt = undefined;
+            slot.complete = false;
+            slot.observedAt = 0;
+            saved.lastSpawn = Game.time;
+            saved.scout = name;
+            break; // one spawn per tick; the other slot retries next tick
+        }
     }
 }
 
@@ -125,15 +208,28 @@ function cleanup() {
 function scan(cfg) {
     const room = Game.rooms[cfg.watch];
     if (!room) return;
+    const saved = Memory.raL1Watch || (Memory.raL1Watch = {});
+    const slots = initSlots();
+    const hostiles = room.find(FIND_HOSTILE_CREEPS).filter(creep => !creep.spawning);
+    for (const slot of slots) {
+        if (!slot.name) continue;
+        const creep = Game.creeps[slot.name];
+        if (creep && creep.room && creep.room.name === cfg.watch) slot.observedAt = Game.time;
+    }
+    // Any enemy creep in W31N52 invalidates a pending "retreat confirmed".
+    if (hostiles.length) {
+        for (const slot of slots)
+            if (slot.name && Game.creeps[slot.name]) slot.sawEnemy = true;
+        saved.lastEnemyAt = Game.time;
+        delete saved.enemyRetreated;
+    }
     if (Game.flags[cfg.flag]) return; // already armed; do not duplicate
-    const threat = room.find(FIND_HOSTILE_CREEPS).some(threatCreep);
-    if (!threat) return;
-    if (Game.time - ((Memory.raL1Watch && Memory.raL1Watch.lastTrigger) || -Infinity) < TRIGGER_COOLDOWN) return;
+    if (!hostiles.some(threatCreep)) return;
+    if (Game.time - (saved.lastTrigger || -Infinity) < TRIGGER_COOLDOWN) return;
     const result = new RoomPosition(cfg.x, cfg.y, cfg.targetRoom)
         .createFlag(cfg.flag, COLOR_RED, COLOR_WHITE);
-    Memory.raL1Watch = Object.assign(Memory.raL1Watch || {}, {
-        lastTrigger: Game.time, lastResult: result,
-    });
+    saved.lastTrigger = Game.time;
+    saved.lastResult = result;
 }
 
 const pro = {
@@ -141,7 +237,8 @@ const pro = {
     config,
     markLegacyOneShot,
     cleanup,
-    ensureScout,
+    ensureScout: ensureScouts,
+    ensureScouts,
     scan,
     exec() {
         if (Game.shard.name !== SHARD) return;
@@ -153,8 +250,8 @@ const pro = {
         }
         // Claim the single W31N51 spawn before the room economy pass: a
         // 3-tick [MOVE] scout must not wait for a one-tick gap between
-        // 45-part carriers/workers. Retry every tick; lastSpawn only on OK.
-        ensureScout(cfg);
+        // 45-part carriers/workers. Each slot only respawns at spawn+1500.
+        ensureScouts(cfg);
         if (Game.time % 5 === 0) scan(cfg);
     },
 };

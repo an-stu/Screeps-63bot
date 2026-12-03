@@ -97,12 +97,78 @@ function armed(name, owner = "zGeneral", parts = 10) {
     assert.equal(ctx.Memory.raL1Watch.lastSpawn, 201);
 }
 
-// 2. An existing scout suppresses another spawn.
+// 2. One existing scout is adopted as slot0; the second slot is filled now.
 {
-    const {mod, game, spawnCalls} = load({creeps: {scout: {memory: {role: "raL1Watch"}}}});
+    const {mod, game, spawnCalls} = load({
+        creeps: {raL1Watch_100: {name: "raL1Watch_100", memory: {role: "raL1Watch"}}},
+    });
+    mod.exec();
+    assert.equal(spawnCalls.length, 1, "two-scout policy fills the missing slot");
+    assert.equal(game.creeps.raL1Watch_100.memory.role, "raL1Watch");
+}
+
+// 2b. Two existing scouts suppress a third spawn.
+{
+    const {mod, spawnCalls} = load({
+        creeps: {
+            raL1Watch_100: {name: "raL1Watch_100", memory: {role: "raL1Watch"}},
+            raL1Watch_200: {name: "raL1Watch_200", memory: {role: "raL1Watch"}},
+        },
+    });
     mod.exec();
     assert.equal(spawnCalls.length, 0);
-    assert.equal(game.creeps.scout.memory.role, "raL1Watch");
+}
+
+// 2c. An early kill does not trigger an immediate replacement; the slot
+//     waits until spawn+1500 and cannot confirm a retreat.
+{
+    const {ctx, mod, spawnCalls} = load({time: 500});
+    ctx.Memory.raL1Watch = {slots: [
+        {name: "raL1Watch_100_s0", spawnedAt: 100, nextSpawnAt: 1600,
+            sawEnemy: false, observedAt: 1500},
+        {name: null, spawnedAt: 0, nextSpawnAt: 99999, sawEnemy: false},
+    ]};
+    mod.exec();
+    assert.equal(spawnCalls.length, 0, "killed early: no immediate replacement");
+    ctx.Game.time = 1600;
+    mod.exec();
+    assert.equal(spawnCalls.length, 1, "the slot respawns only at spawn+1500");
+    assert.equal(ctx.Memory.raL1Watch.enemyRetreated, undefined,
+        "an incomplete lifecycle cannot confirm a retreat");
+}
+
+// 2d. A full no-enemy lifecycle confirms the retreat.
+{
+    const {ctx, mod, spawnCalls} = load({time: 1600});
+    ctx.Memory.raL1Watch = {slots: [
+        {name: "raL1Watch_100_s0", spawnedAt: 100, nextSpawnAt: 1600,
+            sawEnemy: false, observedAt: 1590},
+        {name: null, spawnedAt: 0, nextSpawnAt: 99999, sawEnemy: false},
+    ]};
+    mod.exec();
+    assert.equal(ctx.Memory.raL1Watch.enemyRetreated.at, 1600);
+    assert.equal(ctx.Memory.raL1Watch.enemyRetreated.by, "raL1Watch_100_s0");
+    assert.equal(spawnCalls.length, 1);
+}
+
+// 2e. Any enemy creep seen resets a previous retreat confirmation.
+{
+    const {ctx, mod, watchRoom} = load({time: 100});
+    ctx.Memory.raL1Watch = {
+        enemyRetreated: {at: 90, by: "old"},
+        slots: [
+            {name: "raL1Watch_100_s0", spawnedAt: 100, nextSpawnAt: 1600,
+                sawEnemy: false, observedAt: 100},
+            {name: null, spawnedAt: 0, nextSpawnAt: 99999, sawEnemy: false},
+        ],
+    };
+    ctx.Game.creeps.raL1Watch_100_s0 = {
+        name: "raL1Watch_100_s0", room: {name: "W31N52"}, memory: {role: "raL1Watch"},
+    };
+    watchRoom.hostiles = [armed("transport_1", "someone", 0)];
+    mod.exec();
+    assert.equal(ctx.Memory.raL1Watch.enemyRetreated, undefined);
+    assert.equal(ctx.Memory.raL1Watch.slots[0].sawEnemy, true);
 }
 
 // 3. A hydralisk in W31N52 creates the keeper flag at W30N52 (3,18), once.

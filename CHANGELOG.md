@@ -1,3 +1,22 @@
+## v0.78.528 — 两个视野哨按 1500t 槽位再生；完整生命周期无敌人确认撤退
+
+- 用户 2026-12-04：两个 scouter 隔 1500t 再生；被打死也不要立刻派；
+  直到确保整个 scouter 生命周期没看到敌方爬，才确认对方撤退。
+- `strategy_raL1Watch` 改为两个固定槽位：
+  - 每槽 `nextSpawnAt = spawnedAt + 1500`；被打死也停在原定时器，绝不立刻补；
+  - 已有单只哨兵收编为 slot0（保守标记 sawEnemy=true），slot1 立即补；
+    两只都从零开始时也背靠背补满两个槽位；
+  - 每 5 tick 扫描 W31N52；任何敌方爬都会把在役槽位标成 `sawEnemy`，
+    并清掉之前的 `enemyRetreated`；
+  - 槽位活满 1500t、末段仍在 W31N52 提供视野、且 `sawEnemy=false`，才写
+    `Memory.raL1Watch.enemyRetreated={at,by}` 确认撤退；
+  - 看到 hydralisk/武装玩家爬且没有 raL1 旗时，仍按原逻辑在 W30N52 (3,18)
+    插 `raL1_..._keeper_1`。
+- 已插的 raL1 keeper 旗/在役 raL1 不自动删除；撤退确认只写 Memory，
+  避免敌方仍在 W31N51 时误撤防御。
+- 测试：`raL1-watch` 覆盖双槽补齐、两只在役不重复、早死等 1500t、
+  早死不确认、完整生命周期确认、任意敌方爬重置确认；全量回归通过。
+
 ## v0.78.527 — 途经危险房的爬必须退出：E58S29 的爬不许穿 E57S29
 
 - 用户 2026-12-04：shard2/E57S29 invader 未清，E58S29 矿的 keeper/carrier
