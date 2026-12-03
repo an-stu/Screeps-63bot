@@ -69,11 +69,17 @@ Store.prototype.getLessResTypesExceptEnergy = function () {
         .sort((a,b)=>this[a]-this[b])
 }
 
-StructureTerminal.prototype.$send = StructureTerminal.prototype.send
-StructureTerminal.prototype.send = function (...e) {
-    if(this._send)return ERR_TIRED;
-    let code = this.$send(...e)
-    if(code==OK)this._send = true;
-    return code;
+// 幂等闸：任何原因导致本模块被再次执行（并行会话的同名重载、未来热修拼装），
+// 都不能把 `$send` 指回包装器自身 —— 否则 `send` → `$send` → `send` 无限递归
+// （2026-12-03 线上 RangeError: Maximum call stack size exceeded，crossShardSupply
+// 每 tick 崩一次，见 codeHealth.lastError）。
+if (!StructureTerminal.prototype.$send) {
+    StructureTerminal.prototype.$send = StructureTerminal.prototype.send
+    StructureTerminal.prototype.send = function (...e) {
+        if(this._send)return ERR_TIRED;
+        let code = this.$send(...e)
+        if(code==OK)this._send = true;
+        return code;
+    }
 }
 

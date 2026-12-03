@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 ## v0.78.521 — 视野哨每 tick 抢 W31N51 spawn，不再等空窗
 
 - 现场（2026-12-03 22:20）：0.78.520 已上线 `strategy_raL1Watch`，但
@@ -38,6 +39,21 @@
 - 说明：本次同步基于 `origin/main 0.78.519`；本地旧工作区里
   `station_sources/tests/sim` 的未提交改动未合入（与本次 raL1 无关），
   已保留在原工作区。
+=======
+## v0.78.520 — 修复 StructureTerminal.send 重复包装的无限递归
+
+- 线上现场（shard2，codeHealth.lastError）：`crossShardSupply` 每 tick 报
+  `RangeError: Maximum call stack size exceeded`，栈里
+  `StructureTerminal.send [as $send] (prototype_store:75:21)` 自递归。
+- 根因：`prototype_store` 的 send 包装 `$send = send; send = wrapper` 没有
+  幂等闸，模块一旦被执行两次（并行会话的重新拼装/重载都可能触发），
+  `$send` 就指回包装器自身 → send → $send → send 无限递归，terminal.send
+  完全不可用（跨片能量/资源运输全断）。
+- 修法：`if (!StructureTerminal.prototype.$send)` 幂等包装，语义与
+  `_send`（同 tick 单发）保持不变。
+- 测试：新增 `prototype-store-send-idempotent`（同 VM 连跑两遍源码仍返回
+  OK；负对照内联旧实现必须爆栈）；部署后 lastErrorTick 停止推进。
+>>>>>>> ca3b047 (fix(store): idempotent terminal.send wrapper to stop recursion (v0.78.520))
 
 ## v0.78.519 — CPU 券安全续期、外矿首车与接班按路况配体型
 
