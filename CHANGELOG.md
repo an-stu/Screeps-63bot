@@ -13,6 +13,20 @@
 - 两面 keeper 旗、确认撤退后删除两面的逻辑不变。
 - 测试：单只收编不补第二只、早死等 1500t、3000t 边界、单只确认、
   双旗删除/敌人取消删除；全量回归通过。
+## v0.78.539 — worker 不填 hive（有 carrier 时）+ 建造优先级 spawn 最高
+
+- 用户 2026-12-04 两条：
+  ① 高等级房（RCL≥6）有 ≥2 只 carrier（含孵化中）时，已载货 worker 不再去
+     填 spawn/extension —— 新增 `strategy_highLevel.hiveFillByCarriers`，挂在
+     worker 载货分支的填 hive 环节；hive 补给本来就由 carrierManager 按缺口
+     派车，worker 直接进入建造/修墙/升级，省掉往返。
+  ② 建造优先级 `station_work.buildSitePriority` 重排：spawn(0) 最高 >
+     terminal/tower/container/rampart 等(1) > road(2) > **extension(3)** >
+     lab(4)。原来 extension 与 terminal 并列最前（0），大批 ex 工地会让
+     spawn 工地干等。
+- 测试：`lowlevel-economy-priority` 3b 改为新排序（含 spawn 最远的用例）；
+  新增 `worker-hive-fill-skip`（源码闸 + 判据行为）。
+
 ## v0.78.538 — 市场全量化：shard2 与 shard3 同策略（参与全量）
 
 - 用户 2026-12-04：「参与全量」——shard2 不再走「本地矿物」轻量档，与 shard3

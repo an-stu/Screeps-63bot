@@ -64,8 +64,14 @@ let pro={
      */
     buildSitePriority(site) {
         if (!site) return 9;
-        if (site.structureType == "lab") return 3;
-        if (site.structureType == "terminal" || site.structureType == "extension") return 0;
+        // 用户 2026-12-04：建造时 **spawn 优先级最高，extension 排后面**。
+        // 原来 extension 与 terminal 并列最前（0）——大批 ex 工地时 worker 全去
+        // 铺 extension，被拆/新建的 spawn 工地干等（spawn 是产线命脉）。
+        // 现序：spawn(0) < terminal/tower/container/rampart 等(1) < road(2)
+        //       < extension(3) < lab(4)。
+        if (site.structureType == "spawn") return 0;
+        if (site.structureType == "lab") return 4;
+        if (site.structureType == "extension") return 3;
         if (site.structureType == "road") return 2;
         return 1;
     },

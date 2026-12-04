@@ -84,6 +84,15 @@ let pro = {
      * 在役的爬一律不动（岗位闸门只控数量，不控在职者干不干活），keeper /
      * 本房 carrier 这两条「主房能量循环」也**不**经过这里。
      */
+    /**
+     * 高等级房（RCL≥6）已有 ≥2 只 carrier（含孵化中）时，hive 补给交给
+     * carrier，worker 不再跑「取能 → 填 spawn/extension」的往返，直接
+     * 干自己的活（用户 2026-12-04：干活就行，别浪费时间）。
+     */
+    hiveFillByCarriers(room) {
+        if (!room || room.level < 6) return false;
+        return room.creeps("carrier", false).length >= 2;
+    },
     upgraderStarved(room) {
         if (!room || !room.my || !room.controller) return false;
         if (room.level >= 8) return false;          // RCL8 不再长，upgrader 只是维持项
@@ -438,7 +447,7 @@ let pro = {
                 // Invader 在场时，已载货 worker 也先补塔；平时才 hive > 工地 > 修墙 > 升级。
                 if (invaderThreat && towerFillTasks.length) {
                     creep.addTask(towerFillTasks.shift());
-                } else if (StationHive.HiveNeedToFill(room)) {
+                } else if (StationHive.HiveNeedToFill(room) && !pro.hiveFillByCarriers(room)) {
                     creep.addTask(StationHive.generatorFillHiveTask(room, creep));
                 } else if (StationWork.constructionNeedBuild(creep.mainRoom()) && !room.isDownGrade()) {
                     creep.addTask(StationWork.generatorBuildTask(creep))
