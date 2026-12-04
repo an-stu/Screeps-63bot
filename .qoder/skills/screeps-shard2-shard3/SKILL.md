@@ -144,9 +144,10 @@ description: shard2 与 shard3 的差异与注意事项。用于 63bot 改代码
 3. **opt-in 开关**：新功能如果要花大 CPU，加进 `CPU_OPT_IN_FEATURES`，并在两片分别开；不要默认开。
 4. **Memory 新键**：两片都会跑同一份代码。要么两片都写、都迁移，要么用 `Memory.x || {}` 容忍缺失。
 5. **体型/常量**：`MAX_CREEP_SIZE=50`、`CREEP_SPAWN_TIME=3`、`BODY_PART_COST` 与分片无关；但 `usesLargeEnergyKeeper()` 这类**按片改体型**的函数要检查调用方是否已经处理付不起的情况。
-6. **测试**：`for f in test/*.test.cjs; do node "$f"; done` 全绿（当前 167 个）。测试默认跑在"无分片"的桩里，**新增分片分支要自己加钉**（参考 `test/shard-cadence.test.cjs`、`market-secondary-shard.test.cjs`、`keeper-shard-sizing.test.cjs`）。
-7. **版本 + CHANGELOG**：改 `main_mount.js` 的 `version`，CHANGELOG 顶部加同名小节，`node test/changelog-integrity.test.cjs` 必过。
-8. **纯文档（如本 skill）不需要升版本**：changelog 闸门只要求"当前 version 有对应小节"，不要求文档留档。
+6. **测试**：`for f in test/*.test.cjs; do node "$f"; done` 全绿（写此条时 171 个）。测试默认跑在"无分片"的桩里，**新增分片分支要自己加钉**（参考 `test/shard-cadence.test.cjs`、`market-secondary-shard.test.cjs`、`keeper-shard-sizing.test.cjs`）。
+7. **体型用工具算，别手推**：`node scripts/screeps-tools.mjs body` 离线给出 cost / hits / 疲劳 / 孵化 tick，再用 `sim/` 的矩阵验派发与吞吐。跨片出兵（驻守、援建、RaL）的体型还要按**目标片**的 spawn 容量算，不能按出兵片。
+8. **版本 + CHANGELOG**：改 `main_mount.js` 的 `version`，CHANGELOG 顶部加同名小节，`node test/changelog-integrity.test.cjs` 必过。
+9. **纯文档（如本 skill）不需要升版本**：changelog 闸门只要求"当前 version 有对应小节"，不要求文档留档。
 
 ## 8. 部署与验证
 
@@ -154,6 +155,10 @@ description: shard2 与 shard3 的差异与注意事项。用于 63bot 改代码
 - 发布闸门（项目约定）：shard3 的 bucket 要 **> 3000**；shard2 低桶不拦截。
   - 实测现在 shard3 桶 4848、shard2 6836，都过线。
 - 部署后**两片都要回读** `Memory.codeHealth.version`，并看 `errorCount` / `lastError`（现在两片都是 null）。
+- **动手前先对齐远端**：用户会并行在其他会话提交并部署，本地 HEAD 的版本号可能**远低于**线上（本次实测本地 0.78.542 vs 线上 0.78.546，且两条历史已经分叉）。
+  - 先 `git fetch origin && git log --oneline origin/main -3`，再探一次 `codeHealth.version`；
+  - 本地有未推的提交时，用 `git rebase --onto origin/main <分叉点>` 只把**本次的提交**搬过去，不要把整条旧血脉一起 rebase（会撞 CHANGELOG/main_mount 冲突）；
+  - 动手前给本地历史打个 `backup/*` tag 兜底，不推它。
 - `Game.cpu.setShardLimits` **12 小时只能调一次**，且总和必须等于账号总额（270）。要动分配就一次想好，别反复试。
 - 断线判别：shard2 与 shard3 的 `Game.time` 差 600 万，**任何跨片超时判定只能用 `Date.now()` 毫秒**（`strategy_raL6.js` 的 `FRESH_MS = 90000` 就是为此）。
 
