@@ -843,7 +843,6 @@ let pro = {
      */
     rescueIdleUpgraders(room) {
         if (!room.controller) return;
-        if (pro.nukeUpgradePaused(room)) return;
         for (let creep of room.creeps("upgrader")) {
             if (creep.spawning || !creep.ticksToLive) continue;
             // 任务栈必须是真数组才动它：老记忆/残缺对象上宁可不补，也不能凭空造一条
@@ -878,21 +877,6 @@ let pro = {
             return e.ticksToLive > e.body.length * 3 + UPGRADER_REPLACE_PRESPAWN;
         }).length;
     },
-    /**
-     * 核弹在途（用户 2026-12-04）：升级暂停，能量留给修墙。
-     *
-     * W31N51 实测：本地收入 ~20/tick，升级满载吃 ~25-30/tick；不停的话
-     * 库存 ~11 万只够 ~4k tick，修墙工在中心 rampart 到 10M 前就断粮。
-     * 控制器降级计时实测 RCL6 = 120,000，核弹窗口 ~49.4k tick，全程暂停
-     * 也不会降级；仍留一道续命阀：计时 < 15,000 时放行（任意升级进度即重置）。
-     */
-    nukeUpgradePaused(room) {
-        if (!room || typeof room.find !== "function" || typeof FIND_NUKES === "undefined") return false;
-        let nukes = room.find(FIND_NUKES) || [];
-        if (!nukes.length) return false;
-        let ctrl = room.controller;
-        return !(ctrl && ctrl.ticksToDowngrade !== undefined && ctrl.ticksToDowngrade < 15000);
-    },
     isSpawnBlockedByEnergyStock(room) {
         if (!room.storage) return false;
         const floor = Math.max(0, (room.level - 3.5) * 10000);
@@ -901,8 +885,6 @@ let pro = {
         return stock < floor && !(downgrade !== undefined && downgrade < UPGRADER_LOW_STOCK_DOWNGRADE_TICKS);
     },
     spawnUpgrader(room) {
-        // 核弹在途：不孵化新 upgrader（能量让给修墙；见 nukeUpgradePaused）。
-        if (pro.nukeUpgradePaused(room)) return;
         let sm = room.memory[pro.stationName];
         // 先救「在位的爬」再做孵化决策：这道闸门只该管「要不要再派一只」。
         pro.rescueIdleUpgraders(room);
@@ -1013,11 +995,9 @@ let pro = {
     },
     stationName: "stationUpgrade",
     generatorUpgradeTask(room) {
-        if (pro.nukeUpgradePaused(room)) return [];
         return [UtilsTask.task(room.controller, "upgrade", "registerStationUpgrade")]
     },
     generatorUpgradeKeeperTask(room) {
-        if (pro.nukeUpgradePaused(room)) return [];
         return [UtilsTask.task(room.controller, "upgradeKeeper", "registerStationUpgrade")]
     },
     exec(room) {
@@ -1047,8 +1027,6 @@ let pro = {
         const room=Game.rooms[name];
         const station=rm?.[pro.stationName];
         if (!room || !station) return [];
-        // 核弹在途：不再往升级容器/link 送能量（修墙优先）。
-        if (pro.nukeUpgradePaused(room)) return [];
         room.used ||= {};
         const container=Game.getObjectById(station[STRUCTURE_CONTAINER]);
         // 容器是缓冲：与 controller link 并行，不要等 link 完全空才补。

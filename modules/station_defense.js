@@ -428,6 +428,14 @@ let pro = {
         return !!(specialDefense(room) && imminentNuke(room));
     },
     /**
+     * 核弹在途（任意房）：修墙/保命优先于「先救 upgrader」的生长规则。
+     * 2026-12-04 死锁教训：升级暂停 → upgrader 0 → upgraderStarved 把
+     * 修墙 worker 的孵化也挡住，整房无人可孵。
+     */
+    nukeRepairActive(room) {
+        return !!(room && roomNukes(room).length);
+    },
+    /**
      * 核弹落地前撤离：特殊房里所有 creep（含守军）在最后 NUKE_EVAC_LEAD
      * tick 走到最近的相邻房间等待；落地后核弹对象消失、自动恢复任务。
      */

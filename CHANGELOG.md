@@ -13,6 +13,22 @@
 - 两面 keeper 旗、确认撤退后删除两面的逻辑不变。
 - 测试：单只收编不补第二只、早死等 1500t、3000t 边界、单只确认、
   双旗删除/敌人取消删除；全量回归通过。
+## v0.78.536 — 撤销核弹期升级暂停：修了它引发的「整房不孵化」死锁
+
+- 用户 2026-12-04：「shard2/W31N51 卡了？怎么不 spawn upgrader 和 worker」。
+  现场：tick 78,559,144 时 worker 0 / upgrader 0 / spawn 空转；中心 rampart
+  停在 4.86M（上一只 worker 死亡后无人补员），两面环墙衰减 ~2.4 万。
+- 死锁链条：v.535 的「核弹期升级暂停」→ upgrader 归零 →
+  `upgraderStarved`（RCL<8 且 0 upgrader 时不许派修墙工）→ 修墙 worker
+  也孵不出来 → 全房无新爬。与 2026-12-03 警戒期那次自锁同一形态。
+- 修法：
+  1. **撤销** `station_upgrade.nukeUpgradePaused` 及五处闸门（升级恢复常规
+     下发）——storage 当时已涨到 18.9 万，既有 25k 升级孵化闸足以自平衡；
+  2. `station_defense.nukeRepairActive(room)`：核弹在途 = 修墙保命优先，
+     加入 `upgraderStarved` 的例外（与警戒期例外并列）。
+- 测试：upgrader-first-spawn 例外钉更新；nuке-defense ⑤ 改为「升级不得再挂
+  核弹暂停 + nukeRepairActive 行为」；upgrade-container-buffer 去 stub。
+
 ## v0.78.535 — 核弹期暂停升级：能量全让给修墙
 
 - 用户 2026-12-04：「正常修，除非实在来不及，你计算一下」——能量账：

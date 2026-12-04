@@ -257,7 +257,10 @@ let pro = {
                 // 警戒期 upgrader 补给本来就被 civilianSpawnPaused 暂停，再要求
                 // 「有 upgrader 才派修墙工」就是自锁（用户 2026-12-03：W31N51
                 // 被打后 0 worker 修墙、塔也断粮）。
-                || (StationDefense.safeZoneActive && StationDefense.safeZoneActive(room)))) {
+                || (StationDefense.safeZoneActive && StationDefense.safeZoneActive(room))
+                // 核弹在途同理（2026-12-04 第二次自锁：核弹期暂停升级 →
+                // upgrader 归零 → worker 也孵不出来；修墙保命优先）。
+                || (StationDefense.nukeRepairActive && StationDefense.nukeRepairActive(room)))) {
             // 修墙是后台的「无限下沉」：RCL6 的修墙 worker 体型（33 部件 / 2,200 能量）
             // 会把 2,300 的 hive 一次抽到 100，并占住 spawn 99 tick。所以
             // 「本房一只 upgrader 都没有」时先不派它（见 `upgraderStarved` 的实测）。
