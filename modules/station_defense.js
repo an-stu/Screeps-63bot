@@ -105,8 +105,9 @@ function nukeBlastRampartPositions(room, nukes) {
     let out = [];
     if (!room || typeof room.lookForAt !== "function" || !nukes || !nukes.length) return out;
     let important = {};
-    // 塔不镀（用户 2026-12-04：不值得）——塔重建仅 5,000 能量，而抗一发核弹
-    // 的 rampart 要 5M hits（5 万能量）且撑完自己归零；10 倍以上的亏本买卖。
+    // 核弹抗伤不包含塔（用户 2026-12-04 确认：不划算）——塔重建仅 5,000 能量，
+    // 而抗一发核弹的 rampart 要 5M hits（5 万能量）且撑完自己归零。
+    // 注意：常规镀金（rampartCover）仍保留塔 —— 那是防御价值，不是核弹保险。
     for (let t of [STRUCTURE_SPAWN, STRUCTURE_TERMINAL, STRUCTURE_STORAGE,
         STRUCTURE_POWER_SPAWN, STRUCTURE_FACTORY, STRUCTURE_NUKER, STRUCTURE_LAB]) {
         important[t] = true;
@@ -768,8 +769,9 @@ let pro = {
             if (created) return;
         }
         // 8级后开始给东西上镀金
-        // 用户 2026-12-04：塔不镀（重建 5,000 能量 vs 29M 维护目标 29 万能量）。
-        let rampartCover = [STRUCTURE_SPAWN, STRUCTURE_TERMINAL, STRUCTURE_STORAGE, STRUCTURE_POWER_SPAWN, STRUCTURE_FACTORY, STRUCTURE_NUKER, STRUCTURE_LAB]
+        // 塔保留在镀金清单里（用户 2026-12-04：塔在 rampart 下能持续输出，
+        // 战时防拆价值高，不需要为省维护费牺牲）。只有「核弹补墙清单」去掉塔。
+        let rampartCover = [STRUCTURE_SPAWN, STRUCTURE_TERMINAL, STRUCTURE_STORAGE, STRUCTURE_TOWER, STRUCTURE_POWER_SPAWN, STRUCTURE_FACTORY, STRUCTURE_NUKER, STRUCTURE_LAB]
         let coverMap = {}
         for (let i = 0; i < rampartCover.length; i++) { coverMap[rampartCover[i]] = i + 1; }
         if (room.level >= 7) {

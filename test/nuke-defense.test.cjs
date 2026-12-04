@@ -297,6 +297,9 @@ function makeCreep(ctx, room, x, y, role = "worker") {
     // 常规镀金：force 参数必须传 true（本房有工地也要给覆盖建筑补 rampart）
     assert.ok(/createWallOrRampart\(e\.pos, STRUCTURE_RAMPART, true\)/.test(src),
         "cover 镀金必须 force=true（不被 hasConSite 挡住）");
+    // 塔保留在常规镀金清单（用户 2026-12-04：塔可以打人，别删）
+    assert.ok(/let rampartCover = \[STRUCTURE_SPAWN, STRUCTURE_TERMINAL, STRUCTURE_STORAGE, STRUCTURE_TOWER,/.test(src),
+        "rampartCover 必须保留 STRUCTURE_TOWER");
     assert.ok(/nukeBlastRampartPositions\(room, nukes\)/.test(src), "update() 必须调用落点扫描");
 }
 

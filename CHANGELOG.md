@@ -13,6 +13,19 @@
 - 两面 keeper 旗、确认撤退后删除两面的逻辑不变。
 - 测试：单只收编不补第二只、早死等 1500t、3000t 边界、单只确认、
   双旗删除/敌人取消删除；全量回归通过。
+## v0.78.542 — 恢复 rampartCover 里的塔（.541 改过头了）
+
+- 用户 2026-12-04：「rampartCover 保留啊，可以打人的，不需要节省，你别随便改，
+  我都没让你删」——.541 把 STRUCTURE_TOWER 从 **两处** 都删了，其中
+  `rampartCover`（RCL≥7 常规镀金）不该删：塔在 rampart 下能持续输出，
+  战时防拆价值高，不为省维护费牺牲。
+- 现状态：
+  · `rampartCover`：恢复含塔（spawn/terminal/storage/**tower**/powerSpawn/
+    factory/nuker/lab）；
+  · `nukeBlastRampartPositions`（核弹 5x5 抗伤补墙）：仍不含塔 —— 那是
+    纯粹的一次性抗伤保险，比重建塔贵 10 倍，用户已确认不划算。
+- 测试：nuke-defense ⑧ 增加「rampartCover 必须含 STRUCTURE_TOWER」钉。
+
 ## v0.78.541 — 塔不镀 rampart（算账后移除）
 
 - 用户 2026-12-04：「tower 就算了，不值得吧？计算一下」——账：
