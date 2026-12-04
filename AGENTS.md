@@ -5,3 +5,8 @@
 其中的检查后修复约定同样适用于定时巡检；明确只读的请求和授权范围限制仍然有效。
 
 设计 Creep 体型、强化、负重或检验道路配比时，先用本地 `node scripts/screeps-tools.mjs body` 算静态参数，再用模拟器验证实际派发与吞吐。核弹或 PvP 跨房线索可按需用 `node scripts/screeps-tools.mjs alerts` 扫描，必须以针对房间的 MCP 快照或回放核实，空结果不代表安全。这不扩大任何定时巡检的范围。调用方式见 [Screeps-Tools 接入说明](external/Screeps-Tools/README.md)。
+
+涉及分片判断（改代码会不会拖垮 20 CPU 的 shard3、配置该写哪一片、为什么某功能在 shard2 不生效）
+时，再读分片技能：[screeps-shard2-shard3](.qoder/skills/screeps-shard2-shard3/SKILL.md)。
+shard3 是成熟基地（14 房全 RCL8、20 CPU），shard2 是主要发育方向（10 房 RCL6~7、250 CPU）；
+代码部署是全局的，两片同时生效。

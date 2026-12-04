@@ -99,4 +99,7 @@ description: Screeps-63bot 项目开发与线上运维指南。用于修改 modu
 
 - Screeps 官方文档：https://docs.screeps.com/creeps.html、game-loop.html、simultaneous-actions.html、api/#Constants、api/#InterShardMemory、api/#StructurePortal
 - 官方硬事实与快速 probe：`.qoder/skills/screeps-game-facts/SKILL.md`
+- **分片差异与注意事项**：`.qoder/skills/screeps-shard2-shard3/SKILL.md`
+  （shard3 = 成熟基地 14 房全 RCL8 / 20 CPU；shard2 = 主要发育方向 10 房 RCL6~7 / 250 CPU；
+  代码部署全局生效，改动要按 20 CPU 的 shard3 验收）
 - 工作区规则：`/mnt/d/Codes/Screeps/AGENTS.md`
