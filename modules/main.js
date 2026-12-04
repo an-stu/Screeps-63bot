@@ -99,6 +99,13 @@ let pro = {
             cpuProfile.commands = Game.cpu.getUsed() - phaseStart;
             phaseStart = Game.cpu.getUsed();
         }
+        // 本地 NPC 车队 salvage 的派发放在经济 pass **之前**：economy 的 spawn
+        // 会把这个 tick 的孵化名额全部占满（spawnFailure 粘滞），排在后面的
+        // scouter/搬运工永远抢不到窗口（2026-12-04 E30S30 实测）。它只在
+        // watch 配置且窗口内才行动，平时零开销。
+        if (global.StrategyNpcConvoy && typeof StrategyNpcConvoy.execLocal === "function") {
+            HelperError.catchError(() => StrategyNpcConvoy.execLocal(), "npcConvoyLocal");
+        }
         if (cpuProfile) {
             cpuProfile.roomDetails = {};
             HelperError.runEachProfiled(objects.rooms, room => ManagerRooms.exec(room), room => room.name, cpuProfile.roomDetails);
@@ -117,7 +124,6 @@ let pro = {
         if (global.StrategyNpcConvoy && typeof StrategyNpcConvoy.execScoutWatch === "function") {
             HelperError.catchError(() => StrategyNpcConvoy.execScoutWatch(), "npcConvoyScout");
         }
-        // 看到 NPC 批次 → 自动向 shard3 投递回收任务（E40S30 跨 shard 回收）。
         if (global.StrategyNpcConvoy && typeof StrategyNpcConvoy.execSalvageIntel === "function") {
             HelperError.catchError(() => StrategyNpcConvoy.execSalvageIntel(), "npcConvoyIntel");
         }

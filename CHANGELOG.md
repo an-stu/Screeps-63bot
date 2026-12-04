@@ -1,3 +1,54 @@
+## v0.78.553 — 本地 salvage 修正：任务顺序 / 跨房 maxRooms / 不 boost（含 .551/.552）
+
+- E30S30 车队回收实跑踩到几处（.551/.552 为中间修复版本，一并记录）：
+  - .551：派发挪到经济 pass **之前**（economy 会占满本 tick 的 spawn 名额，
+    spawnFailure 粘滞把排在后面的派发全吞掉）；允许无视野时按 Memory 里
+    预置的 op 出发（爬一到目标房自带视野）。
+  - .552：op 匹配容差（deathTick ±100 保留已派单位，避免视野到达时重置）。
+  - .553：① 孵化不再带 boost 任务链 —— boost 任务在栈顶（LIFO）先执行，
+    卡在实验室环节时搬运工停在主房不出发（实测 cap 仍 1,250 未强化）；
+    ② `moveTo(跨房 RoomPosition)` 默认 `maxRooms:1` → ERR_NO_PATH 原地不动，
+    统一 `maxRooms:16`；③ 两只已卡住的爬用 console 裁剪任务栈后恢复。
+- 实测确认：cargo `ticksToLive` 就是 ageTime 倒计时（到期 tick ≈78,572,509）；
+  贴身期间搬运工 hits 5000 满血 —— 护送队确实不攻击无攻击性的爬。
+
+## v0.78.550 — scouter 孵化前清 spawnFailure 粘滞标记
+
+- E30S30 常驻 scouter 实测一直不出：`E34S29.spawnFailure` 被同 tick 更早的
+  失败尝试置真（economy pass 在前面），`StrategyScouter` 的 trySpawn 被静默
+  吞掉。孵化前显式 `spawnRoom.spawnFailure = false`（与 npcConvoy 的
+  execScoutWatch 同一写法）。
+
+## v0.78.549 — 修复 StrategyScouter 远程旗标派不出 scouter
+
+- `strategy_scouter` 调 `StationHive.getClosestSpawnRoom(room, 1)`：该函数
+  `while (level >= minLevel)` 且 minLevel 默认 4，level=1 时循环一次都不执行
+  ⇒ 非己方房的 `moveto` 旗标永远选不到出兵房、永远不派 scouter（以前只在
+  自家房用过所以没暴露；E30S30 常驻视野需求第一次踩到）。
+- 改为默认档 `getClosestSpawnRoom(room)`（7 → 逐级降到 4，按路线距离选最近的
+  自给房），E30S30 现在会从 E34S29 派出 1-MOVE scouter 维持视野。
+
+## v0.78.548 — npcConvoy 本地 salvage：同 shard 抢 NPC 车队到期货（E30S30→E34S29）
+
+- 用户 2026-12-04 指正：不该用 pillage，机器人已有专用 NPC 车队代码
+  （`strategy_npcConvoy` 的 salvage 链路，其 `salvageField` 注记也证实：
+  护送队不会主动攻击没有攻击性的爬，scout 贴身 22+ tick 无伤）。
+  撤回 .547 的 pillage 改动（墓碑目标/holdUntil 一并还原）。
+- `strategy_npcConvoy` 新增**同 shard 本地 salvage**（不跨洞、不依赖 observer）：
+  - `Memory.npcConvoyLocalWatch = [{room,home}]` 配置观察房 → 有视野
+    （moveto scouter）时扫描系统车队（`creep<hex>_N` + system 账号）：
+    按 `ticksToLive` 得 `deathTick`，到期前 `travel+350` 派 HAULER
+    （25C/25M，能强化则 XKH2O 5,000 容量）去目标房；
+  - `npcConvoySalvageLocal` 任务：死亡前按 slot **贴身**（salvagePark 安全路径）
+    跟着自己的 cargo，到期抢墓碑/掉落 → 回家卸 terminal/storage → 窗口内
+    反复往返，窗口结束回收；
+  - 允许场内有无武装外来者（其他玩家的搬运工打不了我们），只对武装敌对
+    与房主/塔保持规避（沿用 salvageField）。
+- 顺手修复潜在 ReferenceError：`convoyGroup` 引用的 `SYSTEM_USERNAME` 在仓库
+  中从未定义（此前各入口都被 feature 开关挡住没执行到）；现在用
+  username "Screeps" + id `59ce491bd1d0df62f816a8e6` 双重识别。
+- 测试：`npc-convoy-local-salvage`（本地任务分支/贴身先后/窗口/系统账号识别）。
+
 ## v0.78.546 — 干矿不空派车，未验证的 Invader 小队不送兵
 
 - 普通外矿有视野、容器与矿点掉落确实为空，且该矿没有在岗、在途或本 tick 已接受的 keeper 时，暂不占 Spawn 派空车。工地、路线维护照常；看到货或接班矿工后下一次派发自动恢复，黑房与 Source Keeper 房沿用各自策略。
