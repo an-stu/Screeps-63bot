@@ -14,6 +14,12 @@ const legacyFirstCar = args.includes('--legacy-first-car');
 const upgradeGuard = args.includes('--upgrade-guard');
 const roadCase = args.includes('--road-case');
 const bootstrapCase = args.includes('--bootstrap-case');
+const bootstrapEconomy = args.includes('--bootstrap-economy');
+const bootstrapSwamp = args.includes('--bootstrap-swamp');
+const bootstrapStorageX = Number(args.find(a=>a.startsWith('--bootstrap-storage-x='))?.split('=')[1] || 10);
+const bootstrapContainerEnergy = Number(args.find(a=>a.startsWith('--bootstrap-stock='))?.split('=')[1] || 2000);
+if (!Number.isInteger(bootstrapStorageX) || bootstrapStorageX<6 || bootstrapStorageX>40) throw new Error('Use --bootstrap-storage-x=6..40');
+if (!Number.isInteger(bootstrapContainerEnergy) || bootstrapContainerEnergy<0 || bootstrapContainerEnergy>2000) throw new Error('Use --bootstrap-stock=0..2000');
 const accessible = bootstrapCase || args.includes('--accessible-extensions');
 const selectedCase = args.find(a=>a.startsWith('--case='))?.split('=')[1];
 const firstCar = args.find(a=>a.startsWith('--first-car='))?.split('=')[1].split(',').map(Number);
@@ -84,7 +90,13 @@ bundle = bundle.replace(anchor, String.raw`
             StationHive.trySpawn=function(room,target,body,role,tasks,ops) {
                 // Controlled cold-start test: the fixture already supplies the home roster.
                 // Use the real carrier spawn, do not let unrelated discretionary spawns change the budget.
-                if(role!=='outerHarvestEnergyCarrier') return null;
+                if(role!=='outerHarvestEnergyCarrier') {
+                    // A long case restores normal replacement and spawn competition after
+                    // the explicit cold-start window, rather than freezing the seed roster.
+                    if (Memory.__sim.bootstrapEconomy && Game.time>=250)
+                        return realSpawn.call(this,room,target,body,role,tasks,ops);
+                    return null;
+                }
                 var r=realSpawn.call(this,room,target,body,role,tasks,ops);
                 if(r) {
                     var cost=body.reduce((x,p)=>x+BODYPART_COST[p],0);
@@ -127,6 +139,21 @@ bundle = bundle.replace(anchor, String.raw`
                 if (cached?.length&&!remote.find(FIND_HOSTILE_CREEPS).length&&!StationSources.outerRetreatCheck(remote.name))
                     StationSources.trySpawnOuterHarCarrier(remote.name,home);
                 if (data.roadComplete===true&&audit.first.routeComplete===undefined) audit.first.routeComplete=Game.time;
+                // Bounded, fixture-only snapshot of route geometry. An unfinished path
+                // with zero sites can be a placement/completion policy mismatch.
+                if (cached?.length&&Game.time%600===0) {
+                    var gaps=[];
+                    var routeTiles=new Set(cached.map(p=>p.roomName+':'+p.x+':'+p.y));
+                    for (var p of cached) {
+                        var r=Game.rooms[p.roomName];
+                        if(!r||p.x===0||p.x===49||p.y===0||p.y===49||StationSources.outerRoadContainerTile(r,p.x,p.y)) continue;
+                        if(r.lookForAt(LOOK_STRUCTURES,p.x,p.y).some(o=>o.structureType===STRUCTURE_ROAD)) continue;
+                        var sites=r.lookForAt(LOOK_CONSTRUCTION_SITES,p.x,p.y).filter(o=>o.structureType===STRUCTURE_ROAD).length;
+                        var bypass=p.roomName===home.name&&StationSources.outerRoadSkipsHomeShortcut(r,p,routeTiles);
+                        gaps.push({room:p.roomName,x:p.x,y:p.y,sites,bypass,blueprintBlocked:StationSources.roadBlockedByBlueprint(p)});
+                    }
+                    audit.roadDiagnostics={t:Game.time,length:cached.length,gaps,roadComplete:data.roadComplete||false};
+                }
             }
         }
     }
@@ -176,9 +203,10 @@ function makeHome(level,boot) {
         pos:accessible?[2+2*(i%10),28+2*Math.floor(i/10)]:[2+i%10,28+Math.floor(i/10)],
         energy:boot?Math.max(0,Math.min(50,hiveEnergy-300-i*50)):level===6?50:200});
     const spawns=[[24,24],...(level===8?[[22,24],[23,24]]:[])].map(pos=>({type:'spawn',pos,energy:300}));
-    return {name:HOME,terrain:{kind:'flat'},controller:{level,pos:[25,25]},sources:{positions:[[10,10],[39,38]]},
+    const terrain=boot&&bootstrapSwamp ? {kind:'rows',rows:Array(50).fill('.'.repeat(14)+'~'.repeat(6)+'.'.repeat(30))} : {kind:'flat'};
+    return {name:HOME,terrain,controller:{level,pos:[25,25]},sources:{positions:[[10,10],[39,38]]},
         mineral:{pos:[40,5],mineral_type:'U'},
-        structures:[...spawns,...ex,{type:'storage',pos:boot?[10,24]:[21,21],store:{energy:250000}},{type:'terminal',pos:[22,21],store:{energy:50000}},
+        structures:[...spawns,...ex,{type:'storage',pos:boot?[bootstrapStorageX,24]:[21,21],store:{energy:250000}},{type:'terminal',pos:[22,21],store:{energy:50000}},
             ...[[10,11],[39,39],[24,26]].map(pos=>({type:'container',pos,store:{energy:1000}}))],
         creeps:[{name:'seedMiner0',pos:[10,11],body:body(6,1,3)}, {name:'seedMiner1',pos:[39,39],body:body(6,1,3)},
             {name:'seedHauler',pos:[21,22],body:body(0,26,13)}, {name:'seedUpgrader',pos:[24,27],body:body(8,4,4)}]};
@@ -195,14 +223,14 @@ function buildScenario(kind,level) {
         remoteRoom.structures.push(...[[10,36],[33,39],[30,16],[10,11]].map(pos=>({type:'keeperLair',pos})));
     } else remoteRoom.controller={level:0,pos:[25,25],mine:false};
     if (boot) {
-        remoteRoom.structures[0].store={energy:2000};
+        remoteRoom.structures[0].store={energy:bootstrapContainerEnergy};
         remoteRoom.creeps=[{name:'seedOuterMiner',pos:[42,24],body:body(6,1,3)}];
     }
     const rooms=[makeHome(level,boot),...(kind==='home'?[]:[remoteRoom])];
-    if (boot&&ticks>1500) for(const room of rooms) for(const creep of room.creeps) creep.ttl=ticks+1;
+    if (boot&&ticks>1500&&!bootstrapEconomy) for(const room of rooms) for(const creep of room.creeps) creep.ttl=ticks+1;
     const remotes=kind==='home'?[]:[remote];
     return {name:kind+'-'+level,ticks:boot?1300:2300,seed:7,always_visible:true,deterministic_random:true,cpu:{limit:100,bucket:10000},rooms,
-        memory:JSON.stringify({__sim:{audit:true,bootstrapCase:boot,homeRooms:[HOME],remoteRooms:remotes,harFlags:remotes.map(n=>({name:'har_'+HOME+'_'+n,roomName:n,memory:{spawnRoom:HOME}}))}}),
+        memory:JSON.stringify({__sim:{audit:true,bootstrapCase:boot,bootstrapEconomy,homeRooms:[HOME],remoteRooms:remotes,harFlags:remotes.map(n=>({name:'har_'+HOME+'_'+n,roomName:n,memory:{spawnRoom:HOME}}))}}),
         asserts:[{kind:'noErrors'}]};
 }
 const scenarios = roadCase ? [{...require('../compare/scenario-core.json'),ticks:3000}]
@@ -222,10 +250,11 @@ for(const scenario of selected) {
     if(run.status!==0||!report.ticks) process.exitCode=1;
     const audit=mem.__audit, sample=audit?.samples||[];
     const select=x=>Object.fromEntries(Object.entries(x||{}).map(([k,v])=>[k,Number((v.sum/v.samples).toFixed(3))]));
-    console.log(JSON.stringify({revision,moduleChanges,name:scenario.name,batch,storageGuard,legacyMove,legacyFirstCar,upgradeGuard,firstCar,accessible,exit:run.status,engineError:run.error?.message,ticks:report.ticks,errors:report.totalErrors,
+    console.log(JSON.stringify({revision,moduleChanges,name:scenario.name,batch,storageGuard,legacyMove,legacyFirstCar,upgradeGuard,firstCar,accessible,bootstrapEconomy,bootstrapSwamp,bootstrapStorageX,bootstrapContainerEnergy,exit:run.status,engineError:run.error?.message,ticks:report.ticks,errors:report.totalErrors,
         cpu:report.cpu,first:audit?.first,capacities:audit?.capacity,last:sample.at(-1),observations:sample.filter(x=>x.t%400===0),
         remoteHarvest:mem.__simMetrics?.harvested,homeInflows:mem.__simMetrics?.inflow,spawnTicks:mem.__simMetrics?.spawnTicks,
         outerDelivery:audit?.outerDelivery||0,outerSpawns:audit?.outerSpawns,
+        roadDiagnostics:audit?.roadDiagnostics,
         profile:select(mem.cpuModuleTelemetry?.phases),roles:select(mem.cpuModuleTelemetry?.roles),
         caughtBotErrors:mem.codeHealth?.errorCount||0,healthError:mem.codeHealth?.lastError?.slice(0,220)}));
 }

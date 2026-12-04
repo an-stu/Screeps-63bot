@@ -613,6 +613,30 @@ function runScout(ctx, creep, task) {
         "the defender must not wait for the scout to return");
 }
 
+// Stable hold decisions do not recompute every dispatch. A materially changed
+// enemy or room capacity gets a fresh plan immediately, without weakening hold.
+{
+    const world=load();
+    const {ctx}=world;
+    const {home,room,roomName}=pairWorld(world);
+    let selections=0;
+    ctx.OuterInvaderPlan.choose=()=>{selections++;return null;};
+    const tick=()=>ctx.OuterInvaderDefense.dispatch(roomName,home,room,()=>[]);
+    tick();
+    for(let i=0;i<8;i++) {nextTick(ctx);tick();}
+    assert.equal(selections,1,"unchanged confirmed hold must not keep recomputing its body");
+    room.getHostileCreeps()[0].profile.hp-=200;
+    nextTick(ctx);tick();
+    assert.equal(selections,2,"a weaker enemy can receive a new plan immediately");
+    home.energyCapacityAvailable+=50;
+    home.getEnergyCapacityAvailable=()=>home.energyCapacityAvailable;
+    nextTick(ctx);tick();
+    assert.equal(selections,3,"capacity change must invalidate the hold");
+    nextTick(ctx,40);tick();
+    assert.equal(selections,4,"stable hold is refreshed on the intel cadence");
+    assert.equal(world.spawnCalls.length,0);
+}
+
 // No vision: dispatch can retry from still-valid memory intel and spawn a
 // defender without waiting for the repeatedly-dying scout.
 {

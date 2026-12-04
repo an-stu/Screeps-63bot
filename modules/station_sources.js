@@ -3410,6 +3410,23 @@ let pro = {
         if (typeof room.createConstructionSite == "function")
             room.createConstructionSite(x, y, STRUCTURE_CONTAINER);
     },
+    /** Home shortcut beside the existing/planned roads: do not create a parallel road. */
+    outerRoadSkipsHomeShortcut(room, p, routeTiles) {
+        if(pro.blueprintWalkableSet(room).has(p.x + ":" + p.y)) return false;
+        let nearOtherRoad=false;
+        for(let dx=-1; dx<=1; dx++) for(let dy=-1; dy<=1; dy++) {
+            if(dx===0&&dy===0) continue;
+            const x=p.x+dx,y=p.y+dy;
+            const hasRoad=room.lookForAt(LOOK_STRUCTURES,x,y).some(s=>s.structureType===STRUCTURE_ROAD)
+                || room.lookForAt(LOOK_CONSTRUCTION_SITES,x,y).some(s=>s.structureType===STRUCTURE_ROAD);
+            if (!hasRoad) continue;
+            // The cache's own road/site is part of the corridor, not a reason
+            // to suppress the next tile (v0.78.543 E51S26 regression).
+            if(routeTiles.has(p.roomName+":"+x+":"+y)) return false;
+            nearOtherRoad=true;
+        }
+        return nearOtherRoad;
+    },
     placeOuterRoadSites(data, spawnRoom) {
         if (data.roadSiteBuildTick && Game.time - data.roadSiteBuildTick < OUTER_ROAD_SITE_REFRESH) return;
         data.roadSiteBuildTick = Game.time;
@@ -3457,31 +3474,7 @@ let pro = {
             if (roomSites[p.roomName] >= OUTER_ROAD_SITE_ROOM_LIMIT) break;
             // E41S29 现场：E43S29 的外矿路线在主房走了一条未铺的
             // (22,12)/(21,12) 捷径，而主房内部路网在相邻行已有完整道路。
-            // 主房里非蓝图路点如果已经紧邻**主房自己的**道路，不要额外再立工地。
-            //
-            // 但「紧邻」不能连**本路线自己的路/工地**一起算：路线是按顺序一批批
-            // 铺的，先立的那格会让下一格「旁边有路」，于是走廊中间被永久跳过，
-            // 留下一格空洞 —— 实测 shard2 E51S26 的 (22,8)/(25,8)/(12,19) 就是
-            // 这么来的，三条外矿路线（E52S26 + E51S27 两个矿）因此一直
-            // roadComplete=false。判据收紧成：旁边有路、且**没有一条属于本路线**
-            // 时才跳过。
-            if (p.roomName === spawnRoom.name) {
-                const plannedHome = pro.blueprintWalkableSet(room);
-                if (!plannedHome.has(p.x + ":" + p.y)) {
-                    let nearRouteRoad = false, nearOtherRoad = false;
-                    for (const [dx,dy] of [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]]) {
-                        const x = p.x + dx, y = p.y + dy;
-                        const hasRoad = room.lookForAt(LOOK_STRUCTURES,x,y)
-                            .some(s => s.structureType === STRUCTURE_ROAD)
-                            || room.lookForAt(LOOK_CONSTRUCTION_SITES,x,y)
-                            .some(s => s.structureType === STRUCTURE_ROAD);
-                        if (!hasRoad) continue;
-                        if (routeTiles.has(p.roomName + ":" + x + ":" + y)) nearRouteRoad = true;
-                        else nearOtherRoad = true;
-                    }
-                    if (nearOtherRoad && !nearRouteRoad) continue;
-                }
-            }
+            if (p.roomName === spawnRoom.name && pro.outerRoadSkipsHomeShortcut(room,p,routeTiles)) continue;
             const structures = room.lookForAt(LOOK_STRUCTURES,p.x,p.y);
             if (!pro.outerRoadCanShareTile(structures) || structures.some(s=>s.structureType===STRUCTURE_ROAD)) continue;
             if (room.lookForAt(LOOK_CONSTRUCTION_SITES, p.x, p.y).length) continue;
@@ -4637,6 +4630,8 @@ let pro = {
         data.roadCompleteTick = Game.time;
         let path = pro.getOuterRoadPath(data);
         if (!path || !path.length) { data.roadComplete = false; return false; }
+        const homeName=data.pathOriginRoom || path[path.length-1].roomName;
+        let routeTiles;
         for (let p of path) {
             // 房间边界格（x/y=0/49）在 Screeps 里不能放任何建筑，永远不可能有路。
             // 不跳过它们 complete 永远为假：实测 W34N55/W35N55 六条外矿路线每条
@@ -4675,6 +4670,14 @@ let pro = {
             // roadComplete=false，系统持续补修路爬去修一个修不了的格子。
             // 爬照常走这格空地，只是没有路；真被建筑占住时由路线校验重算。
             if (pro.roadBlockedByBlueprint(p)) continue;
+            // A missing unplanned home shortcut next to the existing road can never
+            // get a site by policy. Do not keep the car in repair mode forever. An
+            // actual site on the exact route (or a damaged road above) still counts.
+            if (p.roomName===homeName && pro.outerRoadCanShareTile(structures)
+                && !room.lookForAt(LOOK_CONSTRUCTION_SITES,p.x,p.y).some(s=>s.structureType===STRUCTURE_ROAD)) {
+                routeTiles ||= new Set(path.map(q=>q.roomName+":"+q.x+":"+q.y));
+                if(pro.outerRoadSkipsHomeShortcut(room,p,routeTiles)) continue;
+            }
             data.roadComplete = false;
             return false;
         }
@@ -5578,8 +5581,9 @@ let pro = {
         let maxPart = 50;
         let plain = pro.getOuterHarCarrierBodyConfig(budget, maxPart);
         let build = pro.getOuterHarCarrierBuildBodyConfig(budget, maxPart);
+        spawnRoom._outerPureCarryParts=plain.filter(p=>p===CARRY).length;
         let carryParts = Math.min(
-            plain.filter(p => p == CARRY).length,
+            spawnRoom._outerPureCarryParts,
             build.filter(p => p == CARRY).length);
         // 一个 CARRY 部件 = CARRY_CAPACITY(50) 能量。
         let cap = Math.min(OUTER_CARRIER_TRIP, Math.max(1, carryParts * 50));
@@ -5591,8 +5595,9 @@ let pro = {
      * 用于按「实际一只车能带多少」折算单矿点最多几只 —— 原来写死 /12，
      * RCL5 的 1,800 容量房实际是 20~24 CARRY，会把上限算大 2~3 倍。
      */
-    outerCarrierCarryParts(spawnRoom) {
+    outerCarrierCarryParts(spawnRoom, pureOnly=false) {
         let trip = pro.outerCarrierTripCapacity(spawnRoom);
+        if(pureOnly&&spawnRoom._outerPureCarryParts>0) return spawnRoom._outerPureCarryParts;
         return Math.max(1, Math.round(trip / 50));
     },
     /** 已被标记退役（recycleCreep）的搬运爬：不再计入运力/编制，避免重复退役。 */
@@ -6085,6 +6090,9 @@ let pro = {
         }
         jobs.forEach(data => {
             if (!data?.id || fleetFull() || stockRecovery && spawnRoom._outerStockRecoverySpawned) return;
+            // Accepted spawn intents may not be visible in Game.creeps yet.
+            // Let the next pass see the shipment before opening another slot on this mine.
+            if (spawnRoom._outerCarrierQueuedParts?.[data.id]>0) return;
             let pathTime = data["pathTime"];
             // 补员才需要空闲 Spawn：单 Spawn 房若先尝试本地补员，spawnFailure
             // 不能阻止已有外矿 carrier 修正其过期路径。
@@ -6181,7 +6189,9 @@ let pro = {
                 data.carryNeed=NeedCarryPartCnt;
                 data.carryNeedAt=Game.time;
                 data.carryAssigned=assignedCarry;
-                const carrierCarryParts=pro.outerCarrierCarryParts(spawnRoom);
+                // A finished road permits pure haulers. Dividing by the smaller
+                // WORK body's capacity here can split one affordable car into two.
+                const carrierCarryParts=pro.outerCarrierCarryParts(spawnRoom,data.roadComplete===true);
                 const mineCarCap=Math.max(1,Math.ceil(NeedCarryPartCnt/carrierCarryParts));
                 const gap=NeedCarryPartCnt-assignedCarry;
                 const waiting=gap>0&&assigned.size ? pro.outerMineWaitingByMine(spawnRoom,targetName,data) : 0;
@@ -6196,8 +6206,8 @@ let pro = {
                 //   d10 10C5M、d25 15C8M、d40 20C10M 即可带完；
                 // 拉满 29C15M 只是更长 spawn（132t vs 45~90t），会挤占主房 spawn。
                 // 车队数量仍由 CARRY 缺口决定；只有需要多车/长距离时才自然用大车。
-                const carrierTargetCarry = Math.max(1,
-                    Math.ceil(NeedCarryPartCnt / Math.max(1, mineCarCap) * 1.1));
+                const share=NeedCarryPartCnt/mineCarCap;
+                const carrierTargetCarry = Math.max(1, Math.ceil(Math.min(share,gap)*1.1));
                 let maxPart = 50
                 // 出兵预算按**当前可用能量**算，而不是 hive 满容量。
                 //

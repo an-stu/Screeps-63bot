@@ -18,7 +18,12 @@ const demandBody = srcSrc.match(/\n {4}outerCarrierDemand\(home,data\) \{[\s\S]*
 const needKnownBody = srcSrc.match(/\n {4}outerCarrierNeedKnown\(data\) \{[\s\S]*?\n {4}\},/);
 const boundPartsBody = srcSrc.match(/\n {4}outerCarrierBoundParts\(home, data, except, includeQueued=true\) \{[\s\S]*?\n {4}\},/);
 const noteQueuedBody = srcSrc.match(/\n {4}noteOuterCarrierQueued\(home,\s*data,\s*body\) \{[\s\S]*?\n {4}\},/);
-assert.ok(coversBody && needKnownBody && boundPartsBody && noteQueuedBody,
+const plainBodyBody = srcSrc.match(/\n {4}getOuterHarCarrierBodyConfig\(energy, maxPart, targetCarry\) \{[\s\S]*?\n {4}\},/);
+const buildBodyBody = srcSrc.match(/\n {4}getOuterHarCarrierBuildBodyConfig\(energy, maxPart\) \{[\s\S]*?\n {4}\},/);
+const tripCapacityBody = srcSrc.match(/\n {4}outerCarrierTripCapacity\(spawnRoom\) \{[\s\S]*?\n {4}\},/);
+const carryPartsBody = srcSrc.match(/\n {4}outerCarrierCarryParts\(spawnRoom, pureOnly=false\) \{[\s\S]*?\n {4}\},/);
+assert.ok(coversBody && needKnownBody && boundPartsBody && noteQueuedBody
+    && plainBodyBody && buildBodyBody && tripCapacityBody && carryPartsBody,
     "outer-carrier spawn dependencies must exist");
 
 // ── Source guard: the spawn pass has no automatic recycle branch. ──────────
@@ -52,7 +57,10 @@ function makeHarness(opts) {
         _: { values: o => Object.values(o || {}) },
         WORK: "work", CARRY: "carry", MOVE: "move",
         RESOURCE_ENERGY: "energy",
-        BODYPART_COST: { "plain-body-marker": 0, "build-body-marker": 0 },
+        BODYPART_COST: {
+            "plain-body-marker": 0, "build-body-marker": 0,
+            carry: 50, move: 50, work: 100,
+        },
         HARVEST_POWER: 2, SOURCE_REGEN_TICKS: 300, OUTER_CARRIER_PRESPAWN: 100,
         OUTER_ROAD_BUILDER_CNT: 2,
         STRUCTURE_CONTAINER: "container", STRUCTURE_ROAD: "road",
@@ -81,7 +89,10 @@ function makeHarness(opts) {
     for (const mine of mines) {
         stationSources[mine.id] = {
             id: mine.id, x: mine.x, y: mine.y, container: mine.container,
-            pathTime: mine.pathTime, carryCreeps: registered
+            pathTime: mine.pathTime,
+            roadComplete: mine.roadComplete ?? opts.roadComplete ?? false,
+            roadPathStr: (mine.roadComplete ?? opts.roadComplete) ? "cached-route" : undefined,
+            carryCreeps: registered
                 .filter(c => c.headTask && c.headTask()?.id === mine.id).map(c => c.id),
         };
         if (mine.sourceVisible !== false) {
@@ -97,13 +108,13 @@ function makeHarness(opts) {
     }
     harness.Memory.rooms.W26N59 = { stationSources, __outerWhy: "" };
     const spawnRoom = {
-        name: "W26N58", my: true, level: 8,
+        name: "W26N58", my: true, level: opts.level ?? 8,
         storage: { id: "st" },
-        spawn: [{ spawning: null, isActive: () => true }],
+        spawn: Array.from({ length: opts.spawnCount || 1 }, () => ({ spawning: null, isActive: () => true })),
         source: [{ id: "a" }, { id: "b" }],
-        getEnergyAvailable: () => 6000,
-        getEnergyCapacityAvailable: () => 12900,
-        energyAvailable: 6000,
+        getEnergyAvailable: () => opts.spawnAvail ?? 6000,
+        getEnergyCapacityAvailable: () => opts.energyCapacity ?? 12900,
+        energyAvailable: opts.spawnAvail ?? 6000,
         creeps: role => {
             if (role === "harvestEnergyKeeper") return [{}, {}];  // 本房 keeper 满员
             if (role === "outerHarvestEnergyCarrier") return fleet;
@@ -114,10 +125,17 @@ function makeHarness(opts) {
     Array.prototype.head = function () { return this.length ? this[0] : undefined; };
     vm.runInNewContext(
         "Array.prototype.head = function(){ return this.length ? this[0] : undefined; };"
-        + "var OUTER_CARRIER_PRESPAWN = 100; var pro = {"
+        + "var OUTER_CARRIER_PRESPAWN = 100; var OUTER_CARRIER_TRIP = 1650; var pro = {"
+        + plainBodyBody[0] + buildBodyBody[0] + tripCapacityBody[0] + carryPartsBody[0]
         + budgetBody[0] + coversBody[0] + needKnownBody[0] + demandBody[0] + boundPartsBody[0] + noteQueuedBody[0]
         + (opts.mutate ? opts.mutate(outBody[0]) : outBody[0]) + "\n};",
         harness, { filename: "trySpawnOuterHarCarrier.js" });
+    const realSizingHelpers = {
+        getOuterHarCarrierBodyConfig: harness.pro.getOuterHarCarrierBodyConfig,
+        getOuterHarCarrierBuildBodyConfig: harness.pro.getOuterHarCarrierBuildBodyConfig,
+        outerCarrierTripCapacity: harness.pro.outerCarrierTripCapacity,
+        outerCarrierCarryParts: harness.pro.outerCarrierCarryParts,
+    };
     Object.assign(harness.pro, {
         stationName: "stationSources",
         ensureOuterRoadPath: () => null,
@@ -134,16 +152,17 @@ function makeHarness(opts) {
         getOuterHarCarrierBodyConfig: () => PLAIN,
         getOuterHarCarrierBuildBodyConfig: () => BUILD,
         generatorOuterHarCarryTask: data => [{ id: data.id }],
-        outerRoadComplete: () => false,          // 路「未完成」（衰减带）
+        outerRoadComplete: data => data.roadComplete === true,
         outerRoadSiteCount: data => opts.siteCntByMine
             ? (opts.siteCntByMine[data.id] ?? 0)
             : opts.siteCnt,                    // 工地数由高到低各用例给定
         getHarvesterBodyConfig: () => new Array(10).fill("work"),
     });
+    if (opts.realSizing) Object.assign(harness.pro, realSizingHelpers);
     harness.StationSources = harness.pro;
     harness.global.StrategyHighLevel = {
         upgraderStarved: () => false,
-        spawnTickBudget: () => 6000,
+        spawnTickBudget: () => opts.spawnAvail ?? 6000,
     };
     harness.__fleet = fleet;
     harness.__byId = byId;
@@ -159,6 +178,11 @@ function makeCarrier(id, work, ttl, carry = 32, mineId = "src1") {
         headTask: () => ({ roomName: "W26N59", id: mineId }),
         getPartCnt: p => (p === "work" ? work : p === "carry" ? carry : 0),
     };
+}
+
+function bodyCounts(body) {
+    return Object.fromEntries(["carry", "move", "work"].map(part =>
+        [part, body.filter(type => type === part).length]));
 }
 
 /** Empty pure carrier; tracks any retirement task requested by the spawn pass. */
@@ -227,6 +251,63 @@ function makeIdleCarrier(id, ttl) {
     const h = makeHarness({ siteCnt: 0, registered: [makeCarrier("plain1", 0, 1000)] });
     h.pro.trySpawnOuterHarCarrier("W26N59", h.__spawnRoom);
     assert.deepEqual(h.__spawned, [], "ceil(needed CARRY / standard body CARRY) is one here");
+}
+
+// A paved RCL6 lane uses the 30C pure-hauler cap, not the smaller 27C WORK
+// body cap. Need 28C total with 1C already assigned leaves a 27C gap; sizing
+// that gap plus margin produces one 30C15M body rather than two smaller bodies.
+{
+    const h = makeHarness({
+        realSizing: true, roadComplete: true, level: 6,
+        energyCapacity: 2300, spawnAvail: 2300, pathTime: 70, energy: 2000,
+        registered: [makeCarrier("tiny", 0, 1000, 1)],
+    });
+    h.pro.outerMineWaitingByMine = () => 2000;
+    const data = h.Memory.rooms.W26N59.stationSources.src1;
+    assert.equal(h.pro.outerCarrierDemand(h.__spawnRoom, data).carryParts, 28,
+        "the RCL6 scenario has a 28-CARRY total demand");
+    h.pro.trySpawnOuterHarCarrier("W26N59", h.__spawnRoom);
+    assert.equal(h.__spawned.length, 1, "the remaining paved-road gap fits one hauler");
+    assert.deepEqual(bodyCounts(h.__spawned[0].body), { carry: 30, move: 15, work: 0 },
+        "one planned pure hauler covers the 27C gap instead of splitting at the 27C WORK cap");
+}
+
+// With a real backlog, an oversized existing fleet may get one overlap, but
+// its body is sized from the uncovered gap (5C), not its even share of need.
+{
+    const h = makeHarness({
+        realSizing: true, roadComplete: true, level: 6,
+        energyCapacity: 2300, spawnAvail: 2300, pathTime: 175, energy: 2000,
+        registered: [
+            makeCarrier("large1", 0, 1000, 40),
+            makeCarrier("large2", 0, 1000, 25),
+        ],
+    });
+    h.pro.outerMineWaitingByMine = () => 2000;
+    const data = h.Memory.rooms.W26N59.stationSources.src1;
+    assert.equal(h.pro.outerCarrierDemand(h.__spawnRoom, data).carryParts, 70,
+        "the scenario has 70C total demand");
+    h.pro.trySpawnOuterHarCarrier("W26N59", h.__spawnRoom);
+    assert.equal(h.__spawned.length, 1, "real backlog permits a single overlap");
+    assert.deepEqual(bodyCounts(h.__spawned[0].body), { carry: 6, move: 3, work: 0 },
+        "the overlap body follows the 5C uncovered gap, not the 23C even share");
+}
+
+// Accepted current-tick CARRY coverage must suppress a second dispatch for
+// the same mine even when another Spawn is free. Use a real body so queued-part
+// accounting is nonzero (the marker bodies above intentionally carry nothing).
+{
+    const h = makeHarness({
+        realSizing: true, roadComplete: true, spawnCount: 2, spawnSlots: 2,
+        pathTime: 50, energy: 0,
+    });
+    h.pro.trySpawnOuterHarCarrier("W26N59", h.__spawnRoom);
+    assert.equal(h.__spawned.length, 1, "first invocation accepts one CARRY body");
+    assert.ok(h.__spawned[0].body.filter(part => part === "carry").length > 0,
+        "queued coverage has actual CARRY parts");
+    h.pro.trySpawnOuterHarCarrier("W26N59", h.__spawnRoom);
+    assert.equal(h.__spawned.length, 1,
+        "queued same-mine coverage blocks a duplicate on the second free Spawn");
 }
 
 // Expiring coverage is excluded once: two durable trucks leave one real replacement gap.

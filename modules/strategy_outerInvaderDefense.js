@@ -4,7 +4,7 @@ const MAX_HISTORY = 40;
 const INTEL_REFRESH = 40;
 const SCOUT_WAIT = 220;
 const FIGHT_MARGIN = 35;
-const BODY_POLICY_VERSION = "plain-1to1-melee-budget";
+const BODY_POLICY_VERSION = "plain-1to1-melee-budget-v2";
 // 一次「没接触到敌人就过期」的进攻可以重试一次；再失败说明路线/敌情不适合
 // 继续填兵，停止，避免无限送防守爬。
 const MAX_UNCONFIRMED_RETRIES = 1;
@@ -221,17 +221,22 @@ function dispatch(name, home, room, makeTasks) {
     if (!live.some(dangerous)) return handled;
     // Choose once per stable encounter/capacity, and do not respawn a lost wave.
     const cap = home.getEnergyCapacityAvailable?.() ?? home.energyCapacityAvailable;
-    const signature = home.name + "|" + cap + "|" + intel.signature + "|" + BODY_POLICY_VERSION;
+    const vitality=live.map(u=>[u.id,Math.ceil(u.hp/100),u.attack,u.ranged,u.heal].join(":")).join(",");
+    const signature = home.name + "|" + cap + "|" + intel.signature + "|" + vitality + "|" + BODY_POLICY_VERSION;
     // Draft the retry but only commit its slot and attempt after a defender
     // actually spawns. An idle scout or busy spawn must not use the retry.
     const retryOf = retry ? op.id : null;
     if (retry) op = {id:name + ":" + Game.time, roster:[...op.roster], until, names:[],
         attempt:(op.attempt || 1) + 1};
-    // plan=null 的旧 choice 可能是升级前算的（例如 E42S29 的 boosted hybrid
-    // 当时没有可用方案）；即使 signature 不变也要重新选型，否则永远 handled。
-    if (!op.names.length && (!op.choice || op.choice.signature !== signature || !op.choice.plan)) {
+    // Old null choices have no current signature/timestamp and are refreshed.
+    // A current unviable wave does not need a full body search every tick;
+    // changed capacity or enemy profile still invalidates it immediately.
+    const previous=op.choice;
+    const refreshHold=previous && !previous.plan
+        && (!Number.isFinite(previous.evaluatedAt)||Game.time-previous.evaluatedAt>=INTEL_REFRESH);
+    if (!op.names.length && (!previous || previous.signature !== signature || refreshHold)) {
         const plan = OuterInvaderPlan.choose(live, cap);
-        op.choice = {signature, plan,
+        op.choice = {signature, plan, evaluatedAt:Game.time,
             travel:plan ? travelTicks(home,name,data)*(plan.meleeBudget?.travelFactor||1) : 0, rated:live};
         const row = report(op);
         if (row) row.plan = plan?.key ?? "hold";

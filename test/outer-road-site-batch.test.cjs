@@ -25,6 +25,7 @@ function extractConst(name) {
 }
 
 const methodSrc = [
+    "outerRoadSkipsHomeShortcut(room, p, routeTiles) {",
     "placeOuterRoadSites(data, spawnRoom) {",
     "outerRoadSiteCount(data, visibleOnly=false) {",
 ].map(header => extractMethod(source, header));

@@ -65,6 +65,7 @@ function makeHarness(text, route, {roads = [], blueprintTiles = []} = {}) {
     };
     context.global = context;
     const methodSrc = [
+        "outerRoadSkipsHomeShortcut(room, p, routeTiles) {",
         "placeOuterRoadSites(data, spawnRoom) {",
         "outerRoadSiteCount(data, visibleOnly=false) {",
     ].map(header => extractMethod(text, header));
@@ -134,9 +135,9 @@ const row = (y, from, to) => Array.from({length: to - from + 1}, (_, i) => ({roo
 // Negative control: restoring the old "any adjacent road suppresses" rule must
 // make ① and ② fail, i.e. these assertions really pin the fix.
 {
-    const old = source.replace("if (nearOtherRoad && !nearRouteRoad) continue;",
-        "if (nearOtherRoad || nearRouteRoad) continue;");
-    assert.notEqual(old, source, "negative control must actually patch the new rule");
+    const old = source.replace('if(routeTiles.has(p.roomName+":"+x+":"+y)) return false;',
+        'if(routeTiles.has(p.roomName+":"+x+":"+y)) return true;');
+    assert.ok(old !== source, "negative control must actually patch the new rule");
     const one = makeHarness(old, row(8, 20, 30), {roads: [[24, 8], [26, 8]]});
     assert.ok(!one.place().includes("HOME:25:8"),
         "old rule must reproduce the permanent gap");

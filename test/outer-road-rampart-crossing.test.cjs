@@ -30,6 +30,7 @@ const methods = [
     "blueprintWalkableSet(room) {",
     "getOuterRoadPath(data) {",
     "ensureOuterRoadContainerSite(data, spawnRoom) {",
+    "outerRoadSkipsHomeShortcut(room, p, routeTiles) {",
     "placeOuterRoadSites(data, spawnRoom) {",
     "outerRoadSiteCount(data, visibleOnly=false) {",
     "cleanupOuterRoadSites(data, spawnRoom) {",
@@ -141,6 +142,21 @@ assert.equal(pro.outerRoadComplete(completionData, true), false,
 structures.push({structureType: "road", pos: rampartTile, hits: 5000, hitsMax: 5000});
 assert.equal(pro.outerRoadComplete(completionData, true), true,
     "the rampart crossing becomes complete once its road is built");
+
+// The placement policy will not make a parallel road beside the existing
+// home road. This intentional gap may not pin the repair carrier forever.
+{
+    const shortcut=point(22,7,homeName);
+    const route={id:"shortcut",roomName:"E49S19",pathOriginRoom:homeName,roadPathStr:encodePath([shortcut])};
+    assert.equal(pro.placeOuterRoadSites(route,{name:homeName}),0,"keep avoiding duplicate home roads");
+    assert.equal(pro.outerRoadComplete(route,true),true,"an intentionally unbuilt shortcut is not a repair backlog");
+    home.createConstructionSite(shortcut.x,shortcut.y,"road");
+    assert.equal(pro.outerRoadComplete(route,true),false,"an actual site on the route still needs completing");
+    sites.at(-1).remove();
+    structures.push({structureType:"road",pos:shortcut,hits:200,hitsMax:5000});
+    assert.equal(pro.outerRoadComplete(route,true),false,"a damaged road on the route still needs repair");
+    structures.pop();
+}
 
 // Public ramparts are walkable for everyone; private hostile ones still block.
 {

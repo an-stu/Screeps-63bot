@@ -43,6 +43,7 @@ function makeHarness(text, {structures = [], blockedTiles = []} = {}) {
     const context = {
         STRUCTURE_ROAD: "road",
         LOOK_STRUCTURES: "structures",
+        LOOK_CONSTRUCTION_SITES: "sites",
         OUTER_ROAD_KEEP_HITS: 0.5,
         blocked,
         Game: {time: 500, rooms: {HOME: room}},
@@ -56,6 +57,8 @@ function makeHarness(text, {structures = [], blockedTiles = []} = {}) {
         + "getOuterRoadPath(data) { return data.path; },\n"
         + "outerRoadContainerTile() { return false; },\n"
         + "outerRoadSourceContainerTileSet() { return new Set(); },\n"
+        + "outerRoadCanShareTile() { return true; },\n"
+        + "outerRoadSkipsHomeShortcut() { return false; },\n"
         + "roadBlockedByBlueprint(p) { return blocked.has(p.x + \":\" + p.y); }\n"
         + "};", context, {filename: "outer-road-blueprint-blocked.vm.js"});
     return {pro: context.pro, context};
