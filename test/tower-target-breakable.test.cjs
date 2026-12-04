@@ -321,4 +321,20 @@ Array.prototype.minBy = function (fn) {
     assert.deepEqual(Array.from(attacked.healed), [injured.id], "tower healing remains higher priority than combat");
 }
 
+// ── 14. 粘滞集火（用户 2026-12-04）：能破防就集火打死，不许每 tick 换目标 ──
+{
+    // A、B 威胁相同；首帧先打血少的 A；之后 B 掉得更多，但塔必须继续打 A，
+    // 直到 A 死（这里用三帧 hits 变化验证不会再排到 B）。
+    const A = hostile({id: "stickyA", hits: 900, hitsMax: 5000, attack: 2, owner: "Invader", x: 41, y: 39});
+    const B = hostile({id: "stickyB", hits: 1200, hitsMax: 5000, attack: 2, owner: "Invader", x: 42, y: 39});
+    const frames = runTower({towers: 2, towerDamage: 600, hostiles: [A, B], frames: [
+        {tick: 100000, hits: {stickyA: 900, stickyB: 1200}},
+        {tick: 100001, hits: {stickyA: 700, stickyB: 300}},
+        {tick: 100002, hits: {stickyA: 500, stickyB: 100}},
+    ]});
+    assert.deepEqual(Array.from(frames[0]), ["stickyA", "stickyA"], "首帧按「威胁相同选残血」打 A");
+    assert.deepEqual(Array.from(frames[1]), ["stickyA", "stickyA"], "B 变得更残也必须继续集火 A（能破防）");
+    assert.deepEqual(Array.from(frames[2]), ["stickyA", "stickyA"], "持续集火，不重新排序");
+}
+
 console.log("tower target breakable checks passed");

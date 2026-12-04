@@ -185,9 +185,20 @@ let pro={
             if (!holdFire && healer) {
                 focus = healer;
             } else if (!holdFire && hostiles.length) {
-                // 没有（可击穿的）奶妈：先打「正在伤害我们」的那只，威胁相同时先补刀残血的。
-                focus = hostiles.filter(canBreak)
-                    .sort((a, b) => (threatOf(b) - threatOf(a)) || (a.hits - b.hits)).head();
+                // 用户 2026-12-04（投到正常房，如 E41S29）：打 Invader 不许每 tick
+                // 换目标 —— 上一 tick 集火的目标还活着、仍打得到、且「能破防」
+                // （或全是 Invader 需要持续消耗）就一直集火到死，不重新排序。
+                const sticky = !strictW31TowerWindow && lastAttackCreepMap[room.name]
+                    && hostiles.find(h => h.id === lastAttackCreepMap[room.name].id);
+                if (sticky && towerDmgOn(sticky) > 0
+                    && (canBreak(sticky)
+                        || hostiles.every(c => c.owner && c.owner.username == "Invader"))) {
+                    focus = sticky;
+                } else {
+                    // 没有（可击穿的）奶妈：先打「正在伤害我们」的那只，威胁相同时先补刀残血的。
+                    focus = hostiles.filter(canBreak)
+                        .sort((a, b) => (threatOf(b) - threatOf(a)) || (a.hits - b.hits)).head();
+                }
                 if (!focus) {
                     // 全目标都打不穿：
                     // · NPC 治疗免费可预测 ⇒ 停火省电；
