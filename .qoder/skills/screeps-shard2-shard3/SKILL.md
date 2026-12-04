@@ -198,3 +198,4 @@ Memory.__probe={limit:Game.cpu.limit,tick:Game.cpu.tickLimit,limits:Game.cpu.sha
 ## 11. 更新记录
 
 - **2026-12-04 初版**：确立 CPU 250/20、shard2 10 房 RCL6~7 无 RCL8、GCL25 剩 1 房名额、shard2 combat/deposits/powerBank/GCLRoom/autoPlanner 默认关、跨片配置归属、部署全局生效等事实。后续每次排查/改动若发现新差异，直接追加到对应小节并在本节记一行。
+- **2026-12-04 二次**：按线上 v0.78.546 对齐（测试数 171、`scripts/screeps-tools.mjs body` 体型工具）；补「动手前先对齐远端」的并行会话流程（本次实测本地 0.78.542 / 线上 0.78.546 且历史已分叉）。
