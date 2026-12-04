@@ -1,3 +1,19 @@
+## v0.78.544 — 蓝图占位格不再把外矿路线永久判成「未完成」
+
+- 续 v0.78.543 的现场排查：E51S26 的第三个缺口 (12,19) 不是被 nearRoad 规则
+  跳过的，而是**蓝图占位** —— `structMap.spawn` 的第 3 个 spawn 正好落在
+  (12,19)，而房间是 RCL7（只允许 2 个 spawn）。
+- `placeOuterRoadSites` 按设计不往蓝图占位格铺路（会把规划建筑堵死），但
+  `outerRoadComplete` 仍把这种格子算成缺口：两条 E51S27 矿点路线因此**永远**
+  `roadComplete=false`，系统持续补 WORK 型修路爬去修一个修不了的格子
+  （实测 tick 78563444 两个矿点的 roadSiteBuildTick 一直在跑、却一个工地都立不出来）。
+- 修法：`outerRoadComplete` 跳过 `roadBlockedByBlueprint(p)` 的路点（与边界格、
+  容器格同一类「这格不可能有路」的豁免）。爬照常走这格空地；等蓝图建筑真的
+  盖上去，由路线校验重算绕开。
+- 测试：新增 `test/outer-road-blueprint-blocked.test.cjs`（占位格算完工 / 普通缺格
+  仍判未完成 / 烂路仍判未完成 / 边界格不变 / 负对照：去掉豁免必须复现永久未完成），
+  外矿路全量回归通过。
+
 ## v0.78.543 — 主房外矿走廊不再被自己的路「挤掉」一格
 
 - 用户 2026-12-04：shard2/E51S26 的 road 有部分缺失。

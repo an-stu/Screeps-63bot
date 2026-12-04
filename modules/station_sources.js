@@ -4668,6 +4668,13 @@ let pro = {
             if (road) { data.roadComplete = false; return false; }
             // 容器在上面已跳过；单独的己方 rampart 可以叠路，不能算完工。
             if (pro.outerRoadSourceContainerTileSet(room).has(p.x + ":" + p.y)) continue;
+            // 蓝图占位格（规划了非路建筑）按设计**永远铺不了路**：
+            // placeOuterRoadSites 明确跳过它，这里再把它算成缺口，整条路线就
+            // 永久「未完成」—— 实测 shard2 E51S26 (12,19) 是蓝图里的第 3 个
+            // spawn（房间 RCL7 只允许 2 个），两条 E51S27 路线因此一直
+            // roadComplete=false，系统持续补修路爬去修一个修不了的格子。
+            // 爬照常走这格空地，只是没有路；真被建筑占住时由路线校验重算。
+            if (pro.roadBlockedByBlueprint(p)) continue;
             data.roadComplete = false;
             return false;
         }
