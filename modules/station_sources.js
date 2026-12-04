@@ -3427,6 +3427,7 @@ let pro = {
         if (pro.outerRoadSiteCount(data,true)>0) return;
         const created = [];
         let roomSites = {};
+        const routeTiles = new Set(path.map(q => q.roomName + ":" + q.x + ":" + q.y));
         for (let p of path) {
             if (created.length >= OUTER_ROAD_SITE_BATCH) break;
             // 边界格不能盖路
@@ -3456,19 +3457,29 @@ let pro = {
             if (roomSites[p.roomName] >= OUTER_ROAD_SITE_ROOM_LIMIT) break;
             // E41S29 现场：E43S29 的外矿路线在主房走了一条未铺的
             // (22,12)/(21,12) 捷径，而主房内部路网在相邻行已有完整道路。
-            // 主房里非蓝图路点如果已经紧邻既有道路，不要额外再立工地。
+            // 主房里非蓝图路点如果已经紧邻**主房自己的**道路，不要额外再立工地。
+            //
+            // 但「紧邻」不能连**本路线自己的路/工地**一起算：路线是按顺序一批批
+            // 铺的，先立的那格会让下一格「旁边有路」，于是走廊中间被永久跳过，
+            // 留下一格空洞 —— 实测 shard2 E51S26 的 (22,8)/(25,8)/(12,19) 就是
+            // 这么来的，三条外矿路线（E52S26 + E51S27 两个矿）因此一直
+            // roadComplete=false。判据收紧成：旁边有路、且**没有一条属于本路线**
+            // 时才跳过。
             if (p.roomName === spawnRoom.name) {
                 const plannedHome = pro.blueprintWalkableSet(room);
                 if (!plannedHome.has(p.x + ":" + p.y)) {
-                    const nearRoad = [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]]
-                        .some(([dx,dy]) => {
-                            const x = p.x + dx, y = p.y + dy;
-                            return room.lookForAt(LOOK_STRUCTURES,x,y)
-                                .some(s => s.structureType === STRUCTURE_ROAD)
-                                || room.lookForAt(LOOK_CONSTRUCTION_SITES,x,y)
-                                .some(s => s.structureType === STRUCTURE_ROAD);
-                        });
-                    if (nearRoad) continue;
+                    let nearRouteRoad = false, nearOtherRoad = false;
+                    for (const [dx,dy] of [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]]) {
+                        const x = p.x + dx, y = p.y + dy;
+                        const hasRoad = room.lookForAt(LOOK_STRUCTURES,x,y)
+                            .some(s => s.structureType === STRUCTURE_ROAD)
+                            || room.lookForAt(LOOK_CONSTRUCTION_SITES,x,y)
+                            .some(s => s.structureType === STRUCTURE_ROAD);
+                        if (!hasRoad) continue;
+                        if (routeTiles.has(p.roomName + ":" + x + ":" + y)) nearRouteRoad = true;
+                        else nearOtherRoad = true;
+                    }
+                    if (nearOtherRoad && !nearRouteRoad) continue;
                 }
             }
             const structures = room.lookForAt(LOOK_STRUCTURES,p.x,p.y);
