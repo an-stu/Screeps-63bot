@@ -15,6 +15,7 @@ const budgetBody = srcSrc.match(/\n {4}outerCarrierSpawnBudget\(spawnRoom, spawn
 assert.ok(budgetBody, "outerCarrierSpawnBudget 必须存在");
 const coversBody = srcSrc.match(/\n {4}outerCarrierCovers\(c, pathTime\) \{[\s\S]*?\n {4}\},/);
 const demandBody = srcSrc.match(/\n {4}outerCarrierDemand\(home,data\) \{[\s\S]*?\n {4}\},/);
+const noSupplyBody = srcSrc.match(/\n {4}outerCarrierMineHasNoSupply\(home, targetName, data\) \{[\s\S]*?\n {4}\},/);
 const needKnownBody = srcSrc.match(/\n {4}outerCarrierNeedKnown\(data\) \{[\s\S]*?\n {4}\},/);
 const boundPartsBody = srcSrc.match(/\n {4}outerCarrierBoundParts\(home, data, except, includeQueued=true\) \{[\s\S]*?\n {4}\},/);
 const noteQueuedBody = srcSrc.match(/\n {4}noteOuterCarrierQueued\(home,\s*data,\s*body\) \{[\s\S]*?\n {4}\},/);
@@ -107,6 +108,7 @@ function makeHarness(opts) {
         }
     }
     harness.Memory.rooms.W26N59 = { stationSources, __outerWhy: "" };
+    if (opts.visibleMine) harness.Game.rooms.W26N59={controller:opts.keeperRoom ? undefined : {level:0}};
     const spawnRoom = {
         name: "W26N58", my: true, level: opts.level ?? 8,
         storage: { id: "st" },
@@ -116,7 +118,7 @@ function makeHarness(opts) {
         getEnergyCapacityAvailable: () => opts.energyCapacity ?? 12900,
         energyAvailable: opts.spawnAvail ?? 6000,
         creeps: role => {
-            if (role === "harvestEnergyKeeper") return [{}, {}];  // 本房 keeper 满员
+            if (role === "harvestEnergyKeeper") return [{}, {}, ...(opts.remoteKeepers||[])];  // 本房 keeper 满员
             if (role === "outerHarvestEnergyCarrier") return fleet;
             return [{}];
         },
@@ -127,7 +129,7 @@ function makeHarness(opts) {
         "Array.prototype.head = function(){ return this.length ? this[0] : undefined; };"
         + "var OUTER_CARRIER_PRESPAWN = 100; var OUTER_CARRIER_TRIP = 1650; var pro = {"
         + plainBodyBody[0] + buildBodyBody[0] + tripCapacityBody[0] + carryPartsBody[0]
-        + budgetBody[0] + coversBody[0] + needKnownBody[0] + demandBody[0] + boundPartsBody[0] + noteQueuedBody[0]
+        + budgetBody[0] + coversBody[0] + needKnownBody[0] + demandBody[0] + noSupplyBody[0] + boundPartsBody[0] + noteQueuedBody[0]
         + (opts.mutate ? opts.mutate(outBody[0]) : outBody[0]) + "\n};",
         harness, { filename: "trySpawnOuterHarCarrier.js" });
     const realSizingHelpers = {
@@ -147,7 +149,8 @@ function makeHarness(opts) {
         outerCarrierRetiring: () => false,
         outerCarrierCarryParts: () => 33,
         outerMineStarvesSpawnRoom: () => false,
-        outerMineWaitingByMine: () => 0,
+        outerMineWaitingByMine: () => opts.waiting||0,
+        outerRetreatCheck: () => false,
         outerCarrierTripCapacity: () => 1650,
         getOuterHarCarrierBodyConfig: () => PLAIN,
         getOuterHarCarrierBuildBodyConfig: () => BUILD,
@@ -183,6 +186,32 @@ function makeCarrier(id, work, ttl, carry = 32, mineId = "src1") {
 function bodyCounts(body) {
     return Object.fromEntries(["carry", "move", "work"].map(part =>
         [part, body.filter(type => type === part).length]));
+}
+
+// A genuinely empty visible source with no keeper does not consume a spawn
+// before supply starts. It may immediately serve this exact mine once cargo or
+// a valid producer exists; no timer, flags or foreign registrations required.
+{
+    const makeKeeper = (id, extra={})=>({headTask:()=>({id,roomName:"W26N59"}),
+        getActiveBodyparts:()=>6,...extra});
+    const run = (options={},queued=false)=>{
+        const h=makeHarness({visibleMine:true, roadComplete:true, siteCnt:0,...options});
+        if (queued) h.__spawnRoom._outerKeepersQueued=new Set(["src1"]);
+        h.pro.trySpawnOuterHarCarrier("W26N59",h.__spawnRoom);
+        return h;
+    };
+    assert.equal(run().__spawnAttempts.length,0,"an empty visible mine with no supplier is not dispatched");
+    assert.equal(run({siteCnt:4}).__spawnAttempts.length,0,"even a WORK truck cannot build at an empty mine with no supplier");
+    assert.equal(run({remoteKeepers:[makeKeeper("other")] }).__spawnAttempts.length,0,"another mine's keeper is not supply");
+    assert.equal(run({remoteKeepers:[makeKeeper("src1",{getActiveBodyparts:()=>0})] }).__spawnAttempts.length,0);
+    assert.equal(run({remoteKeepers:[makeKeeper("src1",{lastTask:()=>({taskName:"recycleCreep"})})]}).__spawnAttempts.length,0);
+    assert.equal(run({remoteKeepers:[makeKeeper("src1",{spawning:true,getActiveBodyparts:()=>0})]}).__spawnAttempts.length,1);
+    assert.equal(run({waiting:800}).__spawnAttempts.length,1,"saved ground cargo still gets a truck");
+    assert.equal(run({},true).__spawnAttempts.length,1,"a keeper accepted this tick isn't visible yet");
+    assert.equal(run({visibleMine:false}).__spawnAttempts.length,1,"do not mistake loss of vision for zero cargo");
+    assert.equal(run({keeperRoom:true}).__spawnAttempts.length,1,"Source Keeper policy is separate");
+    assert.equal(run({mutate:s=>s.replace('&& pro.outerCarrierMineHasNoSupply(spawnRoom,targetName,data)','&& false')})
+        .__spawnAttempts.length,1,"negative control: old logic spends a spawn on a dry mine");
 }
 
 /** Empty pure carrier; tracks any retirement task requested by the spawn pass. */

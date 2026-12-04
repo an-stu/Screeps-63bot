@@ -17,6 +17,8 @@ const dangerous = u => u && (u.a > 0 || u.r > 0);
 const hostileCreeps = room => room.getHostileCreeps?.() ?? room.find(FIND_HOSTILE_CREEPS);
 const isInvader = creep => creep.owner?.username === "Invader";
 const roomMemory = name => Memory.rooms[name] || (Memory.rooms[name] = {});
+const hasUnclearedGroup = (intel, visible) => intel?.units?.length >= 2
+    && (visible || intel.until > Game.time || intel.units.some(u => u?.until > Game.time));
 
 function history(room, intel) {
     const id = room + ":" + Game.time;
@@ -107,7 +109,7 @@ function observe(room, hostiles = hostileCreeps(room)) {
     }
     if (active || unknown) {
         const roster = invaders.map(c => c.id);
-        if (!op || roster.some(id => !op.roster.includes(id))) {
+        if (!op || roster.some(id => !op.roster.includes(id)) || (op.result === "group-hold" && units.length === 1)) {
             if (op && !op.result) finish(op, "enemy-reinforced");
             const row = history(room.name, intel);
             mem.outerInvaderOperation = {id:row.id, roster, until:intel.until, names:[], attempt:1};
@@ -189,6 +191,15 @@ function dispatch(name, home, room, makeTasks) {
     const intel = room ? observe(room) : mem.outerInvaderIntel;
     if (!room) settleAbsent(name);
     let op = mem.outerInvaderOperation;
+    // Analytic pair candidates did not survive the engine tests. Block both
+    // new and cached plans before either the retry or legacy fallback can spawn.
+    if (hasUnclearedGroup(intel, !!room)) {
+        if (op?.names?.length) finish(op, "group-hold");
+        const row = op && report(op);
+        if (row && !op.names?.length) row.plan = "hold";
+        if (needsScout(name, room)) scout(name, home);
+        return handled;
+    }
     const retry = canRetry(op, intel);
     if (!retry && needsScout(name, room)) {
         // E42S29：operation 已存在、intel 仍有效，但 choice.plan 是升级前缓存的
@@ -530,6 +541,10 @@ function run(creep,task) {
     const atMine = creep.room.name === task.roomName;
     const intel = atMine ? observe(creep.room) : Memory.rooms[task.roomName]?.outerInvaderIntel;
     if (!op || op.id !== order.id) return recycle(creep,task,true);
+    if (hasUnclearedGroup(intel, atMine)) {
+        finish(op,"group-hold");
+        return recycle(creep,task,true);
+    }
     if (atMine && (!intel || !intel.unknown && !intel.mixed && !intel.units.some(dangerous))) {
         if (StationSources.healOuterAfterInvader(creep)) return;
         return recycle(creep,task,false);

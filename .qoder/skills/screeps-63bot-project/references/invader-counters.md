@@ -115,9 +115,8 @@ Stronghold 防守会用 T2/T3（不是普通 raid 的常见档，但必须认识
 
 ## 5. 多只 / 小队
 
-- 当前 `OuterInvaderPlan.choose` 只对 **1~2 只**做选型；3 只以上直接返回 null（operation 保持 hold/撤退）。
-- 2 只未强化 pure RA 仍走旧的 `two-ranged` 保守体型 `4RA+6H+10M`（20 / 2600）；2 只带 boost 的纯 RA 不走通用 kiter，直接 hold。
-- 2 只近战/melee+healer 有固定方案；`ranged+hybrid`、`ranged+healer` 也有固定方案，但都需要在 RCL≥5 的容量下才付得起。
+- v0.78.546 起，`OuterInvaderDefense.dispatch` 与旧派发通道都不对仍有效的 **2 只及以上** NPC 小队派普通外矿防守爬；视野确认只剩一只后可以重新选型。已有缓存方案也不能绕过闸门。
+- `OuterInvaderPlan.choose` 仍保留 2 只组合的离线候选（未强化 `two-ranged`、近战配 heal、混合组合），用于复现实验。长跑没有证明双怪备选在后续波次稳定胜出，不作为现网出兵依据。
 - 线上 E48S29 的 4 只小队（3 healer + hybrid）当前正确 hold；不要用一只小 defenser 接小队。
 - 若必须清小队：优先外矿爬撤退等 TTL；或从有 lab 的高 RCL 房派 T3 强化小队。不要让普通 defenser 进入多只 3 格交集。
 
@@ -152,7 +151,7 @@ Stronghold 按 bunker 等级的 population：
    - `a>0` ⇒ melee 方案（hybrid 也进战）；
    - `a=0, r>0` ⇒ ranged kiter（HEAL≤2，MOVE≥5）；
    - `a=0, r=0, h>0` ⇒ 不派。
-4. 2 只：只有已知未强化组合有固定方案；其他 hold。
+4. 2 只：hold，不开新的普通外矿防守任务；观察确认只剩一只后重新选型。
 5. 3 只以上 / 有 healer 小队 / Heavy / Stronghold：hold，撤退等 TTL 或上 T3 小队。
 6. 任何方案都算：`hits = parts×100`、`dps = 10×RA (+30×A 若贴身)`、`heal = 12×H`，并检查 body 前部被破坏后 MOVE 是否仍足够；不满足就不能承诺“打过”。
 
@@ -169,6 +168,5 @@ Stronghold 按 bunker 等级的 population：
 待办：
 
 - [ ] 线上复验 7RA/2H/8M kiter 对 KO+GO 3RA 的实战（当前只在 E52S29 的 boosted hybrid 上验证了近战方案）。
-- [ ] 2 只纯 RA 的最小化方案（当前仍是旧的 4RA/6H/10M 保守体型）。
-- [ ] 2 只带 boost 纯 RA 的小队方案；当前有意 hold。
+- [ ] 2 只纯 RA（包括强化组合）的离线引擎验证；在验证前保持 hold。
 - [ ] 把 Light 三模板和 kiter 选型固化成离线战斗模拟测试（当前是解析式估算 + 余量约束）。

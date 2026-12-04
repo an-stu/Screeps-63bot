@@ -5215,6 +5215,7 @@ let pro = {
                 // 结论与 station_upgrade.js / strategy_highLevel.js 同一处完全一致。
                 let successorName = StationHive.trySpawn(spawnRoom, spawnRoom.name, harBody, "harvestEnergyKeeper", tasks);
                 if (successorName) {
+                    if (isOutRoom) (spawnRoom._outerKeepersQueued ||= new Set()).add(data.id);
                     // 派成功了才打标记：接班人在路上，其余的在岗爬不用再补
                     mine.forEach(e => {
                         if (e.memory && !e.spawning) {
@@ -5622,6 +5623,23 @@ let pro = {
         // Use the measured loaded-trip time, including fatigue before roads are built.
         const pathTime=Math.max(10,Math.min(data.pathTime||300,400));
         return {carryParts:Math.ceil(pathTime*2*rate/50),pathTime};
+    },
+    outerCarrierMineHasNoSupply(home, targetName, data) {
+        // Only a visible ordinary mine with a usable endpoint can prove that
+        // there is nothing to haul. A blind route or a Keeper mine is not dry intel.
+        if (targetName===home.name || !Game.rooms[targetName]?.controller) return false;
+        const container=Game.getObjectById(data.container);
+        if (!container?.store || container.store[RESOURCE_ENERGY]>0) return false;
+        if (home._outerKeepersQueued?.has(data.id)) return false;
+        const assigned=c=> {
+            const task=c?.headTask?.();
+            return task?.id===data.id && task.roomName===targetName
+                && c.lastTask?.()?.taskName!=="recycleCreep"
+                && (c.spawning || (c.getActiveBodyparts?.(WORK)??c.getPartCnt?.(WORK))>0);
+        };
+        if (home.creeps("harvestEnergyKeeper",false).some(assigned)
+            || data.creeps?.some(id=>assigned(Game.getObjectById(id)))) return false;
+        return pro.outerMineWaitingByMine(home,targetName,data)===0;
     },
     /** Count current head assignments, not container registration or just creeps in sight. */
     outerCarrierBoundParts(home, data, except, includeQueued=true) {
@@ -6201,6 +6219,15 @@ let pro = {
                 // Ignore a small residual gap until a real load backs up.
                 let CarryPartCnt=physical.length<mineCarCap+1&&(assigned.size<mineCarCap||backlog)
                     && (!assigned.size||backlog||gap>margin) ? gap : 0;
+                // Don't spend a scarce spawn slot to wait at a proven empty mine
+                // without a keeper. Also avoid sending a dedicated WORK body that
+                // would have no energy to build; its site/route maintenance above remains.
+                const hasRoadSites=()=>pro.outerRoadSiteCount(data,true)>0;
+                if ((CarryPartCnt>0 || !stockRecovery && !carrierBuildCreep && physical.length<=mineCarCap && hasRoadSites())
+                    && pro.outerCarrierMineHasNoSupply(spawnRoom,targetName,data)) {
+                    why("wait:keeperOrCargo@"+data.x+","+data.y);
+                    return;
+                }
                 // 体型按「总 CARRY 需求 / 车队数 + 10% 余量」选，不再无条件拉满。
                 // 实测（Screeps-Simulation，带路，单源 10/tick）：
                 //   d10 10C5M、d25 15C8M、d40 20C10M 即可带完；
@@ -6231,7 +6258,6 @@ let pro = {
                 // (1800/1800) —— 就是不孵第二只。去掉这个多余的守卫，补员只按容量缺口走。
                 if (CarryPartCnt <= 0) why("noCarryNeed" + CarryPartCnt + ",need" + NeedCarryPartCnt + ",path" + effPathTime);
                 let spawnedForMine=false;
-                const hasRoadSites=()=>pro.outerRoadSiteCount(data,true)>0;
                 if (CarryPartCnt > 0) {
                     why("try:carry" + CarryPartCnt + ",avail" + spawnAvail + ",budget" + bodyBudget);
                     const needsBuilder=!carrierBuildCreep
@@ -6965,17 +6991,9 @@ let pro = {
             const result = OuterInvaderDefense.dispatch(targetName, spawnRoom, harRoom, pro.generatorOuterHarDefenseTask);
             if (result.handled) return result.name;
         }
-        if (retreat?.count >= 2 || (harRoom && pro.outerInvaderCount(harRoom) >= 2)) {
-            const state = harRoom ? pro.outerRetreatCheck(harRoom) : retreat;
-            if (state?.count >= 2) {
-                // 近战+heal 双怪走 duo 专队。
-                if (state.duo) return pro.trySpawnOuterInvaderDuo(targetName, spawnRoom, state);
-                // 用户 2026-12-04：外矿第一优先级就是 defenser —— 其余 2 只以上
-                // 的入侵小队不再「等自然死亡」，交给下面的体型拟合（可见时按
-                // 实际对手算最小可胜体型）与 TTL 预算决定；纯 RA 双怪继续走
-                // rangedKiter（见 getOuterHarDefenseBodyConfig）。
-            }
-        }
+        // Legacy dispatch cannot re-open a failed NPC pair or bypass visible
+        // group intel. A new single is eligible as soon as vision confirms it.
+        if (harRoom ? pro.outerInvaderCount(harRoom) >= 2 : retreat?.count >= 2) return null;
         let sourceMemory = Memory.rooms[targetName];
         let data = sourceMemory && sourceMemory[pro.stationName]
             && _.values(sourceMemory[pro.stationName]).find(e => e && e.id);

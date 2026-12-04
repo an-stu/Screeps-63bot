@@ -151,6 +151,7 @@ Object.assign(harness.pro, {
     outerCarrierCarryParts: () => 20,
     outerMineStarvesSpawnRoom: () => false,
     outerMineWaitingByMine: () => 0,
+    outerCarrierMineHasNoSupply: () => false,  // this suite isolates the home upgrader gate
     outerCarrierTripCapacity: () => 1650,
     getOuterHarCarrierBodyConfig: () => new Array(20).fill("carry"),
     getOuterHarCarrierBuildBodyConfig: () => new Array(20).fill("carry"),

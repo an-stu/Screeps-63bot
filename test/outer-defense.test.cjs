@@ -910,9 +910,9 @@ assert.ok(!/defenseLairIds === undefined && cnt\[g\] > least/.test(stationSource
     assert.equal(memCfg.kind, "rangedKiter", "无视野也必须按最后目击画像选 kiter");
     assert.equal(memCfg.body.filter(p => p === "ranged_attack").length, 2);
     assert.equal(memCfg.body.filter(p => p === "heal").length, 3);
-    assert.ok(/state\?\.count >= 2/.test(stationSource)
-        && /isUnboostedRangedPair\(harRoom, hostiles\)/.test(stationSource),
-        "纯 RA 组合（无 duo）不能被 duo 早退挡住，必须继续走 rangedKiter");
+    assert.ok(stationSource.includes(
+        "if (harRoom ? pro.outerInvaderCount(harRoom) >= 2 : retreat?.count >= 2) return null;"),
+        "legacy fallback must hold visible and remembered multi-Invader groups; body rating remains independently testable");
 
     // 无视野、单只未强化小 Invader（E52S29：1RA+1A）→ 小型 6A/6M/1H，
     // 不能按 50 部件近战模板放大成 15A/15M/1H。
@@ -1243,17 +1243,20 @@ console.log("outer defense adjacent combat: stay put and attack");
     assert.equal(state.duo.targets[0].id,"healer");
     assert.equal(state.duo.targets[0].heal,120);
     assert.equal(station.outerInvaderDuoFightTicks(state.duo.targets,body,2200),10);
-    assert.equal(station.trySpawnOuterDefenser(roomName,{...home,energyAvailable:1599},true),null);
+    assert.equal(station.trySpawnOuterDefenser(roomName,{...home,energyAvailable:1599},true),null,
+        "a visible pair is held before legacy size/energy dispatch");
     striker.ticksToLive = healer.ticksToLive = 120;
     tick();
-    assert.equal(station.trySpawnOuterDefenser(roomName,home,true),null,"already expiring during spawn/travel is not worth a spawn");
+    assert.equal(station.trySpawnOuterDefenser(roomName,home,true),null,
+        "an already-expiring visible group remains held");
     striker.ticksToLive = healer.ticksToLive = 500;
     tick();
     const ready = makeCreep(ctx,{x:3,y:11,hits:2150,hitsMax:2200,body,memory:{role:"outerHarvestDefenser"}});
     ready.name = "ready";ready.room = room;ready.pos.roomName = roomName;ready.ticksToLive = 1000;
     const task = {taskName:"outerDefense",id:"s",roomName};
     ready.headTask = () => task;ctx.Game.creeps.ready = ready;
-    assert.equal(station.trySpawnOuterDefenser(roomName,home,true),null,"reuse a capable local defender");
+    assert.equal(station.trySpawnOuterDefenser(roomName,home,true),null,
+        "a visible pair does not create another legacy external operation");
     ctx.Creep.prototype.outerDefense.call(ready);
     assert.deepEqual(ready.calls,[["attack","striker"]],"两个 Invader 先打最近的（striker 距离 1，healer 距离 3）");
     ready.calls.length = 0;
@@ -1277,18 +1280,29 @@ console.log("outer defense adjacent combat: stay put and attack");
 
     hostiles = [striker,healer];ctx.Game.creeps = {};tick();
     structures = [{structureType:"tower"}];
-    assert.equal(station.trySpawnOuterDefenser(roomName,home,true),null,"no solo assault on a tower");
+    assert.equal(station.trySpawnOuterDefenser(roomName,home,true),null,
+        "legacy fallback must not dispatch a visible pair, even when a tower is also present");
+    assert.equal(spawns.length,0,"the visible-pair fallback issued no spawn intent");
     structures = []; tick();
-    assert.equal(station.trySpawnOuterDefenser(roomName,home,true),"duo1");
-    assert.deepEqual(Array.from(spawns[0].body),body.map(p=>p.type));
-    assert.equal(spawns[0].tasks[0].invaderDuoSpawn,true);
-    tick();
-    assert.equal(station.trySpawnOuterDefenser(roomName,home,true),null,"only one spawn per identical duo");
+    assert.equal(station.trySpawnOuterDefenser(roomName,home,true),null,
+        "legacy fallback must not dispatch a visible pair after tower removal");
+    assert.equal(spawns.length,0,"the visible-pair fallback remains spawn-free");
     hostiles = [striker,healer,invader("extra",3,12,parts("attack",10))];tick();
-    assert.equal(station.trySpawnOuterDefenser(roomName,home,true),"duo1",
-        "用户 2026-12-04：大队也优先派 defenser（体型/TTL 预算允许时不再等自然死亡）");
+    assert.equal(station.trySpawnOuterDefenser(roomName,home,true),null,
+        "legacy fallback must also hold visible groups larger than a pair");
+    assert.equal(spawns.length,0,"larger visible groups issue no legacy spawn intent");
+
+    // The same fallback gate must hold an active remembered pair after vision is lost.
+    delete ctx.Game.rooms[roomName];
+    ctx.Memory.rooms[roomName].outerRetreat = {tick:ctx.Game.time, count:2,
+        lastSeen:ctx.Game.time, expireAt:ctx.Game.time+5000, threatCount:2};
+    tick();
+    assert.equal(station.trySpawnOuterDefenser(roomName,home,true),null,
+        "remembered active pair must not be re-dispatched without vision");
+    assert.equal(spawns.length,0,"remembered-pair fallback issues no spawn intent");
 
     // 只剩 heal-only Invader：房间视为安全，不需要等它们全部阵亡。
+    ctx.Game.rooms[roomName] = room;
     hostiles = [healer]; ctx.Game.creeps = {}; tick();
     ctx.Memory.rooms[roomName].outerRetreat = {tick:ctx.Game.time-1, count:2,
         lastSeen:ctx.Game.time-1, expireAt:ctx.Game.time+5000, threatCount:1};

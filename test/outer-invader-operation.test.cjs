@@ -73,6 +73,8 @@ function load() {
             [C.MOVE, C.MOVE, C.HEAL, C.RANGED_ATTACK],
         ],
     };
+    const singlePlan = {key:"test-single", kind:"ranged", rounds:8,
+        bodies:[[C.MOVE, C.MOVE, C.HEAL, C.RANGED_ATTACK]]};
     const context = {
         ...C,
         Game: {
@@ -85,7 +87,7 @@ function load() {
         RoomPosition: function (x, y, roomName) { return makePos(x, y, roomName); },
         OuterInvaderPlan: {
             profile,
-            choose: () => pairPlan,
+            choose: () => singlePlan,
             cost: body => body.reduce((total, part) => total + ({
                 [C.MOVE]: 50, [C.HEAL]: 250, [C.RANGED_ATTACK]: 150, [C.ATTACK]: 80,
             }[part] || 0), 0),
@@ -123,7 +125,7 @@ function load() {
     ctx = context;
     ctx.global = ctx;
     vm.runInNewContext(source, ctx, {filename: "strategy_outerInvaderDefense.js"});
-    return {ctx, spawnCalls, retreatCalls, pairPlan};
+    return {ctx, spawnCalls, retreatCalls, pairPlan, singlePlan};
 }
 
 function makeHome(ctx, name = "E10S10", capacity = 10000) {
@@ -176,6 +178,35 @@ function pairWorld(world, roomName = "E11S10") {
     const room = makeRoom(roomName, hostiles);
     ctx.Game.rooms[roomName] = room;
     return {home, room, hostiles, roomName};
+}
+
+function singleInvaderWorld(world, roomName = "E11S10") {
+    const fixture = pairWorld(world, roomName);
+    fixture.room.setHostiles([fixture.hostiles[0]]);
+    delete world.ctx.Game._outerInvaderDefenseIntel;
+    return fixture;
+}
+
+// Pair formation/fight mechanics remain unit-tested under the historical
+// operation shape, but are not launched by dispatch for a live Invader group.
+// Seed an operation directly and use one live target so run() reaches its pair
+// micro instead of the production multi-Invader retreat guard.
+function seedPairOperation(world, {home, room, roomName}) {
+    const {ctx, pairPlan} = world;
+    const intel = ctx.OuterInvaderDefense.observe(room);
+    const op = ctx.Memory.rooms[roomName].outerInvaderOperation;
+    op.choice = {plan:pairPlan, rated:intel.units, travel:10};
+    op.home = home.name;
+    op.names = ["pair-front", "pair-rear"];
+    op.lastSpawn = ctx.Game.time - 1;
+    const homeRoom = ctx.Game.rooms[home.name];
+    const front = makeCreep(ctx, op.names[0], homeRoom, 25, 25, pairPlan.bodies[0]);
+    const rear = makeCreep(ctx, op.names[1], homeRoom, 24, 25, pairPlan.bodies[1]);
+    ctx.Game.creeps[front.name] = front;
+    ctx.Game.creeps[rear.name] = rear;
+    const task = slot => ({taskName:"outerInvaderDefense", roomName,
+        outerInvaderOrder:{id:op.id, home:home.name, slot, size:2}});
+    return {op, intel, front, rear, frontTask:task(0), rearTask:task(1)};
 }
 
 function singleMeleeDispatchWorld(capacity = 1350, untilOffset = 2000) {
@@ -580,16 +611,19 @@ function runScout(ctx, creep, task) {
 {
     const world = load();
     const {ctx} = world;
-    const {home, room, roomName} = pairWorld(world);
+    const {home, room, roomName} = singleInvaderWorld(world);
     const intel = ctx.OuterInvaderDefense.observe(room);
     const op = ctx.Memory.rooms[roomName].outerInvaderOperation;
     op.choice = {signature:intel.signature, plan:null, travel:0, rated:intel.units};
+    ctx.OuterInvaderPlan.choose = () => ({key:"reselected-single", kind:"ranged", rounds:8,
+        bodies:[[C.MOVE, C.MOVE, C.HEAL, C.RANGED_ATTACK]]});
     const makeTasks = (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
         roomName, outerInvaderOrder:ops.outerInvaderOrder}];
     const result = ctx.OuterInvaderDefense.dispatch(roomName, home, room, makeTasks);
     assert.ok(result.name, "a cached plan=null choice must be re-selected");
     assert.equal(world.spawnCalls.length, 1);
     assert.equal(world.spawnCalls[0].role, "outerHarvestDefenser");
+    assert.equal(op.choice.plan.key, "reselected-single");
 }
 
 // No vision + cached plan=null: still request a scout, but also re-select from
@@ -597,10 +631,12 @@ function runScout(ctx, creep, task) {
 {
     const world = load();
     const {ctx} = world;
-    const {home, room, roomName} = pairWorld(world);
+    const {home, room, roomName} = singleInvaderWorld(world);
     const intel = ctx.OuterInvaderDefense.observe(room);
     const op = ctx.Memory.rooms[roomName].outerInvaderOperation;
     op.choice = {signature:intel.signature, plan:null, travel:0, rated:intel.units};
+    ctx.OuterInvaderPlan.choose = () => ({key:"reselected-single", kind:"ranged", rounds:8,
+        bodies:[[C.MOVE, C.MOVE, C.HEAL, C.RANGED_ATTACK]]});
     delete ctx.Game.rooms[roomName];       // no vision
     nextTick(ctx, 200);                    // intel is stale -> needsScout also fires
     const makeTasks = (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
@@ -613,12 +649,12 @@ function runScout(ctx, creep, task) {
         "the defender must not wait for the scout to return");
 }
 
-// Stable hold decisions do not recompute every dispatch. A materially changed
-// enemy or room capacity gets a fresh plan immediately, without weakening hold.
+// A single-Invader no-plan decision is stable across dispatches. Materially
+// changed enemy/capacity intel reopens selection immediately.
 {
     const world=load();
     const {ctx}=world;
-    const {home,room,roomName}=pairWorld(world);
+    const {home,room,roomName}=singleInvaderWorld(world);
     let selections=0;
     ctx.OuterInvaderPlan.choose=()=>{selections++;return null;};
     const tick=()=>ctx.OuterInvaderDefense.dispatch(roomName,home,room,()=>[]);
@@ -650,6 +686,8 @@ function runScout(ctx, creep, task) {
     const room = makeRoom(roomName, [hostile]);
     ctx.Game.rooms[roomName] = room;
     ctx.OuterInvaderDefense.observe(room);
+    ctx.OuterInvaderPlan.choose = () => ({key:"retry-single", kind:"ranged", rounds:8,
+        bodies:[[C.MOVE, C.MOVE, C.HEAL, C.RANGED_ATTACK]]});
     const op = ctx.Memory.rooms[roomName].outerInvaderOperation;
     op.result = "expired-unconfirmed";
     delete ctx.Game.rooms[roomName];       // no vision
@@ -696,12 +734,9 @@ function runScout(ctx, creep, task) {
     const makeTasks = (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
         roomName, outerInvaderOrder:ops.outerInvaderOrder}];
     const first = ctx.OuterInvaderDefense.dispatch(roomName, home, room, makeTasks);
-    nextTick(ctx);
-    const second = ctx.OuterInvaderDefense.dispatch(roomName, home, room, makeTasks);
-    const front = ctx.Game.creeps[first.name], rear = ctx.Game.creeps[second.name];
-    front.spawning = rear.spawning = false;
+    const front = ctx.Game.creeps[first.name];
+    front.spawning = false;
     front.pos = makePos(24, 25, home.name);
-    rear.pos = makePos(25, 25, home.name);
     const liveOp = ctx.Memory.rooms[roomName].outerInvaderOperation;
     liveOp.until = ctx.Game.time - 1; // stale persisted deadline; fresh intel is still live
     ctx.OuterInvaderDefense.run(front, makeDefenseTask(world.spawnCalls[0]));
@@ -711,46 +746,54 @@ function runScout(ctx, creep, task) {
         "the original encounter must not be marked expired while the NPC is still alive");
 }
 
-// The first member cannot leave or attack before the complete pair has spawned and assembled.
+// A legacy pair member encountering a newly/continuously live group is retired
+// through retreat rather than executing the old pair micro.
 {
     const world = load();
     const {ctx} = world;
     const {home, room, roomName} = pairWorld(world);
-    const makeTasks = (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
-        roomName, outerInvaderOrder:ops.outerInvaderOrder}];
-    const firstResult = ctx.OuterInvaderDefense.dispatch(roomName, home, room, makeTasks);
-    assert.equal(firstResult.name, world.spawnCalls[0].name);
-    const first = ctx.Game.creeps[firstResult.name];
-    const firstTask = makeDefenseTask(world.spawnCalls[0]);
-    ctx.OuterInvaderDefense.run(first, firstTask);
-    assert.equal(first.calls.length, 0, "one of two ordered members must wait; no solo movement or attack");
+    const group = seedPairOperation(world, {home, room, roomName});
+    group.front.room = room;
+    group.front.pos = makePos(10, 10, roomName);
+    ctx.OuterInvaderDefense.run(group.front, group.frontTask);
+    assert.equal(group.op.result, "group-hold", "a live multi-Invader snapshot terminates the legacy operation");
+    assert.ok(world.retreatCalls.includes(group.front.name), "a legacy member must retreat from a live group");
+    assert.ok(!group.front.calls.some(call => call[0] === "rangedAttack"), "group compatibility cannot execute pair combat");
+    assert.equal(ctx.Memory.outerInvaderHistory.at(-1).result, "group-hold");
+}
 
+// The old pair runner still waits for assembly once a pair operation exists.
+// This seeds the operation directly because dispatch no longer creates it for
+// two or more live Invaders.
+{
+    const world = load();
+    const {ctx} = world;
+    const {home, room, roomName} = singleInvaderWorld(world);
+    const pair = seedPairOperation(world, {home, room, roomName});
+    pair.rear.spawning = true;
+    ctx.OuterInvaderDefense.run(pair.front, pair.frontTask);
+    assert.equal(pair.front.calls.length, 0, "one of two ordered members must wait; no solo movement or attack");
+
+    pair.rear.spawning = false;
     nextTick(ctx);
-    const secondResult = ctx.OuterInvaderDefense.dispatch(roomName, home, room, makeTasks);
-    assert.ok(secondResult.name, "the second ordered member may spawn on the next pass");
-    ctx.OuterInvaderDefense.run(first, firstTask);
-    assert.equal(first.calls.length, 0, "the first member still waits while its mate is spawning");
+    ctx.OuterInvaderDefense.run(pair.front, pair.frontTask);
+    assert.equal(pair.front.calls[0][0], "moveTo", "the front can approach only after its mate finishes spawning");
 }
 
 // In a safe adjacent formation, both members heal the pressured front; the front keeps ranged fire up.
 {
     const world = load();
     const {ctx} = world;
-    const {home, room, roomName} = pairWorld(world);
-    const makeTasks = (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
-        roomName, outerInvaderOrder:ops.outerInvaderOrder}];
-    ctx.OuterInvaderDefense.dispatch(roomName, home, room, makeTasks);
-    nextTick(ctx);
-    ctx.OuterInvaderDefense.dispatch(roomName, home, room, makeTasks);
-    const [firstCall, secondCall] = world.spawnCalls;
-    const front = ctx.Game.creeps[firstCall.name], rear = ctx.Game.creeps[secondCall.name];
+    const {home, room, roomName} = singleInvaderWorld(world);
+    const pair = seedPairOperation(world, {home, room, roomName});
+    const {front, rear, frontTask, rearTask} = pair;
     front.spawning = rear.spawning = false;
     front.room = rear.room = room;
     front.pos = makePos(10, 10, roomName);
     rear.pos = makePos(9, 10, roomName);
     nextTick(ctx);
-    ctx.OuterInvaderDefense.run(front, makeDefenseTask(firstCall));
-    ctx.OuterInvaderDefense.run(rear, makeDefenseTask(secondCall));
+    ctx.OuterInvaderDefense.run(front, frontTask);
+    ctx.OuterInvaderDefense.run(rear, rearTask);
     assert.ok(front.calls.some(c => c[0] === "heal" && c[1] === "self"), "front directly heals itself");
     assert.ok(rear.calls.some(c => c[0] === "heal" && c[1] === front.name), "rear directly heals the front");
     assert.ok(front.calls.some(c => c[0] === "rangedAttack"), "front keeps ranged attacking while under pressure");
@@ -817,40 +860,30 @@ function runScout(ctx, creep, task) {
 // Unsafe formation and a missing member both retreat and leave an operation result in history.
 {
     const unsafe = load();
-    const u = pairWorld(unsafe);
-    const makeTasks = (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
-        roomName:u.roomName, outerInvaderOrder:ops.outerInvaderOrder}];
-    unsafe.ctx.OuterInvaderDefense.dispatch(u.roomName, u.home, u.room, makeTasks);
-    nextTick(unsafe.ctx);
-    unsafe.ctx.OuterInvaderDefense.dispatch(u.roomName, u.home, u.room, makeTasks);
-    const [uFirst, uSecond] = unsafe.spawnCalls;
-    const uFront = unsafe.ctx.Game.creeps[uFirst.name], uRear = unsafe.ctx.Game.creeps[uSecond.name];
+    const u = singleInvaderWorld(unsafe);
+    const uPair = seedPairOperation(unsafe, {home:u.home, room:u.room, roomName:u.roomName});
+    const uFront = uPair.front, uRear = uPair.rear;
     uFront.spawning = uRear.spawning = false;
     uFront.room = uRear.room = u.room;
     uFront.pos = makePos(10, 10, u.roomName);
     uRear.pos = makePos(9, 10, u.roomName);
     uFront.hits = 100;
     nextTick(unsafe.ctx);
-    unsafe.ctx.OuterInvaderDefense.run(uFront, makeDefenseTask(uFirst));
+    unsafe.ctx.OuterInvaderDefense.run(uFront, uPair.frontTask);
     assert.equal(unsafe.ctx.Memory.rooms[u.roomName].outerInvaderOperation.result, "formation-broken");
     assert.ok(unsafe.retreatCalls.includes(uFront.name), "unsafe front must enter retreat handling");
     assert.equal(unsafe.ctx.Memory.outerInvaderHistory.at(-1).result, "formation-broken");
 
     const lost = load();
-    const l = pairWorld(lost);
-    const lostTasks = (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
-        roomName:l.roomName, outerInvaderOrder:ops.outerInvaderOrder}];
-    lost.ctx.OuterInvaderDefense.dispatch(l.roomName, l.home, l.room, lostTasks);
-    nextTick(lost.ctx);
-    lost.ctx.OuterInvaderDefense.dispatch(l.roomName, l.home, l.room, lostTasks);
-    const lostFirst = lost.spawnCalls[0], lostSecond = lost.spawnCalls[1];
-    const survivor = lost.ctx.Game.creeps[lostFirst.name];
+    const l = singleInvaderWorld(lost);
+    const lPair = seedPairOperation(lost, {home:l.home, room:l.room, roomName:l.roomName});
+    const survivor = lPair.front;
     survivor.spawning = false;
     survivor.room = l.room;
     survivor.pos = makePos(10, 10, l.roomName);
-    delete lost.ctx.Game.creeps[lostSecond.name];
+    delete lost.ctx.Game.creeps[lPair.rear.name];
     nextTick(lost.ctx);
-    lost.ctx.OuterInvaderDefense.run(survivor, makeDefenseTask(lostFirst));
+    lost.ctx.OuterInvaderDefense.run(survivor, lPair.frontTask);
     assert.equal(lost.ctx.Memory.rooms[l.roomName].outerInvaderOperation.result, "member-lost");
     assert.ok(lost.retreatCalls.includes(survivor.name), "remaining member must retreat when its mate is missing");
     assert.equal(lost.ctx.Memory.outerInvaderHistory.at(-1).result, "member-lost");
@@ -893,23 +926,26 @@ function runScout(ctx, creep, task) {
     assert.equal(healerOnly.spawnCalls.length, 0, "heal-only Invader must not spawn a fighter");
 }
 
-// An old cached plan must not bypass the mobility rule after an upload.
+// An old cached single-creep plan must not bypass the mobility rule after an upload.
 {
     const w=load(), {ctx}=w;
-    const f=pairWorld(w);
+    const f=singleInvaderWorld(w);
     const intel=ctx.OuterInvaderDefense.observe(f.room);
     const op=ctx.Memory.rooms[f.roomName].outerInvaderOperation;
-    op.choice={signature:f.home.name+"|"+f.home.energyCapacityAvailable+"|"+intel.signature,
-        plan:{key:"slow-old-plan",bodies:[[C.MOVE,C.HEAL,C.RANGED_ATTACK]],rounds:8},travel:10,rated:intel.units};
+    const live=intel.units.filter(unit=>unit && unit.until>ctx.Game.time);
+    const vitality=live.map(unit=>[unit.id,Math.ceil(unit.hp/100),unit.attack,unit.ranged,unit.heal].join(":" )).join(",");
+    op.choice={signature:`${f.home.name}|${f.home.energyCapacityAvailable}|${intel.signature}|${vitality}|plain-1to1-melee-budget-v2`,
+        plan:{key:"slow-old-plan",kind:"ranged",bodies:[[C.MOVE,C.HEAL,C.RANGED_ATTACK]],rounds:8},
+        travel:10,rated:intel.units};
     const makeTasks=(data,ops)=>[{taskName:"outerInvaderDefense",id:data.id,
         roomName:f.roomName,outerInvaderOrder:ops.outerInvaderOrder}];
-    assert.ok(ctx.OuterInvaderDefense.dispatch(f.roomName,f.home,f.room,makeTasks).name);
-    assert.equal(op.choice.plan.key,"test-pair","recompute a not-yet-spawned old plan");
-    assert.ok(ctx.OuterInvaderPlan.plainSpeed(w.spawnCalls[0].body));
-    op.choice.plan.bodies[1]=[C.MOVE,C.HEAL,C.RANGED_ATTACK];
-    nextTick(ctx);
-    assert.equal(ctx.OuterInvaderDefense.dispatch(f.roomName,f.home,f.room,makeTasks).name,undefined);
-    assert.equal(w.spawnCalls.length,1,"do not spawn a stale slow second slot");
+    let selections=0;
+    ctx.OuterInvaderPlan.choose=()=>{selections++;return w.singlePlan;};
+    const result=ctx.OuterInvaderDefense.dispatch(f.roomName,f.home,f.room,makeTasks);
+    assert.equal(result.name,undefined,"a matching cached slow plan must be rejected at dispatch");
+    assert.equal(op.choice.plan.key,"slow-old-plan","the matching cached plan was the one evaluated");
+    assert.equal(selections,0,"a valid cache signature must not hide the body mobility guard");
+    assert.equal(w.spawnCalls.length,0,"the old underpowered-MOVE body cannot spawn");
 }
 
 // Only a certified pure-melee capacity-fit may use the slower one-MOVE-per-two

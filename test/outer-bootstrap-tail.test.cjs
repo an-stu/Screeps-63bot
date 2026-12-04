@@ -15,7 +15,7 @@ function method(name) {
 
 const helpers = [
     "outerCarrierSpawnBudget", "outerCarrierCovers", "outerCarrierNeedKnown",
-    "outerCarrierDemand", "outerCarrierBoundParts", "noteOuterCarrierQueued",
+    "outerCarrierDemand", "outerCarrierMineHasNoSupply", "outerCarrierBoundParts", "noteOuterCarrierQueued",
     "outerRoadSiteCount", "outerBootstrapNeedsMoreMove", "getOuterBootstrapCarrierBody",
     "getOuterHarCarrierBodyConfig", "trySpawnOuterHarCarrier",
 ].map(method);

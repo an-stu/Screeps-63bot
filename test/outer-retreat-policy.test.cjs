@@ -121,11 +121,14 @@ assert.ok(!strat.includes("retreatProbe"),
 assert.ok(/if \(outerRetreat\) \{[\s\S]{0,220}?continue;/.test(strat),
     "撤退状态仍必须直接 continue，不能进入外矿生产");
 
-// ⑥ 多个 Invader 只走有上限的专项派兵，不能落回普通无限补员。
-assert.ok(/retreat\?\.count >= 2 \|\| \(harRoom && pro\.outerInvaderCount\(harRoom\) >= 2\)/.test(code),
-    "实时视野和撤退缓存都必须拦截普通派兵逻辑");
-assert.ok(/if \(state\?\.count >= 2\) \{[\s\S]{0,260}?state\.duo\).*trySpawnOuterInvaderDuo/.test(code),
-    "多个敌人只允许专项判定派兵");
+// ⑥ Multiple Invaders are held from all new legacy NPC dispatch, whether the
+// room is visible or only has still-active retreat memory. Pure body/micro
+// helpers remain independently testable, but no pair path is launched here.
+assert.ok(code.includes(
+    "if (harRoom ? pro.outerInvaderCount(harRoom) >= 2 : retreat?.count >= 2) return null;"),
+    "visible and remembered groups must both bypass legacy dispatch");
+assert.ok(!code.includes("trySpawnOuterInvaderDuo(targetName, spawnRoom, state)"),
+    "the legacy dispatch path must not start the former duo operation");
 assert.ok(/if \(invaders\.length >= 2\) return 1;/.test(code),
     "≥2 时编制最多只需要单只防守爬");
 
@@ -147,4 +150,4 @@ assert.ok(/if \(invaders\.length >= 2\) return 1;/.test(code),
         "普通矿房（无 lair）单只 invader 返回 1");
 }
 
-console.log("outer retreat policy checks passed (eligible duos may be cleared)");
+console.log("outer retreat policy checks passed (multi-Invader dispatch held)");
