@@ -19,6 +19,14 @@ const vm = require("node:vm");
 
 const root = path.resolve(__dirname, "..");
 
+// 宿主 realm 也要补 head()：测试里直接赋值的 needRepairWallMap 是宿主数组。
+if (!Array.prototype.head) {
+    Object.defineProperty(Array.prototype, "head", {
+        value: function () { return this.length ? this[0] : undefined; },
+        enumerable: false, configurable: true, writable: true,
+    });
+}
+
 function makePos(x, y, roomName = "W31N51") {
     return {x, y, roomName,
         getRangeTo(t) { const o = t.pos || t;
@@ -205,18 +213,21 @@ function makeCreep(ctx, room, x, y, role = "worker") {
     delete S.needRepairWallMap["W31N51"];
 }
 
-// ⑤ 核弹在途 = 修墙保命优先（2026-12-04 死锁教训）：升级暂停那版曾把
-//    upgrader 清零，`upgraderStarved` 又把修墙 worker 的孵化锁死，整房停摆。
-//    现在：升级恢复常规下发；核弹在途时 upgraderStarved 不拦修墙工。
+// ⑤ 核弹抢修判据（nukeRepairActive = 有核弹且 5x5 内 rampart 未达标）：
+//    2026-12-04 起只影响修墙（worker 编制 +2 / upgraderStarved 例外），
+//    升级本身完全不受核弹影响。
 {
     const upgSrc = fs.readFileSync(path.join(root, "modules/station_upgrade.js"), "utf8");
     assert.ok(!/nukeUpgradePaused/.test(upgSrc),
-        "升级不得再挂核弹暂停（用户：怎么不 spawn upgrader 和 worker）");
+        "升级不得挂核弹暂停（用户：不要暂停升级，正常升级就行，来得及）");
 
     const ctx = loadDefense();
     const S = ctx.StationDefense;
+    const walls = {c: {id: "c", structureType: "rampart", pos: makePos(38, 37), hits: 4858241, hitsMax: 30000000}};
+    ctx.Game.getObjectById = id => walls[id] || null;
+    S.needRepairWallMap["W31N51"] = ["c"];
     const room = makeRoom(ctx, {nukes: [{pos: makePos(38, 37), timeToLand: 40000}]});
-    assert.equal(S.nukeRepairActive(room), true, "核弹在途 ⇒ 修墙优先");
+    assert.equal(S.nukeRepairActive(room), true, "核弹墙未达标 ⇒ 抢修中");
     assert.equal(S.nukeRepairActive(makeRoom(ctx, {nukes: []})), false, "无核弹 ⇒ 不干预");
     assert.equal(S.nukeRepairActive(null), false, "空输入不炸");
 }
@@ -231,6 +242,21 @@ function makeCreep(ctx, room, x, y, role = "worker") {
     const calm = makeRoom(ctx, {nukes: []});
     calm.storage.store.energy = 20000;
     assert.equal(S.repairWallAffordable(calm), false, "平时 2 万低于 3 万地板 ⇒ 不派");
+}
+
+// ⑦ 核弹抢修期间修墙编制 +2（用户 2026-12-04：核弹就多修墙，worker 多一两只）。
+{
+    const ctx = loadDefense();
+    const S = ctx.StationDefense;
+    const walls = {c: {id: "c", structureType: "rampart", pos: makePos(38, 37), hits: 4000000, hitsMax: 30000000}};
+    ctx.Game.getObjectById = id => walls[id] || null;
+    S.needRepairWallMap["W31N51"] = ["c"];
+    const room = makeRoom(ctx, {nukes: [{pos: makePos(38, 37), timeToLand: 40000}]});
+    room.level = 6;
+    assert.equal(S.getRepairWorkerLimit(room), 4, "抢修期间：普通公式 2 + 2 = 4");
+    walls.c.hits = 12000000;
+    assert.equal(S.getRepairWorkerLimit(room), 2, "核弹墙达标后回常规编制（不再 +2）");
+    delete S.needRepairWallMap["W31N51"];
 }
 
 console.log("nuke defense checks passed");

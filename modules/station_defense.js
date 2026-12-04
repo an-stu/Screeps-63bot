@@ -428,12 +428,24 @@ let pro = {
         return !!(specialDefense(room) && imminentNuke(room));
     },
     /**
-     * 核弹在途（任意房）：修墙/保命优先于「先救 upgrader」的生长规则。
-     * 2026-12-04 死锁教训：升级暂停 → upgrader 0 → upgraderStarved 把
-     * 修墙 worker 的孵化也挡住，整房无人可孵。
+     * 核弹抢修进行中：有在途核弹、且 5x5 内至少一面 rampart 未达保护
+     * 阈值（中心 12M / 环 6M）。用于 ① 修墙工编制 +2（用户 2026-12-04：
+     * 「核弹期间 worker 多一两只」）；② 核弹期 upgraderStarved 不拦修墙。
+     * 所有核弹墙都达标后自动回常规编制/规则。
      */
     nukeRepairActive(room) {
-        return !!(room && roomNukes(room).length);
+        if (!room) return false;
+        let nukes = roomNukes(room);
+        if (!nukes.length) return false;
+        let map = pro.needRepairWallMap[room.name];
+        if (!map || !map.length) return false;
+        for (let id of map) {
+            let w = Game.getObjectById(id);
+            if (!w || !w.pos) continue;
+            let need = nukeProtectHits(w, nukes);
+            if (need && w.hits < need) return true;
+        }
+        return false;
     },
     /**
      * 核弹落地前撤离：特殊房里所有 creep（含守军）在最后 NUKE_EVAC_LEAD
@@ -527,12 +539,16 @@ let pro = {
         let special = specialDefense(room);
         if (special) {
             if (!wall || !target) return 1;
+            // 核弹抢修期间（核弹墙未达标）：修墙工多两只（用户 2026-12-04：
+            // 「核弹你就多修墙就是了……核弹期间你就 worker 多一两只就行」，
+            // upgrader 完全不受影响）。核弹墙都达标后自动回常规。
+            let nukeExtra = pro.nukeRepairActive(room) ? 2 : 0;
             // 警戒期间 spawn 要同时补 carrier（塔/hive 补给）和修墙工：修墙
             // 编制降到 2 只，其余 spawn 窗口留给 carrier（用户 2026-12-03：
             // 「产 carrier 和 worker 及时补墙」）。
-            if (safeZoneAlertActive(room, room.name)) return 2;
+            if (safeZoneAlertActive(room, room.name)) return 2 + nukeExtra;
             // 用户 2026-12-03：数量走普通公式（缺口大 2 / 平时 1），不再特批 4 只。
-            return wall.hits < target * 0.6 ? 2 : 1;
+            return (wall.hits < target * 0.6 ? 2 : 1) + nukeExtra;
         }
         if (!wall || !target || energy < 1000000) return 1;
         // Two workers are reserved for a material defensive deficit, never
