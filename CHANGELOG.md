@@ -13,6 +13,20 @@
 - 两面 keeper 旗、确认撤退后删除两面的逻辑不变。
 - 测试：单只收编不补第二只、早死等 1500t、3000t 边界、单只确认、
   双旗删除/敌人取消删除；全量回归通过。
+## v0.78.540 — 核弹落点内 lab/factory 补 rampart；覆盖建筑镀金不再被工地挡住
+
+- 用户 2026-12-04：「nuke 需要新增被打的 lab 和 factory 的 rampart 维护」。
+- 新增 `station_defense.nukeBlastRampartPositions`：核弹 5x5 内的重要建筑
+  （spawn/terminal/storage/tower/powerSpawn/**factory**/**lab**/nuker）若没有
+  rampart，`update()` 立即补 rampart 工地 —— 绕过「本房已有工地」的
+  hasConSite 闸；同格还有主体工地时引擎拒绝放置（实测规则），主体建完后
+  下一 tick 自动补上。rampart 工地进度只有 1（CONSTRUCTION_COST.rampart），
+  建成即由核弹抢修目标接管（中心 12M / 环 6M）。
+- 常规镀金（RCL≥7 的覆盖建筑）同样改为 force：本房有其它工地时也给
+  spawn/terminal/storage/tower/factory/nuker/lab 补 rampart 工地。
+- 测试：nuke-defense ⑧ 锁定落点扫描判据（已有 rampart / 普通建筑 / 该格有
+  工地都跳过）与 `force` 传参。
+
 ## v0.78.539 — worker 不填 hive（有 carrier 时）+ 建造优先级 spawn 最高
 
 - 用户 2026-12-04 两条：

@@ -96,6 +96,36 @@ function nukeProtectHits(wall, nukes) {
     }
     return need;
 }
+/**
+ * 核弹 5x5 内需要补 rampart 的重要建筑格（用户 2026-12-04：被打的 lab /
+ * factory 也要 rampart 维护）。只返回「有重要建筑、无 rampart、无工地」的
+ * 格子 —— 引擎不允许同格再放工地，主体工地建完后下一 tick 自动补上。
+ */
+function nukeBlastRampartPositions(room, nukes) {
+    let out = [];
+    if (!room || typeof room.lookForAt !== "function" || !nukes || !nukes.length) return out;
+    let important = {};
+    for (let t of [STRUCTURE_SPAWN, STRUCTURE_TERMINAL, STRUCTURE_STORAGE, STRUCTURE_TOWER,
+        STRUCTURE_POWER_SPAWN, STRUCTURE_FACTORY, STRUCTURE_NUKER, STRUCTURE_LAB]) {
+        important[t] = true;
+    }
+    let seen = new Set();
+    for (let n of nukes) {
+        for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++) {
+            let x = n.pos.x + dx, y = n.pos.y + dy;
+            if (x < 1 || x > 48 || y < 1 || y > 48) continue;
+            let key = x * 50 + y;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            let structures = room.lookForAt(LOOK_STRUCTURES, x, y) || [];
+            if (!structures.some(e => e.my && important[e.structureType])) continue;
+            if (structures.some(e => e.structureType === STRUCTURE_RAMPART)) continue;
+            if ((room.lookForAt(LOOK_CONSTRUCTION_SITES, x, y) || []).length) continue;
+            out.push({x, y});
+        }
+    }
+    return out;
+}
 function imminentNuke(room) {
     if (!room || typeof room.find !== "function") return null;
     let nukes = room._nukeScan;
@@ -699,9 +729,9 @@ let pro = {
             return;
         }
 
-        function createWallOrRampart(pos, structType) {
+        function createWallOrRampart(pos, structType, force) {
             let needRepair = pos.lookFor(LOOK_STRUCTURES).filter(e => e.structureType == structType).head();
-            if (!needRepair && !hasConSite && !created) {
+            if (!needRepair && (force || !hasConSite) && !created) {
                 if (OK == pos.createConstructionSite(structType))
                     created = true
             }
@@ -724,6 +754,17 @@ let pro = {
         )
 
         if (created) return;
+        // 核弹在途（用户 2026-12-04）：落点 5x5 内的重要建筑（含 lab / factory）
+        // 立即补 rampart 工地 —— 即便本房已有别的工地（常规镀金被 hasConSite
+        // 挡住）。同格主体工地（如工厂）建完后，这里下一 tick 自动补上。
+        let nukes = room.find(FIND_NUKES);
+        if (nukes.length) {
+            for (let p of nukeBlastRampartPositions(room, nukes)) {
+                if (created) break;
+                createWallOrRampart(new RoomPosition(p.x, p.y, room.name), STRUCTURE_RAMPART, true);
+            }
+            if (created) return;
+        }
         // 8级后开始给东西上镀金
         let rampartCover = [STRUCTURE_SPAWN, STRUCTURE_TERMINAL, STRUCTURE_STORAGE, STRUCTURE_TOWER, STRUCTURE_POWER_SPAWN, STRUCTURE_FACTORY, STRUCTURE_NUKER, STRUCTURE_LAB]
         let coverMap = {}
@@ -732,10 +773,9 @@ let pro = {
             // 与 Tower.update 共享同一份每 tick 结构扫描缓存（getStructures）。
             needRepairs.push(...room.getStructures().filter(e => coverMap[e.structureType])
                 .sort((a, b) => coverMap[a.structureType] - coverMap[b.structureType])
-                .map(e => createWallOrRampart(e.pos, STRUCTURE_RAMPART)))
+                .map(e => createWallOrRampart(e.pos, STRUCTURE_RAMPART, true)))
         }
 
-        let nukes = room.find(FIND_NUKES);
         // let nukes = room.spawn.concat([room.storage]);
         needRepairs = needRepairs.flat().filter(e => e);
         let nukeHitsMap = {}

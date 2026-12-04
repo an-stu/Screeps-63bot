@@ -259,4 +259,44 @@ function makeCreep(ctx, room, x, y, role = "worker") {
     delete S.needRepairWallMap["W31N51"];
 }
 
+// ⑧ 核弹落点 5x5 内的重要建筑（含 lab / factory）必须补 rampart 工地，
+//    且常规镀金不再被「本房已有工地」挡住（用户 2026-12-04）。
+{
+    const src = fs.readFileSync(path.join(root, "modules/station_defense.js"), "utf8");
+    const helper = src.match(/\nfunction nukeBlastRampartPositions\(room, nukes\) \{[\s\S]*?\n\}/);
+    assert.ok(helper, "nukeBlastRampartPositions 必须存在");
+    const constants = {
+        STRUCTURE_SPAWN: "spawn", STRUCTURE_TERMINAL: "terminal", STRUCTURE_STORAGE: "storage",
+        STRUCTURE_TOWER: "tower", STRUCTURE_POWER_SPAWN: "powerSpawn", STRUCTURE_FACTORY: "factory",
+        STRUCTURE_NUKER: "nuker", STRUCTURE_LAB: "lab", STRUCTURE_RAMPART: "rampart",
+        LOOK_STRUCTURES: "structures", LOOK_CONSTRUCTION_SITES: "sites",
+    };
+    const ctx = constants;
+    vm.runInNewContext(helper[0].replace(/^\n/, "") + "\nthis.f = nukeBlastRampartPositions;", ctx, {filename: "nukeBlast.js"});
+    const buildings = {
+        "40,37": [{structureType: "factory", my: true}],
+        "38,37": [{structureType: "storage", my: true}, {structureType: "rampart", my: true}],
+        "39,38": [{structureType: "extension", my: true}],
+        "37,38": [{structureType: "lab", my: true}],
+        "36,36": [{structureType: "lab", my: true}],
+    };
+    const sites = {"36,36": [{}]};
+    const room = {
+        lookForAt(type, x, y) {
+            return type === "structures" ? (buildings[x + "," + y] || [])
+                : (sites[x + "," + y] || []);
+        },
+    };
+    const nukes = [{pos: makePos(38, 37), timeToLand: 40000}];
+    const got = Array.from(ctx.f(room, nukes), p => p.x + "," + p.y).sort();
+    assert.deepEqual(got, ["37,38", "40,37"],
+        "只补：无 rampart 的重要建筑格（factory/lab）；已有 rampart / 普通建筑 / 有工地的格都跳过");
+    assert.equal(ctx.f(room, []).length, 0, "无核弹 ⇒ 不扫");
+
+    // 常规镀金：force 参数必须传 true（本房有工地也要给覆盖建筑补 rampart）
+    assert.ok(/createWallOrRampart\(e\.pos, STRUCTURE_RAMPART, true\)/.test(src),
+        "cover 镀金必须 force=true（不被 hasConSite 挡住）");
+    assert.ok(/nukeBlastRampartPositions\(room, nukes\)/.test(src), "update() 必须调用落点扫描");
+}
+
 console.log("nuke defense checks passed");
