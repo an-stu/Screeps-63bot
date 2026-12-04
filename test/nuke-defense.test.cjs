@@ -279,6 +279,7 @@ function makeCreep(ctx, room, x, y, role = "worker") {
         "39,38": [{structureType: "extension", my: true}],
         "37,38": [{structureType: "lab", my: true}],
         "36,36": [{structureType: "lab", my: true}],
+        "38,39": [{structureType: "tower", my: true}],
     };
     const sites = {"36,36": [{}]};
     const room = {
@@ -290,7 +291,7 @@ function makeCreep(ctx, room, x, y, role = "worker") {
     const nukes = [{pos: makePos(38, 37), timeToLand: 40000}];
     const got = Array.from(ctx.f(room, nukes), p => p.x + "," + p.y).sort();
     assert.deepEqual(got, ["37,38", "40,37"],
-        "只补：无 rampart 的重要建筑格（factory/lab）；已有 rampart / 普通建筑 / 有工地的格都跳过");
+        "只补：无 rampart 的重要建筑格（factory/lab）；已有 rampart / 普通建筑 / 有工地 / 塔（不值得，2026-12-04）都跳过");
     assert.equal(ctx.f(room, []).length, 0, "无核弹 ⇒ 不扫");
 
     // 常规镀金：force 参数必须传 true（本房有工地也要给覆盖建筑补 rampart）

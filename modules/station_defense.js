@@ -105,7 +105,9 @@ function nukeBlastRampartPositions(room, nukes) {
     let out = [];
     if (!room || typeof room.lookForAt !== "function" || !nukes || !nukes.length) return out;
     let important = {};
-    for (let t of [STRUCTURE_SPAWN, STRUCTURE_TERMINAL, STRUCTURE_STORAGE, STRUCTURE_TOWER,
+    // 塔不镀（用户 2026-12-04：不值得）——塔重建仅 5,000 能量，而抗一发核弹
+    // 的 rampart 要 5M hits（5 万能量）且撑完自己归零；10 倍以上的亏本买卖。
+    for (let t of [STRUCTURE_SPAWN, STRUCTURE_TERMINAL, STRUCTURE_STORAGE,
         STRUCTURE_POWER_SPAWN, STRUCTURE_FACTORY, STRUCTURE_NUKER, STRUCTURE_LAB]) {
         important[t] = true;
     }
@@ -766,7 +768,8 @@ let pro = {
             if (created) return;
         }
         // 8级后开始给东西上镀金
-        let rampartCover = [STRUCTURE_SPAWN, STRUCTURE_TERMINAL, STRUCTURE_STORAGE, STRUCTURE_TOWER, STRUCTURE_POWER_SPAWN, STRUCTURE_FACTORY, STRUCTURE_NUKER, STRUCTURE_LAB]
+        // 用户 2026-12-04：塔不镀（重建 5,000 能量 vs 29M 维护目标 29 万能量）。
+        let rampartCover = [STRUCTURE_SPAWN, STRUCTURE_TERMINAL, STRUCTURE_STORAGE, STRUCTURE_POWER_SPAWN, STRUCTURE_FACTORY, STRUCTURE_NUKER, STRUCTURE_LAB]
         let coverMap = {}
         for (let i = 0; i < rampartCover.length; i++) { coverMap[rampartCover[i]] = i + 1; }
         if (room.level >= 7) {

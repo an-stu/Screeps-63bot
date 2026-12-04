@@ -13,6 +13,20 @@
 - 两面 keeper 旗、确认撤退后删除两面的逻辑不变。
 - 测试：单只收编不补第二只、早死等 1500t、3000t 边界、单只确认、
   双旗删除/敌人取消删除；全量回归通过。
+## v0.78.541 — 塔不镀 rampart（算账后移除）
+
+- 用户 2026-12-04：「tower 就算了，不值得吧？计算一下」——账：
+  · 塔重建 5,000 能量（hitsMax 3,000，塔内最多 1,000 能量一起赔）；
+  · 核弹 5x5 环的抗伤 rampart 要 5M hits = 5 万能量（余量 6M = 6 万），
+    且吸收完自身归零被拆——比重建贵 10 倍以上；
+  · W31 的常规镀金要把每面 rampart 填到 29M（29 万能量），塔更不值；
+  · rampart 衰减仅 3 hits/tick（0.03 能量/tick），成本在维护目标本身。
+- `station_defense`：`STRUCTURE_TOWER` 从两处移除 —— `nukeBlastRampartPositions`
+  的补墙清单与 RCL≥7 的 `rampartCover` 镀金清单。已存在/在建的塔 rampart
+  不再进维护表，自然衰减消失。storage/terminal/factory/nuker/powerSpawn
+  （重建 3~10 万能量）与 lab（按用户要求）保留。
+- 测试：nuke-defense ⑧ 增加「5x5 内裸塔不补」用例。
+
 ## v0.78.540 — 核弹落点内 lab/factory 补 rampart；覆盖建筑镀金不再被工地挡住
 
 - 用户 2026-12-04：「nuke 需要新增被打的 lab 和 factory 的 rampart 维护」。
