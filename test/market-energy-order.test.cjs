@@ -99,13 +99,23 @@ test("market pause and deduplication both preserve account-bound orders", () => 
     assert.deepEqual(Object.keys(orders), ["energy", "sale", "unlock", "otherUnlock", "pixel"]);
 });
 
-test("secondary shard commodity pause leaves normal manual orders alone", () => {
+test("full-market pause also cancels secondary-shard mineral buys", () => {
+    // 用户 2026-12-04「参与全量」：shard2 与 shard3 同策略 —— 低能量暂停时
+    // 非 energy 房间买单一样撤掉（旧行为是 shard2 直接 return，保留手动单）。
     const own = {id:"manual", type:"buy", resourceType:"Z", roomName:"E41S29", remainingAmount:1000};
-    const ctx = vm.createContext({Game:{time:123, shard:{name:"shard2"}, market:{orders:{manual:own}}}, ORDER_BUY:"buy", RESOURCE_ENERGY:"energy"});
+    const energy = {id:"energy", type:"buy", resourceType:"energy", roomName:"E41S29", remainingAmount:500};
+    const sale = {id:"sale", type:"sell", resourceType:"Z", roomName:"E41S29", remainingAmount:100};
+    const orders = {manual: own, energy, sale};
+    const canceled = [];
+    const ctx = vm.createContext({
+        Game: {time: 123, shard: {name:"shard2"}, market: {orders, cancelOrder(id) { canceled.push(id); }}},
+        Logger: {log() {}}, _: {values: Object.values}, ORDER_BUY: "buy", RESOURCE_ENERGY: "energy",
+    });
     loadTerminalHelpers(ctx);
     vm.runInContext("market.pauseCommodityBuys();", ctx);
-    assert.equal(ctx.Game._pauseCommodityBuysTick, 123, "the optional commodity strategy is still paused");
-    assert.equal(ctx.Game.market.orders.manual, own);
+    assert.equal(ctx.Game._pauseCommodityBuysTick, 123, "commodity strategy is paused on shard2 too");
+    assert.deepEqual(canceled, ["manual"], "shard2 也撤非 energy 房间买单");
+    assert.ok(orders.energy && orders.sale, "energy 买单与卖单不动");
 });
 
 test("commodity scan selects a viable owned terminal on the current shard", () => {

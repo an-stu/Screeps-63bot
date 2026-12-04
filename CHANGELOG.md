@@ -13,6 +13,25 @@
 - 两面 keeper 旗、确认撤退后删除两面的逻辑不变。
 - 测试：单只收编不补第二只、早死等 1500t、3000t 边界、单只确认、
   双旗删除/敌人取消删除；全量回归通过。
+## v0.78.538 — 市场全量化：shard2 与 shard3 同策略（参与全量）
+
+- 用户 2026-12-04：「参与全量」——shard2 不再走「本地矿物」轻量档，与 shard3
+  跑同一套买卖/暂停逻辑（市场订单簿本来就是全球共享，此前只是机器人自己
+  在非 shard3 上缩手）。
+- `strategy_market.js` 去掉四道分片闸：
+  - `autoBuyMineral`：不再回流 `autoBuyLocalMineral`，按全局需求（每房 6k +
+    1 万缓冲 + lab 原料需求）挂买/改价；
+  - `autoSellMineral`：不再回流 `autoSellLocalMineral`，按每房每矿保留
+    `mineralKeep`（默认 20k）卖超出部分（防卖光 boost 原料的保护仍在）；
+  - `pauseCommodityBuys`：低能量时所有分片一律撤非 energy 买单；
+  - 房间采购循环（marketDealer）：shard2 也按 RES_BUY_* 表买基础矿物。
+- 删除本地轻量档及无人引用的辅助：`autoBuyLocalMineral` /
+  `autoSellLocalMineral` / `tryLocalMineralDeal` / `hasOwnMineralOrder` /
+  `recentMineralPrice` / `LOCAL_MINERAL_*` 常量。
+- 测试：`market-secondary-shard` 重写为「全量」钉（源码无分片闸 +
+  shard2 低能量暂停行为）；`market-energy-order` 旧「shard2 保留手动单」
+  断言改为同策略（撤非 energy 买单、保留 energy/卖单）。
+
 ## v0.78.537 — 核弹只加修墙人手：抢修期修墙工 +2，升级完全不动
 
 - 用户 2026-12-04：「核弹你就多修墙就是了，但是这不关 upgrader 的事情，
