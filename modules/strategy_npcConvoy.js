@@ -937,8 +937,10 @@ function localSalvageReturn(creep, task) {
         if (r === ERR_NOT_IN_RANGE) creep.moveTo(target, {reusePath: 10});
         return;
     }
-    // 卸空且窗口还在、房里还有货 → 再跑一趟
-    if (Game.time < (task.expires || 0) && room && localLootLeft(room, task))
+    // 卸空且窗口还在、房里还有货、寿命够跑完下一趟 → 再跑一趟；
+    // 剩不足 800 tick 的空车直接回收（往返一趟约 700~900 tick，半路老死等于白死）。
+    if (Game.time < (task.expires || 0) && room && localLootLeft(room, task)
+        && creep.ticksToLive > 800)
         return creep.moveTo(new RoomPosition(25, 25, task.room), {reusePath: 30, maxRooms: 16});
     creep.popTask().addTask(UtilsTask.taskData("recycleCreep"));
 }
