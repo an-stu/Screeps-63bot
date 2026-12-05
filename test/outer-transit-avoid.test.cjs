@@ -65,7 +65,7 @@ function loadStation(extra = {}) {
         STRUCTURE_KEEPER_LAIR: "keeperLair", STRUCTURE_INVADER_CORE: "invaderCore",
         STRUCTURE_RAMPART: "rampart", STRUCTURE_CONTAINER: "container",
         STRUCTURE_ROAD: "road", STRUCTURE_LINK: "link",
-        LOOK_STRUCTURES: "structures",
+        LOOK_STRUCTURES: "structures", LOOK_CREEPS:"creeps", TERRAIN_MASK_WALL:1,
         isSaveCpu: false,
         Game: {
             time: 100000, shard: {name: "shard2"},
@@ -76,7 +76,7 @@ function loadStation(extra = {}) {
                     ctx.__findRouteCalls.push([from, to]);
                     return ctx.__route;
                 },
-                describeExits: () => ({}),
+                describeExits: room => room==="E43S29" ? {7:"E42S29"} : {},
             },
         },
         Memory: {rooms: {}},
@@ -159,7 +159,9 @@ function makeCreep(ctx, {room = "E43S29", x = 40, y = 25, parts = {}} = {}) {
     assert.equal(S.outerTransitHold(carrier, "E41S29"), true, "下一房 E42S29 有 invader ⇒ 接管移动");
     assert.equal(ctx.__moves.length, 1);
     assert.equal(ctx.__moves[0][0], "E43S29", "等待位置必须仍在当前房（不进入危险房）");
-    assert.equal(ctx.__moves[0][3].range, 1, "停在出口格旁边（边界外）");
+    assert.equal(ctx.__moves[0][1], 2, "停在距西侧边界两格的内部格子");
+    assert.equal(ctx.__moves[0][3].range, 0, "目标就是确定的路旁格");
+    assert.equal(ctx.__moves[0][3].maxRooms, 1, "等待移动不能跨回危险房");
 
     const fighter = makeCreep(ctx, {parts: {attack: 5}});
     assert.equal(S.outerTransitHold(fighter, "E41S29"), false, "战斗爬不拦（它们要去清怪）");

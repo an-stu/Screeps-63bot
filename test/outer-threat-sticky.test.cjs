@@ -1,10 +1,8 @@
 /**
- * 外矿「先防守」加固（用户 2026-12-04，shard2/E41S29）：
- *   · 游走 Invader 在视野边缘进出时 needsDefense 逐帧翻转，民用补员趁机
- *     钻空子继续生 keeper/carrier 堵在路口 ⇒ 最后目击后 150 tick 内民用
- *     补员让路（不触发额外防守爬）。
- *   · 「全堵在路上了，也要散开」：转场等待不再全员盯同一个出口格，
- *     按 creep 名字哈希在最近出口 ±12 格内散开。
+ * Persistent NPC raid latch and parking regressions:
+ *   · civilian production remains stopped for the recorded NPC lifetime;
+ *   · intentional parked workers are not counted as congestion deaths;
+ *   · mine and transit callers share depth-2+, off-road, local-room parking.
  */
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -14,35 +12,114 @@ const vm = require("node:vm");
 const root = path.resolve(__dirname, "..");
 const harvestSrc = fs.readFileSync(path.join(root, "modules/strategy_outerHarvest.js"), "utf8");
 const sourcesSrc = fs.readFileSync(path.join(root, "modules/station_sources.js"), "utf8");
-const strip = s => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+const strip = s => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
+const method = (source, name) => {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = new RegExp(`${escaped}\\([^\\n]*\\) \\{[\\s\\S]*?\\n    \\},`).exec(source);
+    assert.ok(match, `${name} must remain extractable`);
+    return match[0];
+};
 
-// ① 让路闸：economic 循环按「活体威胁 or 最近目击」判断防守满员
+const harvest = strip(harvestSrc);
+const sources = strip(sourcesSrc);
+
+// ① Active raid latch precedes economic refill and congestion cleanup. Parked
+// NPC waiters are explicitly exempted from the stuck-creep suicide counter.
 {
-    const code = strip(harvestSrc);
-    assert.ok(/OUTER_THREAT_STICKY_TICKS\s*=\s*150/.test(code), "粘滞窗口常量必须存在");
-    assert.ok(/outerDefendersFull\(spawnRoom, \[flag\],\s*isInvader \|\| pro\.outerThreatRecent\(targetRoomName\)\)/.test(code),
-        "民用补员让路闸必须同时认「最近目击威胁」");
-    const m = harvestSrc.match(/\n {4}outerThreatRecent\(roomName\) \{[\s\S]*?\n {4}\},/);
-    assert.ok(m, "outerThreatRecent 必须存在");
+    const loop = harvest.indexOf("for (const {flag, rank, retreat:outerRetreat");
+    const parkingSkip = harvest.indexOf("if (outerRetreat) continue;", loop);
+    const stuckCounter = harvest.indexOf("let stuckCnt = 0;", loop);
+    assert.ok(loop >= 0 && parkingSkip > loop && stuckCounter > parkingSkip,
+        "an active raid skips civilian refill and congestion accounting");
+    assert.ok(/if \(StationSources\.outerRetreatState\?\.\(raidWait\)\?\.npc\) \{\s*delete c\.memory\.outerStuck;\s*return;/.test(harvest),
+        "a marked NPC parking creep clears stale stuck state instead of being killed");
+}
+
+// The short recent-hostile latch remains a bounded fallback and is covered by
+// an Invader clear marker; it is not a substitute for the recorded TTL latch.
+{
+    const match = harvestSrc.match(/\n {4}outerThreatRecent\(roomName\) \{[\s\S]*?\n {4}\},/);
+    assert.ok(match, "outerThreatRecent remains available for short, generic intel");
     const ctx = {Memory: {rooms: {}}, Game: {time: 1000}, OUTER_THREAT_STICKY_TICKS: 150};
-    vm.runInNewContext("var pro = {" + m[0] + "\n};", ctx, {filename: "outerThreatRecent.js"});
-    Memory_rooms = ctx.Memory.rooms;
-    Memory_rooms.E42S29 = {lastHostileSeen: 900};
-    ctx.Game.time = 1000;
-    assert.equal(ctx.pro.outerThreatRecent("E42S29"), true, "140 tick 前目击过 ⇒ true");
-    ctx.Game.time = 1100;
-    assert.equal(ctx.pro.outerThreatRecent("E42S29"), false, "160 tick 前 ⇒ 放开");
-    assert.equal(ctx.pro.outerThreatRecent("E99S99"), false, "无记忆 ⇒ false");
+    vm.runInNewContext("var pro = {" + match[0] + "\n};", ctx);
+    ctx.Memory.rooms.E42S29 = {lastHostileSeen: 990, outerInvaderClearedAt: 0};
+    assert.equal(ctx.pro.outerThreatRecent("E42S29"), true, "fresh uncleared hostile evidence is recent");
+    ctx.Memory.rooms.E42S29.outerInvaderClearedAt = 990;
+    assert.equal(ctx.pro.outerThreatRecent("E42S29"), false, "an Invader clear marker covers that sample");
+    ctx.Memory.rooms.E42S29.outerInvaderClearedAt = 0;
+    ctx.Game.time = 1141;
+    assert.equal(ctx.pro.outerThreatRecent("E42S29"), false, "the fallback remains bounded");
 }
 
-// ② 等待散开：outerTransitWait 必须按名字哈希分散
+// ② Exercise the shared parking function. A road occupies the direct depth-2
+// slot, so both target-room retreat and transit-wait calls must choose a safe
+// off-road tile at depth >=2 without issuing a cross-room path.
 {
-    const code = strip(sourcesSrc);
-    const m = code.match(/outerTransitWait\(creep, dangerRoom\) \{[\s\S]*?\n {4}\},/);
-    assert.ok(m, "outerTransitWait 必须存在");
-    assert.ok(/_outerExitTiles/.test(m[0]), "出口格表必须缓存");
-    assert.ok(/charCodeAt/.test(m[0]) && /%\s*near\.length/.test(m[0]), "必须按名字哈希选等待格");
-    assert.ok(/range: 1/.test(m[0]), "仍在出口旁 1 格等待");
+    const move = method(sources, "outerRetreatMove");
+    const transit = method(sources, "outerTransitWait");
+    const moves = [];
+    const room = {
+        name: "W30N51",
+        _outerRetreatParking: new Set(),
+        getHostileCreeps: () => [],
+        find: () => [],
+        lookForAt: () => [],
+    };
+    const ctx = {
+        FIND_HOSTILE_CREEPS: 1,
+        LOOK_STRUCTURES: "structures",
+        LOOK_CREEPS: "creeps",
+        STRUCTURE_CONTAINER: "container",
+        STRUCTURE_ROAD: "road",
+        TERRAIN_MASK_WALL: 1,
+        OK: 0,
+        ERR_NO_PATH: -2,
+        RoomPosition: function (x, y, roomName) { return {x, y, roomName}; },
+        Game: {map: {getRoomTerrain: () => ({get: () => 0})}},
+        Memory: {rooms: {W31N51: {stationSources: {s1: {id: "s1"}}}}},
+    };
+    vm.runInNewContext(`var pro = {${move}${transit}};`, ctx);
+    ctx.pro.stationName = "stationSources";
+    ctx.pro.outerRetreatState = () => ({npc: true, lastSeen: 100});
+    ctx.pro.outerRetreatMineSide = () => 5; // target mine is south of the waiting room
+    ctx.pro.outerRetreatEdgeDistance = pos => 49 - pos.y;
+    ctx.pro.outerHostileIsThreat = () => false;
+    ctx.pro.outerRoadStructureWalkable = () => true;
+    ctx.pro.getOuterRoadPath = () => [{roomName: "W30N51", x: 25, y: 47}];
+
+    const creep = {
+        name: "waiter-a",
+        room,
+        pos: {
+            x: 25, y: 48, roomName: room.name,
+            findClosestByRange: list => list[0],
+        },
+        memory: {roomName: "W31N55"},
+        headTask: () => null,
+        moveTo(target, options) {
+            moves.push({target, options});
+            return ctx.OK;
+        },
+    };
+
+    function assertLocalOffRoadParking(call, label) {
+        const {target, options} = call;
+        assert.equal(target.roomName, room.name, `${label} stays inside the current room`);
+        assert.equal(options.maxRooms, 1, `${label} path is bounded to one room`);
+        assert.ok(49 - target.y >= 2, `${label} waits at least two tiles inside the border`);
+        assert.notDeepEqual([target.x, target.y], [25, 47], `${label} avoids the cached road lane`);
+    }
+
+    ctx.pro.outerRetreatMove(creep, false, "W31N51");
+    assert.equal(moves.length, 1, "target mine uses the shared local parking path");
+    assertLocalOffRoadParking(moves[0], "target-room retreat");
+
+    creep.pos.x = 25;
+    creep.pos.y = 48;
+    assert.equal(ctx.pro.outerTransitWait(creep, "W31N51"), true,
+        "transit wait delegates to the same NPC parking policy");
+    assert.equal(moves.length, 2);
+    assertLocalOffRoadParking(moves[1], "transit wait");
 }
 
-console.log("outer threat sticky + spread checks passed");
+console.log("outer NPC TTL latch + shared parking checks passed");

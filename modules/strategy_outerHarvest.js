@@ -51,7 +51,8 @@ let pro = {
     outerThreatRecent(roomName) {
         const mem = Memory.rooms && Memory.rooms[roomName];
         const at = mem && mem.lastHostileSeen;
-        return Number.isFinite(at) && Game.time - at < OUTER_THREAT_STICKY_TICKS;
+        return Number.isFinite(at) && at>(mem.outerInvaderClearedAt ?? -Infinity)
+            && Game.time - at < OUTER_THREAT_STICKY_TICKS;
     },
     roomNeedsDefense(room, flag) {
         if (!room) {
@@ -72,7 +73,7 @@ let pro = {
             let invaderExpire = lastInvaders && !lastInvaders.otherHostiles
                 && lastInvaders.t >= hostileAt && Number.isFinite(lastInvaders.expireAt)
                 ? lastInvaders.expireAt : null;
-            if (invaderExpire !== null) return Game.time <= invaderExpire;
+            if (invaderExpire !== null) return Game.time < invaderExpire;
             return Game.time - hostileAt < OUTER_HOSTILE_MEMORY_TICKS;
         }
         let hostiles = room.getHostileCreeps?.() ?? room.find(FIND_HOSTILE_CREEPS);
@@ -480,6 +481,7 @@ let pro = {
             if (needsScout) continue; // Unknown combat intel: scout before sending economic creeps.
             let targetRoomName = flag.pos.roomName;
             const spawnRoom = room;
+            if (outerRetreat) continue; // intentional raid parking is not a congestion fault
             // 拥堵熔断（用户 10-02 指示）：该矿的爬在主房里原地不动超过
             // OUTER_CONGESTION_TICKS 即视为堵死——先**处决堵路爬**（尸体能量
             // 顺路可捡），再暂停该矿派发一段时间，防止主房门口被钉死、
@@ -492,6 +494,12 @@ let pro = {
                 // 计入 stuckCnt 会凭空堆数、误触发 600 tick 全矿熔断
                 let t = c.headTask && c.headTask();
                 if (!t || t.roomName != targetRoomName) return;
+                const raidWait=c.memory.outerRaidWaitRoom;
+                if (raidWait) {
+                    if (StationSources.outerRetreatState?.(raidWait)?.npc) { delete c.memory.outerStuck; return; }
+                    delete c.memory.outerRaidWaitRoom;
+                    delete c.memory.outerStuck;
+                }
                 let m = c.memory.outerStuck;
                 if (m && m.room == c.pos.roomName && m.x == c.pos.x && m.y == c.pos.y
                     && Game.time - m.t >= OUTER_CONGESTION_TICKS) {
@@ -519,20 +527,13 @@ let pro = {
                 Memory.outerPaused[targetRoomName] = Game.time + OUTER_CONGESTION_PAUSE_TICKS;
                 continue;
             }
-            // 撤退政策（用户 2026-11-26 / 2026-11-28 / 2026-11-29）：任何 Invader
-            // 出现时，除 defenser 外的所有外矿爬退到**矿区房外 1~2 格**等待（不再
-            // 回主房 storage，Invader 清零后马上回矿）。**恰好 1 只** Invader 时仍
-            // 派/保留 1 只 defenser；明确能处理的双怪交给一只近战，否则等自然死亡。
-            // 不派撤退侦察爬：有视野看到 0 即恢复，无视野用最后一次目击的 TTL。
+            // A raid latch pauses all civilian recruitment. A confirmed
+            // defender win or the observed deadline opens it again.
             if (Memory.rooms[targetRoomName]) {
                 // 防守已在循环前的 pre-pass 统一派发（外矿最高优先）；
                 // 拆 core 也已在循环前独立派发（不受 invaderCoreBlocks 影响）；
                 // 这里只处理 invader 塔（lv2 core 部署后留下）。
                 if (!outerRetreat) pro.spawnTowerBuster(targetRoomName, spawnRoom);
-            }
-            if (outerRetreat) {
-                // 有 defenser 就由它确认 0；否则由最后记录的 TTL 到期解除。
-                continue;
             }
             // Scout 只负责首次建立 source Memory。已有坐标、container ID 与路径
             // 后，keeper 本身可以直接走入不可见的矿区；为重新拿视野而多派 scout

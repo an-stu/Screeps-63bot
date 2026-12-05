@@ -3789,30 +3789,28 @@ let pro = {
         let n = invaders.length;                 // 总数：双怪判定仍要含 healer
         let threatCount = aggressive.length;     // 只有带攻击部件的才算威胁
         let maxTtl = null;
-        for (let invader of aggressive) {
-            let ttl = Number(invader.ticksToLive);
-            if (Number.isFinite(ttl) && ttl >= 0 && (maxTtl === null || ttl > maxTtl)) maxTtl = ttl;
+        for (const invader of invaders) {
+            const ttl = Number.isFinite(invader.ticksToLive) && invader.ticksToLive >= 0
+                ? invader.ticksToLive : OUTER_INVADER_LIFE_FALLBACK;
+            if (maxTtl === null || ttl > maxTtl) maxTtl = ttl;
         }
         // maxTtl 供无视野时的自然死亡推算；没有 TTL 的 NPC 用标准寿命兜底。
         const otherHostiles = hostiles.filter(e=>e.owner?.username!=="Invader"&&pro.outerHostileIsThreat(e)).length;
-        const invadersOnly = threatCount > 0 && otherHostiles === 0;
+        const invadersOnly = n > 0 && otherHostiles === 0;
         const duo = invaders.length === 2 && !otherHostiles
             ? pro.outerInvaderDuoIntel(room, invaders) : undefined;
         cache[room.name] = {t: Game.time, n: n, threatCount: threatCount, maxTtl: maxTtl, duo, invadersOnly, otherHostiles};
         // 供无视野时的编制决策使用（有变化或每 50 tick 落一次，避免 Memory 抖动）。
-        // n 记**威胁数**：只剩 heal-only Invader 时写 0，无视野分支即可判定为安全。
+        // n remains the offensive count for legacy callers; profile.n and expiry
+        // include passive healers. Don't erase a still-pending sighting on a zero frame.
         let mem = Memory.rooms[room.name] || (Memory.rooms[room.name] = {});
         let seen = mem.outerInvaderSeen;
-        if (!seen || seen.n !== threatCount || Boolean(seen.otherHostiles) !== Boolean(otherHostiles) || Game.time - seen.t >= 50) {
-            // 无视野安全判定要用**最后目击时 Invader 的剩余 TTL**：把到期 tick
-            // 一起落盘，失视野后不再用固定 3000 tick 窗口猜。
-            let ttl = null;
-            for (let invader of aggressive) {
-                let left = Number(invader.ticksToLive);
-                if (Number.isFinite(left) && left >= 0 && (ttl === null || left > ttl)) ttl = left;
-            }
-            let expireAt = ttl === null ? undefined
-                : Game.time + ttl + OUTER_INVADER_EXPIRE_MARGIN;
+        const expireAt = maxTtl === null ? undefined : Game.time + maxTtl;
+        const retained = !n && ((mem.outerRetreat?.npc && mem.outerRetreat.expireAt > Game.time)
+            || ((seen?.profile?.n || seen?.n) > 0 && seen.expireAt > Game.time
+                && (mem.outerInvaderClearedAt ?? -Infinity) < seen.t));
+        if (!retained && (!seen || seen.n !== threatCount || seen.profile?.n !== n || seen.expireAt !== expireAt
+            || Boolean(seen.otherHostiles) !== Boolean(otherHostiles) || Game.time - seen.t >= 50)) {
             // 结构画像：失视野后仍能判断「两只未强化 RA 组合」，选择特化 kiter，
             // 而不是退回近战/22RA 大 squad。
             let profile = {n:invaders.length, ranged:0, attack:0, heal:0, boosted:false};
@@ -3826,7 +3824,7 @@ let pro = {
                 }
             }
             mem.outerInvaderSeen = {n:threatCount, t:Game.time, otherHostiles:otherHostiles || undefined,
-                maxTtl:ttl === null ? undefined : ttl, expireAt:expireAt, profile:profile};
+                maxTtl:maxTtl ?? undefined, expireAt, profile};
         }
         return n;
     },
@@ -3840,13 +3838,38 @@ let pro = {
     outerRetreatState(roomName) {
         let mem = Memory.rooms && Memory.rooms[roomName];
         let state = mem && mem.outerRetreat;
+        if (!state && mem) {
+            const seen=mem.outerInvaderSeen;
+            const count=seen?.profile?.n || seen?.n;
+            // A transit observation can exist without a retreat record. Seed it
+            // once using the time of that observation, never the blind current tick.
+            if (count>0 && Number.isFinite(seen.t) && (mem.outerInvaderClearedAt ?? -Infinity)<seen.t) {
+                const expireAt=Number.isFinite(seen.maxTtl) ? seen.t+seen.maxTtl
+                    : seen.expireAt ?? seen.t+OUTER_INVADER_LIFE_FALLBACK;
+                if (Game.time<expireAt) state=mem.outerRetreat={npc:true,count,threatCount:seen.n,
+                    invadersOnly:!seen.otherHostiles,otherHostiles:seen.otherHostiles||0,
+                    tick:seen.t,firstSeen:seen.t,lastSeen:seen.t,expireAt};
+                else {
+                    if (!seen.otherHostiles && (mem.lastHostileSeen ?? -Infinity)<=seen.t)
+                        pro.markOuterInvaderCleared(mem,seen.t);
+                    delete seen.expireAt;
+                }
+            }
+        }
         if (!state) return null;
+        // Normalize pre-upgrade raids once; their old +30 grace isn't part of
+        // the observed Invader lifetime. Keep the non-NPC fallback unchanged.
+        if (!state.npc && state.invadersOnly === true && Number.isFinite(state.maxTtl)
+            && Number.isFinite(state.lastSeen)) {
+            state.npc = true;
+            state.expireAt = state.lastSeen + state.maxTtl;
+        }
         // 兼容旧状态：没有 expireAt 的按最后目击 + 标准寿命补齐。
         if (!state.expireAt) {
             let lastSeen = state.lastSeen || state.tick || Game.time;
             state.expireAt = lastSeen + OUTER_INVADER_LIFE_FALLBACK + OUTER_INVADER_EXPIRE_MARGIN;
         }
-        if (Game.time > state.expireAt) {
+        if (state.npc ? Game.time >= state.expireAt : Game.time > state.expireAt) {
             let coveredAt = Number.isFinite(state.lastSeen) ? state.lastSeen
                 : Number.isFinite(state.tick) ? state.tick : null;
             let explicitlyMixed = state.invadersOnly === false
@@ -3861,6 +3884,8 @@ let pro = {
                 pro.markOuterInvaderCleared(mem, coveredAt);
             }
             delete mem.outerRetreat;
+            if (state.npc && (mem.outerInvaderSeen?.expireAt ?? Infinity) <= state.expireAt)
+                delete mem.outerInvaderSeen.expireAt;
             return null;
         }
         return state;
@@ -3870,13 +3895,23 @@ let pro = {
         let prev = mem.outerInvaderClearedAt;
         if (!Number.isFinite(prev) || coveredAt > prev) mem.outerInvaderClearedAt = coveredAt;
     },
+    clearOuterInvaderRaid(roomName) {
+        const mem=Memory.rooms[roomName];
+        if (!mem) return;
+        const state=mem.outerRetreat;
+        // A live player or Keeper is tracked separately and must not be cleared
+        // by winning a fight against the NPCs.
+        if (state?.npc) delete mem.outerRetreat;
+        if (mem.outerInvaderSeen) delete mem.outerInvaderSeen.expireAt;
+        pro.markOuterInvaderCleared(mem,Game.time);
+    },
     outerRetreatCheck(roomOrName) {
         let rooms = Game.rooms || {};
         let room = typeof roomOrName == "string" ? rooms[roomOrName] : roomOrName;
         let roomName = room ? room.name : roomOrName;
         if (!roomName) return null;
         let mem = Memory.rooms[roomName] || (Memory.rooms[roomName] = {});
-        if (room) {
+        if (room && (typeof room.find==="function" || typeof room.getHostileCreeps==="function")) {
             // Keep the prior observation before outerInvaderCount refreshes its cache entry.
             let previousSeen = mem.outerInvaderSeen;
             let previousLastHostileSeen = mem.lastHostileSeen;
@@ -3887,10 +3922,10 @@ let pro = {
             // 玩家武装爬只记在 otherHostiles —— 结果 keeper/reserver 看着“无威胁”
             // 直接走进别人的防守爬堆（E46S29 实测被反杀）。
             let otherThreats = Number.isFinite(liveInfo.otherHostiles) ? liveInfo.otherHostiles : 0;
-            let effectiveThreat = threatCount + otherThreats;
-            // 只剩没有攻击部件的 Invader（例如 heal-only）也视为安全；但其它敌对爬
-            // （keeper/玩家）仍要保留威胁。Only write a marker if prior intel exists.
-            if (threatCount === 0 && (liveInfo.otherHostiles || 0) === 0) {
+            const prior = total ? mem.outerRetreat : pro.outerRetreatState(roomName);
+            const pendingNpc = !total && prior?.npc;
+            let effectiveThreat = total + otherThreats;
+            if (!effectiveThreat && !pendingNpc) {
                 let oldRetreat = mem.outerRetreat;
                 let oldSeenTick = previousSeen && previousSeen.n > 0 && Number.isFinite(previousSeen.t)
                     ? previousSeen.t : null;
@@ -3906,6 +3941,11 @@ let pro = {
                     pro.markOuterInvaderCleared(mem, Game.time);
                 }
             }
+            if (pendingNpc) {
+                // A single visible zero frame (or no vision) is not a
+                // confirmed win. Preserve the original expiry; don't add TTL.
+                return prior;
+            }
             if (effectiveThreat >= 1) {
                 let info = liveInfo;
                 let maxTtl = Number.isFinite(info.maxTtl) ? info.maxTtl : OUTER_INVADER_LIFE_FALLBACK;
@@ -3913,10 +3953,8 @@ let pro = {
                 // Avoid rewriting a same-tick state, but always continue through expiry handling.
                 if (prev?.tick !== Game.time) {
                     let firstSeen = prev && prev.firstSeen ? prev.firstSeen : Game.time;
-                    let otherHostiles = Math.max(Number.isFinite(info.otherHostiles) ? info.otherHostiles : 0,
-                        Number.isFinite(prev?.otherHostiles) ? prev.otherHostiles : 0);
-                    let invadersOnly = prev?.invadersOnly === false || otherHostiles > 0
-                        ? false : info.invadersOnly === true;
+                    const otherHostiles = otherThreats;
+                    const invadersOnly = total > 0 && !otherHostiles;
                     mem.outerRetreat = {
                         tick: Game.time,
                         count: total + otherHostiles,
@@ -3924,7 +3962,8 @@ let pro = {
                         firstSeen: firstSeen,
                         lastSeen: Game.time,
                         maxTtl: maxTtl,
-                        expireAt: Game.time + maxTtl + OUTER_INVADER_EXPIRE_MARGIN,
+                        npc: total > 0,
+                        expireAt: Game.time + maxTtl + (total > 0 ? 0 : OUTER_INVADER_EXPIRE_MARGIN),
                         duo: info.duo,
                         duoSent: info.duo && info.duo.key === prev?.duo?.key ? prev.duoSent : undefined,
                         invadersOnly: invadersOnly,
@@ -3933,7 +3972,7 @@ let pro = {
                 }
             } else if (mem.outerRetreat) delete mem.outerRetreat;
         }
-        // 有视野：count=0 直接解除；没视野：按最后目击 TTL 自然死亡到期解除。
+        // NPC clearance comes from the defender or the last observed deadline.
         return pro.outerRetreatState(roomName);
     },
     /**
@@ -3972,6 +4011,7 @@ let pro = {
      */
     outerCarrierReturningDuringRetreat(creep, task) {
         return !!(creep && task && task.mineRoom && creep.room
+            && !pro.outerRetreatState(task.mineRoom)?.npc
             && creep.room.name !== task.mineRoom && task.roadDir !== -1);
     },
     /**
@@ -4116,19 +4156,22 @@ let pro = {
         }
         return null;
     },
-    outerRetreatMove(creep, dropEnergy) {
-        let task = creep.headTask();
+    outerRetreatMove(creep, dropEnergy, targetRoom) {
+        let task = creep.headTask?.();
+        if (targetRoom && !task) task = {roomName:targetRoom};
         if (!task) return;
-        let mineRoom = task.mineRoom || task.roomName;
-        let data = Memory.rooms[mineRoom] && Memory.rooms[mineRoom][pro.stationName]
-            && Memory.rooms[mineRoom][pro.stationName][task.id];
-        if (dropEnergy && creep.store && creep.store[RESOURCE_ENERGY] > 0) creep.drop(RESOURCE_ENERGY);
+        let mineRoom = targetRoom || task.mineRoom || task.roomName;
+        const stations=Memory.rooms[mineRoom]?.[pro.stationName];
+        let data=stations?.[task.stationId || task.id] || Object.values(stations||{}).find(s=>s?.roadPathStr);
+        const raid=pro.outerRetreatState(mineRoom);
+        if (raid?.npc && creep.memory) creep.memory.outerRaidWaitRoom=mineRoom;
+        if (dropEnergy && creep.pos.roomName===mineRoom && creep.store?.[RESOURCE_ENERGY]>0) creep.drop(RESOURCE_ENERGY);
 
         // 先看当前房里的追兵：已经在待命点但 Invader 追出来时要继续拉开。
         // room.find + 数组 findClosestByRange 只扫一次房；路线安全检查要用全部敌人，
         // 不能只看离自己最近的那只（另一只可能正站在回主房的路线格上）。
         let hostiles = creep.room && creep.room.find
-            ? creep.room.find(FIND_HOSTILE_CREEPS).filter(pro.outerHostileIsThreat) : null;
+            ? (creep.room.getHostileCreeps?.() ?? creep.room.find(FIND_HOSTILE_CREEPS)).filter(pro.outerHostileIsThreat) : null;
         let hunter = hostiles
             ? creep.pos.findClosestByRange(hostiles)
             : creep.pos.findClosestByRange(FIND_HOSTILE_CREEPS);
@@ -4147,7 +4190,14 @@ let pro = {
             // 按道路进场的防守爬。待命应离边界至少两格，同时避开交通格。
             let side = pro.outerRetreatMineSide(roomName, mineRoom);
             let edge = side ? pro.outerRetreatEdgeDistance(creep.pos, mineRoom) : -2;
-            if (!side || edge < 0 || edge > 2) return; // 不相邻或已经足够远：原地
+            if (!side || edge < 0) {
+                // Already-safe distant workers may stage along their known road.
+                // An explicit transit target must stay local and never path into it.
+                if (!targetRoom && raid?.npc && data && !creep.fatigue)
+                    pro.moveOuterCarrierOnRoad(creep,task,data,-1);
+                return;
+            }
+            if (creep.fatigue) return;
             let holdX = Math.max(1, Math.min(48, x)), holdY = Math.max(1, Math.min(48, y));
             if (side == 1) holdY = 2;        // 矿区在北
             else if (side == 5) holdY = 47;  // 矿区在南
@@ -4172,19 +4222,19 @@ let pro = {
                 || structures.some(s => s.structureType === STRUCTURE_ROAD);
             const safeStructures = structures => structures.every(s => s.structureType !== STRUCTURE_CONTAINER
                 && pro.outerRoadStructureWalkable(s));
-            if (x === holdX && y === holdY) {
+            if (edge >= 2 && edge <= 4) {
                 const structures = structuresAt(x,y);
                 if (!onLane(x,y,structures) && safeStructures(structures)) return;
             }
             const depth = (tx, ty) => side === 1 ? ty : side === 5 ? 49 - ty : side === 7 ? tx : 49 - tx;
             const options = {range:0, maxRooms:1, maxOps:250, reusePath:4, ignoreCreeps:false};
             let fallback;
-            for (let r = 0; r <= 2; r++) {
+            for (const wantedDepth of [2,3,4]) for (let r = 0; r <= 3; r++) {
                 for (let tx = Math.max(1, holdX-r); tx <= Math.min(48, holdX+r); tx++) {
                     for (let ty = Math.max(1, holdY-r); ty <= Math.min(48, holdY+r); ty++) {
                         if (Math.max(Math.abs(tx-holdX), Math.abs(ty-holdY)) !== r) continue;
                         const key = tx * 50 + ty, d = depth(tx,ty);
-                        if (d < 2 || (tx === x && ty === y) || parking?.has(key)
+                        if (d !== wantedDepth || (tx === x && ty === y) || parking?.has(key)
                             || terrain?.get(tx,ty) === TERRAIN_MASK_WALL
                             || local?.lookForAt?.(LOOK_CREEPS,tx,ty)?.length) continue;
                         const structures = structuresAt(tx,ty);
@@ -4232,7 +4282,7 @@ let pro = {
         // 仍在矿区房内（或看不到 hunter）：沿缓存路 +1 往主房方向撤离。
         if (pro.moveOuterCarrierOnRoad(creep, task, data, 1)) return;
         // 兜底：缓存路不可用时仍先离开矿区房；跨房 moveTo 支持。
-        let home = pro.outerHomeRoom(mineRoom);
+        let home = creep.memory?.roomName || pro.outerHomeRoom(mineRoom);
         if (home && home != creep.pos.roomName) {
             return creep.moveTo(new RoomPosition(25, 25, home));
         }
@@ -4246,7 +4296,7 @@ let pro = {
         for (let name in Game.flags) {
             let flag = Game.flags[name];
             if (flag.pos.roomName == mineRoom && name.indexOf("har_") == 0) {
-                let home = name.slice(4).split("_")[0];
+                let home = flag.memory?.spawnRoom || name.slice(4).split("_")[0];
                 if (home) return home;
             }
         }
@@ -4313,17 +4363,19 @@ let pro = {
     outerTransitThreat(roomName) {
         if (!roomName) return false;
         let room = Game.rooms && Game.rooms[roomName];
+        if (room?.controller?.my) return false;
         if (room) {
-            pro.outerInvaderCount(room);
-            let hit = Game._outerInvaderCnt && Game._outerInvaderCnt[room.name];
-            return !!(hit && (hit.threatCount || 0) > 0);
+            // Observe the raid without changing player/SK transit policy.
+            if (pro.outerInvaderCount(room)>0) return !!pro.outerRetreatCheck(roomName)?.npc;
+            return !!pro.outerRetreatState(roomName)?.npc;
         }
         let state = pro.outerRetreatState(roomName);
-        if (state) return (state.threatCount || state.count || 0) > 0;
+        if (state) return state.npc || (state.threatCount || state.count || 0) > 0;
         let mem = Memory.rooms && Memory.rooms[roomName];
         let seen = mem && mem.outerInvaderSeen;
-        if (seen && seen.n > 0) {
-            if (Number.isFinite(seen.expireAt)) return Game.time <= seen.expireAt;
+        if (seen && (seen.profile?.n || seen.n) > 0
+            && (mem.outerInvaderClearedAt ?? -Infinity) < (seen.t ?? 0)) {
+            if (Number.isFinite(seen.expireAt)) return Game.time < seen.expireAt;
             return Game.time - (Number.isFinite(seen.t) ? seen.t : 0)
                 < OUTER_INVADER_LIFE_FALLBACK + OUTER_INVADER_EXPIRE_MARGIN;
         }
@@ -4331,26 +4383,9 @@ let pro = {
     },
     /** 停在当前房内、朝危险房出口的边界外等待（不进入该房间）。 */
     outerTransitWait(creep, dangerRoom) {
-        let dir = creep.room && creep.room.findExitTo ? creep.room.findExitTo(dangerRoom) : ERR_NO_PATH;
-        if (typeof dir !== "number" || dir < 0) return false;
-        let exit = creep.pos.findClosestByRange(dir);
-        if (!exit) return false;
-        // 用户 2026-12-04（E41S29）：「全堵在路上了，也要散开」——所有人盯
-        // 同一个出口格会叠成一串。按 creep 名字哈希在最近出口 ±12 格内挑一个
-        // 稳定等待格；出口侧格子表按房间+方向缓存。
-        let wait = exit;
-        let room = creep.room;
-        let tiles = room && (room._outerExitTiles ||= {})[dir];
-        if (tiles === undefined && room && typeof room.find === "function")
-            tiles = room._outerExitTiles[dir] = room.find(dir) || [];
-        let near = (tiles || []).filter(p => p.getRangeTo(exit) <= 12);
-        if (near.length > 1) {
-            let h = 0;
-            for (let i = 0; i < creep.name.length; i++) h = (h * 31 + creep.name.charCodeAt(i)) >>> 0;
-            wait = near[h % near.length];
-        }
-        let ret = creep.moveTo(wait, {range: 1, reusePath: 10, maxRooms: 1});
-        return typeof ERR_NO_PATH == "undefined" || ret !== ERR_NO_PATH;
+        if (!pro.outerRetreatMineSide(creep.room?.name,dangerRoom)) return false;
+        pro.outerRetreatMove(creep,false,dangerRoom);
+        return true;
     },
     /**
      * 已身处危险房（途经房）内：朝主房一侧的边界**退出**，不许继续深入
@@ -5065,6 +5100,7 @@ let pro = {
         // The outer strategy still checks the home economy and mine safety
         // before calling this. Here, protect the actual spawn budget rather
         // than delaying an already due replacement until after the gap.
+        if (roomName!==spawnRoom.name && pro.outerRetreatCheck?.(roomName)) return;
         pro.cleanupDuplicateKeepers(roomName);
         // 特殊防守房被武装敌人入侵时，暂停 keeper 补员；在岗的按 safeZone 回撤。
         if (global.StationDefense?.civilianSpawnPaused?.(spawnRoom)) return;
@@ -5255,6 +5291,7 @@ let pro = {
      *     harvestMineralOuterKeeper 就是这么来的（W34N55 的 35000 H 一直没人动）。
      */
     trySpawnOuterMineralKeeper(roomName, spawnRoom) {
+        if (pro.outerRetreatCheck?.(roomName)) return;
         if (global.StationDefense?.civilianSpawnPaused?.(spawnRoom)) return null;
         if (spawnRoom.spawnFailure) return null;
         // 出兵主房能量储备过少 → 整条外矿矿物链暂停（用户 2026-11-29）：
@@ -6022,6 +6059,8 @@ let pro = {
                     });
             });
         }
+        // Route bookkeeping above may continue; civilian recruitment must not.
+        if (targetName!==spawnRoom.name && pro.outerRetreatCheck?.(targetName)) return;
         // ─────────────── 以下才是补员，可以被能量 / 上限 / spawn 挡住 ───────────────
         // 外矿搬运爬**全局上限**，缺省**按矿点数**算（见 outerCarrierFleetCap），
         // Memory.marketSettings.outerCarrierMax 可显式覆盖。
@@ -7007,7 +7046,7 @@ let pro = {
         }
         // Legacy dispatch cannot re-open a failed NPC pair or bypass visible
         // group intel. A new single is eligible as soon as vision confirms it.
-        if (harRoom ? pro.outerInvaderCount(harRoom) >= 2 : retreat?.count >= 2) return null;
+        if (harRoom ? pro.outerInvaderCount(harRoom) > 0 : retreat?.npc || retreat?.count >= 2) return null;
         let sourceMemory = Memory.rooms[targetName];
         let data = sourceMemory && sourceMemory[pro.stationName]
             && _.values(sourceMemory[pro.stationName]).find(e => e && e.id);

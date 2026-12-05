@@ -190,6 +190,17 @@ function oipPureHealer(profile) {
     return profile.a === 0 && profile.r === 0 && profile.h >= 1 && profile.h <= 5;
 }
 
+function oipIsTestedRangerPair(units) {
+    return Array.isArray(units) && units.length===2 && units.every(p=>p && oipPureRanged(p)
+        && p.hp>0 && p.hp<=1000 && p.m<=5 && p.ranged<=60
+        && p.boosts.every(b=>b==="KO" || b==="GO"));
+}
+
+function oipIsTestedHybridPair(units) {
+    return Array.isArray(units) && units.length===2 && units.every(p=>p && p.a===1 && p.r===1
+        && p.h===0 && p.workCount===1 && p.hp>0 && p.hp<=1000 && p.m<=5 && p.boosts.length===0);
+}
+
 function oipPlan(key, kind, parts, offense, allowContact) {
     return {
         key,
@@ -236,6 +247,21 @@ function oipSingleCandidate(profile) {
     return oipPlan(profile.r > 0 ? "single-hybrid" : "single-melee", "melee", [
         [OIP_PART.MOVE, best.move], [OIP_PART.ATTACK, best.attack], [OIP_PART.HEAL, best.heal]
     ], "attack", true);
+}
+
+function oipHealerCandidate(profile) {
+    if (!oipPureHealer(profile) || profile.hp > 1000
+        || profile.boosts.some(boost=>boost!=="LO")) return null;
+    // Stay in ranged reach even if the isolated healer tries to run. Keep at
+    // least 30 net DPS above the last observed healing; no own boost needed.
+    const ranged=Math.ceil((profile.heal+30)/10);
+    const move=Math.max(ranged,profile.m);
+    if (ranged+move>50) return null;
+    const plan=oipPlan("single-healer", "ranged", [
+        [OIP_PART.MOVE,move], [OIP_PART.RANGED_ATTACK,ranged]
+    ], "ranged", false);
+    plan.noFallback=true;
+    return plan;
 }
 
 /**
@@ -662,8 +688,9 @@ function oipChoose(units, capacity) {
     let candidate;
     if (profiles.length === 1) {
         const profile = profiles[0];
-        if (profile.attack <= 0 && profile.ranged <= 0) return null;
-        if (profile.attack === 0) {
+        if (profile.attack <= 0 && profile.ranged <= 0) {
+            candidate = oipHealerCandidate(profile);
+        } else if (profile.attack === 0) {
             // 纯远程/远程+治疗目标永远远程风筝；近战会被它一直拉开距离。
             candidate = oipRangedCandidate(profile);
         } else {
@@ -676,7 +703,12 @@ function oipChoose(units, capacity) {
         }
     } else {
         if (profiles.every(profile => profile.attack <= 0 && profile.ranged <= 0)) return null;
-        candidate = oipTwoCandidate(profiles, capacity);
+        if (oipIsTestedHybridPair(profiles)) {
+            candidate=oipPlan("two-light-hybrid","melee",[
+                [OIP_PART.MOVE,15],[OIP_PART.ATTACK,14],[OIP_PART.HEAL,1]
+            ],"attack",true);
+            candidate.noFallback=true;
+        } else candidate = oipTwoCandidate(profiles, capacity);
     }
     if (!candidate) return null;
 
@@ -713,6 +745,8 @@ function oipChoose(units, capacity) {
 global.OuterInvaderPlan = {
     profile: oipProfile,
     choose: oipChoose,
+    isTestedRangerPair: oipIsTestedRangerPair,
+    isTestedHybridPair: oipIsTestedHybridPair,
     cost: oipCost,
     plainSpeed: oipPlainSpeed,
     fitMelee: oipReducedMelee,

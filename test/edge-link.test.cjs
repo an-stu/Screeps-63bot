@@ -526,7 +526,7 @@ function makeStore(contents, capacity) {
     assert.equal(creep.memory.reserveStand.y, stand.y, "stand should be cached");
 }
 
-// ── 1c) Invader 撤退：有视野直接清零，无视野按最后目击 TTL 到期解除 ──────
+// ── 1c) Invader 撤退：无视野按最后目击 TTL 精确到期解除 ──────
 {
     const ctx = makeContext();
     vm.runInNewContext(read("station_sources.js"), ctx);
@@ -538,13 +538,14 @@ function makeStore(contents, capacity) {
     const state = S.outerRetreatCheck(room);
     assert.equal(state.count, 1, "有视野且 Invader≥1 必须落闸");
     assert.equal(state.lastSeen, 1000);
-    assert.equal(state.expireAt, 1000 + 100 + 30, "到期时间 = 最后目击 + 剩余 TTL + 余量");
+    assert.equal(state.expireAt, 1000 + 100, "到期时间 = 最后目击 + 剩余 TTL，不另加余量");
 
     delete ctx.Game.rooms.W1N1;
-    ctx.Game.time = state.expireAt;
+    ctx.Game.time = state.expireAt - 1;
     assert.ok(S.outerRetreatCheck("W1N1"), "未到自然死亡时间前保持撤退");
-    ctx.Game.time = state.expireAt + 1;
+    ctx.Game.time = state.expireAt;
     assert.equal(S.outerRetreatCheck("W1N1"), null, "无视野时 TTL 到期后必须自动解除");
+    assert.equal(ctx.Memory.rooms.W1N1.outerRetreat,undefined,"到期删除时间记录");
 }
 
 // ── 1d) 外矿 container 异物：低频巡检、空 outer carrier 全部取出 ───────────

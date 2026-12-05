@@ -13,6 +13,7 @@ const HEAL = "heal", TOUGH = "tough", WORK = "work";
 const DEFENSE_ROLE = "outerHarvestDefenser";
 const PLAN_SOURCE = fs.readFileSync(path.join(__dirname, "..", "modules", "strategy_outerInvaderPlan.js"), "utf8");
 const DEFENSE_PATH = path.join(__dirname, "..", "modules", "strategy_outerInvaderDefense.js");
+const STATION_SOURCE = fs.readFileSync(path.join(__dirname, "..", "modules", "station_sources.js"), "utf8");
 const DEFENSE_SOURCE = process.env.OUTER_INVADER_DEFENSE_BASELINE === "1"
     ? execFileSync("git", ["show", "7eecdec:modules/strategy_outerInvaderDefense.js"], {
         cwd:path.join(__dirname, ".."), encoding:"utf8",
@@ -115,7 +116,7 @@ function defenderSpawns(world) {
 function expectedDispatchSignature(ctx, home, intel) {
     const live = intel.units.filter(unit => unit && unit.until > ctx.Game.time);
     const vitality = live.map(unit => [unit.id, Math.ceil(unit.hp / 100), unit.attack, unit.ranged, unit.heal].join(":" )).join(",");
-    return `${home.name}|${home.energyCapacityAvailable}|${intel.signature}|${vitality}|plain-1to1-melee-budget-v2`;
+    return `${home.name}|${home.energyCapacityAvailable}|${intel.signature}|${vitality}|unboosted-raid-v3`;
 }
 
 // The actual planner recognizes this documented two-unit composition as a
@@ -201,6 +202,48 @@ function expectedDispatchSignature(ctx, home, intel) {
     const singlePlan = ctx.Memory.rooms[roomName].outerInvaderOperation.choice.plan;
     assert.notEqual(singlePlan.kind, "pair", "the cached pair choice must be re-rated after visible clearance");
     assert.equal(singlePlan.bodies.length, 1, "the remaining Invader receives a single-body plan");
+}
+
+// The verified two-ranger exceptions still need exactly one affordable,
+// unboosted defender. Neither a lower-capacity partial pair nor legacy boost
+// is allowed to slip through.
+for (const [boosted,cap,expected] of [[false,2300,0],[false,2600,1],[true,5599,0],[true,5600,1]]) {
+    const profile = {tough:2,move:5,ranged:3,...(boosted?{rangedBoost:"KO",toughBoost:"GO"}:{})};
+    const world = makeWorld([
+        invader("ranger-a", profile,"E11S10"), invader("ranger-b",profile,"E11S10"),
+    ],cap);
+    const {ctx, home, room, roomName, makeTasks} = world;
+    const result = ctx.OuterInvaderDefense.dispatch(roomName, home, room, makeTasks);
+    assert.equal(result.handled, true, "all NPC dispatches must stay in the unboosted director");
+    const sent=defenderSpawns(world);
+    assert.equal(sent.length,expected,`tested ranger pair ${boosted}/${cap}`);
+    if (sent.length) {
+        const plan=ctx.Memory.rooms[roomName].outerInvaderOperation.choice.plan;
+        assert.equal(plan.key,boosted?"two-boosted-ranged-large":"two-ranged");
+        assert.equal(ctx.OuterInvaderPlan.cost(sent[0].body),cap);
+        assert.doesNotMatch(JSON.stringify(sent[0].tasks),/boost/i);
+    }
+}
+
+// The station-level legacy boost/body builder must honor handled:true before
+// it reaches getOuterHarDefenseBodyConfig or any boost registration path.
+assert.match(STATION_SOURCE,
+    /const result = OuterInvaderDefense\.dispatch\(targetName, spawnRoom, harRoom, pro\.generatorOuterHarDefenseTask\);\s*if \(result\.handled\) return result\.name;/,
+    "a handled raid decision must return before the legacy boosted dispatcher");
+
+for (const [cap,expected] of [[2119,0],[2120,1]]) {
+    const profile={tough:2,move:5,attack:1,ranged:1,work:1};
+    const roomName="E11S10";
+    const w=makeWorld([invader("hy-a",profile,roomName),invader("hy-b",profile,roomName)],cap);
+    const result=w.ctx.OuterInvaderDefense.dispatch(roomName,w.home,w.room,w.makeTasks);
+    assert.equal(result.handled,true);
+    const sent=defenderSpawns(w);
+    assert.equal(sent.length,expected,"only a wholly affordable verified hybrid counter is sent");
+    if (sent.length) {
+        assert.equal(w.ctx.Memory.rooms[roomName].outerInvaderOperation.choice.plan.key,"two-light-hybrid");
+        assert.equal(w.ctx.OuterInvaderPlan.cost(sent[0].body),2120);
+        assert.doesNotMatch(JSON.stringify(sent[0].tasks),/boost/i);
+    }
 }
 
 console.log("outer-invader pair dispatch regressions passed");

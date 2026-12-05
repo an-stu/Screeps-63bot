@@ -414,6 +414,31 @@ test("boosted hybrid + pure RA pair gets a ranged kiter instead of holding forev
     assert.ok(plan.cost(body) <= 2300, "the answer must fit the RCL6 spawn capacity");
 });
 
+test("passive Light healers get explicit ranged counters with exact capacity guards", () => {
+    const {plan} = loadPlan();
+    const light = profile(plan, "passive-light-healer", {heal: 5}, {move: 5});
+    const lightChoice = plan.choose([light], 1800);
+    assert.ok(lightChoice, "an unboosted passive Light healer should be counterable");
+    assert.equal(lightChoice.kind, "ranged");
+    assert.equal(lightChoice.allowContact, false);
+    assert.deepEqual(bodyCounts(bodiesOf(lightChoice)[0]), {move: 9, ranged_attack: 9});
+    assert.equal(plan.cost(bodiesOf(lightChoice)[0]), 1800);
+    assert.equal(plan.choose([light], 1799), null,
+        "do not scale below the explicit 9RA/9M Light-healer counter");
+
+    const boostedLight = profile(plan, "passive-lo-healer", {heal: 5}, {
+        move: 5, healBoost: "LO",
+    });
+    const loChoice = plan.choose([boostedLight], 3000);
+    assert.ok(loChoice, "a passive LO healer should have its explicit high-capacity counter");
+    assert.equal(loChoice.kind, "ranged");
+    assert.equal(loChoice.allowContact, false);
+    assert.deepEqual(bodyCounts(bodiesOf(loChoice)[0]), {move: 15, ranged_attack: 15});
+    assert.equal(plan.cost(bodiesOf(loChoice)[0]), 3000);
+    assert.equal(plan.choose([boostedLight], 2999), null,
+        "do not downgrade below the explicit 15RA/15M LO-healer counter");
+});
+
 test("E57S29 live pair: unboosted kiter leans RA-heavy (13/2/15)", () => {
     const {plan} = loadPlan();
     // 线上 outerInvaderIntel：2T+3RA(KO)+5M (1000hp) 与 2T+1RA(KO)+1A(UH)+1W+5M (944hp)

@@ -911,8 +911,8 @@ assert.ok(!/defenseLairIds === undefined && cnt\[g\] > least/.test(stationSource
     assert.equal(memCfg.body.filter(p => p === "ranged_attack").length, 2);
     assert.equal(memCfg.body.filter(p => p === "heal").length, 3);
     assert.ok(stationSource.includes(
-        "if (harRoom ? pro.outerInvaderCount(harRoom) >= 2 : retreat?.count >= 2) return null;"),
-        "legacy fallback must hold visible and remembered multi-Invader groups; body rating remains independently testable");
+        "if (harRoom ? pro.outerInvaderCount(harRoom) > 0 : retreat?.npc || retreat?.count >= 2) return null;"),
+        "NPC raids cannot escape the canonical unboosted dispatcher through legacy fallback");
 
     // 无视野、单只未强化小 Invader（E52S29：1RA+1A）→ 小型 6A/6M/1H，
     // 不能按 50 部件近战模板放大成 15A/15M/1H。
@@ -1301,20 +1301,22 @@ console.log("outer defense adjacent combat: stay put and attack");
         "remembered active pair must not be re-dispatched without vision");
     assert.equal(spawns.length,0,"remembered-pair fallback issues no spawn intent");
 
-    // 只剩 heal-only Invader：房间视为安全，不需要等它们全部阵亡。
+    // 只剩 heal-only Invader：它不造成伤害，但入侵期限必须保留。
     ctx.Game.rooms[roomName] = room;
     hostiles = [healer]; ctx.Game.creeps = {}; tick();
     ctx.Memory.rooms[roomName].outerRetreat = {tick:ctx.Game.time-1, count:2,
         lastSeen:ctx.Game.time-1, expireAt:ctx.Game.time+5000, threatCount:1};
     assert.equal(station.outerInvaderThreatCount(room), 0, "heal-only Invader 不计入威胁");
-    assert.equal(station.outerRetreatCheck(roomName), null, "只剩 heal-only Invader 时立即解除撤退");
-    assert.equal(station.outerDefenseQuota(room, roomName), 0, "安全房不再需要防守编制");
+    assert.equal(station.outerRetreatCheck(roomName).expireAt,ctx.Game.time+healer.ticksToLive,
+        "heal-only 仍记录最后一次测得的自然死亡时刻");
+    assert.equal(station.outerDefenseQuota(room, roomName), 0, "旧防守编制不负责派单独 healer 的新反制");
     const idle = makeCreep(ctx,{x:3,y:11,hits:2200,hitsMax:2200,body,
         memory:{role:"outerHarvestDefenser"}});
     idle.name = "idle"; idle.room = room; idle.pos.roomName = roomName; idle.ticksToLive = 1000;
     const idleTask = {taskName:"outerDefense",id:"s",roomName}; idle.headTask = () => idleTask;
     ctx.Creep.prototype.outerDefense.call(idle);
-    assert.ok(!idle.calls.some(a=>a[0]==="attack"), "防守爬不得攻击 heal-only Invader");
+    assert.equal(station.trySpawnOuterDefenser(roomName,home,true),null,
+        "没有无强化 operation 时，不能用旧派发绕过 healer 的反制选择");
 }
 // FIND_HOSTILE_CREEPS includes foreign scouts and miners. Only live damage
 // parts may trigger external defense/mixed-raid classification.

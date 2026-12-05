@@ -4,7 +4,7 @@ const MAX_HISTORY = 40;
 const INTEL_REFRESH = 40;
 const SCOUT_WAIT = 220;
 const FIGHT_MARGIN = 35;
-const BODY_POLICY_VERSION = "plain-1to1-melee-budget-v2";
+const BODY_POLICY_VERSION = "unboosted-raid-v3";
 // 一次「没接触到敌人就过期」的进攻可以重试一次；再失败说明路线/敌情不适合
 // 继续填兵，停止，避免无限送防守爬。
 const MAX_UNCONFIRMED_RETRIES = 1;
@@ -19,6 +19,15 @@ const isInvader = creep => creep.owner?.username === "Invader";
 const roomMemory = name => Memory.rooms[name] || (Memory.rooms[name] = {});
 const hasUnclearedGroup = (intel, visible) => intel?.units?.length >= 2
     && (visible || intel.until > Game.time || intel.units.some(u => u?.until > Game.time));
+const testedGroup = intel => !intel.mixed && !intel.unknown && intel.units.every(u=>u?.until>Game.time)
+    && (OuterInvaderPlan.isTestedRangerPair?.(intel.units) || OuterInvaderPlan.isTestedHybridPair?.(intel.units));
+const testedGroupPlan = plan => plan?.bodies?.length===1
+    && (plan.key==="two-ranged" || plan.key==="two-boosted-ranged-large" || plan.key==="two-light-hybrid");
+const liveGroupStillCovered = (op, intel) => op?.names?.length>0 && testedGroupPlan(op.choice?.plan)
+    && !intel.mixed && !intel.unknown && Array.isArray(op.choice.rated)
+    && intel.units.every(u=>u && op.choice.rated.some(r=>r.id===u.id && u.attack<=r.attack
+        && u.ranged<=r.ranged && u.heal<=r.heal && u.m<=r.m
+        && u.boosts.every(b=>r.boosts.includes(b))));
 
 function history(room, intel) {
     const id = room + ":" + Game.time;
@@ -50,9 +59,8 @@ function finish(op, result) {
 function confirmedDeadline(intel, roster) {
     if (!intel || intel.mixed || intel.unknown || !Array.isArray(intel.units)) return null;
     if (intel.units.some(u => !u?.id || roster && !roster.includes(u.id))) return null;
-    const threats = intel.units.filter(dangerous);
-    if (!threats.length || threats.some(u => !Number.isFinite(u.until) || u.until <= 0)) return null;
-    return Math.max(...threats.map(u => u.until));
+    if (!intel.units.length || intel.units.some(u => !Number.isFinite(u.until) || u.until <= 0)) return null;
+    return Math.max(...intel.units.map(u => u.until));
 }
 
 function refreshDeadline(op, intel) {
@@ -90,7 +98,7 @@ function observe(room, hostiles = hostileCreeps(room)) {
     if (!hostiles.length && !mem.outerInvaderIntel?.units?.length && (!op || op.result)) return cache[room.name] = null;
     if (!invaders.length && !mem.outerInvaderIntel && !op) return cache[room.name] = null;
     const units = invaders.map(OuterInvaderPlan.profile).sort((a,b) => (a?.id || "").localeCompare(b?.id || ""));
-    const active = units.some(dangerous);
+    const active = invaders.length > 0;
     const unknown = units.some(u => !u);
     let mixed = hostiles.some(c=>!isInvader(c)
         && (global.StationSources?.outerHostileIsThreat?.(c) ?? true))
@@ -100,22 +108,31 @@ function observe(room, hostiles = hostileCreeps(room)) {
         || s.structureType === STRUCTURE_INVADER_CORE || s.structureType === STRUCTURE_KEEPER_LAIR);
     // Signature includes per-individual active parts and boosts, not just totals.
     const signature = units.map(u => u ? [u.id,u.a,u.r,u.h,u.m,u.boosts.join("+")].join(":") : "?").join("|");
-    const intel = {at:Game.time, signature, units, mixed, unknown};
+    const raidUntil = active ? Game.time + Math.max(...invaders.map(c=>Number.isFinite(c.ticksToLive)
+        && c.ticksToLive>=0 ? c.ticksToLive : 1500)) : null;
+    const intel = {at:Game.time, signature, units, mixed, unknown, raidUntil};
     intel.until = confirmedDeadline(intel);
     const old = mem.outerInvaderIntel;
-    if (!old || old.signature !== signature || old.mixed !== mixed || Game.time - old.at >= INTEL_REFRESH
+    if (!old || old.signature !== signature || old.mixed !== mixed || old.raidUntil !== raidUntil || Game.time - old.at >= INTEL_REFRESH
         || units.some((u,i) => u && Math.abs(u.hp - (old.units[i]?.hp ?? u.hp)) >= 100)) {
         mem.outerInvaderIntel = intel;
     }
     if (active || unknown) {
         const roster = invaders.map(c => c.id);
-        if (!op || roster.some(id => !op.roster.includes(id)) || (op.result === "group-hold" && units.length === 1)) {
+        const smallerRaid=!unknown && op?.result && roster.length<op.roster.length
+            && (op.result==="group-hold" || op.engaged && (op.lastContactAt ?? op.engaged)>=Game.time-3);
+        if (!op || roster.some(id => !op.roster.includes(id)) || smallerRaid) {
             if (op && !op.result) finish(op, "enemy-reinforced");
             const row = history(room.name, intel);
             mem.outerInvaderOperation = {id:row.id, roster, until:intel.until, names:[], attempt:1};
         } else refreshDeadline(op, intel);
     } else if (!mixed && op) {
-        finish(op, op.engaged ? "clear-after-contact" : "clear-observed");
+        const victorious = !op.result && op.engaged && (op.lastContactAt ?? op.engaged) >= Game.time-3
+            && op.names.some(name=>Game.creeps[name]?.room?.name===room.name);
+        if (victorious) {
+            global.StationSources?.clearOuterInvaderRaid?.(room.name);
+            finish(op,"clear-after-contact");
+        } else if (op.until <= Game.time) finish(op,"expired-unconfirmed");
     }
     return cache[room.name] = intel;
 }
@@ -125,7 +142,8 @@ function needsScout(name, room) {
     const mem = Memory.rooms[name];
     if (mem?.outerInvaderIntel) {
         const intel = mem.outerInvaderIntel;
-        return intel.unknown || (intel.until > Game.time && Game.time - intel.at > INTEL_REFRESH * 3);
+        const until=intel.raidUntil ?? intel.until;
+        return until > Game.time && (intel.unknown || Game.time - intel.at > INTEL_REFRESH * 3);
     }
     const old = mem?.outerInvaderSeen;
     return !old || (old.n > 0 && (!Number.isFinite(old.expireAt) || old.expireAt > Game.time));
@@ -162,7 +180,7 @@ function guardLegacy(roomName, room) {
     if (mem?.outerLairCount || (mem?.invaderCore?.lastSeen && Game.time - mem.invaderCore.lastSeen <= 3000)
         || (room && intel?.mixed && room.find(FIND_HOSTILE_STRUCTURES)
             .some(s => s.structureType === STRUCTURE_KEEPER_LAIR || s.structureType === STRUCTURE_INVADER_CORE))) return false;
-    if (intel) return intel.units.some(dangerous) || intel.unknown;
+    if (intel) return intel.units.length > 0;
     return !!mem?.outerInvaderSeen?.n && (mem.outerInvaderSeen.expireAt ?? Infinity) > Game.time;
 }
 
@@ -191,13 +209,13 @@ function dispatch(name, home, room, makeTasks) {
     const intel = room ? observe(room) : mem.outerInvaderIntel;
     if (!room) settleAbsent(name);
     let op = mem.outerInvaderOperation;
-    // Analytic pair candidates did not survive the engine tests. Block both
-    // new and cached plans before either the retry or legacy fallback can spawn.
-    if (hasUnclearedGroup(intel, !!room)) {
+    const group = hasUnclearedGroup(intel, !!room);
+    // Only the verified Light compositions can use a solo group counter.
+    // Never use the analytic two-member fallback (partial spawns can strand it).
+    if (group && !testedGroup(intel) && !liveGroupStillCovered(op,intel)) {
         if (op?.names?.length) finish(op, "group-hold");
         const row = op && report(op);
-        if (row && !op.names?.length) row.plan = "hold";
-        if (needsScout(name, room)) scout(name, home);
+        if (row && !op.names?.length) {row.plan="hold";row.holdReason="unverified-group";}
         return handled;
     }
     const retry = canRetry(op, intel);
@@ -208,19 +226,17 @@ function dispatch(name, home, room, makeTasks) {
         const canDecideWithoutVision = !room && intel && op && !op.result
             && intel.until > Game.time && !intel.unknown && !intel.mixed
             && !op.names.length && (!op.choice || !op.choice.plan);
-        scout(name, home);
+        // Do not spawn a scout into a known active raid. Fresh remembered
+        // profiles can still be rated, but stale profiles wait for TTL/vision.
+        const raidUntil=mem.outerRetreat?.expireAt ?? intel?.raidUntil ?? intel?.until;
+        if (!(raidUntil > Game.time)) scout(name, home);
         if (!canDecideWithoutVision) return handled;
     }
     if (!intel || !guardLegacy(name, room)) return {handled:false};
     if (!op) return handled;
     if (op.result && !retry) {
-        // 用户 2026-12-04：外矿第一优先级是 defenser。这一波已经失败/结束
-        // （如 E57S29 的 kiter「no-safe-kite」）后，只要还有活着的威胁，就
-        // 交回旧通道重新派兵（旧通道按实际对手重新拟合体型），而不是用
-        // handled:true 把后续出兵永久吞掉。
-        const liveThreats = Array.isArray(intel.units)
-            && intel.units.some(u => u && u.until > Game.time && dangerous(u));
-        if (liveThreats) return {handled:false};
+        // An unsuccessful raid plan must not fall through to the old boosted
+        // dispatch path. The civilians keep the independently recorded TTL.
         return handled;
     }
     const until = retry ? confirmedDeadline(intel, op.roster) : refreshDeadline(op, intel);
@@ -229,7 +245,7 @@ function dispatch(name, home, room, makeTasks) {
     const data = Object.values(mem.stationSources || {}).find(s => s?.id);
     if (!data) return handled;
     const live = intel.units.filter(u => u && u.until > Game.time);
-    if (!live.some(dangerous)) return handled;
+    if (!live.length) return handled;
     // Choose once per stable encounter/capacity, and do not respawn a lost wave.
     const cap = home.getEnergyCapacityAvailable?.() ?? home.energyCapacityAvailable;
     const vitality=live.map(u=>[u.id,Math.ceil(u.hp/100),u.attack,u.ranged,u.heal].join(":")).join(",");
@@ -246,14 +262,19 @@ function dispatch(name, home, room, makeTasks) {
     const refreshHold=previous && !previous.plan
         && (!Number.isFinite(previous.evaluatedAt)||Game.time-previous.evaluatedAt>=INTEL_REFRESH);
     if (!op.names.length && (!previous || previous.signature !== signature || refreshHold)) {
-        const plan = OuterInvaderPlan.choose(live, cap);
+        const candidate = OuterInvaderPlan.choose(live, cap);
+        const plan = !group || testedGroupPlan(candidate) ? candidate : null;
         op.choice = {signature, plan, evaluatedAt:Game.time,
             travel:plan ? travelTicks(home,name,data)*(plan.meleeBudget?.travelFactor||1) : 0, rated:live};
         const row = report(op);
-        if (row) row.plan = plan?.key ?? "hold";
+        if (row) {
+            row.plan=plan?.key ?? "hold";
+            if (plan) delete row.holdReason;
+            else row.holdReason="no-affordable-verified-counter";
+        }
     }
     const {plan, travel} = op.choice || {};
-    if (!plan || !Number.isFinite(travel)) return handled;
+    if (!plan || !Number.isFinite(travel) || (group && !testedGroupPlan(plan))) return handled;
     if (op.home && op.home !== home.name) return handled;
     if (op.names.length && !op.names.every(n => Game.creeps[n] || op.lastSpawn === Game.time)) {
         finish(op, "member-lost");
@@ -267,7 +288,9 @@ function dispatch(name, home, room, makeTasks) {
     }
     const body = plan.bodies[op.names.length];
     if (!OuterInvaderPlan.plainSpeed(body) && !OuterInvaderPlan.supportsMeleeBudget(body,plan,cap)) return handled;
-    if ((home.currentEnergyAvailable ?? home.energyAvailable) < OuterInvaderPlan.cost(body)) return handled;
+    const cost=OuterInvaderPlan.cost(body);
+    if (!Number.isFinite(cap) || cost === null || cost > cap
+        || (home.currentEnergyAvailable ?? home.energyAvailable) < cost) return handled;
     home.spawnFailure = false;
     const order = {id:op.id, home:home.name, slot:op.names.length, size:plan.bodies.length};
     const nameSpawned = StationHive.trySpawn(home, home.name, body, ROLE, makeTasks(data, {outerInvaderOrder:order}));
@@ -370,9 +393,15 @@ function focus(op, front, enemies) {
 }
 
 function contact(op, target) {
+    op.lastContactAt = Game.time;
     if (!op.engaged) {
         op.engaged = Game.time;
         op.lastProgress = Game.time;
+    }
+    if (Number.isFinite(op.searchSince)) {
+        delete op.searchSince;
+        op.phaseContactAt=Game.time;
+        op.lastProgress=Game.time;
     }
     if (op.lastTarget === target.id && target.hits < op.lastEnemyHits) op.lastProgress = Game.time;
     op.lastTarget = target.id;
@@ -380,9 +409,11 @@ function contact(op, target) {
 }
 
 function stalled(op, rounds) {
-    if (!op.engaged) return op.arrived && Game.time - op.arrived > 75;
+    const start=op.searchSince ?? op.arrived;
+    if (!op.engaged || Number.isFinite(op.searchSince)) return Number.isFinite(start)
+        && (Game.time - start > 280 || Game.time - (op.approachAt ?? start) > 75);
     return Game.time - op.lastProgress > Math.max(25, rounds + 10)
-        || Game.time - op.engaged > rounds * 2 + 30;
+        || Game.time - (op.phaseContactAt ?? op.engaged) > rounds * 2 + 30;
 }
 
 function noContactRangedStep(creep, enemies, target) {
@@ -412,6 +443,20 @@ function fightSingle(creep, task, op, plan, enemies) {
     const target = focus(op, creep, enemies);
     const maxRange = plan.kind === "melee" ? 1 : 3;
     const d = range(creep.pos,target.pos);
+    // In an unroaded swamp one step can take five ticks. Stop on real lack
+    // of progress, not just elapsed room time while still closing distance.
+    if (op.lastTarget && !enemies.some(e=>e.creep.id===op.lastTarget)) {
+        // The first ranger is gone. Searching for the surviving ranger is
+        // movement again, not a stalled attack on the dead target.
+        op.searchSince=Game.time;
+        delete op.lastTarget;
+        delete op.approachRange;
+        delete op.approachAt;
+    }
+    if ((!op.engaged || Number.isFinite(op.searchSince)) && d < (op.approachRange ?? Infinity)) {
+        op.approachRange=d;
+        op.approachAt=Game.time;
+    }
     if (op.lowest < 0.35 || !creep.getActiveBodyparts(plan.kind === "melee" ? ATTACK : RANGED_ATTACK)
         || stalled(op,plan.rounds)) {
         finish(op,"retreated");
@@ -541,11 +586,12 @@ function run(creep,task) {
     const atMine = creep.room.name === task.roomName;
     const intel = atMine ? observe(creep.room) : Memory.rooms[task.roomName]?.outerInvaderIntel;
     if (!op || op.id !== order.id) return recycle(creep,task,true);
-    if (hasUnclearedGroup(intel, atMine)) {
+    if (hasUnclearedGroup(intel, atMine) && !(testedGroupPlan(op.choice?.plan)
+        && (testedGroup(intel) || liveGroupStillCovered(op,intel)))) {
         finish(op,"group-hold");
         return recycle(creep,task,true);
     }
-    if (atMine && (!intel || !intel.unknown && !intel.mixed && !intel.units.some(dangerous))) {
+    if (atMine && (!intel || !intel.unknown && !intel.mixed && intel.units.length === 0)) {
         if (StationSources.healOuterAfterInvader(creep)) return;
         return recycle(creep,task,false);
     }
@@ -585,7 +631,7 @@ function run(creep,task) {
     }
     op.arrived ??= Game.time;
     op.lowest = Math.min(op.lowest ?? 1,...mates.map(c => c.hits / c.hitsMax));
-    const units = new Map(intel.units.filter(dangerous).map(u => [u.id,u]));
+    const units = new Map(intel.units.filter(Boolean).map(u => [u.id,u]));
     const enemies = hostileCreeps(creep.room).filter(c => units.has(c.id)).map(c => ({creep:c,unit:units.get(c.id)}));
     if (!enemies.length) return;
     return plan.kind === "pair" ? fightPair(creep,task,op,mates,enemies) : fightSingle(creep,task,op,plan,enemies);

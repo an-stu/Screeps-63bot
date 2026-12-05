@@ -7,6 +7,9 @@ const source = fs.readFileSync(path.join(__dirname, "..", "modules", "station_so
 
 function loadStation(time = 100) {
     const context = {
+        ATTACK: "attack",
+        RANGED_ATTACK: "ranged_attack",
+        HEAL: "heal",
         Creep: function () {},
         FIND_HOSTILE_CREEPS: 1,
         Game: { time, rooms: {} },
@@ -21,46 +24,77 @@ function room(name, hostiles = []) {
     return { name, getHostileCreeps: () => hostiles };
 }
 
-function invader(id = "invader") {
-    return { id, owner: { username: "Invader" }, ticksToLive: 100 };
+function invader(id = "invader", {ttl = 100, attack = 1, ranged = 0, heal = 0} = {}) {
+    const body = [
+        ...Array(attack).fill({type: "attack", hits: 100}),
+        ...Array(ranged).fill({type: "ranged_attack", hits: 100}),
+        ...Array(heal).fill({type: "heal", hits: 100}),
+    ];
+    const creep = {id, owner: { username: "Invader" }, ticksToLive: ttl, body};
+    creep.getActiveBodyparts = type => body.filter(part => part.type === type && part.hits > 0).length;
+    return creep;
 }
 
-// A live, fully clear room covers old Invader and general-hostile intel at the current tick.
+// Passive NPC units remain part of the raid deadline. A visible zero frame does
+// not clear that deadline; at exact expiry it covers only the last NPC sighting.
 {
     const ctx = loadStation(100);
-    const mem = ctx.Memory.rooms.W1N1 = {
-        lastHostileSeen: 90,
-        outerInvaderSeen: { n: 1, t: 95 },
-        outerRetreat: { count: 1, tick: 95, lastSeen: 95, expireAt: 200 },
-    };
-    const state = ctx.StationSources.outerRetreatCheck(room("W1N1"));
-    assert.equal(state, null, "visible Invader count zero promptly removes retreat");
-    assert.equal(mem.outerInvaderClearedAt, 100, "full clear stamps the current confirmed tick");
-    assert.equal(mem.lastHostileSeen, 90, "clear confirmation does not erase generic hostile history");
-    ctx.Game.time++;
-    ctx.StationSources.outerRetreatCheck(room("W1N1"));
-    assert.equal(mem.outerInvaderClearedAt, 100, "an already-covered sighting does not refresh the marker every tick");
+    const active = invader("active", {ttl: 40});
+    const healer = invader("healer", {ttl: 100, attack: 0, heal: 5});
+    let visible = room("W1N1", [active, healer]);
+    const mem = ctx.Memory.rooms.W1N1 = {};
+
+    let state = ctx.StationSources.outerRetreatCheck(visible);
+    assert.equal(state.npc, true);
+    assert.equal(state.count, 2, "passive healer remains in the NPC roster");
+    assert.equal(mem.outerInvaderSeen.maxTtl, 100, "the longest lifetime includes the passive healer");
+    assert.equal(state.expireAt, 200, "deadline is last sighting plus actual remaining TTL");
+    assert.equal(mem.outerInvaderSeen.profile.n, 2);
+
+    ctx.Game.time = 120;
+    active.ticksToLive = 20;
+    healer.ticksToLive = 80;
+    state = ctx.StationSources.outerRetreatCheck(visible);
+    assert.equal(state.lastSeen, 120);
+    assert.equal(state.expireAt, 200, "re-sighting advances the anchor and uses current remaining TTL");
+
+    visible = room("W1N1");
+    ctx.Game.time = 150;
+    state = ctx.StationSources.outerRetreatCheck(visible);
+    assert.ok(state && state.expireAt === 200, "visible zero without a winning defender preserves the deadline");
+    assert.equal(mem.outerInvaderClearedAt, undefined, "an empty observation is not a victory marker");
+
+    ctx.Game.time = 199;
+    assert.ok(ctx.StationSources.outerRetreatState("W1N1"), "one tick before TTL expiry remains latched");
+    ctx.Game.time = 200;
+    assert.equal(ctx.StationSources.outerRetreatCheck(visible), null, "exact TTL expiry releases the NPC latch");
+    assert.equal(mem.outerRetreat, undefined);
+    assert.equal(mem.outerInvaderClearedAt, 120, "expiry covers only the last actual sighting");
+    assert.equal(mem.lastHostileSeen, undefined, "NPC expiry does not fabricate generic PvP/SK evidence");
 }
 
-// A room with another hostile is not a full clear, even though no Invaders remain.
-// 2026-12-03：玩家 hostile（武装或体型未知）现在**保留**撤退状态 —— E46S29 实测
-// reserver 看着“无威胁”走进别人的防守爬堆被反杀；clear 标记仍只在全清时落。
+// A remaining player or Source Keeper threat is separate from NPC lifetime and
+// prevents an Invader-only clear marker.
 {
-    const ctx = loadStation(100);
-    const mem = ctx.Memory.rooms.W1N1 = {
-        lastHostileSeen: 99,
-        outerRetreat: { count: 1, tick: 98, lastSeen: 98, expireAt: 200 },
-    };
-    const player = { id: "player", owner: { username: "OtherPlayer" } };
-    const state = ctx.StationSources.outerRetreatCheck(room("W1N1", [player]));
-    assert.ok(state && state.otherHostiles === 1,
-        "a remaining player hostile keeps the retreat state (unknown body stays conservative)");
-    assert.ok(mem.outerRetreat, "retreat state is not removed while the player hostile remains");
-    assert.equal(mem.outerInvaderClearedAt, undefined, "remaining player hostile prevents a clear marker");
-    assert.equal(mem.lastHostileSeen, 99, "recent unrelated hostile evidence remains intact");
+    for (const owner of ["OtherPlayer", "Source Keeper"]) {
+        const ctx = loadStation(100);
+        const mem = ctx.Memory.rooms.W1N1 = {
+            lastHostileSeen: 99,
+            outerRetreat: {count: 1, tick: 98, lastSeen: 98, expireAt: 200,
+                npc: false, invadersOnly: false, otherHostiles: 1},
+        };
+        const hostile = invader("hostile", {ttl: 500});
+        hostile.owner.username = owner;
+        const state = ctx.StationSources.outerRetreatCheck(room("W1N1", [hostile]));
+        assert.ok(state && state.otherHostiles === 1, `${owner} remains an independent hostile`);
+        assert.equal(state.npc, false, `${owner} must not be assigned the Invader-only TTL policy`);
+        assert.ok(mem.outerRetreat, `${owner} keeps the retreat state while present`);
+        assert.equal(mem.outerInvaderClearedAt, undefined, `${owner} prevents an NPC clear marker`);
+        assert.equal(mem.lastHostileSeen, 99, "existing generic hostile evidence is preserved");
+    }
 }
 
-// Without vision, expiry may cover the last Invader sighting, never the later current tick.
+// Legacy Invader-only expiry covers the sighting time, never the blind current tick.
 {
     const ctx = loadStation(300);
     const mem = ctx.Memory.rooms.W1N1 = {
@@ -74,6 +108,36 @@ function invader(id = "invader") {
     assert.equal(ctx.StationSources.outerRetreatState("W1N1"), null);
     assert.equal(mem.outerRetreat, undefined);
     assert.equal(mem.outerInvaderClearedAt, 80, "expiry advances only through lastSeen");
+}
+
+// Transit snapshots without a live retreat state seed the same last-sighting
+// deadline, including passive NPCs; they must not be refreshed from blind time.
+{
+    const ctx = loadStation(199);
+    const mem = ctx.Memory.rooms.W2N2 = {
+        outerInvaderSeen: {n: 0, t: 100, maxTtl: 100, expireAt: 200,
+            profile: {n: 1, ranged: 0, attack: 0, heal: 5, boosted: false}},
+    };
+    const state = ctx.StationSources.outerRetreatState("W2N2");
+    assert.ok(state && state.npc, "passive-only transit sighting seeds an NPC latch");
+    assert.equal(state.expireAt, 200, "no-vision latch is anchored at the recorded sighting");
+    assert.equal(state.lastSeen, 100);
+    ctx.Game.time = 200;
+    assert.equal(ctx.StationSources.outerRetreatState("W2N2"), null, "exact recorded TTL releases");
+    assert.equal(mem.outerInvaderClearedAt, 100);
+}
+
+// Only the explicit defender-victory API may clear an unexpired NPC raid early.
+{
+    const ctx = loadStation(120);
+    const mem = ctx.Memory.rooms.W3N3 = {
+        outerRetreat: {npc: true, invadersOnly: true, otherHostiles: 0,
+            tick: 100, lastSeen: 100, maxTtl: 100, expireAt: 200, count: 1},
+    };
+    assert.ok(ctx.StationSources.outerRetreatState("W3N3"));
+    ctx.StationSources.clearOuterInvaderRaid("W3N3");
+    assert.equal(ctx.StationSources.outerRetreatState("W3N3"), null);
+    assert.equal(mem.outerInvaderClearedAt, 120, "confirmed defender victory records its confirmation tick");
 }
 
 // Explicitly mixed episodes remain risky when their retreat timer expires.

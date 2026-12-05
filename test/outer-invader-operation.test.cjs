@@ -65,6 +65,7 @@ function load() {
     let spawnId = 0;
     const spawnCalls = [];
     const retreatCalls = [];
+    const raidClearCalls = [];
     const profile = creep => creep.profile ? {...creep.profile, id: creep.id} : null;
     const pairPlan = {
         key: "test-pair", kind: "pair", rounds: 8,
@@ -108,6 +109,7 @@ function load() {
             outerRetreatMove(creep) { retreatCalls.push(creep.name); return "retreat"; },
             outerInvaderCount() {},
             healOuterAfterInvader() { return false; },
+            clearOuterInvaderRaid(roomName) { raidClearCalls.push(roomName); },
         },
         StationHive: {
             trySpawn(home, _target, body, role, tasks) {
@@ -125,7 +127,7 @@ function load() {
     ctx = context;
     ctx.global = ctx;
     vm.runInNewContext(source, ctx, {filename: "strategy_outerInvaderDefense.js"});
-    return {ctx, spawnCalls, retreatCalls, pairPlan, singlePlan};
+    return {ctx, spawnCalls, retreatCalls, raidClearCalls, pairPlan, singlePlan};
 }
 
 function makeHome(ctx, name = "E10S10", capacity = 10000) {
@@ -445,8 +447,8 @@ function runScout(ctx, creep, task) {
         assert.equal(f.ctx.Memory.rooms[f.roomName].outerInvaderOperation.attempt, 1);
     }
 
-    // 用户 2026-12-04：失败的波次（no-safe-kite/engaged）只要敌人还活着，就不能
-    // 用 handled:true 把后续出兵吞掉 —— 必须交回旧通道重新派 defenser。
+    // A failed/engaged wave must not fall through to the legacy boost-capable
+    // dispatcher. The caller's handled gate must suppress that unsafe path.
     {
         const f = makeFixture("E31S35");
         const old = f.ctx.Memory.rooms[f.roomName].outerInvaderOperation;
@@ -454,8 +456,8 @@ function runScout(ctx, creep, task) {
         old.engaged = f.ctx.Game.time - 10;
         nextTick(f.ctx);
         const result = f.ctx.OuterInvaderDefense.dispatch(f.roomName, f.home, f.room, f.makeTasks);
-        assert.equal(result.handled, false,
-            "finished failed wave with live threats must fall back to the legacy dispatcher");
+        assert.equal(result.handled, true,
+            "finished failed wave stays handled and must not fall through to legacy dispatch");
         assert.equal(f.world.spawnCalls.length, 0,
             "this module must not respawn a lost wave by itself");
 
@@ -626,8 +628,8 @@ function runScout(ctx, creep, task) {
     assert.equal(op.choice.plan.key, "reselected-single");
 }
 
-// No vision + cached plan=null: still request a scout, but also re-select from
-// valid memory intel and spawn (E42S29 boosted hybrid before the new plan existed).
+// Stale active-raid memory suppresses scouts, but a cached null plan may still
+// be reselected from valid per-unit intel without waiting for vision.
 {
     const world = load();
     const {ctx} = world;
@@ -643,8 +645,8 @@ function runScout(ctx, creep, task) {
         roomName, outerInvaderOrder:ops.outerInvaderOrder}];
     const result = ctx.OuterInvaderDefense.dispatch(roomName, home, undefined, makeTasks);
     assert.ok(result.name, "plan-null operation must re-select from memory intel without vision");
-    assert.ok(world.spawnCalls.some(c => c.role === "outerInvaderScout"),
-        "visibility scouting must still be requested");
+    assert.ok(!world.spawnCalls.some(c => c.role === "outerInvaderScout"),
+        "do not send another scout while remembered active Invader TTL remains");
     assert.ok(world.spawnCalls.some(c => c.role === "outerHarvestDefenser"),
         "the defender must not wait for the scout to return");
 }
@@ -700,6 +702,8 @@ function runScout(ctx, creep, task) {
     assert.equal(world.spawnCalls[0].role, "outerHarvestDefenser");
     assert.equal(ctx.Memory.rooms[roomName].outerInvaderOperation.attempt, 2,
         "attempt=2 is committed after successful trySpawn");
+    assert.ok(!world.spawnCalls.some(call => call.role === "outerInvaderScout"),
+        "active no-vision intel must not trigger a stale-raid scout");
 }
 
 // E48S29: unknown TTL starts without a deadline; credible TTL for the same NPC
@@ -889,18 +893,70 @@ function runScout(ctx, creep, task) {
     assert.equal(lost.ctx.Memory.outerInvaderHistory.at(-1).result, "member-lost");
 }
 
-// Confirmed clear and expired-without-vision are distinct; a heal-only Invader does not trigger a spawn.
+// An empty frame or expired TTL may end the operation, but only a recent
+// confirmed contact by a still-present defender clears the raid early.
 {
-    const confirmed = load();
+    const noWinner = load();
     const roomName = "E40S40";
-    const room = makeRoom(roomName, [invader("clear-me", 10, 10,
-        {a:1, r:0, h:0, m:1, hp:1000, boosts:[], until:5000}, roomName)]);
-    confirmed.ctx.Game.rooms[roomName] = room;
-    confirmed.ctx.OuterInvaderDefense.observe(room);
+    const room = makeRoom(roomName, [invader("boosted-no-winner", 10, 10,
+        {a:1, r:0, h:0, m:1, hp:1000, boosts:["UH"], until:5000}, roomName)]);
+    noWinner.ctx.Game.rooms[roomName] = room;
+    noWinner.ctx.OuterInvaderDefense.observe(room);
+    const op = noWinner.ctx.Memory.rooms[roomName].outerInvaderOperation;
     room.setHostiles([]);
-    nextTick(confirmed.ctx);
-    confirmed.ctx.OuterInvaderDefense.observe(room);
-    assert.equal(confirmed.ctx.Memory.rooms[roomName].outerInvaderOperation.result, "clear-observed");
+    nextTick(noWinner.ctx);
+    noWinner.ctx.OuterInvaderDefense.observe(room);
+    assert.equal(op.result, undefined, "an empty frame without a recent winning contact is not a clear");
+    assert.equal(noWinner.raidClearCalls.length, 0, "enemy boost alone must not clear an active raid");
+
+    // Let the recorded TTL pass without a defender or renewed vision. This is
+    // a terminal timeout, not early victory, and must not call the clear hook.
+    const noWinnerHome = makeHome(noWinner.ctx);
+    nextTick(noWinner.ctx, op.until - noWinner.ctx.Game.time + 1);
+    delete noWinner.ctx.Game.rooms[roomName];
+    noWinner.ctx.OuterInvaderDefense.dispatch(roomName, noWinnerHome, undefined, () => []);
+    assert.equal(op.result, "expired-unconfirmed", "the raid ends at its trusted TTL");
+    assert.equal(noWinner.raidClearCalls.length, 0, "TTL expiry is not an early-clear victory");
+
+    // A boosted target may still be cleared early, but only after recent
+    // contact and while the winning unboosted defender remains in the room.
+    const winner = load();
+    const winRoom = makeRoom(roomName, [invader("boosted-victim", 10, 10,
+        {a:1, r:0, h:0, m:1, hp:1000, boosts:["UH"], until:5000}, roomName)]);
+    winner.ctx.Game.rooms[roomName] = winRoom;
+    winner.ctx.OuterInvaderDefense.observe(winRoom);
+    const winOp = winner.ctx.Memory.rooms[roomName].outerInvaderOperation;
+    const defender = makeCreep(winner.ctx, "unboosted-winner", winRoom, 11, 10,
+        [C.MOVE, C.ATTACK, C.HEAL]);
+    assert.ok(defender.body.every(part => !part.boost), "the dispatched defender remains unboosted");
+    winner.ctx.Game.creeps[defender.name] = defender;
+    winOp.names = [defender.name];
+    winOp.engaged = winner.ctx.Game.time;
+    winOp.lastContactAt = winner.ctx.Game.time;
+    winRoom.setHostiles([]);
+    nextTick(winner.ctx, 3);
+    winner.ctx.OuterInvaderDefense.observe(winRoom);
+    assert.equal(winOp.result, "clear-after-contact");
+    assert.deepEqual(winner.raidClearCalls, [roomName],
+        "a surviving defender's contact exactly three ticks ago remains within the inclusive win window");
+
+    const staleWinner = load();
+    const staleRoom = makeRoom(roomName, [invader("stale-victim", 10, 10,
+        {a:1, r:0, h:0, m:1, hp:1000, boosts:[], until:5000}, roomName)]);
+    staleWinner.ctx.Game.rooms[roomName] = staleRoom;
+    staleWinner.ctx.OuterInvaderDefense.observe(staleRoom);
+    const staleOp = staleWinner.ctx.Memory.rooms[roomName].outerInvaderOperation;
+    const staleDefender = makeCreep(staleWinner.ctx, "stale-winner", staleRoom, 11, 10,
+        [C.MOVE, C.ATTACK, C.HEAL]);
+    staleWinner.ctx.Game.creeps[staleDefender.name] = staleDefender;
+    staleOp.names = [staleDefender.name];
+    staleOp.engaged = staleWinner.ctx.Game.time - 3;
+    staleOp.lastContactAt = staleWinner.ctx.Game.time - 3;
+    staleRoom.setHostiles([]);
+    nextTick(staleWinner.ctx);
+    staleWinner.ctx.OuterInvaderDefense.observe(staleRoom);
+    assert.equal(staleOp.result, undefined, "contact four ticks ago is too stale to count as a win");
+    assert.equal(staleWinner.raidClearCalls.length, 0, "a stale defender cannot clear the raid early");
 
     const expired = load();
     const home = makeHome(expired.ctx);
@@ -914,16 +970,40 @@ function runScout(ctx, creep, task) {
     delete expired.ctx.Game.rooms[unseenName];
     expired.ctx.OuterInvaderDefense.dispatch(unseenName, home, undefined, () => []);
     assert.equal(expired.ctx.Memory.rooms[unseenName].outerInvaderOperation.result, "expired-unconfirmed");
+    assert.equal(expired.raidClearCalls.length, 0, "expired no-vision intel is not an early victory");
 
+    const healerPlan = {
+        key:"passive-light-healer", kind:"ranged", rounds:20, allowContact:false,
+        bodies:[[...Array(9).fill(C.MOVE), ...Array(9).fill(C.RANGED_ATTACK)]],
+    };
     const healerOnly = load();
-    const healerHome = makeHome(healerOnly.ctx);
+    const healerHome = makeHome(healerOnly.ctx, "E10S10", 1800);
     const healerName = "E42S42";
     const healerRoom = makeRoom(healerName, [invader("healer-only", 10, 10,
-        {a:0, r:0, h:5, m:2, hp:1000, boosts:[], until:5000}, healerName)]);
+        {a:0, r:0, h:5, m:5, hp:1000, boosts:[], until:5000}, healerName)]);
     healerOnly.ctx.Game.rooms[healerName] = healerRoom;
-    const result = healerOnly.ctx.OuterInvaderDefense.dispatch(healerName, healerHome, healerRoom, () => []);
-    assert.equal(result.handled, false, "heal-only intel is not a defensive operation");
-    assert.equal(healerOnly.spawnCalls.length, 0, "heal-only Invader must not spawn a fighter");
+    addSourceMemory(healerOnly.ctx, healerName, healerHome.name);
+    healerOnly.ctx.OuterInvaderPlan.choose = () => healerPlan;
+    const makeHealerTasks = () => [];
+    const healerResult = healerOnly.ctx.OuterInvaderDefense.dispatch(
+        healerName, healerHome, healerRoom, makeHealerTasks);
+    assert.ok(healerResult.name, "a passive unboosted Light healer gets the explicit ranged counter");
+    assert.deepEqual(healerOnly.spawnCalls[0].body, healerPlan.bodies[0]);
+    assert.equal(healerOnly.ctx.OuterInvaderPlan.cost(healerPlan.bodies[0]), 1800);
+
+    const capped = load();
+    const cappedHome = makeHome(capped.ctx, "E10S10", 1799);
+    const cappedRoom = makeRoom(healerName, [invader("healer-only-capped", 10, 10,
+        {a:0, r:0, h:5, m:5, hp:1000, boosts:[], until:5000}, healerName)]);
+    capped.ctx.Game.rooms[healerName] = cappedRoom;
+    addSourceMemory(capped.ctx, healerName, cappedHome.name);
+    capped.ctx.OuterInvaderPlan.choose = () => healerPlan;
+    const cappedResult = capped.ctx.OuterInvaderDefense.dispatch(
+        healerName, cappedHome, cappedRoom, makeHealerTasks);
+    assert.equal(cappedResult.handled, true, "an over-capacity passive-healer plan remains handled");
+    assert.equal(cappedResult.name, undefined);
+    assert.equal(capped.spawnCalls.length, 0,
+        "do not send the 9RA/9M Light-healer counter below its 1,800 energy cost");
 }
 
 // An old cached single-creep plan must not bypass the mobility rule after an upload.
@@ -934,7 +1014,7 @@ function runScout(ctx, creep, task) {
     const op=ctx.Memory.rooms[f.roomName].outerInvaderOperation;
     const live=intel.units.filter(unit=>unit && unit.until>ctx.Game.time);
     const vitality=live.map(unit=>[unit.id,Math.ceil(unit.hp/100),unit.attack,unit.ranged,unit.heal].join(":" )).join(",");
-    op.choice={signature:`${f.home.name}|${f.home.energyCapacityAvailable}|${intel.signature}|${vitality}|plain-1to1-melee-budget-v2`,
+    op.choice={signature:`${f.home.name}|${f.home.energyCapacityAvailable}|${intel.signature}|${vitality}|unboosted-raid-v3`,
         plan:{key:"slow-old-plan",kind:"ranged",bodies:[[C.MOVE,C.HEAL,C.RANGED_ATTACK]],rounds:8},
         travel:10,rated:intel.units};
     const makeTasks=(data,ops)=>[{taskName:"outerInvaderDefense",id:data.id,

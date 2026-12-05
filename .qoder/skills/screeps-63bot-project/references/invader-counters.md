@@ -1,6 +1,6 @@
 # Invader 形态与防守方案对照
 
-更新时间：2026-12-01。来源按可信度排序：
+更新时间：2026-12-05（v0.78.557）。来源按可信度排序：
 
 1. 游戏内 `BOOSTS` / 运行时常量（本文件所有倍率均已用 console 核对）；
 2. 官方文档 `docs.screeps.com/invaders.html` 及六张官方 body 图（逐像素点数）；
@@ -105,7 +105,7 @@ Stronghold 防守会用 T2/T3（不是普通 raid 的常见档，但必须认识
 | L-RA 未强化，残血 1~2 RA | ranged 动态搜索（最小可到 `2RA+1H+5M`，8 / 800） | 8~10 / 800~1000 | 按剩余 RA/血量重新算，不会套用满血体型 |
 | L-RA `KO`（无 GO） | ranged `7RA + 2H + 7M` | 16 / 1900 | 70 dps vs 60 dps；15 tick；HP 1600 |
 | L-RA `KO+GO` | ranged `7RA + 2H + 8M` | 17 / 1950 | 有效 1086 血；70 dps；16 tick；HP 1700 |
-| L-H 单只 healer | 不派 | — | 无攻击力，不构成威胁 |
+| L-H 单只 healer / LO | 9RA+9M / 15RA+15M | 18/1,800E；30/3,000E | 单独等到期也安全；想提前解锁时，无强化远程输出比治疗高 30/t。满能量仍付不起就等 TTL。 |
 
 说明：
 
@@ -115,8 +115,8 @@ Stronghold 防守会用 T2/T3（不是普通 raid 的常见档，但必须认识
 
 ## 5. 多只 / 小队
 
-- v0.78.546 起，`OuterInvaderDefense.dispatch` 与旧派发通道都不对仍有效的 **2 只及以上** NPC 小队派普通外矿防守爬；视野确认只剩一只后可以重新选型。已有缓存方案也不能绕过闸门。
-- `OuterInvaderPlan.choose` 仍保留 2 只组合的离线候选（未强化 `two-ranged`、近战配 heal、混合组合），用于复现实验。长跑没有证明双怪备选在后续波次稳定胜出，不作为现网出兵依据。
+- v0.78.557 开放已验证的双普通 Light hybrid：`14A+1H+15M`（2,120E）；两只纯远程 Light：普通 `4RA+6H+10M`（2,600E），T1 KO/GO 用 `11RA+10H+29M`（5,600E）。只送单体，无己方强化；容量不够不能退回一半队伍。
+- 当前仍不派未验证的双混编或 3~5 只小队。可见只剩单只可以重新选型；缓存方案不能绕过闸门。`OuterInvaderPlan.choose` 中的其他双怪分析型候选仅供模拟，不接入真实出兵。
 - 线上 E48S29 的 4 只小队（3 healer + hybrid）当前正确 hold；不要用一只小 defenser 接小队。
 - 若必须清小队：优先外矿爬撤退等 TTL；或从有 lab 的高 RCL 房派 T3 强化小队。不要让普通 defenser 进入多只 3 格交集。
 
@@ -150,10 +150,11 @@ Stronghold 按 bunker 等级的 population：
 3. 单只：
    - `a>0` ⇒ melee 方案（hybrid 也进战）；
    - `a=0, r>0` ⇒ ranged kiter（HEAL≤2，MOVE≥5）；
-   - `a=0, r=0, h>0` ⇒ 不派。
-4. 2 只：hold，不开新的普通外矿防守任务；观察确认只剩一只后重新选型。
-5. 3 只以上 / 有 healer 小队 / Heavy / Stronghold：hold，撤退等 TTL 或上 T3 小队。
-6. 任何方案都算：`hits = parts×100`、`dps = 10×RA (+30×A 若贴身)`、`heal = 12×H`，并检查 body 前部被破坏后 MOVE 是否仍足够；不满足就不能承诺“打过”。
+   - `a=0, r=0, h>0` ⇒ 只按已经验证的普通/LO 单奶妈选择无强化纯远程。
+4. 2 只纯远程 Light 或两只普通 Light hybrid：只派可负担的已验证单体；其余 hold。
+5. 3 只以上、混编双怪、Heavy 或不明画像：外矿守卫不盲派；Stronghold 拆核心和主房 Heavy 走各自策略。
+6. 所有活 NPC （包括奶妈）的撤退期限以最后目击的最大剩余 TTL 为准；空帧不早清，确认防守击杀或者到期才放行。
+7. 任何方案都算：`hits = parts×100`、`dps = 10×RA (+30×A 若贴身)`、`heal = 12×H`，并检查 body 前部被破坏后 MOVE 是否仍足够；不满足就不能承诺“打过”。
 
 ## 8. 来源与待办
 
@@ -168,5 +169,4 @@ Stronghold 按 bunker 等级的 population：
 待办：
 
 - [ ] 线上复验 7RA/2H/8M kiter 对 KO+GO 3RA 的实战（当前只在 E52S29 的 boosted hybrid 上验证了近战方案）。
-- [ ] 2 只纯 RA（包括强化组合）的离线引擎验证；在验证前保持 hold。
-- [ ] 把 Light 三模板和 kiter 选型固化成离线战斗模拟测试（当前是解析式估算 + 余量约束）。
+- [x] 两只纯 RA / KO+GO、Light 三模板和单只 kiter 的离线引擎对照：`sim/audit/invader-threat-matrix.mjs`。
