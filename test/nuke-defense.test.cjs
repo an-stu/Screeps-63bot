@@ -195,8 +195,8 @@ function makeCreep(ctx, room, x, y, role = "worker") {
     assert.equal(S.generatorRepairTask(room, makeWorker("n1"))[0].id, "c",
         "粘在圈外 (45,28) 20.3M 的 worker 必须改派到有效值最低的中心墙");
     assert.equal(S.generatorRepairTask(room, makeWorker("c"))[0].id, "c", "已在最低墙上的不动");
-    assert.equal(S.generatorRepairTask(room, makeWorker("r2"))[0].id, "r2",
-        "圈内的墙允许各自保留（不来回横跳）");
+    assert.equal(S.generatorRepairTask(room, makeWorker("r2"))[0].id, "c",
+        "按 ram.hits - nuke.damage 最小切换（r2 有效值远高于中心）");
 
     walls.c.hits = 12000000;
     assert.equal(S.generatorRepairTask(room, makeWorker("c"))[0].id, "r1",
@@ -208,8 +208,10 @@ function makeCreep(ctx, room, x, y, role = "worker") {
 
     const calm = makeRoom(ctx, {nukes: []});
     calm.level = 6;
-    assert.equal(S.generatorRepairTask(calm, makeWorker("n1"))[0].id, "n1",
-        "无核弹时保持原有粘滞行为（正常修）");
+    assert.equal(S.generatorRepairTask(calm, makeWorker("r2"))[0].id, "r2",
+        "两面墙有效值几乎相等（<=25 万滞回）时保留原目标，不来回横跳");
+    assert.equal(S.generatorRepairTask(calm, makeWorker("n1"))[0].id, "r1",
+        "无核弹也按 hits 最小选（15M 的旧目标会切到 6M 的那面）");
     delete S.needRepairWallMap["W31N51"];
 }
 

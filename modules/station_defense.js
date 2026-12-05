@@ -129,6 +129,20 @@ function nukeBlastRampartPositions(room, nukes) {
     }
     return out;
 }
+/**
+ * 该墙在本 tick 核弹打击下的**实际伤害**（引擎口径：中心格 10M、5x5 环 5M，
+ * 多枚叠加）。用于修墙排序 `ram.hits - nuke.damage`（用户 2026-12-04）。
+ */
+function nukeDamageOn(wall, nukes) {
+    if (!wall || !wall.pos || !nukes || !nukes.length) return 0;
+    let dmg = 0;
+    for (let n of nukes) {
+        let dist = Math.max(Math.abs(wall.pos.x - n.pos.x), Math.abs(wall.pos.y - n.pos.y));
+        if (dist === 0) dmg += NUKE_PROTECT_CENTER_HITS - 2000000;      // 10M
+        else if (dist <= 2) dmg += NUKE_PROTECT_RING_HITS - 1000000;    // 5M
+    }
+    return dmg;
+}
 function imminentNuke(room) {
     if (!room || typeof room.find !== "function") return null;
     let nukes = room._nukeScan;
@@ -706,13 +720,17 @@ let pro = {
             return w.hits < (protect || target);
         });
         if (!candidates.length) return [];
-        // 优先沿用自己记住的墙（即使别人也在修），没有再做统一选择。
+        // 用户 2026-12-04：修墙目标 = `ram.hits - nuke.damage` **最小**的那面
+        // （有效值升序）。记住的墙若明显不是最小就切过去；留 25 万滞回，
+        // 免得两面几乎相等的墙让 worker 每 tick 横跳。
+        let eff = w => w.hits - nukeDamageOn(w, nukes);
+        candidates.sort((a, b) => eff(a) - eff(b)
+            || a.hits - b.hits || String(a.id).localeCompare(String(b.id)));
+        let head = candidates[0];
         let current = creep && creep.memory && creep.memory.repairWallTarget;
         let wall = current && candidates.find(w => w.id === current);
-        // 但核弹期不许粘在圈外的旧墙（实测一只 worker 卡在 (45,28) 20.3M
-        // 的普通墙上，中心 324k 的 storage rampart 没人修）。
-        if (wall && nukes.length && !nukeProtectHits(wall, nukes)) wall = null;
-        if (!wall) wall = candidates[0];
+        if (wall && eff(wall) > eff(head) + 250000) wall = null;
+        if (!wall) wall = head;
         if (creep && creep.memory) creep.memory.repairWallTarget = wall.id;
         return [UtilsTask.task(wall, "repairWall", "registerUsed")];
     },
@@ -786,10 +804,12 @@ let pro = {
         let nukeHitsMap = {}
         if (nukes.length) {
             needRepairs.forEach((e) => nukes.forEach(n => {
-                if (e.hits != e.hitsMax) {
-                    if (e.pos.isEqualTo(n)) nukeHitsMap[e.id] = (nukeHitsMap[e.id] || 0) + 10000000
-                    else if (e.pos.inRangeTo(n, 3)) nukeHitsMap[e.id] = (nukeHitsMap[e.id] || 0) + 5000000
-                }
+                // 排序值 = ram.hits - nuke.damage（用户 2026-12-04）：伤害按引擎
+                // 真实口径——中心格 10M、5x5 环 5M（原实现用 inRangeTo(n,3)，
+                // 会把 7x7 的墙也扣 5M，排序失真）。
+                let dist = Math.max(Math.abs(e.pos.x - n.pos.x), Math.abs(e.pos.y - n.pos.y));
+                if (dist === 0) nukeHitsMap[e.id] = (nukeHitsMap[e.id] || 0) + 10000000
+                else if (dist <= 2) nukeHitsMap[e.id] = (nukeHitsMap[e.id] || 0) + 5000000
             }))
         }
 
