@@ -203,8 +203,8 @@ function makeCreep(ctx, room, x, y, role = "worker") {
         "中心修到 12M 保余量后让位给下一面（环 r1）");
     walls.r1.hits = 6000000;
     walls.r2.hits = 6000000;
-    assert.equal(S.generatorRepairTask(room, makeWorker("r1"))[0].id, "n1",
-        "三面核弹墙都达标后回到常规维护目标");
+    assert.equal(S.generatorRepairTask(room, makeWorker("r1"))[0].id, "r1",
+        "没有保护阈值：核弹墙按 hits-伤害 有效值排序继续修（r1 有效值 1M < 中心 2M）");
 
     const calm = makeRoom(ctx, {nukes: []});
     calm.level = 6;

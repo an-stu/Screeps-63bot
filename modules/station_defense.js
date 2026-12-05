@@ -98,11 +98,6 @@ function nukeDamageOn(wall, nukes) {
     }
     return dmg;
 }
-/** 该墙的抢修目标 hits = 实际总伤害 × 1.2（单弹 12M/6M；多弹叠加自动升级）。 */
-function nukeProtectHits(wall, nukes) {
-    let dmg = nukeDamageOn(wall, nukes);
-    return dmg ? Math.ceil(dmg * 1.2) : 0;
-}
 /**
  * 核弹 5x5 内需要补 rampart 的重要建筑格（用户 2026-12-04：被打的 lab /
  * factory 也要 rampart 维护）。只返回「有重要建筑、无 rampart、无工地」的
@@ -469,9 +464,9 @@ let pro = {
     },
     /**
      * 核弹抢修进行中：有在途核弹、且 5x5 内至少一面 rampart 未达保护
-     * 阈值（= 该墙实际承受的总伤害 × 1.2；单弹即 12M/6M，多弹叠加自动升级）。用于 ① 修墙工编制 +2（用户 2026-12-04：
-     * 「核弹期间 worker 多一两只」）；② 核弹期 upgraderStarved 不拦修墙。
-     * 所有核弹墙都达标后自动回常规编制/规则。
+     * 判据：任一核弹覆盖墙「hits - nuke.damage < 0」。用于 ① 修墙工编制 +2
+     * （用户 2026-12-04：「核弹期间 worker 多一两只」）；② 核弹期
+     * upgraderStarved 不拦修墙。所有有效值转正后自动回常规。
      */
     nukeRepairActive(room) {
         if (!room) return false;
@@ -479,11 +474,13 @@ let pro = {
         if (!nukes.length) return false;
         let map = pro.needRepairWallMap[room.name];
         if (!map || !map.length) return false;
+        // 用户 2026-12-04：不设保护阈值——任一核弹覆盖墙
+        // `hits - nuke.damage < 0`（还吃不下一发总伤害）就算抢修中。
         for (let id of map) {
             let w = Game.getObjectById(id);
             if (!w || !w.pos) continue;
-            let need = nukeProtectHits(w, nukes);
-            if (need && w.hits < need) return true;
+            let dmg = nukeDamageOn(w, nukes);
+            if (dmg && w.hits < dmg) return true;
         }
         return false;
     },
@@ -702,16 +699,12 @@ let pro = {
     generatorRepairTask(room, creep) {
         let map = pro.needRepairWallMap[room.name];
         if (!map || !map.length) return [];
+        // 用户 2026-12-04：不设保护阈值——候选只看维护目标（29M 等），排序
+        // 由 `hits - nuke.damage`（全部在途核弹伤害求和）升序决定，负数
+        // （还吃不下一发）自然排最前。
         let target = pro.wallHitsTarget(room);
-        // 核弹在途（用户 2026-12-04）：先修低 hits 墙 —— update() 已按
-        // 「hits - 核弹打击值」升序排好，头部即最危险的墙；每面墙修到
-        // 保护阈值（中心 12M / 环 6M）后从候选里移除，自然让位给下一面。
         let nukes = roomNukes(room);
-        let candidates = map.map(Game.getObjectById).filter(w => {
-            if (!w) return false;
-            let protect = nukes.length ? nukeProtectHits(w, nukes) : 0;
-            return w.hits < (protect || target);
-        });
+        let candidates = map.map(Game.getObjectById).filter(w => w && w.hits < target);
         if (!candidates.length) return [];
         // 用户 2026-12-04：修墙目标 = `ram.hits - nuke.damage` **最小**的那面
         // （有效值升序）。记住的墙若明显不是最小就切过去；留 25 万滞回，
