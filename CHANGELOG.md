@@ -1,3 +1,21 @@
+## v0.78.556 — 外矿「先防守」加固 + 转场等待散开（E41S29）
+
+- 用户 2026-12-04（shard2/E41S29）：「外矿优先派防守，怎么还在产外矿爬但不是
+  defenser？全堵在路上了，也要散开」。
+- 根因：E42S29 实测 `lastHostileSeen=…807`、下一 tick 扫描 `n=0` —— 游走
+  Invader 在视野边缘进出，`roomNeedsDefense` 逐帧翻转；民用补员（keeper/
+  carrier/矿物）趁机钻空继续生成，防守爬排队排不上，等待的爬全挤在同一个
+  出口格。
+- `strategy_outerHarvest`：
+  - 新增 `outerThreatRecent`（最后威胁目击 150 tick 内）；
+  - 民用补员让路闸改为 `isInvader || outerThreatRecent(...)` —— 游走怪期间
+    民用暂停补员（防守满员才放行），**不**为过路怪额外烧防守爬（防守爬仍按
+    活体威胁优先派）。
+- `station_sources.outerTransitWait`：转场等待不再全员盯同一个出口格，按
+  creep 名字哈希在最近出口 ±12 格内分散（出口格表按房间+方向缓存）。
+- 测试：新增 `outer-threat-sticky`（让路闸 + 散列等待）；`outer-pass-cadence`
+  harness 补 `outerThreatRecent`。173 个测试全绿。
+
 ## v0.78.555 — 本地 salvage：低寿命空车不再跑空趟
 
 - E30S30 回收实测（t≈78,572,779 首笔 1,250 XGH2O 运回 E34S29 ✓）发现：

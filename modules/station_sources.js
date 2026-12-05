@@ -4335,7 +4335,21 @@ let pro = {
         if (typeof dir !== "number" || dir < 0) return false;
         let exit = creep.pos.findClosestByRange(dir);
         if (!exit) return false;
-        let ret = creep.moveTo(exit, {range: 1, reusePath: 10, maxRooms: 1});
+        // 用户 2026-12-04（E41S29）：「全堵在路上了，也要散开」——所有人盯
+        // 同一个出口格会叠成一串。按 creep 名字哈希在最近出口 ±12 格内挑一个
+        // 稳定等待格；出口侧格子表按房间+方向缓存。
+        let wait = exit;
+        let room = creep.room;
+        let tiles = room && (room._outerExitTiles ||= {})[dir];
+        if (tiles === undefined && room && typeof room.find === "function")
+            tiles = room._outerExitTiles[dir] = room.find(dir) || [];
+        let near = (tiles || []).filter(p => p.getRangeTo(exit) <= 12);
+        if (near.length > 1) {
+            let h = 0;
+            for (let i = 0; i < creep.name.length; i++) h = (h * 31 + creep.name.charCodeAt(i)) >>> 0;
+            wait = near[h % near.length];
+        }
+        let ret = creep.moveTo(wait, {range: 1, reusePath: 10, maxRooms: 1});
         return typeof ERR_NO_PATH == "undefined" || ret !== ERR_NO_PATH;
     },
     /**

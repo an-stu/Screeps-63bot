@@ -6,6 +6,8 @@
 
 /** 失去视野后，仍把该房按「有威胁」对待的时长（tick） */
 const OUTER_HOSTILE_MEMORY_TICKS = 3000;
+/** 最近威胁目击后「外矿民用补员让路」的窗口（用户 2026-12-04：E41S29）。 */
+const OUTER_THREAT_STICKY_TICKS = 150;
 
 /** 拥堵熔断：主房内原地不动多久算堵死（tick） */
 const OUTER_CONGESTION_TICKS = 90;
@@ -40,6 +42,17 @@ let pro = {
      * 失视野后 OUTER_HOSTILE_MEMORY_TICKS 内仍按有威胁处理 —— 防守爬照派、
      * 采运暂停，等防守爬进场拿回视野、清完敌人，一切自动恢复。
      */
+    /**
+     * 最近 OUTER_THREAT_STICKY_TICKS 内目击过威胁（不要求当前视野里还有）。
+     * 用于「民用补员让路」：游走 Invader 在视野边缘进出时 needsDefense 会逐帧
+     * 翻转，补员趁机钻空子生一串 keeper/carrier 堵在路口（2026-12-04 E41S29）。
+     * 注意：它只暂停民用补员，不触发额外防守爬（防守爬仍按活体威胁派）。
+     */
+    outerThreatRecent(roomName) {
+        const mem = Memory.rooms && Memory.rooms[roomName];
+        const at = mem && mem.lastHostileSeen;
+        return Number.isFinite(at) && Game.time - at < OUTER_THREAT_STICKY_TICKS;
+    },
     roomNeedsDefense(room, flag) {
         if (!room) {
             const name = flag.pos.roomName;
@@ -538,7 +551,8 @@ let pro = {
             }
             else {
                 // 防守只约束当前矿，不阻塞同主房下独立的安全矿。
-                if (!pro.outerDefendersFull(spawnRoom, [flag], isInvader)) continue;
+                if (!pro.outerDefendersFull(spawnRoom, [flag],
+                    isInvader || pro.outerThreatRecent(targetRoomName))) continue;
                 let harRoom = Game.rooms[targetRoomName];
                 if ((Game.time + spawnRoom.hashCode()) % 30 == 0 && harRoom) {
                     StationSources.update(harRoom)

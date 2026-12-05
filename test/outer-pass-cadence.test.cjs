@@ -60,6 +60,7 @@ Object.assign(ctx.pro, {
     hasStopRemoteFlag: () => false,
     invaderCoreBlocks: () => false,
     roomNeedsDefense: () => false,
+    outerThreatRecent: () => false,
     outerDefendersFull: () => true,
     spawnCoreBuster: () => null,
     spawnTowerBuster: () => null,
