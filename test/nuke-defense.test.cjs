@@ -223,6 +223,19 @@ function makeCreep(ctx, room, x, y, role = "worker") {
     double.level = 6;
     assert.equal(S.generatorRepairTask(double, makeWorker("n1"))[0].id, "c",
         "双弹叠加：中心墙 12.1M < 24M 保护目标 ⇒ 仍是最小有效值目标");
+    // 用户 2026-12-04：「减去 nuke.damage 之后仍 > RCL 需要的 ram，都要修」
+    // —— 中心墙 30M 虽已超过裸目标 29M，但吃一发 10M 后只剩 20M，
+    // 修复目标应为 39M，必须继续修。
+    walls.c.hits = 30000000;
+    S.needRepairWallMap["W31N51"] = ["c"];
+    const oneNuke = makeRoom(ctx, {nukes: [{pos: makePos(38, 37), timeToLand: 40000}]});
+    oneNuke.level = 6;
+    assert.equal(S.generatorRepairTask(oneNuke, makeWorker("c"))[0].id, "c",
+        "30M 的中心墙在单弹下仍低于 29M+10M=39M ⇒ 继续修");
+    assert.equal(S.needBuildWallWorkerFree(oneNuke), true, "动作侧同判据");
+    walls.c.hits = 39000000;
+    assert.equal(S.generatorRepairTask(oneNuke, makeWorker("c")).length, 0,
+        "39M 达到 29M+10M 后移出候选");
     delete S.needRepairWallMap["W31N51"];
 }
 

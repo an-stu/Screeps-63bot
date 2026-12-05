@@ -1,3 +1,20 @@
+## v0.78.562 — W31 worker 不修墙修复 + 修复目标 = RCL 目标 + 核弹伤害
+
+- 用户 2026-12-04：「worker 为什么不修墙一直 upgrade」——根因：`upgrade` 任务
+  会自己从 link/container 取能补给，永不弹栈 ⇒ worker 永不变 isFree；经济
+  pass 只给空闲 worker 派修墙 ⇒ 修墙永远轮不到（实测 needBuildWallWorkerFree
+  =true、维修目标 12M，但两只 worker 都卡在 upgrade）。
+- `strategy_highLevel`：修墙缺人时把「只剩一条 upgrade 任务」的 worker 也拉进
+  经济 pass；载货分支新增 upgrade-only 分支——Invader 威胁时塔优先、修墙缺人
+  清栈改派修墙、都不需要则保持升级（不叠新任务）；升级 fallback 只给空栈。
+- `station_defense`：每墙修复目标 = `wallHitsTarget + 该墙核弹总伤害`（用户：
+  「减去 nuke.damage 之后仍 > 对应 RCL 需要的 ram，这些都要修」）：
+  W31 中心 29M+20M=**49M**、单弹环 29M+10M=**39M**；`needBuildWall` /
+  `needBuildWallWorkerFree` / `getRepairWorkerLimit` 改用 firstWallNeedingRepair
+  （逐墙目标；map 头已达标也能找到下一面）。
+- 测试：新增 `upgrade-stuck-repair`；nuke-defense 加「30M 中心墙单弹下仍要修」；
+  repair-wall 钉更新。174 全绿。
+
 ## v0.78.561 — 核弹修墙不设保护阈值：只按「hits − 全部核弹伤害」排序
 
 - 用户 2026-12-04：「不需要保护阈值，按我说的，nuke.damage 一定要算全，

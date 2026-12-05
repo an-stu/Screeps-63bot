@@ -395,7 +395,14 @@ let pro = {
             if (creep.ticksToLive < 80 && creep.memory.needUnboost === undefined)
                 pro.unboostWorker(room, creep)
         })
-        room.creeps("worker").filter(e => e.isFree()).forEach(creep => {
+        // 用户 2026-12-04（W31N51「worker 一直 upgrade 不修墙」）：upgrade 任务
+        // 会自己从 link/container 取能补给、永不弹栈 ⇒ worker 永不变 isFree，
+        // 修墙永远轮不到。修墙缺人时把「只剩一条 upgrade 任务」的 worker 也拉回来。
+        let wallRepairNeeded = StationDefense.needBuildWallWorkerFree(room);
+        room.creeps("worker").filter(e => e.isFree()
+            || (wallRepairNeeded && e.memory && Array.isArray(e.memory.tasks)
+                && e.memory.tasks.length === 1 && e.memory.tasks[0].taskName === "upgrade")
+        ).forEach(creep => {
             if (creep.storeEmpty()) {
                 if (creep.ticksToLive < 80 && creep.memory.needUnboost === undefined) {
                     pro.unboostWorker(room, creep)
@@ -443,6 +450,17 @@ let pro = {
                     if (!creep.memory.idleSince) creep.memory.idleSince = Game.time;
                     if (pro.shouldRecycleIdleWorker(room, creep)) creep.addTask([UtilsTask.taskData("recycleCreep")]);
                 }
+            } else if (creep.memory && Array.isArray(creep.memory.tasks)
+                && creep.memory.tasks.length === 1 && creep.memory.tasks[0].taskName === "upgrade") {
+                // upgrade-only worker（用户 2026-12-04，W31N51）：upgrade 会自补给、
+                // 永不弹栈，修墙永远轮不到。Invader 威胁时塔优先；修墙缺人就
+                // 清栈改派修墙；都不需要则保持原升级（不叠新任务）。
+                if (invaderThreat && towerFillTasks.length) {
+                    creep.addTask(towerFillTasks.shift());
+                } else if (StationDefense.needBuildWallWorkerFree(room) && !room.isDownGrade()) {
+                    creep.memory.tasks = [];
+                    creep.addTask(StationDefense.generatorRepairTask(room, creep));
+                }
             } else {
                 // Invader 在场时，已载货 worker 也先补塔；平时才 hive > 工地 > 修墙 > 升级。
                 if (invaderThreat && towerFillTasks.length) {
@@ -455,7 +473,8 @@ let pro = {
                     creep.addTask(StationDefense.generatorRepairTask(room, creep))
                 }
                 else if (!StationDefense.needBuildWallWorkerFree(room) && room.level < 8) {
-                    creep.addTask(StationUpgrade.generatorUpgradeTask(room));
+                    if (creep.memory.tasks.length === 0)
+                        creep.addTask(StationUpgrade.generatorUpgradeTask(room));
                 }
                 // 兜底出口：RCL8 + 无工地 + 修墙被能量闸挡住 ⇒ 上面四条全不成立，
                 // 载货 worker 会原地站到老死（能量随尸体消失）。倒回 storage/terminal

@@ -146,7 +146,9 @@ function makeRoom(ctx, { name = "E53S21", level = 8, storageEnergy = 50000, hasS
     // 动作侧必须保留「墙低于目标」判据本身（不能把动作闸整个删成 true）
     const fn = codeOnly.slice(codeOnly.indexOf("needBuildWallWorkerFree(room)"),
         codeOnly.indexOf("generatorRepairTask(room, creep)"));
-    assert.ok(fn.includes("wallHitsTarget"), "needBuildWallWorkerFree 仍要判断墙缺口（按房间目标）");
+    // 2026-12-04：缺口判断走 firstWallNeedingRepair（每墙目标 = RCL 目标 + 该墙
+    // 核弹伤害）；动作侧判据不变。
+    assert.ok(fn.includes("firstWallNeedingRepair"), "needBuildWallWorkerFree 仍要判断墙缺口（每墙目标）");
     assert.ok(!fn.includes("repairWallAffordable"), "needBuildWallWorkerFree 不得再挂能量闸");
 }
 

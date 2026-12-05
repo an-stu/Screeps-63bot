@@ -570,9 +570,8 @@ let pro = {
         // starts one new maintenance worker. This avoids permanent repair
         // traffic just to keep RCL8 ramparts near 300M hits.
         let energy = room.storage ? room.storage.store[RESOURCE_ENERGY] || 0 : 0;
-        let wall = pro.needRepairWallMap[room.name]
-            && Game.getObjectById(pro.needRepairWallMap[room.name].head());
-        let target = pro.wallHitsTarget(room);
+        let wall = pro.firstWallNeedingRepair(room);
+        let target = wall ? pro.repairTargetForWall(room, wall) : pro.wallHitsTarget(room);
         let special = specialDefense(room);
         if (special) {
             if (!wall || !target) return 1;
@@ -605,19 +604,40 @@ let pro = {
      *     needBuildWall / getRepairWorkerLimit 两个闸）。
      * 否则就是 E41S23 那种「出生时修得起、干到一半闸关了 ⇒ 原地站桩」的挂机循环。
      */
+    /**
+     * 该墙的修复目标：`对应 RCL 的墙目标 + 本墙吃到的核弹总伤害`（用户
+     * 2026-12-04：「减去 nuke.damage 之后仍 > 对应 RCL 需要的 ram，都要修」）。
+     * 例：W31 RCL7 目标 29M；中心吃 2 发（20M）⇒ 目标 49M，环 1 发（10M）⇒ 39M。
+     */
+    repairTargetForWall(room, wall) {
+        let base = pro.wallHitsTarget(room);
+        let nukes = roomNukes(room);
+        if (!nukes.length) return base;
+        return base + nukeDamageOn(wall, nukes);
+    },
+    /** needRepairWallMap 里第一面「低于自身修复目标」的墙（map 头可能已达标）。 */
+    firstWallNeedingRepair(room, margin) {
+        let map = pro.needRepairWallMap[room.name];
+        if (!map || !map.length) return;
+        let ratio = margin || 1;
+        for (let i = 0; i < map.length; i++) {
+            let w = Game.getObjectById(map[i]);
+            if (w && w.hits < pro.repairTargetForWall(room, w) * ratio) return w;
+        }
+    },
     needBuildWall(room) {
         if (!pro.repairWallAffordable(room)) return false;
         if (!pro.needRepairWallMap[room.name]) return false;
-        let wall = Game.getObjectById(pro.needRepairWallMap[room.name].head());
-        let target = pro.wallHitsTarget(room);
-        return wall && wall.hits < target*0.999
-            || (isSaveCpu && Game.cpu.bucket > 8000 && room.level == 8 && wall && wall.hits < pro.HitsCPUSave);
+        let wall = pro.firstWallNeedingRepair(room, 0.999);
+        return !!wall
+            || (isSaveCpu && Game.cpu.bucket > 8000 && room.level == 8
+                && (wall = Game.getObjectById(pro.needRepairWallMap[room.name].head()))
+                && wall && wall.hits < pro.HitsCPUSave);
     },
     needBuildWallWorkerFree(room) {
         // 动作侧：**没有能量闸**（见上方 2026-11-07 说明）——阈值管生产不管动作
         if (!pro.needRepairWallMap[room.name]) return false;
-        let wall = Game.getObjectById(pro.needRepairWallMap[room.name].head());
-        return wall && wall.hits < pro.wallHitsTarget(room);
+        return !!pro.firstWallNeedingRepair(room);
     },
     /**
      * 修墙站位：优先选 rampart **朝主房一侧**、且在 repair 范围 3 内的格子。
@@ -699,12 +719,12 @@ let pro = {
     generatorRepairTask(room, creep) {
         let map = pro.needRepairWallMap[room.name];
         if (!map || !map.length) return [];
-        // 用户 2026-12-04：不设保护阈值——候选只看维护目标（29M 等），排序
-        // 由 `hits - nuke.damage`（全部在途核弹伤害求和）升序决定，负数
-        // （还吃不下一发）自然排最前。
-        let target = pro.wallHitsTarget(room);
+        // 用户 2026-12-04：候选 = `hits < 对应 RCL 目标 + nuke.damage`（每墙
+        // 各自算），排序由 `hits - nuke.damage`（全部在途核弹伤害求和）升序
+        // 决定——核弹墙扣完伤害仍不足 RCL 需求的，负有效值自然排最前。
         let nukes = roomNukes(room);
-        let candidates = map.map(Game.getObjectById).filter(w => w && w.hits < target);
+        let candidates = map.map(Game.getObjectById)
+            .filter(w => w && w.hits < pro.repairTargetForWall(room, w));
         if (!candidates.length) return [];
         // 用户 2026-12-04：修墙目标 = `ram.hits - nuke.damage` **最小**的那面
         // （有效值升序）。记住的墙若明显不是最小就切过去；留 25 万滞回，
