@@ -1,3 +1,13 @@
+## v0.78.560 — 核弹保护阈值改为「实际总伤害 × 1.2」（发现第二枚核弹同格叠加）
+
+- 现场：W31N51 出现**第二枚核弹**，与第一枚都瞄 (38,37)——中心累计伤害 **20M**、
+  5x5 环 10M。固定阈值（中心 12M / 环 6M）会把已是 12.1M 的中心 rampart 误判
+  为「已达标」、排除出抢修候选（两弹落地必毁 storage）。
+- `station_defense.nukeProtectHits` 改为 `ceil(nukeDamageOn(wall, nukes) * 1.2)`：
+  单弹仍是 12M / 6M，多弹叠在同一格自动升到 **24M / 12M**；与排序值
+  `ram.hits - nuke.damage` 同源。`update()` 排序同步用真实命中圈（dist ≤ 2）。
+- 测试：nuke-defense ④ 新增「双弹叠加工况」；173 个测试全绿。
+
 ## v0.78.559 — 修墙目标按「ram.hits − nuke.damage」取最小
 
 - 用户 2026-12-04：「考虑 ram 最低的修，但要减去 nuke 的攻击伤害，按照

@@ -79,22 +79,29 @@ const NUKE_EVAC_LEAD = 120;
 // 核弹防护目标（用户 2026-12-04）：引擎落地判定是 `damage -= rampartHits`，
 // rampart 现有 hits ≥ 打击值（中心 10M / 5x5 环 5M）就能完整吸收、保住建筑。
 // 修到阈值以上留余量：中心 12M / 环 6M。
-const NUKE_PROTECT_CENTER_HITS = 12000000;
-const NUKE_PROTECT_RING_HITS = 6000000;
+// 引擎真实伤害：中心格 10M、5x5 环 5M；保护目标 = 伤害 × 1.2（单弹即
+// 12M/6M，用户 2026-12-04；多弹叠在同一格时自动升到 24M/12M）。
+const NUKE_DAMAGE_CENTER = 10000000;
+const NUKE_DAMAGE_RING = 5000000;
 function roomNukes(room) {
     return room && typeof room.find === "function" && typeof FIND_NUKES !== "undefined"
         ? (room.find(FIND_NUKES) || []) : [];
 }
-/** 该墙在核弹下的抢修目标 hits（中心 12M / 5x5 环 6M；不在圈内返回 0）。 */
-function nukeProtectHits(wall, nukes) {
+/** 该墙吃到的核弹总伤害（中心格 10M、5x5 环 5M，多弹叠加）。 */
+function nukeDamageOn(wall, nukes) {
     if (!wall || !wall.pos || !nukes || !nukes.length) return 0;
-    let need = 0;
+    let dmg = 0;
     for (let n of nukes) {
         let dist = Math.max(Math.abs(wall.pos.x - n.pos.x), Math.abs(wall.pos.y - n.pos.y));
-        if (dist === 0) need = Math.max(need, NUKE_PROTECT_CENTER_HITS);
-        else if (dist <= 2) need = Math.max(need, NUKE_PROTECT_RING_HITS);
+        if (dist === 0) dmg += NUKE_DAMAGE_CENTER;
+        else if (dist <= 2) dmg += NUKE_DAMAGE_RING;
     }
-    return need;
+    return dmg;
+}
+/** 该墙的抢修目标 hits = 实际总伤害 × 1.2（单弹 12M/6M；多弹叠加自动升级）。 */
+function nukeProtectHits(wall, nukes) {
+    let dmg = nukeDamageOn(wall, nukes);
+    return dmg ? Math.ceil(dmg * 1.2) : 0;
 }
 /**
  * 核弹 5x5 内需要补 rampart 的重要建筑格（用户 2026-12-04：被打的 lab /
@@ -128,20 +135,6 @@ function nukeBlastRampartPositions(room, nukes) {
         }
     }
     return out;
-}
-/**
- * 该墙在本 tick 核弹打击下的**实际伤害**（引擎口径：中心格 10M、5x5 环 5M，
- * 多枚叠加）。用于修墙排序 `ram.hits - nuke.damage`（用户 2026-12-04）。
- */
-function nukeDamageOn(wall, nukes) {
-    if (!wall || !wall.pos || !nukes || !nukes.length) return 0;
-    let dmg = 0;
-    for (let n of nukes) {
-        let dist = Math.max(Math.abs(wall.pos.x - n.pos.x), Math.abs(wall.pos.y - n.pos.y));
-        if (dist === 0) dmg += NUKE_PROTECT_CENTER_HITS - 2000000;      // 10M
-        else if (dist <= 2) dmg += NUKE_PROTECT_RING_HITS - 1000000;    // 5M
-    }
-    return dmg;
 }
 function imminentNuke(room) {
     if (!room || typeof room.find !== "function") return null;
@@ -476,7 +469,7 @@ let pro = {
     },
     /**
      * 核弹抢修进行中：有在途核弹、且 5x5 内至少一面 rampart 未达保护
-     * 阈值（中心 12M / 环 6M）。用于 ① 修墙工编制 +2（用户 2026-12-04：
+     * 阈值（= 该墙实际承受的总伤害 × 1.2；单弹即 12M/6M，多弹叠加自动升级）。用于 ① 修墙工编制 +2（用户 2026-12-04：
      * 「核弹期间 worker 多一两只」）；② 核弹期 upgraderStarved 不拦修墙。
      * 所有核弹墙都达标后自动回常规编制/规则。
      */

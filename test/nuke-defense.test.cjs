@@ -212,6 +212,17 @@ function makeCreep(ctx, room, x, y, role = "worker") {
         "两面墙有效值几乎相等（<=25 万滞回）时保留原目标，不来回横跳");
     assert.equal(S.generatorRepairTask(calm, makeWorker("n1"))[0].id, "r1",
         "无核弹也按 hits 最小选（15M 的旧目标会切到 6M 的那面）");
+    // 双弹叠在同一格（现场 2026-12-04：78,600,390 与 78,624,84x 两发都瞄
+    // (38,37)）：中心总伤害 20M ⇒ 保护阈值 24M，12.1M 的中心墙必须重新
+    // 进候选且排最前（固定 12M 阈值会把它错误地排除掉）。
+    walls.c.hits = 12124441;
+    const double = makeRoom(ctx, {nukes: [
+        {pos: makePos(38, 37), timeToLand: 40000},
+        {pos: makePos(38, 37), timeToLand: 20000},
+    ]});
+    double.level = 6;
+    assert.equal(S.generatorRepairTask(double, makeWorker("n1"))[0].id, "c",
+        "双弹叠加：中心墙 12.1M < 24M 保护目标 ⇒ 仍是最小有效值目标");
     delete S.needRepairWallMap["W31N51"];
 }
 
