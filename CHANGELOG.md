@@ -1,3 +1,17 @@
+## v0.78.564 — 所有 defenser 打完后原地驻守（不回收、不离开矿房）
+
+- 用户 2026-12-04：「（shard2_78600514_1）打完之后在原地房间内驻守，不要
+  recycle 或者离开房间」→「以后所有 defenser 都这样」。
+- `strategy_outerInvaderDefense.run()`：清场类出口全部改为**原地驻守**——
+  `tryGarrison`：creep 在矿房内且房里已无危险 Invader（a/r>0 的 Invader）
+  时，只自愈、不 pop、不发任何出房移动；直到自然老死。覆盖：
+  op 结束/订单不匹配、清场分支（units=0）、op.result、intel 过期、
+  member-lost、目标从 intel 消失等出口。
+- 危险仍在（未验证组合/敌人恢复/接战前遇袭等）的出口保持原样（回收回家）；
+  驻守期间房间出现新的危险 Invader 时回到常规流程。
+- 测试：outer-invader-operation 新增驻守用例（胜利后不 pop/不移动；op 删除后
+  仍驻守）。175 个测试全绿。
+
 ## v0.78.563 — 外矿「混编攻击手 + 纯奶妈」也派防守（E42S29 不防守修复）
 
 - 用户 2026-12-04：「shard2/E41S29 的外矿 invader 不防守」——现场 E42S29 一对

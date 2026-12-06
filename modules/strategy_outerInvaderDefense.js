@@ -335,6 +335,21 @@ function recycle(creep, task, retreat) {
     creep.popTask().addTask(UtilsTask.taskData("recycleCreep"));
 }
 
+// 用户 2026-12-04：「所有 defenser 打完（清场）后原地驻守，不 recycle、
+// 不离开房间」——直到自然老死；期间房间出现新的危险 Invader 才回到常规流程。
+function liveInvaderDanger(room) {
+    return hostileCreeps(room).some(c => isInvader(c) && dangerous(OuterInvaderPlan.profile(c)));
+}
+function garrison(creep) {
+    if (creep.hits < creep.hitsMax) creep.heal(creep);
+}
+function tryGarrison(creep, task) {
+    if (!creep || !creep.room || !task || creep.room.name !== task.roomName) return false;
+    if (liveInvaderDanger(creep.room)) return false;
+    garrison(creep);
+    return true;
+}
+
 function nearbyTiles(creep, peer) {
     const options = [creep.pos];
     if (creep.fatigue) return options;
@@ -590,7 +605,10 @@ function run(creep,task) {
     const order = task.outerInvaderOrder;
     const atMine = creep.room.name === task.roomName;
     const intel = atMine ? observe(creep.room) : Memory.rooms[task.roomName]?.outerInvaderIntel;
-    if (!op || op.id !== order.id) return recycle(creep,task,true);
+    if (!op || op.id !== order.id) {
+        if (tryGarrison(creep,task)) return;
+        return recycle(creep,task,true);
+    }
     if (hasUnclearedGroup(intel, atMine) && !(testedGroupPlan(op.choice?.plan, intel)
         && (testedGroup(intel) || liveGroupStillCovered(op,intel)))) {
         finish(op,"group-hold");
@@ -598,16 +616,20 @@ function run(creep,task) {
     }
     if (atMine && (!intel || !intel.unknown && !intel.mixed && intel.units.length === 0)) {
         if (StationSources.healOuterAfterInvader(creep)) return;
-        return recycle(creep,task,false);
+        // 用户 2026-12-04：胜利后原地驻守，不回收、不离开房间。
+        garrison(creep);
+        return;
     }
     if (op.result) {
         if(atMine && (op.result==="melee-reached"||op.result==="no-safe-kite") && op.choice?.plan?.kind==="ranged"
             && op.choice.plan.allowContact===false) return retreatNoContact(creep,task,op);
+        if (tryGarrison(creep,task)) return;
         return recycle(creep,task,true);
     }
     const until = refreshDeadline(op, intel);
     if (until === null || Game.time >= until) {
         finish(op,intel?.mixed ? "mixed-threat" : until === null ? "intel-unavailable" : "intel-expired");
+        if (tryGarrison(creep,task)) return;
         return recycle(creep,task,true);
     }
     const plan = op.choice?.plan;
@@ -622,6 +644,7 @@ function run(creep,task) {
     if (mates.some(c => !c)) {
         if (op.lastSpawn === Game.time) return;
         finish(op,"member-lost");
+        if (tryGarrison(creep,task)) return;
         return recycle(creep,task,true);
     }
     if (mates.length < order.size || mates.some(c => c.spawning)) return;
@@ -638,7 +661,11 @@ function run(creep,task) {
     op.lowest = Math.min(op.lowest ?? 1,...mates.map(c => c.hits / c.hitsMax));
     const units = new Map(intel.units.filter(Boolean).map(u => [u.id,u]));
     const enemies = hostileCreeps(creep.room).filter(c => units.has(c.id)).map(c => ({creep:c,unit:units.get(c.id)}));
-    if (!enemies.length) return;
+    if (!enemies.length) {
+        // 目标从 Intel 里消失但还没触发清场分支：驻守，不原地发愣也不离开。
+        tryGarrison(creep,task);
+        return;
+    }
     return plan.kind === "pair" ? fightPair(creep,task,op,mates,enemies) : fightSingle(creep,task,op,plan,enemies);
 }
 

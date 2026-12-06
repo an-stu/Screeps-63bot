@@ -1208,4 +1208,33 @@ function runScout(ctx, creep, task) {
     assert.deepEqual(world.retreatCalls, []);
 }
 
+
+// 用户 2026-12-04：所有 defenser 打完（房间内无危险 Invader）后在矿房
+// 原地驻守 —— 不 recycle、不离开房间；op 删掉也一样，直到自然老死。
+{
+    const fit = singleMeleeDispatchWorld(1350);
+    const spawned = fit.ctx.OuterInvaderDefense.dispatch(fit.roomName, fit.home, fit.room, fit.makeTasks);
+    assert.ok(spawned && spawned.name, "dispatch spawns the melee counter");
+    const creep = fit.ctx.Game.creeps[spawned.name];
+    creep.spawning = false;
+    creep.room = fit.room;
+    creep.pos = makePos(6, 25, fit.roomName);
+    const task = makeDefenseTask(fit.world.spawnCalls[0]);
+    // 敌人被清空（胜利）
+    fit.room.setHostiles([]);
+    let before = creep.calls.length;
+    fit.ctx.OuterInvaderDefense.run(creep, task);
+    let calls = creep.calls.slice(before).map(c => c[0]);
+    assert.ok(!calls.includes("pop") && !calls.includes("suicide"),
+        "胜利后不得回收/自杀：" + JSON.stringify(calls));
+    assert.ok(!calls.some(a => a === "moveTo" || a.startsWith("move")),
+        "驻守不得发起离开房间的移动：" + JSON.stringify(calls));
+    // op 被删除后继续驻守（不会因订单消失而回家回收）
+    delete fit.ctx.Memory.rooms[fit.roomName].outerInvaderOperation;
+    before = creep.calls.length;
+    fit.ctx.OuterInvaderDefense.run(creep, task);
+    calls = creep.calls.slice(before).map(c => c[0]);
+    assert.ok(!calls.includes("pop"), "op 结束仍原地驻守：" + JSON.stringify(calls));
+}
+
 console.log("outer Invader operation regressions passed");
