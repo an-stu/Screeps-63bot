@@ -20,10 +20,15 @@ const roomMemory = name => Memory.rooms[name] || (Memory.rooms[name] = {});
 const hasUnclearedGroup = (intel, visible) => intel?.units?.length >= 2
     && (visible || intel.until > Game.time || intel.units.some(u => u?.until > Game.time));
 const testedGroup = intel => !intel.mixed && !intel.unknown && intel.units.every(u=>u?.until>Game.time)
-    && (OuterInvaderPlan.isTestedRangerPair?.(intel.units) || OuterInvaderPlan.isTestedHybridPair?.(intel.units));
-const testedGroupPlan = plan => plan?.bodies?.length===1
-    && (plan.key==="two-ranged" || plan.key==="two-boosted-ranged-large" || plan.key==="two-light-hybrid");
-const liveGroupStillCovered = (op, intel) => op?.names?.length>0 && testedGroupPlan(op.choice?.plan)
+    && (OuterInvaderPlan.isTestedRangerPair?.(intel.units)
+        || OuterInvaderPlan.isTestedHybridPair?.(intel.units)
+        || OuterInvaderPlan.isTestedFighterHealerPair?.(intel.units));
+const testedGroupPlan = (plan, intel) => plan?.bodies?.length===1
+    && (plan.key==="two-ranged" || plan.key==="two-boosted-ranged-large" || plan.key==="two-light-hybrid"
+        // 强化混编攻击手 + 纯奶：仅对已验证组合放行（2026-12-04 E42S29）。
+        || (plan.key==="boosted-melee-plus-healer"
+            && !!OuterInvaderPlan.isTestedFighterHealerPair?.(intel?.units)));
+const liveGroupStillCovered = (op, intel) => op?.names?.length>0 && testedGroupPlan(op.choice?.plan, intel)
     && !intel.mixed && !intel.unknown && Array.isArray(op.choice.rated)
     && intel.units.every(u=>u && op.choice.rated.some(r=>r.id===u.id && u.attack<=r.attack
         && u.ranged<=r.ranged && u.heal<=r.heal && u.m<=r.m
@@ -263,7 +268,7 @@ function dispatch(name, home, room, makeTasks) {
         && (!Number.isFinite(previous.evaluatedAt)||Game.time-previous.evaluatedAt>=INTEL_REFRESH);
     if (!op.names.length && (!previous || previous.signature !== signature || refreshHold)) {
         const candidate = OuterInvaderPlan.choose(live, cap);
-        const plan = !group || testedGroupPlan(candidate) ? candidate : null;
+        const plan = !group || testedGroupPlan(candidate, intel) ? candidate : null;
         op.choice = {signature, plan, evaluatedAt:Game.time,
             travel:plan ? travelTicks(home,name,data)*(plan.meleeBudget?.travelFactor||1) : 0, rated:live};
         const row = report(op);
@@ -274,7 +279,7 @@ function dispatch(name, home, room, makeTasks) {
         }
     }
     const {plan, travel} = op.choice || {};
-    if (!plan || !Number.isFinite(travel) || (group && !testedGroupPlan(plan))) return handled;
+    if (!plan || !Number.isFinite(travel) || (group && !testedGroupPlan(plan, intel))) return handled;
     if (op.home && op.home !== home.name) return handled;
     if (op.names.length && !op.names.every(n => Game.creeps[n] || op.lastSpawn === Game.time)) {
         finish(op, "member-lost");
@@ -586,7 +591,7 @@ function run(creep,task) {
     const atMine = creep.room.name === task.roomName;
     const intel = atMine ? observe(creep.room) : Memory.rooms[task.roomName]?.outerInvaderIntel;
     if (!op || op.id !== order.id) return recycle(creep,task,true);
-    if (hasUnclearedGroup(intel, atMine) && !(testedGroupPlan(op.choice?.plan)
+    if (hasUnclearedGroup(intel, atMine) && !(testedGroupPlan(op.choice?.plan, intel)
         && (testedGroup(intel) || liveGroupStillCovered(op,intel)))) {
         finish(op,"group-hold");
         return recycle(creep,task,true);

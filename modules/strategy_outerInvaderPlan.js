@@ -201,6 +201,27 @@ function oipIsTestedHybridPair(units) {
         && p.h===0 && p.workCount===1 && p.hp>0 && p.hp<=1000 && p.m<=5 && p.boosts.length===0);
 }
 
+/**
+ * 已验证的「强化混编攻击手 + 纯治疗」两怪组合（2026-12-04 E42S29 现场）：
+ * 1A+1R+1W 手（tough2/move5，GO/KO/ZH/UH T1 强化 → atk60/ranged20）
+ * + 5H 纯奶（heal60）。选型器给 boosted-melee-plus-healer（10A/1H/11M，
+ * cost 1600，E48S29 实测近战对拼可胜）。
+ */
+function oipIsTestedFighterHealerPair(units) {
+    if (!Array.isArray(units) || units.length !== 2) return false;
+    const safeBoost = ["GO", "KO", "UH", "ZH", "LO"];
+    const fighter = units.find(p => p && (p.a >= 1 || p.r >= 1));
+    const healer = units.find(p => p && p !== fighter && p.a === 0 && p.r === 0 && p.h >= 1);
+    if (!fighter || !healer) return false;
+    return fighter.a >= 1 && fighter.a <= 3 && fighter.r <= 1 && fighter.h === 0
+        && fighter.hp > 0 && fighter.hp <= 1000 && fighter.m <= 5
+        && fighter.attack <= 90 && fighter.ranged <= 30
+        && (fighter.boosts || []).every(b => safeBoost.includes(b))
+        && healer.hp > 0 && healer.hp <= 1000 && healer.m <= 5
+        && healer.h >= 1 && healer.h <= 5 && healer.heal >= 12 && healer.heal <= 60
+        && (healer.boosts || []).every(b => safeBoost.includes(b));
+}
+
 function oipPlan(key, kind, parts, offense, allowContact) {
     return {
         key,
@@ -747,6 +768,7 @@ global.OuterInvaderPlan = {
     choose: oipChoose,
     isTestedRangerPair: oipIsTestedRangerPair,
     isTestedHybridPair: oipIsTestedHybridPair,
+    isTestedFighterHealerPair: oipIsTestedFighterHealerPair,
     cost: oipCost,
     plainSpeed: oipPlainSpeed,
     fitMelee: oipReducedMelee,

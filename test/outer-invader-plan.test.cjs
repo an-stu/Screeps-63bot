@@ -169,6 +169,38 @@ test("boosted single 1A+1R hybrid gets a small 10A melee answer", () => {
     assertBodySafety(plan, choice, 5600);
 });
 
+test("tested fighter+healer pair covers the live E42S29 composition", () => {
+    const {plan} = loadPlan();
+    // 现场 2026-12-04 E42S29：1A+1R+1W（tough2/move5，GO/KO/ZH/UH T1 强化）
+    // + 5H 纯奶。选型器给 boosted-melee-plus-healer；白名单必须承认这对组合。
+    const fighter = profile(plan, "live-fighter", {attack: 1, ranged: 1}, {
+        tough: 2, move: 5, work: 1, toughBoost: "GO", attackBoost: "UH", rangedBoost: "KO",
+    });
+    const healer = profile(plan, "live-healer", {heal: 5}, {move: 5});
+    assert.equal(fighter.attack, 60);
+    assert.equal(fighter.ranged, 20);
+    assert.equal(healer.heal, 60);
+    assert.equal(plan.isTestedFighterHealerPair([fighter, healer]), true,
+        "E42S29 实测组合必须在 verified 白名单里");
+    const choice = plan.choose([fighter, healer], 5600);
+    assert.ok(choice, "该组合必须有可用方案");
+    assert.equal(choice.key, "boosted-melee-plus-healer");
+    assert.deepEqual(bodyCounts(choice.bodies[0]), {move: 11, attack: 10, heal: 1});
+    assert.equal(plan.cost(choice.bodies[0]), 1600);
+
+    // 负对照：两只攻击手 / 两只奶妈 / 超规格强化 都不算该组合。
+    const fighter2 = profile(plan, "live-fighter-2", {attack: 1, ranged: 1}, {
+        tough: 2, move: 5, work: 1, toughBoost: "GO", attackBoost: "UH", rangedBoost: "KO",
+    });
+    assert.equal(plan.isTestedFighterHealerPair([fighter, fighter2]), false);
+    const healer2 = profile(plan, "live-healer-2", {heal: 5}, {move: 5});
+    assert.equal(plan.isTestedFighterHealerPair([healer, healer2]), false);
+    const heavy = profile(plan, "live-heavy", {attack: 1, ranged: 1}, {
+        tough: 2, move: 5, work: 1, toughBoost: "XGHO2", attackBoost: "XUH2O", rangedBoost: "XKHO2",
+    });
+    assert.equal(plan.isTestedFighterHealerPair([heavy, healer]), false, "T3 强化不在已验证范围");
+});
+
 test("low-capacity melee budget trims only MOVE on a supported boosted hybrid", () => {
     const {plan} = loadPlan();
     const boosted = profile(plan, "budgeted-boosted-hybrid", {attack: 1, ranged: 1}, {

@@ -1,3 +1,21 @@
+## v0.78.563 — 外矿「混编攻击手 + 纯奶妈」也派防守（E42S29 不防守修复）
+
+- 用户 2026-12-04：「shard2/E41S29 的外矿 invader 不防守」——现场 E42S29 一对
+  Invader：1A+1R+1W 手（tough2/move5，GO/KO/ZH/UH T1 强化 → atk60/ranged20）
+  + 5H 纯奶（heal60），TTL 满。
+- 根因：.557 的 verified 白名单只认 `two-ranged` / `two-boosted-ranged-large` /
+  `two-light-hybrid`；该组合不在名单 ⇒ dispatch 直接 `hold(unverified-group)`，
+  从不选型出兵（op 存在但 names 永远为空）。
+- 修复：
+  - `OuterInvaderPlan.isTestedFighterHealerPair(units)`：已验证组合——1..3A +
+    ≤1R + work1 的攻击手（≤1000hp / ≤5MOVE / 强化限 GO/KO/UH/ZH/LO）
+    + 1..5H 纯奶（heal 12~60、无未知强化）；
+  - `testedGroup` 承认该组合；`testedGroupPlan` 对 `boosted-melee-plus-healer`
+    放行但**仅限**该组合（其余未验证组合继续 hold）。
+  - 选型器本就对该组合给出 10A/1H/11M（1,600 能量；E48S29 实测近战对拼可胜）。
+- 测试：plan 用例覆盖现场组合正/负样本；新增 outer-fighter-healer-defense 钉；
+  175 个测试全绿。
+
 ## v0.78.562 — W31 worker 不修墙修复 + 修复目标 = RCL 目标 + 核弹伤害
 
 - 用户 2026-12-04：「worker 为什么不修墙一直 upgrade」——根因：`upgrade` 任务
