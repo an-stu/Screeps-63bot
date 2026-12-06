@@ -1,3 +1,17 @@
+## v0.78.573 — 跨虫洞 salvage 支持 E50S20 档案
+
+- 用户 2026-12-06：跨虫洞获取 shard2/E50S20 的 NPC 小队资源。
+- `strategy_npcConvoy`：
+  - salvage 路线从硬编码常量改为 `SALVAGE_PROFILES` 档案 +
+    `Memory.npcConvoySalvageProfileRoom` 选择（缺省 E40S30，原行为不变）；
+  - 新增 E50S20 档案：home = shard3/E53S21（RCL8、3 spawn、storage 9.9 万能量），
+    route = E53S21→E53S20→E52S20→E51S20→E50S20，
+    out = shard3/E50S20 (22,5) → shard2，back = shard2/E50S20 (4,15) → shard3，
+    入口旁待命格 4 个；intel/观测请求/任务 handler 均按档案切换；
+  - scouter 监视新增 E50S20（home E48S19；shard2 唯一 observer E34S29 距离 16 覆盖不到）。
+  - 现场：shard2/E50S20 有 11 只系统小队（5 只 cargo 各 5000 XGH2O，共 2.5 万，ttl ~1290）。
+- 测试：salvage-auto ③b（profile 切到 E50S20 后观测请求同步切换）。176 个测试全绿。
+
 ## v0.78.572 — claim 孵化抢在经济 pass 之前；在途 claimer 不再重复补派
 
 - 用户 2026-12-06（E41S19「插 claim 没反应」）：出兵房 E48S19 只有一个

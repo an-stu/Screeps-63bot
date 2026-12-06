@@ -185,6 +185,17 @@ function homeRoom(overrides = {}) {
     assert.equal(noObs.observerRequests.length, 0, "没有 observer 时不做无效申请");
 }
 
+// ③b 用户 2026-12-06：Memory.npcConvoySalvageProfileRoom 切到 E50S20 后，
+//     intel 观测/扫描目标跟着切（缺省仍是 E40S30）。
+{
+    const observerHome = homeRoom({ name: "E53S21", observer: { my: true, isActive: () => true } });
+    const { observerRequests, S } = load({ rooms: { E53S21: observerHome },
+        memory: { npcConvoySalvageProfileRoom: "E50S20" } });
+    S.execSalvageIntel();
+    assert.deepEqual([...observerRequests[0]], ["E50S20", "E53S21", true],
+        "profile 切到 E50S20 后观测请求同步切换");
+}
+
 // ④ shard3 收到 intel 自动建任务：按 ttl 倒推 launchAt（提前 900 tick）。
 {
     const { ctx } = load({ shard: "shard3", time: 84567000 });

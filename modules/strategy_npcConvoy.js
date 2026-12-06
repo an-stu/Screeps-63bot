@@ -288,12 +288,48 @@ Creep.prototype.npcConvoyIntercept = function () {
 // attacks the convoy: the scout confirms actual expiry and identifiable loot.
 const SALVAGE_ORIGIN = "shard3";
 const SALVAGE_TARGET = "shard2";
-const SALVAGE_ROOM = "E40S30";
-const SALVAGE_HOME = "E41S32";
-const SALVAGE_ROUTE = [SALVAGE_HOME,"E40S32","E40S31",SALVAGE_ROOM];
-const SALVAGE_OUT = {shard:SALVAGE_ORIGIN,roomName:SALVAGE_ROOM,x:14,y:8};
-const SALVAGE_BACK = {shard:SALVAGE_TARGET,roomName:SALVAGE_ROOM,x:30,y:37};
-const SALVAGE_WAIT = [[11,11],[10,12],[12,11],[11,12]];
+/**
+ * 跨虫洞 salvage 路线档案（用户 2026-12-06 增加 E50S20）。
+ * Memory.npcConvoySalvageProfileRoom 选当前目标房（缺省 E40S30），两片都要设。
+ * 档案：home=出兵房、route=shard3 侧到虫洞房的路线、out=shard3 侧入口虫洞、
+ * back=shard2 侧回程虫洞、wait=入口虫洞旁待命格（shard3 侧房间内）。
+ */
+const SALVAGE_PROFILES = {
+    E40S30: {
+        room: "E40S30", home: "E41S32",
+        route: ["E41S32", "E40S32", "E40S31", "E40S30"],
+        out: {shard: SALVAGE_ORIGIN, roomName: "E40S30", x: 14, y: 8},
+        back: {shard: SALVAGE_TARGET, roomName: "E40S30", x: 30, y: 37},
+        wait: [[11, 11], [10, 12], [12, 11], [11, 12]],
+    },
+    // shard3 E53S21(RCL8) → 虫洞 (22,5) → shard2 E50S20；回程虫洞坐标见 back。
+    E50S20: {
+        room: "E50S20", home: "E53S21",
+        route: ["E53S21", "E53S20", "E52S20", "E51S20", "E50S20"],
+        out: {shard: SALVAGE_ORIGIN, roomName: "E50S20", x: 22, y: 5},
+        back: {shard: SALVAGE_TARGET, roomName: "E50S20", x: 4, y: 15},
+        wait: [[19, 5], [20, 4], [20, 6], [21, 4]],
+    },
+};
+const SALVAGE_DEFAULT_ROOM = "E40S30";
+let SALVAGE_ROOM = "E40S30";
+let SALVAGE_HOME = "E41S32";
+let SALVAGE_ROUTE = SALVAGE_PROFILES.E40S30.route;
+let SALVAGE_OUT = SALVAGE_PROFILES.E40S30.out;
+let SALVAGE_BACK = SALVAGE_PROFILES.E40S30.back;
+let SALVAGE_WAIT = SALVAGE_PROFILES.E40S30.wait;
+/** 按 Memory.npcConvoySalvageProfileRoom 切换当前 salvage 目标（缺省 E40S30）。 */
+function applySalvageProfile() {
+    const name = Memory.npcConvoySalvageProfileRoom || SALVAGE_DEFAULT_ROOM;
+    const profile = SALVAGE_PROFILES[name] || SALVAGE_PROFILES[SALVAGE_DEFAULT_ROOM];
+    SALVAGE_ROOM = profile.room;
+    SALVAGE_HOME = profile.home;
+    SALVAGE_ROUTE = profile.route;
+    SALVAGE_OUT = profile.out;
+    SALVAGE_BACK = profile.back;
+    SALVAGE_WAIT = profile.wait;
+    return profile;
+}
 const SALVAGE_RETURN_TTL = 220;
 const SALVAGE_LOOT_GRACE = 12;
 const SALVAGE_STAGE_MAX_AGE_MS = 90000;
@@ -322,6 +358,9 @@ let nextSalvageIntel = 0;
 const SCOUT_WATCH_ROOMS = [
     {room: "E40S30", home: "E41S29", x: 25, y: 25},
     {room: "E50S30", home: "E51S29", x: 25, y: 25},
+    // 用户 2026-12-06：shard2/E50S20 是另一条跨虫洞 salvage 路线，shard2 的
+    // observer 看不到（E34S29 距离 16），用 1-MOVE scouter 维持视野供 intel 扫描。
+    {room: "E50S20", home: "E48S19", x: 25, y: 25},
 ];
 
 function execScoutWatch() {
@@ -432,6 +471,7 @@ function execSalvageIntel() {
     if (Game.shard.name !== SALVAGE_TARGET || MIN_CPU
         || !isCpuFeatureEnabled("crossShard")
         || !global.ManagerCrossShard) return;
+    applySalvageProfile();
     const room = Game.rooms[SALVAGE_ROOM];
     if (!room) {
         if (Game.time < nextSalvageObserver) return;
@@ -646,6 +686,7 @@ function salvageMissionDone(cfg) {
  * 同时正常推进时可直接换算。每个 cargo 另有精确的 deathTicks，先死先抢。
  */
 function salvageAuto(data) {
+    applySalvageProfile();
     if (Game.shard.name !== SALVAGE_ORIGIN || !validSalvageIntel(data)) return false;
     const cfg = Memory.npcConvoySalvage;
     if (cfg && cfg.id !== data.id && !salvageMissionDone(cfg)
@@ -685,6 +726,7 @@ function salvageAuto(data) {
 }
 
 function execSalvage() {
+    applySalvageProfile();
     const cfg = Memory.npcConvoySalvage;
     if (Game.shard.name !== SALVAGE_ORIGIN || !validSalvage(cfg) || Game.time > cfg.launchUntil
         || !isCpuFeatureEnabled("crossShard") || MIN_CPU) return;
@@ -803,6 +845,7 @@ function salvageReturn(creep,task) {
 }
 
 Creep.prototype.npcConvoySalvage = function () {
+    applySalvageProfile();
     const task = this.lastTask(), scout = task.slot === "scout", shard = Game.shard.name;
     const cfg = shard === SALVAGE_ORIGIN ? Memory.npcConvoySalvage : undefined;
     if (scout && ((cfg?.ready && cfg.id === task.id)
