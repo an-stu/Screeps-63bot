@@ -12,6 +12,9 @@ function loadStation(time = 100) {
         HEAL: "heal",
         Creep: function () {},
         FIND_HOSTILE_CREEPS: 1,
+        FIND_MY_CREEPS: 2,
+        FIND_HOSTILE_STRUCTURES: 3,
+        STRUCTURE_INVADER_CORE: "invaderCore",
         Game: { time, rooms: {} },
         Memory: { rooms: {} },
     };
@@ -21,7 +24,7 @@ function loadStation(time = 100) {
 }
 
 function room(name, hostiles = []) {
-    return { name, getHostileCreeps: () => hostiles };
+    return { name, getHostileCreeps: () => hostiles, find: () => [] };
 }
 
 function invader(id = "invader", {ttl = 100, attack = 1, ranged = 0, heal = 0} = {}) {

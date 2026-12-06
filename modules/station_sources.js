@@ -3960,6 +3960,23 @@ let pro = {
             if (pendingNpc) {
                 // A single visible zero frame (or no vision) is not a
                 // confirmed win. Preserve the original expiry; don't add TTL.
+                //
+                // 例外（用户 2026-12-06 E54S21）：房间**有视野**、零 Invader、
+                // 我方爬就在房里（防守爬清场驻守）且没有 invaderCore/武装玩家
+                // —— 这就是亲眼确认的清场。旧逻辑只认 OuterInvaderDefense 的
+                // “victorious”（要求 operation 未结束、3 tick 内有接触），
+                // operation 以 target-now-kites 之类的非胜利结果收尾时闩锁
+                // 要一直挂到 NPC 自然死亡时间，矿工/搬运在门口干等 ~1000 tick。
+                let own = pro.defenseAllies(room).filter(c => !c.spawning);
+                let core = pro.defenseHostileStructures(room)
+                    .some(s => s.structureType === STRUCTURE_INVADER_CORE);
+                if (!total && !otherThreats && own.length && !core) {
+                    pro.markOuterInvaderCleared(mem,
+                        prior.lastSeen ?? prior.tick ?? Game.time);
+                    delete mem.outerRetreat;
+                    if (mem.outerInvaderSeen) delete mem.outerInvaderSeen.expireAt;
+                    return null;
+                }
                 return prior;
             }
             if (effectiveThreat >= 1) {

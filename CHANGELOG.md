@@ -1,3 +1,22 @@
+## v0.78.570 — 确认清场即解撤退闩锁；observer 覆盖免常驻 scouter
+
+- 用户 2026-12-06（E54S21「为什么不恢复」）：Invader 被打到 160 血后失去
+  攻击部件、operation 以 `target-now-kites` 收尾；NPC 撤退闩锁只认
+  OuterInvaderDefense 的 victorious（要求 operation 未结束 + 3 tick 内接触），
+  于是即使房间有视野、零 Invader、我方防守爬就在房里，矿工/搬运仍被挡在
+  门口直到 NPC 自然死亡时间（约 1000 tick）。
+  - `outerRetreatCheck` 的 `pendingNpc` 分支新增确认清场例外：有视野、
+    零 Invader、无 invaderCore、无武装玩家、且我方爬在房内 ⇒ 立即删除
+    `outerRetreat`、按最后目击时刻标记 cleared。
+- 用户 2026-12-06（E40S30）：observer 已能看 E40S30，不需要常驻 scouter。
+  - `execScoutWatch`：每个监视房先问 `StationObserver.requestRoom`；有
+    observer 覆盖 ⇒ 只登记观测请求，不孵 1-MOVE scouter。没有覆盖的
+    E50S30（离最近 observer 16 房）仍照旧派。
+  - 观测轮转看到 NPC 小队时 `execSalvageIntel` 照常投递 intel，shard3
+    照常建对应的跨 shard 搬运任务（既有 salvage 流程不变）。
+- 测试：`outer-retreat-policy` ⑧（确认清场解闩锁）、`npc-convoy-scout-watch`
+  ⑦（ob 覆盖不派 scouter）。175 个测试全绿。
+
 ## v0.78.569 — 驻守爬不卡边界；外矿 stale intel 不再冻住出兵
 
 - 用户 2026-12-06：「外矿 defenser 打完之后不要卡在边界上！找个地方驻守，

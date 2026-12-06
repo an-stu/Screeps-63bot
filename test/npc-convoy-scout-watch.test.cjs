@@ -42,6 +42,9 @@ function load(opts = {}) {
             },
         },
     };
+    if (opts.observerCovers) ctx.StationObserver = {
+        requestRoom: roomName => opts.observerCovers.includes(roomName) ? "E34S29" : undefined,
+    };
     ctx.global = ctx;
     vm.runInNewContext(src, ctx, { filename: "strategy_npcConvoy.js" });
     return { ctx, calls, S: ctx.StrategyNpcConvoy };
@@ -120,6 +123,16 @@ function load(opts = {}) {
     ctx.Game.creeps.old.ticksToLive = 30;
     S.execScoutWatch();
     assert.equal(calls.length, 2, "快老死时提前补，避免 1500 tick 寿命造成观察空窗");
+}
+
+// ⑦ observer 覆盖的房间不派常驻 scouter（用户 2026-12-06）：E40S30 交给
+//    E34S29 的观测轮转；观测看到 NPC 小队时 execSalvageIntel 照常投递
+//    intel、由 shard3 建对应搬运任务（见 npc-convoy-salvage-auto 测试）。
+{
+    const { calls, S } = load({ observerCovers: ["E40S30"] });
+    S.execScoutWatch();
+    assert.equal(calls.length, 1, "ob 覆盖的房间不派常驻 scouter");
+    assert.equal(calls[0].tasks[0].roomName, "E50S30", "没有 ob 覆盖的房照常派");
 }
 
 console.log("npc convoy scout watch: OK");

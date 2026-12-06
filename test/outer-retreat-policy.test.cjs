@@ -158,4 +158,34 @@ assert.ok(!code.includes("trySpawnOuterInvaderDuo(targetName, spawnRoom, state)"
 assert.ok(/if \(lairs\) return Math\.max\(1, Math\.min\(4, Math\.ceil\(lairs \/ 2\)\)\);\s*\n\s*return 1;/.test(code),
     "Source Keeper defense quotas remain independent of the NPC raid latch");
 
+// ⑧ 有视野、零 Invader、我方爬就在房里 = 亲自确认清场（用户 2026-12-06 E54S21）：
+//    operation 以非胜利结果（target-now-kites）结束后，NPC 闩锁不得挂到自然死亡时间。
+{
+    const check = method(code, "outerRetreatCheck");
+    const ctx = {
+        Game: {time: 5000, rooms: {}},
+        Memory: {rooms: {E54S21: {
+            outerRetreat: {npc: true, count: 1, threatCount: 0, lastSeen: 4900, tick: 4900, expireAt: 9000},
+            outerInvaderSeen: {n: 0, t: 4900, expireAt: 9000},
+        }}},
+        STRUCTURE_INVADER_CORE: "invaderCore",
+    };
+    vm.runInNewContext(`var pro = {${check}};`, ctx);
+    const room = {name: "E54S21", find: () => [], getHostileCreeps: () => []};
+    ctx.Game.rooms.E54S21 = room;
+    ctx.pro.outerInvaderCount = () => 0;
+    ctx.pro.outerInvaderThreatCount = () => 0;
+    ctx.pro.outerRetreatState = name => (ctx.Memory.rooms[name] || {}).outerRetreat || null;
+    ctx.pro.markOuterInvaderCleared = (mem, at) => { mem.outerInvaderClearedAt = at; };
+    ctx.pro.defenseHostileStructures = () => [];
+    let allies = [];
+    ctx.pro.defenseAllies = () => allies;
+    assert.ok(ctx.pro.outerRetreatCheck(room), "无我方爬时仍保守保留闩锁");
+    allies = [{spawning: false}];
+    assert.equal(ctx.pro.outerRetreatCheck(room), null, "亲眼确认清场 ⇒ 立刻解闩锁");
+    assert.equal(ctx.Memory.rooms.E54S21.outerRetreat, undefined, "NPC 闩锁已删除");
+    assert.equal(ctx.Memory.rooms.E54S21.outerInvaderClearedAt, 4900,
+        "按最后目击时刻标记已清，不会误清更新的威胁");
+}
+
 console.log("outer retreat policy checks passed (NPC TTL, victory, parking, and PvP/SK fallback)");

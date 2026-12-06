@@ -339,6 +339,15 @@ function execScoutWatch() {
         } else if (tracker) continue;
         const lastTick = prev && typeof prev === "object" ? prev.tick : Number(prev);
         if (Number.isFinite(lastTick) && Game.time - lastTick < SCOUT_WATCH_RETRY) continue;
+        // observer 能看就不用常驻 scouter（用户 2026-12-06）：E40S30 已在
+        // E34S29 观测者的 10 房范围内，观测轮转看到 NPC 小队时
+        // execSalvageIntel 照常投递 intel、由 shard3 建对应搬运任务。
+        // 没有 observer 覆盖的房间（如 E50S30）继续用 1-MOVE scouter。
+        if (typeof StationObserver !== "undefined" && StationObserver.requestRoom
+            && StationObserver.requestRoom(watch.room, watch.home, true)) {
+            state[watch.room] = {tick: Game.time, observer: true};
+            continue;
+        }
         // 空闲 spawn + 够付 50 能量才试：失败会置 spawnFailure，挡掉本 tick
         // 后续的 rescue/aid/mineral 孵化；不满足就静默等下一 tick。
         if (home.getEnergyAvailable() < 50) continue;
