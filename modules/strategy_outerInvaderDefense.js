@@ -342,6 +342,43 @@ function liveInvaderDanger(room) {
 }
 function garrison(creep) {
     if (creep.hits < creep.hitsMax) creep.heal(creep);
+    // 用户 2026-12-04：驻守不要堵路——站在道路/容器格上就让到相邻空闲格
+    //（只做一次位移；让开后无路可走则原地）。
+    const pos = creep.pos;
+    if (!pos || typeof pos.lookFor !== "function") return;
+    const blocking = (pos.lookFor(LOOK_STRUCTURES) || []).some(s =>
+        s.structureType === STRUCTURE_ROAD || s.structureType === STRUCTURE_CONTAINER);
+    if (!blocking) return;
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        if (!dx && !dy) continue;
+        const x = pos.x + dx, y = pos.y + dy;
+        if (x < 1 || x > 48 || y < 1 || y > 48) continue;
+        const tile = new RoomPosition(x, y, pos.roomName);
+        if (typeof tile.walkable === "function" && !tile.walkable()) continue;
+        if (typeof tile.lookFor === "function") {
+            const structures = tile.lookFor(LOOK_STRUCTURES) || [];
+            if (structures.some(e => e.structureType === STRUCTURE_ROAD || e.structureType === STRUCTURE_CONTAINER)) continue;
+            if ((tile.lookFor(LOOK_CREEPS) || []).length) continue;
+        }
+        creep.moveTo(tile, {reusePath: 10});
+        return;
+    }
+}
+
+/** 用户 2026-12-04：驻军遇新危险直接打（打不过由外矿策略另派对应配置）。 */
+function engageOrGarrison(creep, task) {
+    if (!creep || !creep.room || !task || creep.room.name !== task.roomName) return false;
+    const enemies = hostileCreeps(creep.room)
+        .filter(c => isInvader(c) && dangerous(OuterInvaderPlan.profile(c)));
+    if (!enemies.length) { garrison(creep); return true; }
+    const target = (typeof creep.pos.findClosestByRange === "function"
+        ? creep.pos.findClosestByRange(enemies) : null) || enemies[0];
+    const dist = range(creep.pos, target.pos);
+    if (creep.getActiveBodyparts(ATTACK) > 0 && dist <= 1) creep.attack(target);
+    else if (creep.getActiveBodyparts(RANGED_ATTACK) > 0 && dist <= 3) creep.rangedAttack(target);
+    if (dist > 1) creep.moveTo(target, {reusePath: 3});
+    if (creep.hits < creep.hitsMax) creep.heal(creep);
+    return true;
 }
 function tryGarrison(creep, task) {
     if (!creep || !creep.room || !task || creep.room.name !== task.roomName) return false;
@@ -605,6 +642,14 @@ function run(creep,task) {
     const order = task.outerInvaderOrder;
     const atMine = creep.room.name === task.roomName;
     const intel = atMine ? observe(creep.room) : Memory.rooms[task.roomName]?.outerInvaderIntel;
+    // 用户 2026-12-04：不在当前订单编制里的 defenser（打完驻守的、被替换的），
+    // 在矿房内遇新危险就直接打；没危险就地驻守（让开道路）——不离开、不回收。
+    const activeMember = op && order && op.id === order.id
+        && Array.isArray(op.names) && op.names.includes(creep.name);
+    if (atMine && !activeMember) {
+        engageOrGarrison(creep, task);
+        return;
+    }
     if (!op || op.id !== order.id) {
         if (tryGarrison(creep,task)) return;
         return recycle(creep,task,true);

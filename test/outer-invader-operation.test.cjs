@@ -1209,6 +1209,29 @@ function runScout(ctx, creep, task) {
 }
 
 
+// 用户 2026-12-04：驻军（已完成订单的 defenser）遇新危险必须直接接战，
+// 不回收；打不过时由外矿策略按需另派对应配置的 defenser。
+{
+    const fit = singleMeleeDispatchWorld(1350);
+    const spawned = fit.ctx.OuterInvaderDefense.dispatch(fit.roomName, fit.home, fit.room, fit.makeTasks);
+    const creep = fit.ctx.Game.creeps[spawned.name];
+    creep.spawning = false;
+    creep.room = fit.room;
+    creep.pos = makePos(6, 25, fit.roomName);
+    const task = makeDefenseTask(fit.world.spawnCalls[0]);
+    delete fit.ctx.Memory.rooms[fit.roomName].outerInvaderOperation;
+    fit.room.setHostiles([invader("new-raid", 13, 10,
+        {a: 1, r: 0, h: 0, m: 1, attack: 30, hp: 1000, boosts: [], until: fit.ctx.Game.time + 1200}, fit.roomName)]);
+    const before = creep.calls.length;
+    fit.ctx.OuterInvaderDefense.run(creep, task);
+    const acts = creep.calls.slice(before).map(c => c[0]);
+    assert.ok(!acts.includes("popTask") && !acts.includes("addTask"),
+        "驻军遇敌不得回收：" + JSON.stringify(acts));
+    assert.ok(acts.includes("moveTo") || acts.includes("rangedAttack") || acts.includes("attack"),
+        "驻军必须直接接战：" + JSON.stringify(acts));
+}
+
+
 // 用户 2026-12-04：所有 defenser 打完（房间内无危险 Invader）后在矿房
 // 原地驻守 —— 不 recycle、不离开房间；op 删掉也一样，直到自然老死。
 {
@@ -1225,7 +1248,7 @@ function runScout(ctx, creep, task) {
     let before = creep.calls.length;
     fit.ctx.OuterInvaderDefense.run(creep, task);
     let calls = creep.calls.slice(before).map(c => c[0]);
-    assert.ok(!calls.includes("pop") && !calls.includes("suicide"),
+    assert.ok(!calls.includes("popTask") && !calls.includes("suicide"),
         "胜利后不得回收/自杀：" + JSON.stringify(calls));
     assert.ok(!calls.some(a => a === "moveTo" || a.startsWith("move")),
         "驻守不得发起离开房间的移动：" + JSON.stringify(calls));
@@ -1234,7 +1257,7 @@ function runScout(ctx, creep, task) {
     before = creep.calls.length;
     fit.ctx.OuterInvaderDefense.run(creep, task);
     calls = creep.calls.slice(before).map(c => c[0]);
-    assert.ok(!calls.includes("pop"), "op 结束仍原地驻守：" + JSON.stringify(calls));
+    assert.ok(!calls.includes("popTask"), "op 结束仍原地驻守：" + JSON.stringify(calls));
 }
 
 console.log("outer Invader operation regressions passed");
