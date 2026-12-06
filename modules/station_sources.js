@@ -1543,8 +1543,12 @@ Creep.prototype.outerDefense = function () {
         // 纯能量矿房就原地待命，等安静期到点退役。
         let obj = this.headTaskObj();
         let mineralTarget = obj && obj.mineralType !== undefined;
-        if (mineralTarget && !this.pos.inRangeTo(obj, 3)) {
-            this.moveTo(obj);
+        if (mineralTarget) {
+            if (!this.pos.inRangeTo(obj, 3)) this.moveTo(obj);
+        } else if (!pro.parkOuterDefender(this)) {
+            // 用户 2026-12-06：驻守不堵路——附近找不到能站的空位就回收
+            //（recycle 也行），绝不站在原地堵门/堵路。
+            this.popTask().addTask([UtilsTask.taskData("recycleCreep")]).execLastTask();
         }
     }
 };
@@ -6579,6 +6583,43 @@ let pro = {
         if (creep.memory?.role !== "outerHarvestDefenser"
             && global.taskDispatchThrottle !== false && Game.time % 2 !== 0) return;
         creep.moveTo(target, { range: range });
+    },
+    /**
+     * 防守爬驻守站位（用户 2026-12-06）：道路/容器/贴边格都算堵路。
+     * 实测 E53S22 边境门格 (26,0)/(26,49)：驻守爬停在门口被路过车流挤得
+     * 两侧来回横跳几百 tick。附近找一个离边界 ≥2 格、不在道路/容器/别人
+     * 身上的空位走过去。返回 false = 附近没有可站的地方（调用方按用户
+     * 允许的方式回收）。
+     */
+    parkOuterDefender(creep) {
+        if (!creep || !creep.pos) return true;
+        const pos = creep.pos;
+        const inner = p => p.x >= 2 && p.x <= 47 && p.y >= 2 && p.y <= 47;
+        const blocked = p => {
+            if (typeof p.lookFor !== "function") return false;
+            if ((p.lookFor(LOOK_STRUCTURES) || []).some(s => s.structureType === STRUCTURE_ROAD
+                || s.structureType === STRUCTURE_CONTAINER)) return true;
+            return (p.lookFor(LOOK_CREEPS) || []).length > 0;
+        };
+        if (inner(pos) && !blocked(pos)) return true;
+        for (let r = 1; r <= 3; r++) {
+            let best;
+            for (let dx = -r; dx <= r && !best; dx++) for (let dy = -r; dy <= r; dy++) {
+                if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+                const x = pos.x + dx, y = pos.y + dy;
+                if (x < 2 || x > 47 || y < 2 || y > 47) continue;
+                const tile = new RoomPosition(x, y, pos.roomName);
+                if (typeof tile.walkable === "function" && !tile.walkable()) continue;
+                if (blocked(tile)) continue;
+                best = tile;
+                break;
+            }
+            if (best) {
+                creep.moveTo(best, { reusePath: 10 });
+                return true;
+            }
+        }
+        return false;
     },
     healOuterAfterInvader(creep) {
         if (!creep.getActiveBodyparts(HEAL)) return false;

@@ -706,6 +706,38 @@ function runScout(ctx, creep, task) {
         "active no-vision intel must not trigger a stale-raid scout");
 }
 
+// E54S21（用户 2026-12-06）：首轮策划已选好 plan 但一个成员都没孵出来，
+// intel 随后过期 ⇒ needsScout 成立；在途 raid 又不许派 scout。旧逻辑因为
+// canDecideWithoutVision 要求 plan 为空，出兵被永久冻住直到 raid 自然过期。
+// 只要 intel 未过期且 operation 没有成员，就必须继续按记忆情报出兵。
+{
+    const world = load();
+    const {ctx} = world;
+    const home = makeHome(ctx);
+    const roomName = "E54S21";
+    addSourceMemory(ctx, roomName, home.name);
+    const hostile = invader("inv-e54", 13, 10,
+        {a:1, r:1, h:0, m:2, attack:30, ranged:10, hp:1000, boosts:[], until:ctx.Game.time + 2000}, roomName);
+    const room = makeRoom(roomName, [hostile]);
+    ctx.Game.rooms[roomName] = room;
+    ctx.OuterInvaderDefense.observe(room);
+    const mem = ctx.Memory.rooms[roomName];
+    const op = mem.outerInvaderOperation;
+    // 首轮 dispatch 已经选型（plan 存在），但 spawn 因能量/队列没成功：names 为空。
+    op.choice = {plan: world.singlePlan, travel: 30, signature: "stale",
+        evaluatedAt: ctx.Game.time, rated: mem.outerInvaderIntel.units};
+    // 超过 INTEL_REFRESH*3 未刷新视野 ⇒ needsScout；raid 未过期 ⇒ 不派 scout。
+    nextTick(ctx, 200);
+    delete ctx.Game.rooms[roomName];
+    const makeTasks = (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
+        roomName, outerInvaderOrder:ops.outerInvaderOrder}];
+    const result = ctx.OuterInvaderDefense.dispatch(roomName, home, undefined, makeTasks);
+    assert.ok(result.name, "stale intel + 零成员：必须按记忆情报继续出兵");
+    assert.equal(world.spawnCalls.filter(c => c.role === "outerHarvestDefenser").length, 1);
+    assert.ok(!world.spawnCalls.some(c => c.role === "outerInvaderScout"),
+        "在途 raid 仍然不许派 scout");
+}
+
 // E48S29: unknown TTL starts without a deadline; credible TTL for the same NPC
 // refreshes the existing operation, and a stale operation deadline must not
 // recycle a live defense member while it is still travelling into the mine.

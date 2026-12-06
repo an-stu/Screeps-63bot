@@ -32,6 +32,9 @@ const CONSTANTS = {
     TOUGH: "tough",
     RANGED_ATTACK: "ranged_attack",
     LOOK_STRUCTURES: "structures",
+    LOOK_CREEPS: "creeps",
+    STRUCTURE_ROAD: "road",
+    STRUCTURE_CONTAINER: "container",
     STRUCTURE_KEEPER_LAIR: "keeperLair",
     STRUCTURE_INVADER_CORE: "invaderCore",
     STRUCTURE_RAMPART: "rampart",
@@ -1495,4 +1498,41 @@ console.log("outer defense adjacent combat: stay put and attack");
         find: t => (t === 101 ? hostiles : (t === 107 ? structures : []))});
     assert.equal(ctx.StationSources.outerDefenseQuota(mkRoom([player]), "E46S29"), 1,
         "玩家敌对的普通外矿只需一只防守爬");
+}
+
+{
+    // === 驻守站位（用户 2026-12-06）：不卡边境/道路；附近没有空位返回 false ===
+    const ctx = loadStation({STRUCTURE_ROAD: "road", STRUCTURE_CONTAINER: "container",
+        LOOK_CREEPS: "creeps"});
+    const S = ctx.StationSources;
+    const calls = [];
+    const mk = (x, y, lookFor) => ({
+        name: "shard2_1_1",
+        pos: Object.assign(makePos(x, y, "E53S22"), {lookFor}),
+        moveTo(target, opts) { calls.push([target, opts]); return 0; },
+    });
+    // 边境门格 (26,0)：必须挪进内圈（离边界 ≥2 格）。
+    assert.equal(S.parkOuterDefender(mk(26, 0, () => [])), true);
+    assert.equal(calls.length, 1, "贴边格必须让开");
+    assert.ok(calls[0][0].x >= 2 && calls[0][0].x <= 47
+        && calls[0][0].y >= 2 && calls[0][0].y <= 47,
+        "目标必须是内圈格：" + calls[0][0].x + "," + calls[0][0].y);
+    calls.length = 0;
+    // 已经在干净内圈：不动。
+    assert.equal(S.parkOuterDefender(mk(6, 25, () => [])), true);
+    assert.equal(calls.length, 0, "干净站位不得来回挪");
+    // 站在道路格：让开。
+    const roadAt = type => (type === "structures" ? [{structureType: "road"}] : []);
+    assert.equal(S.parkOuterDefender(mk(6, 25, roadAt)), true);
+    assert.equal(calls.length, 1, "道路格必须让开");
+
+    // 半径 3 内全是道路（没有可站的内圈格）：返回 false，让调用方回收。
+    const allRoad = type => (type === "structures" ? [{structureType: "road"}] : []);
+    const ctx2 = loadStation({STRUCTURE_ROAD: "road", STRUCTURE_CONTAINER: "container",
+        LOOK_CREEPS: "creeps",
+        RoomPosition: function (x, y, roomName) {
+            return Object.assign(makePos(x, y, roomName), {lookFor: allRoad});
+        }});
+    assert.equal(ctx2.StationSources.parkOuterDefender(mk(25, 25, allRoad)), false,
+        "周围全是道路 ⇒ 返回 false（调用方回收）");
 }

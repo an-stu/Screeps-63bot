@@ -1,3 +1,21 @@
+## v0.78.569 — 驻守爬不卡边界；外矿 stale intel 不再冻住出兵
+
+- 用户 2026-12-06：「外矿 defenser 打完之后不要卡在边界上！找个地方驻守，
+  或者 recycle 也行」。
+- `station_sources.parkOuterDefender`（新）：道路/容器/**贴边格**都算堵路，
+  在半径 3 格内找离边界 ≥2 格、不在道路/容器/别人身上的空位走过去；
+  找不到就返回 false。
+  - legacy `outerDefense`（无窝可守、非矿物房）不再原地站着：走
+    `parkOuterDefender`，失败则 popTask + recycle；
+  - `strategy_outerInvaderDefense.garrison` 复用同一站位（胜利后驻守、
+    op 失配驻守都走它），失败则回收。
+- E54S21（用户 2026-12-06 发现「不派 defenser」）：operation 已选好 plan
+  但首轮 spawn 没成功（能量/队列），intel 过期后 needsScout 成立而在途
+  raid 又不许派 scout —— 旧逻辑要求 plan 为空才允许盲派，出兵被冻到 raid
+  自然过期。现在只要 intel 未过期且 operation 没有成员，就按记忆情报出兵。
+- 测试：`outer-defense` 新增驻守站位 4 用例（贴边/道路/已站好/无空位）；
+  `outer-invader-operation` 新增 E54S21 stale-intel 出兵回归。175 个测试全绿。
+
 ## v0.78.568 — 外矿豁免过路的玩家 PowerHarvester
 
 - 用户 2026-12-06：Dakryolith 的 PowerHarvester 会穿过外矿房去 Power Bank

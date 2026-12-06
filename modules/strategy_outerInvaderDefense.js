@@ -228,9 +228,13 @@ function dispatch(name, home, room, makeTasks) {
         // E42S29：operation 已存在、intel 仍有效，但 choice.plan 是升级前缓存的
         // null。这里仍然派 scout 刷新视野，但不要因此 return —— 允许基于内存
         // intel 先重新选型并出兵，否则 scout 循环会继续把救援拖死。
+        // E54S21（2026-12-06）：plan 已选好但一个成员都没孵出来（首轮能量/队列
+        // 不够）时同样不能干等 —— intel 过期后 needsScout 成立，而在途 raid 又
+        // 不许派 scout，曾把出兵永久冻住直到 raid 自然过期。只要 intel 未过期、
+        // 没有成员，就允许按记忆情报出兵（plan 已有则沿用，没有则重选）。
         const canDecideWithoutVision = !room && intel && op && !op.result
             && intel.until > Game.time && !intel.unknown && !intel.mixed
-            && !op.names.length && (!op.choice || !op.choice.plan);
+            && !op.names.length;
         // Do not spawn a scout into a known active raid. Fresh remembered
         // profiles can still be rated, but stale profiles wait for TTL/vision.
         const raidUntil=mem.outerRetreat?.expireAt ?? intel?.raidUntil ?? intel?.until;
@@ -342,13 +346,16 @@ function liveInvaderDanger(room) {
 }
 function garrison(creep) {
     if (creep.hits < creep.hitsMax) creep.heal(creep);
-    // 用户 2026-12-04：驻守不要堵路——站在道路/容器格上就让到相邻空闲格
-    //（只做一次位移；让开后无路可走则原地）。
+    // 用户 2026-12-04 / 12-06：驻守不要堵路，更不要卡在边界门格。站位统一
+    // 交给 StationSources.parkOuterDefender（道路/容器/贴边格都算堵路，
+    // 挪到内圈空格）；单元测试桩没挂 StationSources 时退回旧的就地让路。
+    const park = global.StationSources && global.StationSources.parkOuterDefender;
+    if (typeof park === "function") return park(creep);
     const pos = creep.pos;
-    if (!pos || typeof pos.lookFor !== "function") return;
+    if (!pos || typeof pos.lookFor !== "function") return true;
     const blocking = (pos.lookFor(LOOK_STRUCTURES) || []).some(s =>
         s.structureType === STRUCTURE_ROAD || s.structureType === STRUCTURE_CONTAINER);
-    if (!blocking) return;
+    if (!blocking) return true;
     for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
         if (!dx && !dy) continue;
         const x = pos.x + dx, y = pos.y + dy;
@@ -361,8 +368,9 @@ function garrison(creep) {
             if ((tile.lookFor(LOOK_CREEPS) || []).length) continue;
         }
         creep.moveTo(tile, {reusePath: 10});
-        return;
+        return true;
     }
+    return true;
 }
 
 /** 用户 2026-12-04：驻军遇新危险直接打（打不过由外矿策略另派对应配置）。 */
@@ -370,7 +378,10 @@ function engageOrGarrison(creep, task) {
     if (!creep || !creep.room || !task || creep.room.name !== task.roomName) return false;
     const enemies = hostileCreeps(creep.room)
         .filter(c => isInvader(c) && dangerous(OuterInvaderPlan.profile(c)));
-    if (!enemies.length) { garrison(creep); return true; }
+    if (!enemies.length) {
+        if (!garrison(creep)) recycle(creep, task, false);
+        return true;
+    }
     const target = (typeof creep.pos.findClosestByRange === "function"
         ? creep.pos.findClosestByRange(enemies) : null) || enemies[0];
     const dist = range(creep.pos, target.pos);
@@ -383,7 +394,7 @@ function engageOrGarrison(creep, task) {
 function tryGarrison(creep, task) {
     if (!creep || !creep.room || !task || creep.room.name !== task.roomName) return false;
     if (liveInvaderDanger(creep.room)) return false;
-    garrison(creep);
+    if (!garrison(creep)) recycle(creep, task, false);
     return true;
 }
 
@@ -661,8 +672,9 @@ function run(creep,task) {
     }
     if (atMine && (!intel || !intel.unknown && !intel.mixed && intel.units.length === 0)) {
         if (StationSources.healOuterAfterInvader(creep)) return;
-        // 用户 2026-12-04：胜利后原地驻守，不回收、不离开房间。
-        garrison(creep);
+        // 用户 2026-12-04：胜利后原地驻守，不回收、不离开房间；
+        // 2026-12-06 补充：驻守必须找得到不堵路的站位，找不到就回收。
+        if (!garrison(creep)) recycle(creep, task, false);
         return;
     }
     if (op.result) {
