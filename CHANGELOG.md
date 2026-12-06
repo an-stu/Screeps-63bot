@@ -1,3 +1,12 @@
+## v0.78.567 — 房间到达 RCL8 时删除「upgrader 个数旗」
+
+- 用户 2026-12-04：「upgrader 的个数旗帜在房间到达 RCL8 时候删除」。
+- `station_upgrade.spawnUpgrader` 顶部：`room.level >= 8` 时把
+  `room.flags("upgrade")` 全部 remove（放在所有早退之前，穷房/无容器时也会
+  清理）；RCL<8 仍按旗子的数量控制升级爬。
+- 测试：`upgrader-affordable-body` 增加 RCL8 删除 / RCL7 保留用例。
+  175 个测试全绿。
+
 ## v0.78.566 — W31N51 nuke 期间 worker 默认 3 只
 
 - 用户 2026-12-04：「shard2/W31N51 的 worker 默认三只直到不存在 nuke」。

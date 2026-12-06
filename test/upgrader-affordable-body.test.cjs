@@ -105,7 +105,7 @@ function load() {
     return { StationUpgrade: ctx.global.StationUpgrade, attempts };
 }
 
-function mkRoom({ name = "W26N58", level = 6, cap = 2300, avail = 1000, storageEnergy = 31587, upgraders = 0, downgrade = 119965, hasStorage = true }) {
+function mkRoom({ name = "W26N58", level = 6, cap = 2300, avail = 1000, storageEnergy = 31587, upgraders = 0, downgrade = 119965, hasStorage = true, upgradeFlags = [] }) {
     const creepList = Array.from({ length: upgraders }, (_, i) => ({
         id: "c" + i, memory: { role: "upgrader" }, ticksToLive: 900,
     }));
@@ -126,7 +126,7 @@ function mkRoom({ name = "W26N58", level = 6, cap = 2300, avail = 1000, storageE
         getEnergyCapacityAvailable() { return cap; },
         getEnergyAvailable() { return avail; },
         creeps(role) { return role === "upgrader" ? creepList : []; },
-        flags() { const a = []; a.head = () => undefined; return a; },
+        flags() { const a = upgradeFlags.slice(); a.head = () => a[0]; return a; },
     };
 }
 
@@ -286,6 +286,23 @@ function mkRoom({ name = "W26N58", level = 6, cap = 2300, avail = 1000, storageE
     }));
     assert.equal(attempts.length, 0,
         "普通房同样 60k storage / 2 只 upgrader 不强制加编，保持原动态公式");
+}
+
+// 用户 2026-12-04：房间到达 RCL8 后删除「upgrader 个数旗」。
+{
+    const { StationUpgrade } = load();
+    const removed = [];
+    const flag = (id) => ({ id, remove() { removed.push(id); } });
+    const rcl8 = mkRoom({ level: 8, cap: 12900, avail: 1150, storageEnergy: 30000,
+        deadline: undefined, upgradeFlags: [flag("upgrade_W26N58_4")] });
+    StationUpgrade.spawnUpgrader(rcl8);
+    assert.deepEqual(removed, ["upgrade_W26N58_4"], "RCL8 必须删除 upgrade 个数旗");
+
+    removed.length = 0;
+    const rcl7 = mkRoom({ level: 7, cap: 5600, avail: 1150, storageEnergy: 30000,
+        upgradeFlags: [flag("upgrade_W26N58_4")] });
+    StationUpgrade.spawnUpgrader(rcl7);
+    assert.deepEqual(removed, [], "RCL<8 保留个数旗（仍按旗控制数量）");
 }
 
 console.log("upgrader-affordable-body: passed");

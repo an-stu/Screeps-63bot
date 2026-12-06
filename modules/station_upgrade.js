@@ -885,6 +885,15 @@ let pro = {
         return stock < floor && !(downgrade !== undefined && downgrade < UPGRADER_LOW_STOCK_DOWNGRADE_TICKS);
     },
     spawnUpgrader(room) {
+        // 用户 2026-12-04：房间到达 RCL8 后删除「upgrader 个数旗」（RCL8 不再
+        // 按个数控制升级爬，只按降级计时/GCL 补一只）。放在所有早退之前，
+        // 保证穷房/无容器时也能清掉。
+        if (room.level >= 8 && typeof room.flags === "function") {
+            const upgradeFlags = room.flags("upgrade");
+            if (upgradeFlags && typeof upgradeFlags.forEach === "function") {
+                upgradeFlags.forEach(flag => { if (flag && typeof flag.remove === "function") flag.remove(); });
+            }
+        }
         let sm = room.memory[pro.stationName];
         // 先救「在位的爬」再做孵化决策：这道闸门只该管「要不要再派一只」。
         pro.rescueIdleUpgraders(room);
