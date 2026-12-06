@@ -1,3 +1,27 @@
+## v0.78.571 — 蓝图分层判 complete 之后也要定期复查（nuke 炸掉的建筑要补回来）
+
+- 用户 2026-12-06：shard2/W31N51 有建筑被 nuke 炸没了却不重建，「应该定时检查的」。
+- 现场（只读核实，tick 78607740）：
+  · 蓝图 79 条路、塔/实验室/spawn 全部满额；**in-tier 缺口只有 7 个**，且全部
+    落在核弹 5x5 爆心 (38,37) 内：6 个 extension (38,35)/(37,36)/(37,38)/(38,39)/
+    (40,39)/(36,39) + 1 个 link (39,36)；房间 **0 个工地**；
+  · 还有 2 发核弹在途，落点同为 (38,37)。
+- 根因：`tryBuildOnRclChange` 在分层判 `complete` 后 `delete check.nextTick`，
+  于是 `check.nextTick == null` 永远 early-return —— 分层再也不会被复查。
+  而 shard2 的 `autoPlanner` 特性是关的（`strategy_highLevel` 只保留蓝图路维护），
+  所以 extension/link 被炸后没有任何补建路径。
+- 修法：`check.nextTick == null` 时改为**低频复查**（600 tick + 房间错峰）：
+  先用新增的只读判据 `blueprintTierHasGap(room)` 查一次本 RCL 分层是否真有缺口
+  （in-tier 位置 - 已建 - 已立工地），有缺口才继续走 `tryCurrentBlueprintTier`
+  补工地，没有就零成本返回。分层补建本身仍受 RCL 槽位、房间 10 工地上限、
+  全局工地额度约束，不会在 shard2 打开整套规划器。
+- 核弹相关行为不变：爆心内重要建筑（spawn/terminal/storage/factory/lab 等）的
+  rampart 抗伤补墙仍由 `nukeBlastRampartPositions` 负责；extension/link 不在
+  抗伤清单里，补回来后若再被炸，复查会再次补工地。
+- 测试：新增 `test/blueprint-tier-audit.test.cjs`（complete + 缺口 → 精确补回缺失的
+  in-tier 位置 / 无缺口零成本 / out-of-tier 与已立工地不算缺口 / autoBuildLabs=false
+  不算缺口 / 复查节流 / 负对照：旧逻辑永不复查），全量回归通过。
+
 ## v0.78.570 — 确认清场即解撤退闩锁；observer 覆盖免常驻 scouter
 
 - 用户 2026-12-06（E54S21「为什么不恢复」）：Invader 被打到 160 血后失去
