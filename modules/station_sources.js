@@ -3601,9 +3601,21 @@ let pro = {
         return creep.body.some(part =>
             part && part.hits !== 0 && (part.type == ATTACK || part.type == RANGED_ATTACK));
     },
+    /**
+     * 玩家的 Power Bank 收割爬（如 Dakryolith 的 PowerHarvester1E33S30）去
+     * 矿区时只能穿过外矿房，虽带 ATTACK 部件但不攻击我们的爬。按不存在
+     * 处理，不触发外矿防守、民用暂停或 otherHostiles 记账（用户 2026-12-06）。
+     * 只豁免玩家爬；Invader NPC 永远按威胁算。
+     */
+    outerHostileIsPassiveHarvester(creep) {
+        if (!creep || creep.my || !creep.owner) return false;
+        if (creep.owner.username === "Invader") return false;
+        return /^power[\s_-]*harvester/i.test(String(creep.name || ""));
+    },
     /** FIND_HOSTILE_CREEPS 也含别人无武装的矿工/搬运；外矿只认活攻击部件。 */
     outerHostileIsThreat(creep) {
         if (!creep || creep.my) return false;
+        if (pro.outerHostileIsPassiveHarvester(creep)) return false;
         if (typeof creep.getActiveBodyparts === "function")
             return creep.getActiveBodyparts(ATTACK)>0 || creep.getActiveBodyparts(RANGED_ATTACK)>0;
         // Unknown body stays conservative; a confirmed empty weapon list is safe.

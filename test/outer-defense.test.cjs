@@ -1330,10 +1330,21 @@ console.log("outer defense adjacent combat: stay put and attack");
     const exhausted={id:"exhausted",owner:{username:"Other"},body:[
         {type:"attack",hits:0},{type:"move",hits:100}]};
     const armed={id:"armed",owner:{username:"Other"},body:[{type:"ranged_attack",hits:100}]};
-    const host=[scout,exhausted];
+    // 用户 2026-12-06：Dakryolith 的 PowerHarvester（带 ATTACK 的玩家过路爬，
+    // 去 Power Bank 矿区，不攻击我们的爬）按不存在处理；Invader NPC 同名仍算。
+    const harvester={id:"ph",name:"PowerHarvester1E33S30",owner:{username:"Dakryolith"},
+        body:[{type:"attack",hits:100},{type:"move",hits:100}]};
+    const npcHarvester={id:"npch",name:"PowerHarvester",owner:{username:"Invader"},
+        body:[{type:"attack",hits:100}]};
+    const host=[scout,exhausted,harvester];
     const room={name:"E33S29",getHostileCreeps:()=>host,find:()=>[]};
     ctx.Game.rooms={[room.name]:room};
-    assert.equal(ctx.StrategyOuterHarvest.roomNeedsDefense(room,{pos:{roomName:room.name}}),false);
+    assert.equal(ctx.StrategyOuterHarvest.roomNeedsDefense(room,{pos:{roomName:room.name}}),false,
+        "PowerHarvester 经过外矿房不触发防守/民用暂停");
+    assert.equal(ctx.StationSources.outerHostileIsThreat(harvester),false,
+        "PowerHarvester 过路爬不算威胁");
+    assert.equal(ctx.StationSources.outerHostileIsThreat(npcHarvester),true,
+        "Invader NPC 同名不豁免");
     assert.equal(ctx.StationSources.outerHostileIsThreat(armed),true);
     assert.equal(ctx.Memory.rooms[room.name].outerInvaderSeen.otherHostiles||0,0);
     const invader={id:"npc",owner:{username:"Invader"},body:[{type:"attack",hits:100}]};

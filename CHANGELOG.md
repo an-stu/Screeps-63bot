@@ -1,3 +1,18 @@
+## v0.78.568 — 外矿豁免过路的玩家 PowerHarvester
+
+- 用户 2026-12-06：Dakryolith 的 PowerHarvester 会穿过外矿房去 Power Bank
+  矿区，虽带 ATTACK 部件但不攻击我们的爬，要求「当做不存在」。
+- `station_sources.outerHostileIsThreat` 新增豁免：玩家（非 Invader NPC）
+  名字以 `PowerHarvester` 开头（线上实测 `PowerHarvester1E33S30` 等）→
+  不算威胁。连带生效：
+  - `strategy_outerHarvest.roomNeedsDefense` 不再置 `lastHostileSeen`、
+    不派外矿防守爬、不暂停民用补员；
+  - `outerInvaderCount` 的 `otherHostiles` 不记账，失视野后的清理判定不被
+    污染；`OuterInvaderDefense.observe` 的 `mixed` 不被过路爬误置；
+  - 带 HEAL 的 PowerHealer 本来就没有攻击部件，天然不算。
+- 测试：`outer-defense` 的分类用例加入 PowerHarvester（威胁=false）与
+  Invader 同名 NPC（威胁=true）两组。175 个测试全绿。
+
 ## v0.78.567 — 房间到达 RCL8 时删除「upgrader 个数旗」
 
 - 用户 2026-12-04：「upgrader 的个数旗帜在房间到达 RCL8 时候删除」。
