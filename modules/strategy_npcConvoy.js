@@ -10,6 +10,10 @@ const MIN_LOOT = 1500;
 const CARGO_BOOST = "XKH2O";
 const FIGHTER = {tough: [6, "XGHO2"], move: [13, "XZHO2"], ranged_attack: [20, "XKHO2"], heal: [11, "XLHO2"]};
 const HAULER = {carry: [25, CARGO_BOOST], move: [25]};
+/** 用户 2026-12-07：搬运爬体型用 1C1M 交替（[CARRY,MOVE]×N），不用 25C+25M 分组。 */
+function haulerBody(count = HAULER.carry[0]) {
+    return Array.from({length: count}, () => ["carry", "move"]).flat();
+}
 let visibleBy;
 let nextObserve = 0;
 let priceCache = Object.create(null);
@@ -137,7 +141,7 @@ function plan(home, room, route, oldAttempt) {
     if (!route || !home.storage || home.storage.store[RESOURCE_ENERGY] < 50000) return;
     const hostiles = hostileCreeps(room), portals = portalPositions(room);
     const capacity = HAULER.carry[0] * CARRY_CAPACITY * BOOSTS[CARRY][CARGO_BOOST].capacity;
-    const bodies = [materialize(FIGHTER), materialize(HAULER)], boost = {...minerals(FIGHTER), ...minerals(HAULER)};
+    const bodies = [materialize(FIGHTER), haulerBody()], boost = {...minerals(FIGHTER), ...minerals(HAULER)};
     const cost = bodies.reduce((n,b)=>n+Utils.getBodyEnergyNeed(b),0);
     if ((home.currentEnergyAvailable ?? home.energyAvailable) < cost
         || home.find(FIND_MY_SPAWNS).filter(s=>!s.spawning && s.isActive() && !home.spawnedMap?.[s.id]).length < 2) return;
@@ -432,7 +436,7 @@ function convoyIntel(room) {
             .slice(0, SALVAGE_WAIT.length);
         if (!cargo.length) continue;
         const amount = cargo.reduce((n,c) => n + c.store[resource], 0);
-        if (!worthLaunching(resource, amount, cargo.map(() => materialize(HAULER)),
+        if (!worthLaunching(resource, amount, cargo.map(() => haulerBody()),
             scaledMinerals(HAULER, cargo.length))) continue;
         const intel = {
             id: g.id, shard: SALVAGE_TARGET, tick: Game.time, deathTick: Game.time + g.ttl,
@@ -747,7 +751,7 @@ function execSalvage() {
         }
         if (!room.spawn.some(s => !s.spawning && !room.spawnedMap?.[s.id] && s.isActive())) continue;
         const scout = slot === "scout";
-        const body = scout ? [MOVE] : materialize(HAULER);
+        const body = scout ? [MOVE] : haulerBody();
         if ((room.currentEnergyAvailable ?? room.energyAvailable) < Utils.getBodyEnergyNeed(body)) continue;
         const boost = scout ? undefined : minerals(HAULER);
         if (boost && (!global.StationLab || !StationLab.boostAble(room,boost))) continue;
@@ -930,8 +934,8 @@ Creep.prototype.npcConvoySalvage = function () {
 const LOCAL_MAX_HAULERS = 4;
 const LOCAL_LEAD = 350;
 
-function localHaulerBody() { return materialize(HAULER); }
-function localPlainBody() { return [...Array(25).fill(CARRY), ...Array(25).fill(MOVE)]; }
+function localHaulerBody() { return haulerBody(); }
+function localPlainBody() { return haulerBody(); }
 
 /** 本地车队 intel：与 convoyIntel 同口径，但允许场上有「无武装外来者」（抢货的搬运工打不了我们）。 */
 function localConvoyIntel(room) {
