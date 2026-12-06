@@ -106,6 +106,13 @@ let pro = {
         if (global.StrategyNpcConvoy && typeof StrategyNpcConvoy.execLocal === "function") {
             HelperError.catchError(() => StrategyNpcConvoy.execLocal(), "npcConvoyLocal");
         }
+        // 占领/援建爬的孵化也放在经济 pass **之前**（用户 2026-12-06 E41S19）：
+        // 出兵房只有一个 spawn 时，economy 会在 claim 之前把空闲 spawn 全部占满，
+        // claimer（3 部件、9 tick）连续 300+ tick 抢不到窗口，claim 看起来「没反应」。
+        // claim 只在有 claim 旗时执行，平时零开销。
+        if (global.StrategyClaim && isCpuFeatureEnabled("claim") && ManagerFlags.hasPrefix("claim")) {
+            HelperError.catchError(() => StrategyClaim.exec(), "claim");
+        }
         if (cpuProfile) {
             cpuProfile.roomDetails = {};
             HelperError.runEachProfiled(objects.rooms, room => ManagerRooms.exec(room), room => room.name, cpuProfile.roomDetails);
@@ -137,7 +144,6 @@ let pro = {
             HelperError.catchError(() => StationSources.drawOuterRoadDebug());
         }
         if (global.StrategyTradeCrossShard && isCpuFeatureEnabled("crossShard") && isCpuFeatureEnabled("crossShardTrade")) HelperError.catchError(() => StrategyTradeCrossShard.exec());
-        if (global.StrategyClaim && isCpuFeatureEnabled("claim") && ManagerFlags.hasPrefix("claim")) HelperError.catchError(() => StrategyClaim.exec());
         if (global.StrategyClaimCrossShard && isCpuFeatureEnabled("crossShard") && isCpuFeatureEnabled("claimCrossShard") && ManagerFlags.hasPrefix("claimCrossShard")) HelperError.catchError(() => StrategyClaimCrossShard.exec());
         // 占领后建设配置按目标房间保存，兼容旧版单房配置。
         if (global.StrategyBuildCrossShard && isCpuFeatureEnabled("crossShard")

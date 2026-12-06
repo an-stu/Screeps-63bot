@@ -126,4 +126,19 @@ delete positionState.byX;
         "普通 claimer 必须使用 600 tick 重发窗口（withAttack 保留 1000）");
 }
 
+// 用户 2026-12-06 E41S19：已出发的 claimer 不在出兵房里，旧逻辑按
+// spawnRoom.creeps 查会重复补派；claim 孵化还必须抢在经济 pass 之前，
+// 否则单 spawn 出兵房（E48S19）永远孵不出 claimer。
+{
+    const main = fs.readFileSync(path.join(__dirname, "..", "modules", "main.js"), "utf8");
+    const claimCall = main.indexOf('StrategyClaim.exec()');
+    const economyPass = main.indexOf('runEach(objects.rooms, room => ManagerRooms.exec(room))');
+    assert.ok(claimCall > 0 && economyPass > 0 && claimCall < economyPass,
+        "StrategyClaim.exec 必须排在经济 pass（ManagerRooms）之前，claim 才抢得到 spawn");
+
+    const claimSrc = fs.readFileSync(path.join(__dirname, "..", "modules", "strategy_claim.js"), "utf8");
+    assert.ok(/Object\.values\(Game\.creeps\)\.find\(e => \{[\s\S]*?taskName === "claimRoom" && task\.id == flag\.name/.test(claimSrc),
+        "claimer 去重必须按任务 id 全局查找（包含在途 claimer）");
+}
+
 console.log("claim flow checks passed");

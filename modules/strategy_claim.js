@@ -233,10 +233,13 @@ let pro = {
                     }
                     if(Game.rooms[flag.getRoomName()]&&Game.rooms[flag.getRoomName()].my)spawnRoom=Game.rooms[flag.getRoomName()]
                     // let controller = Memory.rooms[flag.pos.roomName][StationUpgrade.stationName][STRUCTURE_CONTROLLER]
-                    let claimer = spawnRoom.creeps("claimer",false).filter(e=>{
-                        let task=e.headTask();
-                        return task&&task.id==flag.name;
-                    }).head();
+                    // 已出发的 claimer 不在出兵房里，spawnRoom.creeps 看不到 —— 旧逻辑
+                    // 会在它离开后继续尝试孵化，空出兵房时成串重复派（E41S19 2026-12-06）。
+                    // 按任务 id 全局找一次即可。
+                    let claimer = Object.values(Game.creeps).find(e => {
+                        let task = e.headTask && e.headTask();
+                        return task && task.taskName === "claimRoom" && task.id == flag.name;
+                    });
                     if(!claimer){
                         let task = [UtilsTask.taskFlag(flag,"claimRoom")]
                         StationHive.trySpawn(spawnRoom,spawnRoom.name,[CLAIM,MOVE,MOVE],"claimer",task)

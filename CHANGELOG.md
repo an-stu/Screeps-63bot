@@ -1,3 +1,20 @@
+## v0.78.572 — claim 孵化抢在经济 pass 之前；在途 claimer 不再重复补派
+
+- 用户 2026-12-06（E41S19「插 claim 没反应」）：出兵房 E48S19 只有一个
+  spawn，经济 pass 每 tick 先把空闲 spawn 占满，`StrategyClaim.exec` 排在
+  其后 —— claimer（CLAIM+MOVE+MOVE，9 tick 孵化）连续 300+ tick 孵不出来，
+  看起来像没反应。
+  - `main.js`：`StrategyClaim.exec()` 移到 ManagerRooms 经济 pass 之前（与
+    npcConvoyLocal 同一条原则）；只在有 claim 旗时执行，平时零开销。
+  - `strategy_claim.js`：claimer 去重从「只看 spawnRoom 里的 claimer」改为
+    「按任务 id 全局查找（含已出发/在途）」—— 旧逻辑在 claimer 离开出兵房
+    后会继续补派，空出兵房时会成串孵出重复 claimer。
+- 现场：E41S19（中立，可占；GCL25 上限 25 房、现占 24 ⇒ 占它用掉最后名额），
+  派兵房按旗名第二段固定为 E48S19。旧 claimer 因原旗被换掉而失任务，
+  已被回收，等待新 claimer。
+- 测试：claim-flow 增加「claim 调用必须早于经济 pass」与「按任务 id 全局
+  去重」钉。175 个测试全绿。
+
 ## v0.78.571 — 蓝图分层判 complete 之后也要定期复查（nuke 炸掉的建筑要补回来）
 
 - 用户 2026-12-06：shard2/W31N51 有建筑被 nuke 炸没了却不重建，「应该定时检查的」。
@@ -21,6 +38,7 @@
 - 测试：新增 `test/blueprint-tier-audit.test.cjs`（complete + 缺口 → 精确补回缺失的
   in-tier 位置 / 无缺口零成本 / out-of-tier 与已立工地不算缺口 / autoBuildLabs=false
   不算缺口 / 复查节流 / 负对照：旧逻辑永不复查），全量回归通过。
+(fix(claim): spawn claimers before the economy pass; dedupe by task id (v0.78.571))
 
 ## v0.78.570 — 确认清场即解撤退闩锁；observer 覆盖免常驻 scouter
 
