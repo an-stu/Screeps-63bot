@@ -1,3 +1,12 @@
+## v0.78.574 — E50S20 salvage 待命格扩到 5 个（吃满 2.5 万 XGH2O）
+
+- 用户 2026-12-06：shard2/E50S20 的 NPC 小队是 11 只（5 只 cargo 各 5000 XGH2O），
+  首版档案只有 4 个待命格，intel 会把 cargo 截断到 4 只、漏掉 5000。
+- E50S20 档案 wait 增加 (21,6)，SALVAGE_WAIT 长度 → 5：intel 重发后
+  shard3 的同一 mission 会按 5 只 cargo 更新（cargo.join 变化触发重发），
+  5 只搬运全部出动。
+- 测试：176 个测试全绿（档案默认值不影响既有用例）。
+
 ## v0.78.573 — 跨虫洞 salvage 支持 E50S20 档案
 
 - 用户 2026-12-06：跨虫洞获取 shard2/E50S20 的 NPC 小队资源。

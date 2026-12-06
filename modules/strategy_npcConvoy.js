@@ -308,7 +308,7 @@ const SALVAGE_PROFILES = {
         route: ["E53S21", "E53S20", "E52S20", "E51S20", "E50S20"],
         out: {shard: SALVAGE_ORIGIN, roomName: "E50S20", x: 22, y: 5},
         back: {shard: SALVAGE_TARGET, roomName: "E50S20", x: 4, y: 15},
-        wait: [[19, 5], [20, 4], [20, 6], [21, 4]],
+        wait: [[19, 5], [20, 4], [20, 6], [21, 4], [21, 6]],
     },
 };
 const SALVAGE_DEFAULT_ROOM = "E40S30";
