@@ -164,13 +164,14 @@ function makeCreep(ctx, room, x, y, role = "worker") {
     assert.ok(/sort\(\(a, b\) => a\.hits - \(nukeHitsMap\[a\.id\] \|\| 0\) - b\.hits \+ \(nukeHitsMap\[b\.id\] \|\| 0\)\)/.test(defenseSrc),
         "needRepairWallMap 必须按 hits-核弹伤害 升序排（中心 10M / 环 5M 抵扣在前）");
 
-    // 行为层：核弹在途，repairWorkerCap 不放开（W31N51 自 2026-12-03 起无特批编制）。
+    // 行为层（用户 2026-12-04）：nuke 存在 ⇒ W31N51 worker 默认 3 只
+    // （repairWorkerCap 给 workerStorageCap 的地板；直到不存在 nuke 才回普通规则）。
     const ctx = loadDefense();
     const S = ctx.StationDefense;
     const room = makeRoom(ctx, {nukes: [{pos: makePos(38, 37), timeToLand: 40000}]});
-    assert.equal(S.repairWorkerCap(room), 0, "核弹在途也没有特批编制（走普通公式）");
+    assert.equal(S.repairWorkerCap(room), 3, "核弹在途 ⇒ 默认 3 只 worker");
     const noNuke = makeRoom(ctx, {nukes: []});
-    assert.equal(S.repairWorkerCap(noNuke), 0, "无核弹时同值（正常编制）");
+    assert.equal(S.repairWorkerCap(noNuke), 0, "无核弹 ⇒ 回普通规则（无特批地板）");
 }
 
 // ④ 先修低 hits 墙（用户 2026-12-04）：排序值 = hits - 核弹打击值；
@@ -270,7 +271,7 @@ function makeCreep(ctx, room, x, y, role = "worker") {
     assert.equal(S.repairWallAffordable(calm), false, "平时 2 万低于 3 万地板 ⇒ 不派");
 }
 
-// ⑦ 核弹抢修期间修墙编制 +2（用户 2026-12-04：核弹就多修墙，worker 多一两只）。
+// ⑦ nuke 存在期间 W31N51 worker 默认 3 只，直到不存在 nuke 才回普通公式。
 {
     const ctx = loadDefense();
     const S = ctx.StationDefense;
@@ -279,9 +280,12 @@ function makeCreep(ctx, room, x, y, role = "worker") {
     S.needRepairWallMap["W31N51"] = ["c"];
     const room = makeRoom(ctx, {nukes: [{pos: makePos(38, 37), timeToLand: 40000}]});
     room.level = 6;
-    assert.equal(S.getRepairWorkerLimit(room), 4, "抢修期间：普通公式 2 + 2 = 4");
+    assert.equal(S.getRepairWorkerLimit(room), 3, "nuke 在途 ⇒ worker 默认 3 只");
     walls.c.hits = 12000000;
-    assert.equal(S.getRepairWorkerLimit(room), 2, "核弹墙达标后回常规编制（不再 +2）");
+    assert.equal(S.getRepairWorkerLimit(room), 3, "nuke 还在 ⇒ 仍 3 只（不因子墙达标回退）");
+    const calm = makeRoom(ctx, {nukes: []});
+    calm.level = 6;
+    assert.equal(S.getRepairWorkerLimit(calm), 2, "没有 nuke ⇒ 回普通公式（缺口大 2 只）");
     delete S.needRepairWallMap["W31N51"];
 }
 

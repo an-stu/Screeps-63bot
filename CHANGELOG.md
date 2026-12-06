@@ -1,3 +1,15 @@
+## v0.78.566 — W31N51 nuke 期间 worker 默认 3 只
+
+- 用户 2026-12-04：「shard2/W31N51 的 worker 默认三只直到不存在 nuke」。
+- `station_defense`：
+  - `getRepairWorkerLimit`：特殊房只要**有在途 nuke** → 固定 **3** 只
+    （原「抢修期 +2=4 / 警戒期 2」的浮动规则取消）；nuke 全部落地后回普通公式
+    （缺口大 2 / 平时 1）；
+  - `repairWorkerCap`：nuke 在途 → 3 —— 抬 `workerStorageCap` 的地板，
+    避免 storage 阶梯（<10 万 → 2）把编制压回两只。
+- 测试：nuke-defense ③/⑦ 期望更新（nuke⇒3、无 nuke⇒2）；core-profile 的
+  “return 3” 钉改为仅豁免 nuke 窗口。175 个测试全绿。
+
 ## v0.78.565 — 驻军遇新敌直接打；驻守自动让开道路
 
 - 用户 2026-12-04：「有新危险尝试直接打，打不过就再派对应配置 defenser，

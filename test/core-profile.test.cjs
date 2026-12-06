@@ -333,7 +333,15 @@ assert.ok(prototypeRoom.includes("getStructures"), "combat cost matrices must sh
 assert.ok(prototypeRoom.includes("_cpuHostileCreepCache") && !prototypeRoom.includes("this._hostileCreeps"), "tactical cache keys must not collide with engine Room internals");
 assert.ok(prototypeRoom.includes("Array.isArray(this._cpuHostileCreepCache)"), "Room tactical caches must tolerate the structure-cache prototype Proxy");
 assert.ok(stationDefense.includes("checkSafeMode(room, hostiles)"), "safe-mode detection must reuse the immediate hostile scan");
-assert.ok(stationDefense.includes("getRepairWorkerLimit(room)") && stationDefense.includes("target * 0.6") && !stationDefense.includes("return 3;"), "near-target ramparts must use one maintenance worker, with only severe deficits scaling to two");
+// 用户 2026-12-04：W31N51 在 nuke 存在期间 worker 默认 3 只（唯一合法的
+// `return 3;`）；其余路径仍是「缺口大 2 / 平时 1」。
+{
+    const sanctioned = stationDefense.replace(/if \(roomNukes\(room\)\.length\) return 3;/g, "")
+        .replace(/if \(cfg && roomNukes\(room\)\.length\) return 3;/g, "");
+    assert.ok(stationDefense.includes("getRepairWorkerLimit(room)") && stationDefense.includes("target * 0.6")
+        && !sanctioned.includes("return 3;"),
+        "near-target ramparts must use one maintenance worker, with only severe deficits scaling to two (nuke window excepted)");
+}
 assert.ok(strategyHighLevel.includes("workerLimit") && strategyHighLevel.includes("Math.floor((room.constructionSite.length - 1) / 5)") && !strategyHighLevel.includes("(room.storage.store[RESOURCE_ENERGY] - 250000) / 50000"), "only large construction batches may raise the bounded worker count");
 assert.ok(warTeamCore.includes("hostileCreepsByRoom") && warTeamCore.includes("hostileTowersByRoom"), "team damage calculation must share tactical room scans");
 assert.ok(warTeamCore.includes("hasSpawnList(flag)") && warTeamCore.includes("Removing invalid spawnTeam flag"), "invalid spawn-team flags must be removed before reading spawnList");

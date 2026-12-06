@@ -341,6 +341,9 @@ let pro = {
     },
     repairWorkerCap(room) {
         let cfg = specialDefense(room);
+        // 用户 2026-12-04：W31N51 在 nuke 存在期间 worker 默认三只
+        // （直到不存在 nuke 才回普通规则）。
+        if (cfg && roomNukes(room).length) return 3;
         return (cfg && cfg.workerCap) || 0;
     },
     minUpgraderCount(room) {
@@ -574,17 +577,16 @@ let pro = {
         let target = wall ? pro.repairTargetForWall(room, wall) : pro.wallHitsTarget(room);
         let special = specialDefense(room);
         if (special) {
+            // 用户 2026-12-04：有 nuke（任意一发在途）⇒ worker 默认 3 只，
+            // 直到不存在 nuke 才回普通公式。
+            if (roomNukes(room).length) return 3;
             if (!wall || !target) return 1;
-            // 核弹抢修期间（核弹墙未达标）：修墙工多两只（用户 2026-12-04：
-            // 「核弹你就多修墙就是了……核弹期间你就 worker 多一两只就行」，
-            // upgrader 完全不受影响）。核弹墙都达标后自动回常规。
-            let nukeExtra = pro.nukeRepairActive(room) ? 2 : 0;
             // 警戒期间 spawn 要同时补 carrier（塔/hive 补给）和修墙工：修墙
             // 编制降到 2 只，其余 spawn 窗口留给 carrier（用户 2026-12-03：
             // 「产 carrier 和 worker 及时补墙」）。
-            if (safeZoneAlertActive(room, room.name)) return 2 + nukeExtra;
+            if (safeZoneAlertActive(room, room.name)) return 2;
             // 用户 2026-12-03：数量走普通公式（缺口大 2 / 平时 1），不再特批 4 只。
-            return (wall.hits < target * 0.6 ? 2 : 1) + nukeExtra;
+            return wall.hits < target * 0.6 ? 2 : 1;
         }
         if (!wall || !target || energy < 1000000) return 1;
         // Two workers are reserved for a material defensive deficit, never
