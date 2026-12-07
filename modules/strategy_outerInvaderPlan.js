@@ -242,6 +242,16 @@ function oipIsTestedBoostedHybridRangerPair(units) {
         && b.hp > 0 && b.hp <= 1000 && b.ranged <= 30;
 }
 
+/**
+ * 身体部件顺序（依据官方 processor/intents/creeps/_recalc-body.js）：总 hits
+ * 从身体**尾部**倒序回填，所以**头部部件先被打掉**。约定：
+ *   · TOUGH 必须最前（engine 的 TOUGH 减伤折算是从头部顺序生效的）；
+ *   · 远程/攻击部件放前面（先损失的是输出，而不是保命能力）；
+ *   · MOVE 放中间（保持追/逃速度）；
+ *   · HEAL 放最后（最晚被打掉，残局还能自愈/撤退）。
+ * 用户 2026-12-07 E52S29：kiter 原来写成 [HEAL, MOVE, RA]，HEAL 最先死、
+ * RA 最安全 —— 正好反了，已全部调成 [RA, MOVE, HEAL]。
+ */
 function oipPlan(key, kind, parts, offense, allowContact) {
     return {
         key,
@@ -353,8 +363,8 @@ function oipRangedCandidate(profile) {
     }
     if (!best) return null;
     return oipPlan("single-ranged-kiter", "ranged", [
-        [OIP_PART.HEAL, best.heal], [OIP_PART.MOVE, best.move],
-        [OIP_PART.RANGED_ATTACK, best.ranged]
+        [OIP_PART.RANGED_ATTACK, best.ranged], [OIP_PART.MOVE, best.move],
+        [OIP_PART.HEAL, best.heal]
     ], "ranged", false);
 }
 
@@ -417,8 +427,8 @@ function oipUnboostedKiter(profiles) {
     }
     if (!best) return null;
     const plan = oipPlan("boosted-hybrid-pair-kiter", "ranged", [
-        [OIP_PART.HEAL, best.heal], [OIP_PART.MOVE, best.move],
-        [OIP_PART.RANGED_ATTACK, best.ra]
+        [OIP_PART.RANGED_ATTACK, best.ra], [OIP_PART.MOVE, best.move],
+        [OIP_PART.HEAL, best.heal]
     ], "ranged", false);
     plan.speedTie = true;   // RA+HEAL=MOVE：与敌人同速，风筝距离可保持
     return plan;
@@ -464,8 +474,8 @@ function oipLegacyBoostedKiter(profiles) {
     }
     if (!best) return null;
     return oipPlan("boosted-hybrid-pair-kiter", "ranged", [
-        [OIP_PART.HEAL, best.heal], [OIP_PART.MOVE, best.move],
-        [OIP_PART.RANGED_ATTACK, best.ranged]
+        [OIP_PART.RANGED_ATTACK, best.ranged], [OIP_PART.MOVE, best.move],
+        [OIP_PART.HEAL, best.heal]
     ], "ranged", false);
 }
 
@@ -488,7 +498,7 @@ function oipTwoCandidate(profiles, capacity) {
             && profiles.some(p => p.boosts.length)
             && profiles.every(p => (p.boosts || []).every(b => b === "KO" || b === "GO"))) {
             let plan = oipPlan("two-boosted-ranged-large", "ranged", [
-                [OIP_PART.HEAL, 10], [OIP_PART.MOVE, 29], [OIP_PART.RANGED_ATTACK, 11]
+                [OIP_PART.RANGED_ATTACK, 11], [OIP_PART.MOVE, 29], [OIP_PART.HEAL, 10]
             ], "ranged", false);
             plan.minCapacity = 5600;
             plan.noFallback = true;
@@ -527,22 +537,22 @@ function oipTwoCandidate(profiles, capacity) {
     for (const [ranged, hybrid] of [[left, right], [right, left]]) {
         if (oipPureRanged(ranged) && hybrid.a === 1 && hybrid.r === 1 && hybrid.h === 0) {
             return oipPlan("ranged-plus-hybrid", "ranged", [
-                [OIP_PART.CARRY, 6], [OIP_PART.HEAL, 4], [OIP_PART.MOVE, 14],
-                [OIP_PART.RANGED_ATTACK, 4]
+                [OIP_PART.CARRY, 6], [OIP_PART.RANGED_ATTACK, 4], [OIP_PART.MOVE, 14],
+                [OIP_PART.HEAL, 4]
             ], "ranged", true);
         }
     }
 
     if (oipPureRanged(left) && oipPureRanged(right) && left.ranged + right.ranged <= 60) {
         return oipPlan("two-ranged", "ranged", [
-            [OIP_PART.HEAL, 6], [OIP_PART.MOVE, 10], [OIP_PART.RANGED_ATTACK, 4]
+            [OIP_PART.RANGED_ATTACK, 4], [OIP_PART.MOVE, 10], [OIP_PART.HEAL, 6]
         ], "ranged", false);
     }
 
     for (const [ranged, healer] of [[left, right], [right, left]]) {
         if (oipPureRanged(ranged) && oipPureHealer(healer)) {
             return oipPlan("ranged-plus-healer", "ranged", [
-                [OIP_PART.HEAL, 3], [OIP_PART.MOVE, 11], [OIP_PART.RANGED_ATTACK, 8]
+                [OIP_PART.RANGED_ATTACK, 8], [OIP_PART.MOVE, 11], [OIP_PART.HEAL, 3]
             ], "ranged", false);
         }
     }

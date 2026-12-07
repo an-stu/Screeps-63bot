@@ -217,6 +217,10 @@ test("tested fighter+healer pair covers the live E42S29 composition", () => {
     const choice = plan.choose([fighter, ranger], 5600);
     assert.ok(choice, "该组合必须有可用方案");
     assert.equal(choice.key, "boosted-hybrid-pair-kiter");
+    // 用户 2026-12-07：官方 _recalc-body 从头部件开始扣血（hits 从尾部回填），
+    // 所以 RA 必须排最前（先损失输出）、HEAL 排最后（保命能力最晚损失）。
+    assert.equal(choice.bodies[0][0], "ranged_attack", "RA 必须在身体最前面");
+    assert.equal(choice.bodies[0][choice.bodies[0].length - 1], "heal", "HEAL 必须在身体最后面");
 
     // 负对照：双强化 / 双 ranger / T3 强化 都不算。
     const fighter2 = profile(plan, "e52-hybrid-2", {attack: 1, ranged: 1}, {

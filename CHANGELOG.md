@@ -1,3 +1,18 @@
+## v0.78.582 — 远程 kiter 部件顺序修正：RA 最前、HEAL 最后
+
+- 用户 2026-12-07：质疑 `boosted-hybrid-pair-kiter` 的 `[HEAL, MOVE, RA]`
+  排列 —— HEAL 放最前、RA 放最后。
+- 引擎事实（官方 `processor/intents/creeps/_recalc-body.js`，本地
+  `external/Screeps-Simulation` 有 `damage_recalc_body_from_tail` 回归）：
+  总 hits 从身体**尾部**倒序回填 ⇒ **头部部件先被打掉**；TOUGH 的减伤折算
+  也从头部顺序生效。
+- 旧排列把 HEAL 最前（最先死、RA 最安全），正好反了。所有远程方案统一改为
+  `[RA…, MOVE…, HEAL…]`：先损失输出，MOVE 居中，HEAL（保命）最后；
+  `ranged-plus-hybrid` 的 CARRY 留在最前。近战方案原本就是 HEAL 最后，不动。
+- 测试：E52S29 用例增加体型顺序断言（首部件 `ranged_attack`、末部件 `heal`）。
+  177 个测试全绿。
+- 按部署政策：本版只推 GitHub，不上传游戏。
+
 ## v0.78.581 — 低级房 upgrader 动态放宽；E52S29 强化 hybrid+ranger 组合放行
 
 - 同步：GitHub 直连（github.com:443）被 TLS 拦截，已用 GitHub Git Data API
