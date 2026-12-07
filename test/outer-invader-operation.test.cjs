@@ -1319,6 +1319,16 @@ function runScout(ctx, creep, task) {
     assert.ok(!calls.includes("popTask"), "op 结束仍原地驻守：" + JSON.stringify(calls));
 }
 
+// 用户 2026-12-07：其余多怪组合也接进 testedGroup / testedGroupPlan。
+assert.ok(/isTestedMeleePair/.test(source) && /plan\.key==="two-melee"/.test(source),
+    "two-melee 必须放行（严格 melee pair 校验）");
+assert.ok(/plan\.key==="melee-plus-healer"/.test(source)
+    && /isTestedFighterHealerPair/.test(source), "melee-plus-healer 必须放行");
+assert.ok(/isTestedRangedHybridPair/.test(source) && /plan\.key==="ranged-plus-hybrid"/.test(source),
+    "ranged-plus-hybrid 必须放行");
+assert.ok(/isTestedRangedHealerPair/.test(source) && /plan\.key==="ranged-plus-healer"/.test(source),
+    "ranged-plus-healer 必须放行");
+
 // 用户 2026-12-07（E52S29）：强化 hybrid + 无强化 ranger 的已验证组合必须
 // 同时接进 testedGroup（编制判定）和 testedGroupPlan（方案放行）。
 assert.ok(/isTestedBoostedHybridRangerPair\?\.\(intel\.units\)/.test(source)
@@ -1326,4 +1336,6 @@ assert.ok(/isTestedBoostedHybridRangerPair\?\.\(intel\.units\)/.test(source)
     "testedGroup 必须包含该已验证组合");
 assert.ok(/plan\.key==="boosted-hybrid-pair-kiter"/.test(source),
     "testedGroupPlan 必须放行 boosted-hybrid-pair-kiter");
+assert.ok(/plan\.rounds <= 30/.test(source),
+    "kiter 方案必须有回合上限（排除 68/95 回合马拉松组合）");
 console.log("outer Invader operation regressions passed");

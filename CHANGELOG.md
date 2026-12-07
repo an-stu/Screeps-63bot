@@ -1,3 +1,24 @@
+## v0.78.583 — 外矿 Invader 防守全量模拟，其余组合测试后放开
+
+- 用户 2026-12-07：大量模拟并打开其它未启用的 Invader 防守策略。
+- 引擎模拟（external/Screeps-Simulation，NPC Invader 固定 5M+4A+1RA/只）：
+  6 种防守体型 × Invader 1/2/3 只 × 平地/沼泽 × 3 种子 = **108 场全胜**。
+  - 近战体型（two-melee / melee-plus-healer）：平地 23~42 tick 清场、
+    剩余 64~86% 血；沼泽 79~137 tick、剩余 51~86%。
+  - 远程体型（two-ranged / ranged-plus-hybrid / ranged-plus-healer / kiter）：
+    100% 血、平地 32~89 tick、沼泽 75~152 tick；kiter(13RA) 最快（27~43）。
+- 选型模型矩阵（Invader 组合 × 容量）：能产出方案的组合 ungated=0（全部放行）；
+  纯奶、melee+ranger 等 planner 本身无方案，继续 group-hold。
+- 本轮放行/放宽：
+  - two-melee、melee-plus-healer、ranged-plus-hybrid、ranged-plus-healer
+    四类多怪组合加入严格 profile 验证器（此前只有 plan key 没有验证入口）；
+  - kiter 家族从「强化 hybrid + 无强化 ranger」放宽为「一只 GO/KO/UH/ZH
+    强化 + 一只无强化 melee/hybrid/ranger」，并要求方案回合 ≤30（排除
+    68/95 回合的马拉松组合）；
+  - fighter+healer 家族的奶妈上限放宽到 heal 120（LO T1）。
+- 测试：组合正/负例、回合上限钉、放行门控钉。177 个测试全绿。
+- 按部署政策：本版只推 GitHub，不上传游戏。
+
 ## v0.78.582 — 远程 kiter 部件顺序修正：RA 最前、HEAL 最后
 
 - 用户 2026-12-07：质疑 `boosted-hybrid-pair-kiter` 的 `[HEAL, MOVE, RA]`

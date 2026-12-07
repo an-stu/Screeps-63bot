@@ -218,28 +218,55 @@ function oipIsTestedFighterHealerPair(units) {
         && fighter.attack <= 90 && fighter.ranged <= 30
         && (fighter.boosts || []).every(b => safeBoost.includes(b))
         && healer.hp > 0 && healer.hp <= 1000 && healer.m <= 5
-        && healer.h >= 1 && healer.h <= 5 && healer.heal >= 12 && healer.heal <= 60
+        && healer.h >= 1 && healer.h <= 5 && healer.heal >= 12 && healer.heal <= 120
         && (healer.boosts || []).every(b => safeBoost.includes(b));
 }
 
+/** 已验证：两只无强化纯近战（1..3A，hp≤1000，m≤5）。 */
+function oipIsTestedMeleePair(units) {
+    return Array.isArray(units) && units.length === 2 && units.every(p => p && oipPureMelee(p)
+        && (!p.boosts || p.boosts.length === 0) && p.hp > 0 && p.hp <= 1000 && p.m <= 5);
+}
+
+/** 已验证：无强化纯远程（0A/1..3R）+ 无强化 hybrid（1A/1R）。 */
+function oipIsTestedRangedHybridPair(units) {
+    if (!Array.isArray(units) || units.length !== 2) return false;
+    const ranged = units.find(p => p && oipPureRanged(p));
+    const hybrid = units.find(p => p && p !== ranged && p.a === 1 && p.r === 1 && p.h === 0);
+    if (!ranged || !hybrid) return false;
+    return [ranged, hybrid].every(p => (!p.boosts || p.boosts.length === 0)
+        && p.hp > 0 && p.hp <= 1000 && p.m <= 5);
+}
+
+/** 已验证：无强化纯远程（0A/1..3R）+ 无强化纯奶（1..5H）。 */
+function oipIsTestedRangedHealerPair(units) {
+    if (!Array.isArray(units) || units.length !== 2) return false;
+    const ranged = units.find(p => p && oipPureRanged(p));
+    const healer = units.find(p => p && p !== ranged && oipPureHealer(p));
+    if (!ranged || !healer) return false;
+    return [ranged, healer].every(p => (!p.boosts || p.boosts.length === 0)
+        && p.hp > 0 && p.hp <= 1000 && p.m <= 5);
+}
+
 /**
- * 用户 2026-12-07（E52S29）：一只强化 hybrid（1A/1R/5M，GO/KO/UH/ZH 强化）+
- * 一只无强化 ranger（0A/3R/5M）。planner 能给出 "boosted-hybrid-pair-kiter"
- * 的反制，但旧白名单没有这条组合 → dispatch 一直 group-hold 不派兵。
- * 与 E42S29 的 fighter+healer 同思路：按实测 profile 严格验证后才放行。
+ * 强化进攻手 + 无强化搭档的 kiter 家族（用户 2026-12-07）：
+ * 起始为 E52S29 实测的「强化 hybrid（1A/1R/5M，GO/KO/UH/ZH）+ 无强化 ranger
+ * （0A/3R/5M）」；模拟/选型矩阵把同类也纳入（强化 melee/hybrid/ranger 任选
+ * 一只 + 无强化 melee/hybrid/ranger 一只，双方 h=0、hp≤1000、m≤5）：
+ * planner 给出的都是同一个远程 kiter 反制，评分回合 12~15。
+ * 防误伤边界：只允许一只带强化、强化仅限 GO/KO/UH/ZH、至少一只会近战/远程；
+ * 两只都强化（如双 hybrid，68 回合）或 95 回合马拉松组合不在放行范围。
  */
 function oipIsTestedBoostedHybridRangerPair(units) {
     if (!Array.isArray(units) || units.length !== 2) return false;
     const safeBoost = ["GO", "KO", "UH", "ZH"];
-    const boosted = units.filter(u => u && Array.isArray(u.boosts) && u.boosts.length);
-    const plain = units.filter(u => u && Array.isArray(u.boosts) && !u.boosts.length);
+    if (units.some(u => !u || u.h !== 0 || !(u.hp > 0) || u.hp > 1000 || u.m > 5)) return false;
+    const boosted = units.filter(u => Array.isArray(u.boosts) && u.boosts.length);
+    const plain = units.filter(u => Array.isArray(u.boosts) && !u.boosts.length);
     if (boosted.length !== 1 || plain.length !== 1) return false;
-    const a = boosted[0], b = plain[0];
-    return a.a === 1 && a.r === 1 && a.h === 0 && a.m === 5
-        && a.hp > 0 && a.hp <= 1000 && a.attack <= 60 && a.ranged <= 20
-        && a.boosts.every(x => safeBoost.includes(x))
-        && b.a === 0 && b.r === 3 && b.h === 0 && b.m === 5
-        && b.hp > 0 && b.hp <= 1000 && b.ranged <= 30;
+    if (!boosted[0].boosts.every(x => safeBoost.includes(x))) return false;
+    if (!units.some(u => u.a > 0) || !units.some(u => u.r > 0)) return false;
+    return units.every(u => u.a <= 3 && u.r <= 3 && u.attack <= 120 && u.ranged <= 60);
 }
 
 /**
@@ -800,6 +827,9 @@ global.OuterInvaderPlan = {
     isTestedHybridPair: oipIsTestedHybridPair,
     isTestedFighterHealerPair: oipIsTestedFighterHealerPair,
     isTestedBoostedHybridRangerPair: oipIsTestedBoostedHybridRangerPair,
+    isTestedMeleePair: oipIsTestedMeleePair,
+    isTestedRangedHybridPair: oipIsTestedRangedHybridPair,
+    isTestedRangedHealerPair: oipIsTestedRangedHealerPair,
     cost: oipCost,
     plainSpeed: oipPlainSpeed,
     fitMelee: oipReducedMelee,

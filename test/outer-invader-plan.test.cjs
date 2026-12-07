@@ -236,6 +236,76 @@ test("tested fighter+healer pair covers the live E42S29 composition", () => {
         "T3 强化不在已验证范围");
 }
 
+// 用户 2026-12-07：其余多怪组合按严格 profile 验证放行（two-melee /
+// melee-plus-healer / ranged-plus-hybrid / ranged-plus-healer）。
+{
+    const {plan} = loadPlan();
+    const melee1 = profile(plan, "m1", {attack: 1}, {move: 5});
+    const melee2 = profile(plan, "m2", {attack: 2}, {move: 5});
+    const healer = profile(plan, "h1", {heal: 5}, {move: 5});
+    const ranged = profile(plan, "r1", {ranged: 2}, {move: 5});
+    const hybrid = profile(plan, "hy1", {attack: 1, ranged: 1}, {move: 5});
+
+    // two-melee：两只无强化纯近战
+    assert.equal(plan.isTestedMeleePair([melee1, melee2]), true);
+    assert.equal(plan.isTestedMeleePair([melee1, ranged]), false);
+    assert.equal(plan.choose([melee1, melee2], 5600).key, "two-melee");
+
+    // melee-plus-healer：复用 fighter+healer 白名单
+    assert.equal(plan.isTestedFighterHealerPair([melee1, healer]), true);
+    assert.equal(plan.choose([melee1, healer], 5600).key, "melee-plus-healer");
+
+    // ranged-plus-hybrid：无强化纯远程 + hybrid
+    assert.equal(plan.isTestedRangedHybridPair([ranged, hybrid]), true);
+    assert.equal(plan.isTestedRangedHybridPair([ranged, melee1]), false);
+    const rh = plan.choose([ranged, hybrid], 5600);
+    assert.equal(rh.key, "ranged-plus-hybrid");
+    const rhBody = rh.bodies[0];
+    assert.equal(rhBody[0], "carry", "CARRY 是非战斗部件，可以放最前先牺牲");
+    assert.equal(rhBody.find(p => p !== "carry"), "ranged_attack", "战斗部件里 RA 必须最前面");
+    assert.equal(rhBody[rhBody.length - 1], "heal", "HEAL 必须在身体最后面");
+
+    // ranged-plus-healer：无强化纯远程 + 纯奶
+    assert.equal(plan.isTestedRangedHealerPair([ranged, healer]), true);
+    assert.equal(plan.isTestedRangedHealerPair([ranged, hybrid]), false);
+    const rn = plan.choose([ranged, healer], 5600);
+    assert.equal(rn.key, "ranged-plus-healer");
+    assert.equal(rn.bodies[0][0], "ranged_attack", "RA 必须在身体最前面");
+    assert.equal(rn.bodies[0][rn.bodies[0].length - 1], "heal", "HEAL 必须在身体最后面");
+}
+
+// 用户 2026-12-07：kiter 家族放宽（强化 melee/hybrid/ranger 任选一只 +
+// 无强化 melee/hybrid/ranger 一只），以及 LO 强化奶妈（heal 120）的
+// melee-plus-healer 家族；两只都强化/马拉松组合仍不放行。
+{
+    const {plan} = loadPlan();
+    const bHybrid = profile(plan, "fam-bhybrid", {attack: 1, ranged: 1}, {
+        tough: 2, move: 5, work: 1, toughBoost: "GO", attackBoost: "UH", rangedBoost: "KO",
+    });
+    const bMelee = profile(plan, "fam-bmelee", {attack: 2}, {
+        tough: 2, move: 5, toughBoost: "GO", attackBoost: "UH",
+    });
+    const melee = profile(plan, "fam-melee", {attack: 1}, {move: 5});
+    const ranger = profile(plan, "fam-ranger", {ranged: 2}, {move: 5});
+    const bHealer = profile(plan, "fam-bhealer", {heal: 5}, {move: 5, healBoost: "LO"});
+
+    assert.equal(plan.isTestedBoostedHybridRangerPair([bHybrid, melee]), true,
+        "强化 hybrid + 无强化近战：kiter 家族应放行");
+    assert.equal(plan.isTestedBoostedHybridRangerPair([bMelee, ranger]), true,
+        "强化近战 + 无强化 ranger：kiter 家族应放行");
+    assert.equal(plan.isTestedBoostedHybridRangerPair([bHybrid, bHybrid]), false,
+        "两只都强化（68 回合马拉松）不放行");
+    const k1 = plan.choose([bHybrid, melee], 5600);
+    assert.equal(k1.key, "boosted-hybrid-pair-kiter");
+    assert.ok(k1.rounds <= 30, "家族短战回合数应 <=30");
+
+    assert.equal(plan.isTestedFighterHealerPair([melee, bHealer]), true,
+        "LO 强化奶妈（heal 120）应纳入已验证 fighter+healer");
+    const m1 = plan.choose([melee, bHealer], 5600);
+    assert.equal(m1.key, "boosted-melee-plus-healer");
+    assert.equal(m1.bodies[0][m1.bodies[0].length - 1], "heal", "HEAL 必须在身体最后面");
+}
+
 test("low-capacity melee budget trims only MOVE on a supported boosted hybrid", () => {
     const {plan} = loadPlan();
     const boosted = profile(plan, "budgeted-boosted-hybrid", {attack: 1, ranged: 1}, {

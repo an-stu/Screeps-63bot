@@ -23,7 +23,11 @@ const testedGroup = intel => !intel.mixed && !intel.unknown && intel.units.every
     && (OuterInvaderPlan.isTestedRangerPair?.(intel.units)
         || OuterInvaderPlan.isTestedHybridPair?.(intel.units)
         || OuterInvaderPlan.isTestedFighterHealerPair?.(intel.units)
-        || OuterInvaderPlan.isTestedBoostedHybridRangerPair?.(intel.units));
+        || OuterInvaderPlan.isTestedBoostedHybridRangerPair?.(intel.units)
+        // 用户 2026-12-07：其余多怪组合也按严格 profile 验证放行。
+        || OuterInvaderPlan.isTestedMeleePair?.(intel.units)
+        || OuterInvaderPlan.isTestedRangedHybridPair?.(intel.units)
+        || OuterInvaderPlan.isTestedRangedHealerPair?.(intel.units));
 const testedGroupPlan = (plan, intel) => plan?.bodies?.length===1
     && (plan.key==="two-ranged" || plan.key==="two-boosted-ranged-large" || plan.key==="two-light-hybrid"
         // 强化混编攻击手 + 纯奶：仅对已验证组合放行（2026-12-04 E42S29）。
@@ -31,7 +35,14 @@ const testedGroupPlan = (plan, intel) => plan?.bodies?.length===1
             && !!OuterInvaderPlan.isTestedFighterHealerPair?.(intel?.units))
         // 用户 2026-12-07（E52S29）：强化 hybrid + 无强化 ranger 的已验证反制。
         || (plan.key==="boosted-hybrid-pair-kiter"
-            && !!OuterInvaderPlan.isTestedBoostedHybridRangerPair?.(intel?.units)));
+            && !!OuterInvaderPlan.isTestedBoostedHybridRangerPair?.(intel?.units)
+            // 回合上限：排除 68/95 回合的马拉松组合（模拟矩阵里的长战样本）。
+            && plan.rounds <= 30)
+        // 用户 2026-12-07：其余已验证多怪组合对应的方案一并放行。
+        || (plan.key==="two-melee" && !!OuterInvaderPlan.isTestedMeleePair?.(intel?.units))
+        || (plan.key==="melee-plus-healer" && !!OuterInvaderPlan.isTestedFighterHealerPair?.(intel?.units))
+        || (plan.key==="ranged-plus-hybrid" && !!OuterInvaderPlan.isTestedRangedHybridPair?.(intel?.units))
+        || (plan.key==="ranged-plus-healer" && !!OuterInvaderPlan.isTestedRangedHealerPair?.(intel?.units)));
 const liveGroupStillCovered = (op, intel) => op?.names?.length>0 && testedGroupPlan(op.choice?.plan, intel)
     && !intel.mixed && !intel.unknown && Array.isArray(op.choice.rated)
     && intel.units.every(u=>u && op.choice.rated.some(r=>r.id===u.id && u.attack<=r.attack
