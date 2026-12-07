@@ -40,8 +40,8 @@ function load({ shard = "shard3", marketSettings = {} } = {}) {
     const ctx = load();
     assert.equal(ctx.__maxCoolDown(), 70, "shard3 的 deposit 采集上限必须是 70");
 
-    // ② 其它 shard 保持原值（只动了 shard3）
-    assert.equal(load({ shard: "shard2" }).__maxCoolDown(), 120, "shard2 不受影响");
+    // ② shard2 按用户 2026-12-07 定为 100；shard1/shard0 保持原值
+    assert.equal(load({ shard: "shard2" }).__maxCoolDown(), 100, "shard2 的采集上限是 100");
     assert.equal(load({ shard: "shard1" }).__maxCoolDown(), 120, "shard1 不受影响");
     assert.equal(load({ shard: "shard0" }).__maxCoolDown(), 120, "shard0 不受影响");
     assert.equal(load({ shard: "shardX" }).__maxCoolDown(), 50, "未知 shard 走兜底 50");
@@ -105,6 +105,16 @@ function load({ shard = "shard3", marketSettings = {} } = {}) {
         "boost 必须由 Memory.marketSettings.depositBoost 开关控制");
     assert.ok(/let needBoost = boostEnabled &&/.test(stripped),
         "needBoost 必须先过开关：默认（未设）必须是 false，不能默认开启");
+}
+
+// ⑥ 超限/失效任务：撤旗 + 清掉所有关联任务（用户 2026-12-07）
+{
+    const stripped = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
+    const clean = /cleanFlag\(\) \{[\s\S]*?\n    \},/.exec(stripped)?.[0] || "";
+    assert.ok(clean.includes("sendDepositCreepHome(creep)") && clean.includes("task.flagName === flag.name")
+        && clean.includes("flag.remove()"),
+        "超限/失效 deposit 必须撤旗并把关联爬送回家（旧逻辑为在岗爬保留旗子）");
+    assert.ok(!/if \(!active\(/.test(clean), "不得保留旧的 active 检查分支");
 }
 
 console.log("deposit harvest threshold checks passed");

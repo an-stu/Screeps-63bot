@@ -1,3 +1,18 @@
+## v0.78.577 — shard2 deposit 采集上限 100；超限即时撤旗清任务
+
+- 用户 2026-12-07：shard2 的 deposit 最大 lastCooldown 改为 **100**，达到 100
+  不再采集；超限/失效的 deposit **直接删除旗子和任务**，不等爬自然收工。
+  - `MAX_COOL_DOWM_DEFAULT`：shard2 120 → 100（`Memory.marketSettings
+    .depositMaxCooldown` 仍可覆盖；MIST 按一半 = 50）。
+  - `cleanFlag`：超限/失效时，把所有带该 flagName 任务的爬（在岗/在途/
+    孵化中）用 `sendDepositCreepHome` 清任务送回家回收，然后立即 remove 旗子。
+- 现场清理（shard2）：E36S30 (36,5) 的 metal deposit 已挖到 112 ⇒ 已撤旗，
+  1 采掘 + 3 搬运已进入 recycleCreep 回家；另一处 (5,39) 才 65，继续采。
+- 测试：deposit-threshold / deposit-flag-cleanup 按 100 更新，钉住
+  「超限撤旗 + 清任务」。176 个测试全绿。
+- 部署条件（用户本次）：shard3 bucket > 6000 才上传游戏；当时 bucket = 5005
+  ⇒ 本版只推 GitHub，随下一批集中部署。
+
 ## v0.78.576 — keeper 按 regen source 等级扩体型；塔先打落单 Invader
 
 - 用户 2026-12-07（E34S29）：power creep P12 用 PWR_REGEN_SOURCE 3 级强化本房

@@ -43,6 +43,7 @@ function load({
         Game: {
             time, shard: {name: shard}, cpu: {bucket},
             flags: Object.create(null), rooms: {[HOME]: home},
+            creeps: Object.create(null),
             getObjectById: id => objects[id] || null,
         },
         Memory: {flags: Object.create(null), marketSettings},
@@ -63,6 +64,10 @@ function load({
         ctx.Game.flags[flag.name] = flag;
         ctx.Memory.flags[flag.name] = flag.memory;
     }
+    for (const [id, c] of Object.entries(objects)) ctx.Game.creeps[id] = c;
+    for (const list of Object.values(homeCreeps)) {
+        for (const c of list) ctx.Game.creeps[c.id || c.name] = c;
+    }
     ctx.global = ctx;
     vm.runInNewContext(source + "\nthis.__canHarvestDeposit = canHarvestDeposit;", ctx,
         {filename: "strategy_deposits.js"});
@@ -74,19 +79,25 @@ function depositData({lastCooldown = 0, depositType = "silicon", disappearTime =
 }
 
 function assignedCreep(id, flagName, taskName, {spawning = false, ttl = 1000} = {}) {
+    const calls = [];
     return {
-        id, spawning, ticksToLive: spawning ? undefined : ttl,
+        id, name: id, spawning, ticksToLive: spawning ? undefined : ttl,
         headTask: () => ({flagName, taskName}),
+        popTask() { calls.push("popTask"); return this; },
+        addTask(tasks) { calls.push(["addTask", (tasks || []).map(t => t.taskName)]); return this; },
+        fillAllMainRoomStorage() { calls.push("fill"); },
+        execLastTask() { calls.push("exec"); },
+        calls,
     };
 }
 
 test("shared eligibility uses strict effective cooldown caps and future disappear time", () => {
-    const {ctx} = load(); // shard2 default cap = 120
-    assert.equal(ctx.__canHarvestDeposit(depositData({lastCooldown: 119})), true);
-    assert.equal(ctx.__canHarvestDeposit(depositData({lastCooldown: 120})), false,
+    const {ctx} = load(); // shard2 default cap = 100
+    assert.equal(ctx.__canHarvestDeposit(depositData({lastCooldown: 99})), true);
+    assert.equal(ctx.__canHarvestDeposit(depositData({lastCooldown: 100})), false,
         "equality at the ordinary cap is closed");
-    assert.equal(ctx.__canHarvestDeposit(depositData({depositType: "mist", lastCooldown: 59})), true);
-    assert.equal(ctx.__canHarvestDeposit(depositData({depositType: "mist", lastCooldown: 60})), false,
+    assert.equal(ctx.__canHarvestDeposit(depositData({depositType: "mist", lastCooldown: 49})), true);
+    assert.equal(ctx.__canHarvestDeposit(depositData({depositType: "mist", lastCooldown: 50})), false,
         "MIST uses half the cap and equality is closed");
     assert.equal(ctx.__canHarvestDeposit(depositData({lastCooldown: 0, disappearTime: 1000})), false,
         "the deposit must still be alive at the current tick");
@@ -94,13 +105,13 @@ test("shared eligibility uses strict effective cooldown caps and future disappea
 
 test("mission creation closes at equality, while an existing flag still receives fresh metadata", () => {
     const {ctx, flags, removed, created} = load();
-    const stale = depositData({lastCooldown: 120});
+    const stale = depositData({lastCooldown: 100});
     ctx.StrategyDeposits.createOrUpdateDepositMission(TARGET, stale);
     const staleName = `deposit_${HOME}_${TARGET}_${stale.x}_${stale.y}`;
     assert.equal(created.includes(staleName), false, "do not create a new flag at the ordinary cap");
     assert.equal(ctx.Memory.flags[staleName], undefined);
 
-    const mist = depositData({depositType: "mist", lastCooldown: 60, x: 5, y: 6});
+    const mist = depositData({depositType: "mist", lastCooldown: 50, x: 5, y: 6});
     ctx.StrategyDeposits.createOrUpdateDepositMission(TARGET, mist);
     const mistName = `deposit_${HOME}_${TARGET}_${mist.x}_${mist.y}`;
     assert.equal(created.includes(mistName), false, "do not create a new MIST flag at its half-cap");
@@ -117,27 +128,27 @@ test("mission creation closes at equality, while an existing flag still receives
     ctx.Game.flags[existingName] = existing;
     ctx.Memory.flags[existingName] = existingMemory;
     ctx.StrategyDeposits.createOrUpdateDepositMission(TARGET,
-        {...depositData({lastCooldown: 120, x: 9, y: 10}), observedAt: 99});
-    assert.equal(existingMemory.lastCooldown, 120, "refresh an existing assignment after it becomes ineligible");
+        {...depositData({lastCooldown: 100, x: 9, y: 10}), observedAt: 99});
+    assert.equal(existingMemory.lastCooldown, 100, "refresh an existing assignment after it becomes ineligible");
     assert.equal(existingMemory.observedAt, 99);
     assert.equal(existingMemory.flagName, existingName);
     assert.equal(created.length, 0, "refreshing existing metadata must not recreate the flag");
 });
 
-test("cleanup removes ended or stale-ID flags but preserves live and spawning transit assignments", () => {
+test("cleanup removes every over-limit/ended flag and sends its creeps home (user 2026-12-07)", () => {
     const removedFlags = [];
     const expired = makeFlag("deposit_E41S32_E40S30_1_1",
-        {...depositData({lastCooldown: 120, x: 1, y: 1}), harvesters: [], carriers: []}, removedFlags);
+        {...depositData({lastCooldown: 100, x: 1, y: 1}), harvesters: [], carriers: []}, removedFlags);
     const mistAtCap = makeFlag("deposit_E41S32_E40S30_2_2",
-        {...depositData({depositType: "mist", lastCooldown: 60, x: 2, y: 2}), harvesters: [], carriers: []}, removedFlags);
+        {...depositData({depositType: "mist", lastCooldown: 50, x: 2, y: 2}), harvesters: [], carriers: []}, removedFlags);
     const staleId = makeFlag("deposit_E41S32_E40S30_3_3",
-        {...depositData({lastCooldown: 120, x: 3, y: 3}), harvesters: ["dead-harvester"], carriers: ["dead-carrier"]}, removedFlags);
+        {...depositData({lastCooldown: 100, x: 3, y: 3}), harvesters: ["dead-harvester"], carriers: ["dead-carrier"]}, removedFlags);
     const liveFlag = makeFlag("deposit_E41S32_E40S30_4_4",
-        {...depositData({lastCooldown: 120, x: 4, y: 4}), harvesters: ["live-harvester"], carriers: []}, removedFlags);
+        {...depositData({lastCooldown: 100, x: 4, y: 4}), harvesters: ["live-harvester"], carriers: []}, removedFlags);
     const spawningFlag = makeFlag("deposit_E41S32_E40S30_5_5",
-        {...depositData({lastCooldown: 120, x: 5, y: 5}), harvesters: [], carriers: []}, removedFlags);
+        {...depositData({lastCooldown: 100, x: 5, y: 5}), harvesters: [], carriers: []}, removedFlags);
     const wrongAssignment = makeFlag("deposit_E41S32_E40S30_6_6",
-        {...depositData({lastCooldown: 120, x: 6, y: 6}), harvesters: ["wrong-task"], carriers: []}, removedFlags);
+        {...depositData({lastCooldown: 100, x: 6, y: 6}), harvesters: ["wrong-task"], carriers: []}, removedFlags);
 
     const objects = {
         "live-harvester": assignedCreep("live-harvester", liveFlag.name, "harvestDeposit"),
@@ -154,16 +165,20 @@ test("cleanup removes ended or stale-ID flags but preserves live and spawning tr
     });
     ctx.StrategyDeposits.cleanFlag();
 
-    assert.deepEqual(removedFlags.sort(), [expired.name, mistAtCap.name, staleId.name, wrongAssignment.name].sort(),
-        "equality, stale IDs, and mismatched task assignments must not keep a flag alive");
-    assert.equal(liveFlag.memory.harvesters[0], "live-harvester");
-    assert.equal(spawningFlag.memory.carriers.length, 0, "transit/spawning assignment is discovered independently of roster IDs");
+    assert.deepEqual(removedFlags.sort(), [expired.name, mistAtCap.name, staleId.name, liveFlag.name,
+        spawningFlag.name, wrongAssignment.name].sort(),
+        "超限/失效的任务一律撤旗（不再为在岗/在途爬保留）");
+    assert.ok(objects["live-harvester"].calls.includes("popTask")
+        && objects["live-harvester"].calls.some(c => Array.isArray(c) && c[1].includes("recycleCreep")),
+        "在岗采掘爬必须被清任务并送回家回收");
+    assert.ok(homeCreeps.carrierDeposits[0].calls.includes("popTask"),
+        "在途/孵化中的搬运爬同样要清任务");
 });
 
 test("cleanup runs before low-bucket and dispatch-phase returns", () => {
     const lowRemoved = [];
     const lowFlag = makeFlag("deposit_E41S32_E40S30_7_7",
-        {...depositData({lastCooldown: 120, x: 7, y: 7}), harvesters: [], carriers: []}, lowRemoved);
+        {...depositData({lastCooldown: 100, x: 7, y: 7}), harvesters: [], carriers: []}, lowRemoved);
     const low = load({flags: [lowFlag], bucket: 4000});
     low.ctx.isSaveCpu = true;
     low.ctx.taskDispatchThrottle = false;
@@ -173,7 +188,7 @@ test("cleanup runs before low-bucket and dispatch-phase returns", () => {
 
     const phaseRemoved = [];
     const phaseFlag = makeFlag("deposit_E41S32_E40S30_8_8",
-        {...depositData({lastCooldown: 120, x: 8, y: 8}), harvesters: [], carriers: []}, phaseRemoved);
+        {...depositData({lastCooldown: 100, x: 8, y: 8}), harvesters: [], carriers: []}, phaseRemoved);
     const phase = load({flags: [phaseFlag], time: 1000});
     phase.ctx.isSaveCpu = false;
     phase.ctx.taskDispatchThrottle = true;
