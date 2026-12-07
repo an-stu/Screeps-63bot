@@ -563,13 +563,16 @@ function oipTwoCandidate(profiles, capacity) {
 
     for (const [ranged, hybrid] of [[left, right], [right, left]]) {
         if (oipPureRanged(ranged) && hybrid.a === 1 && hybrid.r === 1 && hybrid.h === 0) {
-            // 用户 2026-12-07：空载 CARRY 不计移动重量（引擎 move_weight 只算
-            // 非 MOVE/非 CARRY 部件 + 载货）⇒ 本体型重量 = RA4+HEAL4 = 8；
-            // M8 在平地/道路上正好 1 格/tick（引擎实测 40 格 40 tick，M7 掉到 79），
-            // 比原来的 M14 省 300 能量（2600→2300，RCL6 容量内可出）；沼泽略慢
-            // （196 vs 118 tick/40 格）但 1~3 只 Invader 战斗模拟仍全胜且满血。
+            // 用户 2026-12-07：填充件的最优解是 1 TOUGH + 1 MOVE 成对，而不是 CARRY。
+            // 官方重量：TOUGH 计入移动重量、CARRY 空载不计；为保持 MOVE=重量
+            //（平地 1 格/tick），每加 1 TOUGH 必须加 1 MOVE。收益：
+            //   每对 60 能量 = 200 血（TOUGH 与 MOVE 各 100），即 0.30 能量/血；
+            //   CARRY 50 能量/100 血 = 0.50 能量/血。同预算下 T+M 的血量多 67%。
+            // 2300 预算（RCL6 容量）：5 对 ⇒ 5T+13M+4RA+4H，2600 血（CARRY 版 2200）。
+            // 引擎实测：平地 40 格 40 tick（满速）；1~3 只 Invader 全胜且几乎满血。
+            // TOUGH 必须放最前（先吸收伤害，强化时减伤折算也从头部生效），HEAL 最后。
             return oipPlan("ranged-plus-hybrid", "ranged", [
-                [OIP_PART.CARRY, 6], [OIP_PART.RANGED_ATTACK, 4], [OIP_PART.MOVE, 8],
+                [OIP_PART.TOUGH, 5], [OIP_PART.RANGED_ATTACK, 4], [OIP_PART.MOVE, 13],
                 [OIP_PART.HEAL, 4]
             ], "ranged", true);
         }

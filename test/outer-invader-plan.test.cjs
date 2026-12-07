@@ -266,12 +266,13 @@ test("tested fighter+healer pair covers the live E42S29 composition", () => {
     const rh = plan.choose([ranged, hybrid], 5600);
     assert.equal(rh.key, "ranged-plus-hybrid");
     const rhBody = rh.bodies[0];
-    assert.equal(rhBody[0], "carry", "CARRY 是非战斗部件，可以放最前先牺牲");
-    assert.equal(rhBody.find(p => p !== "carry"), "ranged_attack", "战斗部件里 RA 必须最前面");
+    assert.equal(rhBody[0], "tough", "TOUGH 必须放最前面（先吸收伤害/强化减伤从头部生效）");
+    assert.equal(rhBody.find(p => p !== "tough"), "ranged_attack", "战斗部件里 RA 必须紧跟 TOUGH");
     assert.equal(rhBody[rhBody.length - 1], "heal", "HEAL 必须在身体最后面");
-    assert.equal(rhBody.filter(p => p === "move").length, 8,
-        "空载 CARRY 不计重量：M8 即可平地 1 格/tick（引擎实测）");
-    assert.equal(plan.cost(rh.bodies[0]), 2300, "M8 后费用 2300（RCL6 容量 2300 内可出）");
+    assert.equal(rhBody.filter(p => p === "tough").length, 5, "填充件最优解：5 对 TOUGH+MOVE");
+    assert.equal(rhBody.filter(p => p === "move").length, 13, "MOVE ≥ 非 MOVE/非 CARRY 重量（TOUGH5+RA4+HEAL4=13）");
+    assert.equal(plan.cost(rh.bodies[0]), 2300, "费用 2300（RCL6 容量 2300 内可出）");
+    assert.equal(rhBody.length, 26, "26 部件 = 2600 血（比 CARRY 版同价多 400 血）");
 
     // ranged-plus-healer：无强化纯远程 + 纯奶
     assert.equal(plan.isTestedRangedHealerPair([ranged, healer]), true);
@@ -425,9 +426,10 @@ test("chooses the documented minimum knockback body tiers", () => {
         },
         {
             name: "3RA plus 1A+1RA",
-            // M8：空载 CARRY 不计重量，RA4+HEAL4=8 ⇒ 平地 1 格/tick，费用 2300（RCL6 可出）。
+            // 用户 2026-12-07：填充件最优解 = 1TOUGH+1MOVE 成对（60E/200血），
+            // 2300 预算 ⇒ 5 对 + 4RA + 8+5 MOVE + 4HEAL，2600 血。
             units: [p("ranged-a", {ranged: 3}), p("mixed-b", {attack: 1, ranged: 1})], capacity: 2300,
-            expected: {kind: "ranged", bodies: [{carry: 6, heal: 4, move: 8, ranged_attack: 4}], costs: [2300]},
+            expected: {kind: "ranged", bodies: [{tough: 5, heal: 4, move: 13, ranged_attack: 4}], costs: [2300]},
         },
         {
             name: "double 3RA",
