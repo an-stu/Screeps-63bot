@@ -1,3 +1,23 @@
+## v0.78.581 — 低级房 upgrader 动态放宽；E52S29 强化 hybrid+ranger 组合放行
+
+- 同步：GitHub 直连（github.com:443）被 TLS 拦截，已用 GitHub Git Data API
+  把远端 main（并行会话 v0.78.579/.580）的文件内容同步到本地并提交。
+- 用户 2026-12-07（E41S19 upgrader 太少、能量溢出）：
+  - `strategy_lowLevel` 的 upgrader 数量闸门动态化：默认上限 3 只，房内容器
+    能量积压 >1500 / >3000 时放宽到 4 / 5 只；仍受 hive 缺能闸、spawn 与
+    「本 tick 付得起」约束。E41S19（容器约 4.2k）上限变 5，把溢出能量转成
+    升级进度；容器回落到阈值以下自动收回到 3 只。
+- 用户 2026-12-07（E52S29 不派 defenser）：
+  - 现场：2 只 Invader = 强化 hybrid（1A/1R/5M，GO/KO/ZH/UH）+ 无强化
+    ranger（0A/3R/5M）。planner 能给出 `boosted-hybrid-pair-kiter` 反制，
+    但旧已验证白名单没有这条组合 → dispatch 一直 group-hold，整场 raid 0 兵。
+  - 新增 `isTestedBoostedHybridRangerPair`（严格校验该 profile），并在
+    `testedGroup` / `testedGroupPlan` 放行 `boosted-hybrid-pair-kiter`。
+- 测试：outer-invader-plan 增加该组合正/负例；outer-invader-operation 增
+  门控钉；lowlevel-carrier-cap / lowlevel-economy-priority 按动态上限更新。
+  177 个测试全绿。
+- 按部署政策：本版只推 GitHub，不上传游戏。
+
 ## v0.78.580 — 核弹前全员撤离，越过房间边界后继续在外等待
 
 - 2026-12-07：shard2/W31N51 第二枚核弹的回放在 `78623845` 显示全房伤害，

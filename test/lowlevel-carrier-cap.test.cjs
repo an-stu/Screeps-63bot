@@ -49,7 +49,10 @@ assert.ok(/carrierTarget = Math\.max\(2, Math\.min\(3, Math\.ceil\(\(sourceCnt \
 // 一旦搬运超编（实测 19 只）就恒真 ⇒ 会一路派到十几只，每只 800 能量，纯浪费。
 assert.ok(/let upgCnt = room\.creeps\("upgrader", false\)\.length/.test(code),
     "升级爬计数必须含孵化中（spawned=false），否则会连派");
-assert.ok(/upgCnt < 3 && \(upgCnt < loadedFree - 1 \|\| \(surplus && upgCnt < 2\)\)/.test(code),
-    "升级爬必须夹在 3 只以内；hive 满且升级容器有余量时允许第 2 只");
+// 用户 2026-12-07：默认上限仍是 3；房内容器能量积压 >1500/>3000 时动态放宽到 4/5。
+assert.ok(/upgCnt < maxUpg && \(upgCnt < loadedFree - 1 \|\| surplus\)/.test(code),
+    "升级爬必须夹在 maxUpg 以内；hive 满且升级容器有余量时按动态上限补");
+assert.ok(/containerStock > 3000 \? 5 : containerStock > 1500 \? 4 : 3/.test(code),
+    "容器积压时 upgrader 上限放宽到 5/4（默认 3）");
 
 console.log("low-level carrier cap checks passed");

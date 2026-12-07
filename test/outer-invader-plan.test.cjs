@@ -201,6 +201,37 @@ test("tested fighter+healer pair covers the live E42S29 composition", () => {
     assert.equal(plan.isTestedFighterHealerPair([heavy, healer]), false, "T3 强化不在已验证范围");
 });
 
+// 用户 2026-12-07 E52S29：强化 hybrid（1A/1R，GO/KO/UH/ZH）+ 无强化 ranger（0A/3R）
+// 是 planner 能给出反制（boosted-hybrid-pair-kiter）的已验证组合；旧白名单缺这条
+// → dispatch 一直 group-hold 不派兵。
+{
+    const {plan} = loadPlan();
+    const fighter = profile(plan, "e52-hybrid", {attack: 1, ranged: 1}, {
+        tough: 2, move: 5, work: 1, toughBoost: "GO", attackBoost: "UH", rangedBoost: "KO",
+    });
+    const ranger = profile(plan, "e52-ranger", {ranged: 3}, {move: 5});
+    assert.equal(plan.isTestedBoostedHybridRangerPair([fighter, ranger]), true,
+        "E52S29 实测组合必须在 verified 白名单里");
+    assert.equal(plan.isTestedBoostedHybridRangerPair([ranger, fighter]), true,
+        "顺序不影响判定");
+    const choice = plan.choose([fighter, ranger], 5600);
+    assert.ok(choice, "该组合必须有可用方案");
+    assert.equal(choice.key, "boosted-hybrid-pair-kiter");
+
+    // 负对照：双强化 / 双 ranger / T3 强化 都不算。
+    const fighter2 = profile(plan, "e52-hybrid-2", {attack: 1, ranged: 1}, {
+        tough: 2, move: 5, work: 1, toughBoost: "GO", attackBoost: "UH", rangedBoost: "KO",
+    });
+    assert.equal(plan.isTestedBoostedHybridRangerPair([fighter, fighter2]), false);
+    const ranger2 = profile(plan, "e52-ranger-2", {ranged: 3}, {move: 5});
+    assert.equal(plan.isTestedBoostedHybridRangerPair([ranger, ranger2]), false);
+    const heavy = profile(plan, "e52-heavy", {attack: 1, ranged: 1}, {
+        tough: 2, move: 5, toughBoost: "XGHO2", attackBoost: "XUH2O", rangedBoost: "XKHO2",
+    });
+    assert.equal(plan.isTestedBoostedHybridRangerPair([heavy, ranger]), false,
+        "T3 强化不在已验证范围");
+}
+
 test("low-capacity melee budget trims only MOVE on a supported boosted hybrid", () => {
     const {plan} = loadPlan();
     const boosted = profile(plan, "budgeted-boosted-hybrid", {attack: 1, ranged: 1}, {

@@ -1319,4 +1319,11 @@ function runScout(ctx, creep, task) {
     assert.ok(!calls.includes("popTask"), "op 结束仍原地驻守：" + JSON.stringify(calls));
 }
 
+// 用户 2026-12-07（E52S29）：强化 hybrid + 无强化 ranger 的已验证组合必须
+// 同时接进 testedGroup（编制判定）和 testedGroupPlan（方案放行）。
+assert.ok(/isTestedBoostedHybridRangerPair\?\.\(intel\.units\)/.test(source)
+    || /isTestedBoostedHybridRangerPair/.test(source),
+    "testedGroup 必须包含该已验证组合");
+assert.ok(/plan\.key==="boosted-hybrid-pair-kiter"/.test(source),
+    "testedGroupPlan 必须放行 boosted-hybrid-pair-kiter");
 console.log("outer Invader operation regressions passed");

@@ -222,6 +222,26 @@ function oipIsTestedFighterHealerPair(units) {
         && (healer.boosts || []).every(b => safeBoost.includes(b));
 }
 
+/**
+ * 用户 2026-12-07（E52S29）：一只强化 hybrid（1A/1R/5M，GO/KO/UH/ZH 强化）+
+ * 一只无强化 ranger（0A/3R/5M）。planner 能给出 "boosted-hybrid-pair-kiter"
+ * 的反制，但旧白名单没有这条组合 → dispatch 一直 group-hold 不派兵。
+ * 与 E42S29 的 fighter+healer 同思路：按实测 profile 严格验证后才放行。
+ */
+function oipIsTestedBoostedHybridRangerPair(units) {
+    if (!Array.isArray(units) || units.length !== 2) return false;
+    const safeBoost = ["GO", "KO", "UH", "ZH"];
+    const boosted = units.filter(u => u && Array.isArray(u.boosts) && u.boosts.length);
+    const plain = units.filter(u => u && Array.isArray(u.boosts) && !u.boosts.length);
+    if (boosted.length !== 1 || plain.length !== 1) return false;
+    const a = boosted[0], b = plain[0];
+    return a.a === 1 && a.r === 1 && a.h === 0 && a.m === 5
+        && a.hp > 0 && a.hp <= 1000 && a.attack <= 60 && a.ranged <= 20
+        && a.boosts.every(x => safeBoost.includes(x))
+        && b.a === 0 && b.r === 3 && b.h === 0 && b.m === 5
+        && b.hp > 0 && b.hp <= 1000 && b.ranged <= 30;
+}
+
 function oipPlan(key, kind, parts, offense, allowContact) {
     return {
         key,
@@ -769,6 +789,7 @@ global.OuterInvaderPlan = {
     isTestedRangerPair: oipIsTestedRangerPair,
     isTestedHybridPair: oipIsTestedHybridPair,
     isTestedFighterHealerPair: oipIsTestedFighterHealerPair,
+    isTestedBoostedHybridRangerPair: oipIsTestedBoostedHybridRangerPair,
     cost: oipCost,
     plainSpeed: oipPlainSpeed,
     fitMelee: oipReducedMelee,

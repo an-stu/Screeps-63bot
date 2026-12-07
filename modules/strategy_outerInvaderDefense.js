@@ -22,12 +22,16 @@ const hasUnclearedGroup = (intel, visible) => intel?.units?.length >= 2
 const testedGroup = intel => !intel.mixed && !intel.unknown && intel.units.every(u=>u?.until>Game.time)
     && (OuterInvaderPlan.isTestedRangerPair?.(intel.units)
         || OuterInvaderPlan.isTestedHybridPair?.(intel.units)
-        || OuterInvaderPlan.isTestedFighterHealerPair?.(intel.units));
+        || OuterInvaderPlan.isTestedFighterHealerPair?.(intel.units)
+        || OuterInvaderPlan.isTestedBoostedHybridRangerPair?.(intel.units));
 const testedGroupPlan = (plan, intel) => plan?.bodies?.length===1
     && (plan.key==="two-ranged" || plan.key==="two-boosted-ranged-large" || plan.key==="two-light-hybrid"
         // 强化混编攻击手 + 纯奶：仅对已验证组合放行（2026-12-04 E42S29）。
         || (plan.key==="boosted-melee-plus-healer"
-            && !!OuterInvaderPlan.isTestedFighterHealerPair?.(intel?.units)));
+            && !!OuterInvaderPlan.isTestedFighterHealerPair?.(intel?.units))
+        // 用户 2026-12-07（E52S29）：强化 hybrid + 无强化 ranger 的已验证反制。
+        || (plan.key==="boosted-hybrid-pair-kiter"
+            && !!OuterInvaderPlan.isTestedBoostedHybridRangerPair?.(intel?.units)));
 const liveGroupStillCovered = (op, intel) => op?.names?.length>0 && testedGroupPlan(op.choice?.plan, intel)
     && !intel.mixed && !intel.unknown && Array.isArray(op.choice.rated)
     && intel.units.every(u=>u && op.choice.rated.some(r=>r.id===u.id && u.attack<=r.attack

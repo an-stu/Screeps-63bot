@@ -150,3 +150,8 @@ assert.match(lowSrc, /localWorkers\.filter\(e => e\.isFree\(\)\)[\s\S]{0,400}gen
     sites = sites.filter(s => s.id !== "extension");
     assert.equal(S.generatorBuildTask(creep).id, "lab", "最后才建 lab");
 }
+
+// 用户 2026-12-07（E41S19）：房内容器能量积压时动态放宽 upgrader 上限
+assert.ok(/containerStock > 3000 \? 5 : containerStock > 1500 \? 4 : 3/.test(lowSrc),
+    "容器积压 >3000/>1500 时 upgrader 上限放宽到 5/4（默认 3）");
+assert.ok(/upgCnt < maxUpg/.test(lowSrc), "数量闸门必须使用动态上限 maxUpg");

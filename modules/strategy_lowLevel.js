@@ -417,7 +417,21 @@ let pro = {
                 // 把富余能量转成升级速度（用户 2026-11-18）；仍受 3 只上限与缺能闸约束。
                 let surplus = !StationHive.HiveNeedToFill(room)
                     && (upgradeContainer.store[RESOURCE_ENERGY] || 0) > 300;
-                if (upgCnt == 0 || (upgCnt < 3 && (upgCnt < loadedFree - 1 || (surplus && upgCnt < 2)))) {
+                // 用户 2026-12-07（E41S19）：能量明显溢出时动态放宽 upgrader 数量。
+                // 默认上限 3（3×6WORK≈18/tick ≈ 本房收入）；房内容器能量积压
+                // 超过 1500 / 3000 时放宽到 4 / 5 只，把溢出的能量转成升级进度。
+                // 仍受 hive 缺能闸、spawn 与「本 tick 付得起」约束。
+                let containerStock = 0;
+                try {
+                    const structures = room.getStructures ? room.getStructures()
+                        : (typeof FIND_STRUCTURES !== "undefined" ? room.find(FIND_STRUCTURES) : []);
+                    for (const s of structures) {
+                        if (s.structureType === STRUCTURE_CONTAINER && s.store)
+                            containerStock += s.store[RESOURCE_ENERGY] || 0;
+                    }
+                } catch (e) { containerStock = 0; }
+                let maxUpg = containerStock > 3000 ? 5 : containerStock > 1500 ? 4 : 3;
+                if (upgCnt == 0 || (upgCnt < maxUpg && (upgCnt < loadedFree - 1 || surplus))) {
                     StationUpgrade.spawnUpgrader(room)
                 }
             }
