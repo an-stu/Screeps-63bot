@@ -42,11 +42,12 @@ test("E53S22 close-contact bound rejects the experimental 1250 solo and accepts 
     const enemies = [{[A]:1,[R]:1,work:1},{[R]:3}];
     const old = [...Array(3).fill(C),...Array(3).fill(H),...Array(4).fill(M),R];
     assert.equal(fight(old,enemies,{close:true}).won,false);
-    const validated = plan(enemies,2600);
+    // 用户 2026-12-07：空载 CARRY 不计重量 ⇒ M8 即平地满速，费用 2300。
+    const validated = plan(enemies,2300);
     assert.equal(validated.kind,"ranged");
-    assert.equal(ctx.OuterInvaderPlan.cost(validated.bodies[0]),2600);
+    assert.equal(ctx.OuterInvaderPlan.cost(validated.bodies[0]),2300);
     assert.ok(ctx.OuterInvaderPlan.plainSpeed(validated.bodies[0]));
-    assert.equal(plan(enemies,2599).kind,"pair","do not cut MOVE to fit the solo budget");
+    assert.equal(plan(enemies,2299).kind,"pair","below 2300 still falls back to the pair plan");
     assert.equal(fight(validated.bodies[0],enemies,{close:true}).won,true);
 });
 

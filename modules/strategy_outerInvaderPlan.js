@@ -563,8 +563,13 @@ function oipTwoCandidate(profiles, capacity) {
 
     for (const [ranged, hybrid] of [[left, right], [right, left]]) {
         if (oipPureRanged(ranged) && hybrid.a === 1 && hybrid.r === 1 && hybrid.h === 0) {
+            // 用户 2026-12-07：空载 CARRY 不计移动重量（引擎 move_weight 只算
+            // 非 MOVE/非 CARRY 部件 + 载货）⇒ 本体型重量 = RA4+HEAL4 = 8；
+            // M8 在平地/道路上正好 1 格/tick（引擎实测 40 格 40 tick，M7 掉到 79），
+            // 比原来的 M14 省 300 能量（2600→2300，RCL6 容量内可出）；沼泽略慢
+            // （196 vs 118 tick/40 格）但 1~3 只 Invader 战斗模拟仍全胜且满血。
             return oipPlan("ranged-plus-hybrid", "ranged", [
-                [OIP_PART.CARRY, 6], [OIP_PART.RANGED_ATTACK, 4], [OIP_PART.MOVE, 14],
+                [OIP_PART.CARRY, 6], [OIP_PART.RANGED_ATTACK, 4], [OIP_PART.MOVE, 8],
                 [OIP_PART.HEAL, 4]
             ], "ranged", true);
         }
@@ -689,8 +694,13 @@ function oipCost(body) {
 }
 
 function oipPlainSpeed(body) {
-    return Array.isArray(body) && body.length > 0 && body.length <= 50
-        && body.filter(part => part === OIP_PART.MOVE).length * 2 >= body.length;
+    if (!Array.isArray(body) || !body.length || body.length > 50) return false;
+    // 用户 2026-12-07：空载 CARRY 不计移动重量（官方 move_weight 只算
+    // 非 MOVE/非 CARRY 部件 + 载货）。防守爬出生/作战时不携带资源，所以
+    // 扁平体型里的 CARRY 不应逼着多配 MOVE（旧写法把 CARRY 也计入重量，
+    // 曾把 ranged-plus-hybrid 逼成 M14、费用 2600；实际 M8 即平地 1 格/tick）。
+    const weight = body.filter(part => part !== OIP_PART.MOVE && part !== OIP_PART.CARRY).length;
+    return body.filter(part => part === OIP_PART.MOVE).length >= weight;
 }
 
 function oipReducedMelee(body, capacity, targets) {

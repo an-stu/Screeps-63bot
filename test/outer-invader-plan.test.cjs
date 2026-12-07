@@ -72,8 +72,11 @@ function assertBodySafety(plan, choice, capacity) {
     for (const body of bodiesOf(choice)) {
         const counts = bodyCounts(body);
         const move = counts.move || 0;
-        assert.ok(move >= body.length - move,
-            "every rated body needs at least one MOVE per non-MOVE part");
+        // 用户 2026-12-07：空载 CARRY 不计移动重量（官方 move_weight），
+        // 平地满速只需要 MOVE ≥ 非 MOVE/非 CARRY 部件数。
+        const weight = body.filter(part => part !== "move" && part !== "carry").length;
+        assert.ok(move >= weight,
+            "every rated body needs at least one MOVE per non-MOVE/non-CARRY part");
         assert.ok(plan.cost(body) <= capacity, "every assigned body must fit spawn capacity");
     }
 }
@@ -81,8 +84,10 @@ function assertBodySafety(plan, choice, capacity) {
 function assertPlainSpeed(choice) {
     for (const body of bodiesOf(choice)) {
         const move = bodyCounts(body).move || 0;
-        assert.ok(move >= body.length - move,
-            "ordinary plans keep at least 1 MOVE per non-MOVE part");
+        // 空载 CARRY 不计移动重量（用户 2026-12-07，官方 move_weight）。
+        const weight = body.filter(part => part !== "move" && part !== "carry").length;
+        assert.ok(move >= weight,
+            "ordinary plans keep at least 1 MOVE per non-MOVE/non-CARRY part");
     }
 }
 
@@ -264,6 +269,9 @@ test("tested fighter+healer pair covers the live E42S29 composition", () => {
     assert.equal(rhBody[0], "carry", "CARRY 是非战斗部件，可以放最前先牺牲");
     assert.equal(rhBody.find(p => p !== "carry"), "ranged_attack", "战斗部件里 RA 必须最前面");
     assert.equal(rhBody[rhBody.length - 1], "heal", "HEAL 必须在身体最后面");
+    assert.equal(rhBody.filter(p => p === "move").length, 8,
+        "空载 CARRY 不计重量：M8 即可平地 1 格/tick（引擎实测）");
+    assert.equal(plan.cost(rh.bodies[0]), 2300, "M8 后费用 2300（RCL6 容量 2300 内可出）");
 
     // ranged-plus-healer：无强化纯远程 + 纯奶
     assert.equal(plan.isTestedRangedHealerPair([ranged, healer]), true);
@@ -417,8 +425,9 @@ test("chooses the documented minimum knockback body tiers", () => {
         },
         {
             name: "3RA plus 1A+1RA",
-            units: [p("ranged-a", {ranged: 3}), p("mixed-b", {attack: 1, ranged: 1})], capacity: 2600,
-            expected: {kind: "ranged", bodies: [{carry: 6, heal: 4, move: 14, ranged_attack: 4}], costs: [2600]},
+            // M8：空载 CARRY 不计重量，RA4+HEAL4=8 ⇒ 平地 1 格/tick，费用 2300（RCL6 可出）。
+            units: [p("ranged-a", {ranged: 3}), p("mixed-b", {attack: 1, ranged: 1})], capacity: 2300,
+            expected: {kind: "ranged", bodies: [{carry: 6, heal: 4, move: 8, ranged_attack: 4}], costs: [2300]},
         },
         {
             name: "double 3RA",

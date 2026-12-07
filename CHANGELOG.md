@@ -1,3 +1,20 @@
+## v0.78.584 — ranged-plus-hybrid kiter 的 MOVE 14→8（空载 CARRY 不计重量）
+
+- 用户 2026-12-07：6C4RA14M4H 明显可以把 M 改小，仍应能一步一 tick。
+- 引擎实测（external/Screeps-Simulation，官方 move_weight 只算非 MOVE/非
+  CARRY 部件 + 载货）：
+  - 平地 40 格：M8 = 40 tick、M14 = 40 tick（都是 1 格/tick），M7 = 79 tick；
+  - 沼泽 40 格：M8 = 196 tick、M14 = 118 tick（沼泽靠额外 MOVE 提速）。
+- 战斗模拟（1~3 只 Invader × 平地/沼泽 × 3 种子）：M8 体型 18/18 全胜、
+  满血，只是沼泽清场慢一些（92/118/152 vs 77/102/142 tick）。
+- 修改：
+  - `ranged-plus-hybrid` 体型 6C+4RA+**8M**+4H，费用 2600→**2300**
+    （RCL6 容量 2300 内即可出）；6 个空 CARRY 保留作廉价血量（300 能量
+    换 600 血，且不计移动重量）。
+  - `oipPlainSpeed` 改为官方重量口径（CARRY 不计入），此前把 CARRY 当成
+    重量逼出了 M14；相关测试断言同步更新。
+- 177 个测试全绿；按部署政策只推 GitHub。
+
 ## v0.78.583 — 外矿 Invader 防守全量模拟，其余组合测试后放开
 
 - 用户 2026-12-07：大量模拟并打开其它未启用的 Invader 防守策略。
