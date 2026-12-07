@@ -13,6 +13,7 @@ _.keys(Creep.prototype).forEach(key => {
 
 
 PowerCreep.prototype.spawnPowerCreep = function (powerSpawn, role, roomName) {
+    if (global.StationDefense?.nukeEvacActive?.(powerSpawn?.room)) return ERR_BUSY;
     this.memory = { role: role, roomName: roomName, tasks: [] }
     return this.spawn(powerSpawn)
 };

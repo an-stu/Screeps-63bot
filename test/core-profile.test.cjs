@@ -235,10 +235,11 @@ assert.ok(main.includes("health.autoPlanner"), "auto planner CPU must be measure
 assert.ok(main.includes("POWER_CREEP_TICK_INTERVAL = 1") && main.includes("function shouldRunPowerCreeps()"),
     "power creeps must run every tick (0.78.184): the 3-tick throttle made PC movement 1/3 speed, causing ~10-tick buff gaps in REGEN_SOURCE handover (walk 20 tiles takes 60 real ticks at 1/3 speed but OP_SOURCE_WAIT_TIME only gives 50). The ~0.85 CPU/tick cost is justified by +10/tick/source from seamless 2x regen coverage");
 {
-    const powerExec = (main.match(/HelperError\.runEach(?:Profiled)?\(objects\.powerCreeps/g) || []).length;
+    // Emergency evacuation intentionally bypasses the ordinary PC CPU gate.
+    const powerExec = (main.match(/HelperError\.runEach(?:Profiled)?\(objects\.powerCreeps[^\n]*(?:execLastTask|execRegFun)/g) || []).length;
     const guarded = (main.match(/shouldRunPowerCreeps\(\)\) HelperError\.runEach(?:Profiled)?\(objects\.powerCreeps/g) || []).length;
     assert.ok(powerExec > 0, "power creeps must still be executed somewhere");
-    assert.equal(powerExec, guarded, "every power creep execution site must go through shouldRunPowerCreeps()");
+    assert.equal(powerExec, guarded, "every ordinary power creep execution site must go through shouldRunPowerCreeps()");
 }
 assert.ok(/MOVEMENT_CACHE_REFRESH_INTERVAL = 2401/.test(managerRooms),
     "the movement cache must not be force-cleared often: deletePathInRoom() deletes every cached path crossing the room, so all its creeps re-path at once (unitTasks spikes; 23.8% of ticks ran over the 20 CPU limit while the bucket drained 8046->2225 in two days). 2401 stays inside the movement module's own 3000-tick unused-path expiry, so hot paths still get refreshed");

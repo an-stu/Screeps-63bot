@@ -43,6 +43,12 @@ function shouldRunPowerCreeps() {
     return Game.time % POWER_CREEP_TICK_INTERVAL == 0;
 }
 
+function evacuateNukeRooms(objects) {
+    if (!Game._nukeEvacuationSweep) return;
+    const evacuate = unit => StationDefense.nukeEvacTick(unit);
+    HelperError.runEach(objects.creeps, evacuate);
+    HelperError.runEach(objects.powerCreeps, unit => unit.ticksToLive && evacuate(unit));
+}
 
 let pro = {
     init() {
@@ -56,6 +62,8 @@ let pro = {
         taskDispatchThrottle = isSaveCpu && Memory.taskDispatchThrottle !== false;
         if (MIN_CPU && Game.time % 100 == 0) Logger.log("Core", "warning : min cpu on")
         let objects = getTickObjects();
+        if (global.StationDefense?.prepareNukeEvacuation)
+            Game._nukeEvacuationSweep = StationDefense.prepareNukeEvacuation(objects.rooms);
         objects.rooms.forEach(room => room.used = {});
         if (global.ManagerCrossShard && isCpuFeatureEnabled("crossShard")) HelperError.catchError(() => ManagerCrossShard.init());
         if (global.ManagerMissions) HelperError.catchError(() => ManagerMissions.init());// 依赖 ManagerCrossShard
@@ -184,6 +192,9 @@ let pro = {
             phaseStart = Game.cpu.getUsed();
         }
 
+        // Life-saving movement comes after strategy intents, before ordinary
+        // tasks, and outside all role/CPU throttles.
+        evacuateNukeRooms(objects);
         // MIN_CPU 下按 ROLE_PRIORITY 过滤：只停被显式标成负数的角色。
         // 原写法 `ROLE_PRIORITY[e.memory.role] > 0` 对未列出的角色是
         // `undefined > 0 === false`，会把 reserver / harvestMineralKeeper /
@@ -191,15 +202,16 @@ let pro = {
         // （没有任何日志），而 ROLE_PRIORITY 里只有 worker(-5)/upgrader(-10) 是
         // 作者显式想停的，语义上「未列出 = 照常运行」。
         let activeCreeps = objects.creeps.filter(e => {
+            if (e._nukeEvacHandled === Game.time) return false;
             if (MIN_CPU && !ROLE_PRIORITY_ALLOWED(e.memory.role)) return false;
             return shouldRunCreep(e);
         });
         if (cpuProfile) {
             cpuProfile.unitRoles = {};
-            if (!MIN_CPU && shouldRunPowerCreeps()) HelperError.runEachProfiled(objects.powerCreeps, e => e.spawning || (e.ticksToLive && e.execLastTask()), e => "power:" + (e.memory.role || "unknown"), cpuProfile.unitRoles);
+            if (!MIN_CPU && shouldRunPowerCreeps()) HelperError.runEachProfiled(objects.powerCreeps, e => e._nukeEvacHandled === Game.time || e.spawning || (e.ticksToLive && e.execLastTask()), e => "power:" + (e.memory.role || "unknown"), cpuProfile.unitRoles);
             HelperError.runEachProfiled(activeCreeps, e => e.spawning || e.execLastTask(), e => e.memory.role || "unknown", cpuProfile.unitRoles);
         } else {
-            if (!MIN_CPU && shouldRunPowerCreeps()) HelperError.runEach(objects.powerCreeps, e => e.spawning || (e.ticksToLive && e.execLastTask()));
+            if (!MIN_CPU && shouldRunPowerCreeps()) HelperError.runEach(objects.powerCreeps, e => e._nukeEvacHandled === Game.time || e.spawning || (e.ticksToLive && e.execLastTask()));
             HelperError.runEach(activeCreeps, e => e.spawning || e.execLastTask());
         }
         if (cpuProfile) {
@@ -422,10 +434,11 @@ let main = function () {
     if (Game.cpu.bucket > 40 || !isSaveCpu) pro.exec();
     else {
         let objects = getTickObjects();
-        if (!MIN_CPU && shouldRunPowerCreeps()) HelperError.runEach(objects.powerCreeps, e => e.spawning || (e.ticksToLive && e.execLastTask()));
+        evacuateNukeRooms(objects);
+        if (!MIN_CPU && shouldRunPowerCreeps()) HelperError.runEach(objects.powerCreeps, e => e._nukeEvacHandled === Game.time || e.spawning || (e.ticksToLive && e.execLastTask()));
         // 桶见底（bucket<=40）极限分支刻意保留严格白名单（见测试钉子）：
         // 此时只保战斗与核心搬运，未列出角色让位——与 MIN_CPU 的白名单语义不同。
-        HelperError.runEach(objects.creeps.filter(e => ROLE_PRIORITY[e.memory.role] > 0), e => e.spawning || e.execLastTask());
+        HelperError.runEach(objects.creeps.filter(e => ROLE_PRIORITY[e.memory.role] > 0), e => e._nukeEvacHandled === Game.time || e.spawning || e.execLastTask());
     }
     let afterWorkStart = Game._coreCpuProfile ? Game.cpu.getUsed() : 0;
     pro.afterWork();

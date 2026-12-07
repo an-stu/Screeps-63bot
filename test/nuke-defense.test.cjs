@@ -4,9 +4,11 @@
 // 建筑**，所以关键是把落点 5x5 内建筑上的 rampart 修到抗伤阈值以上。
 //
 // 本测试锁定：
-//   ① station_defense.nukeEvacTick：落地前 120 tick 全员撤到相邻房；
-//   ② civilianSpawnPaused / nukeEvacActive：临近落地暂停民用补员；
-//   ③ 抢修走**常规修墙**（用户 2026-12-04）：
+//   ① 全可见房间在 250 tick 内登记核弹撤离，并保持到落地后 3 tick；
+//   ② station_defense.nukeEvacTick：按路径选出口、撤到安全邻房并原地待命；
+//   ③ civilianSpawnPaused / nukeEvacActive：撤离期间暂停民用补员；
+//   ④ 251 tick 和 exclusive deadline 提供明确的负对照；
+//   ⑤ 抢修走**常规修墙**（用户 2026-12-04）：
 //        · 塔不参与核弹抢修（不烧塔能量）；
 //        · 不设核弹特批编制（repairWorkerCap 仍按配置 4，无 10 只专线）；
 //        · 排序由 station_defense.update 的既有逻辑完成：
@@ -47,6 +49,7 @@ function loadDefense() {
         FIND_MY_STRUCTURES: 105,
         FIND_HOSTILE_CREEPS: 106,
         FIND_NUKES: 117,
+        LOOK_CREEPS: "creep", LOOK_POWER_CREEPS: "powerCreep",
         FIND_EXIT_TOP: 1, FIND_EXIT_RIGHT: 3, FIND_EXIT_BOTTOM: 5, FIND_EXIT_LEFT: 7,
         ATTACK: "attack", RANGED_ATTACK: "ranged_attack",
         RESOURCE_ENERGY: "energy",
@@ -61,8 +64,9 @@ function loadDefense() {
         PathFinder: {CostMatrix: class { constructor() { this.values = new Map(); }
             set(x, y, v) { this.values.set(x + "," + y, v); } get(x, y) { return this.values.get(x + "," + y) || 0; }
             clone() { const c = new this.constructor(); c.values = new Map(this.values); return c; } }},
+        roomExits: {},
         Game: {time: 1000, cpu: {bucket: 10000}, shard: {name: "shard2"}, rooms: {},
-            map: {describeExits: () => ({1: "W31N52", 7: "W30N51"})}},
+            map: {describeExits: roomName => ctx.roomExits[roomName] || {1: "W31N52", 7: "W30N51"}}},
         Memory: {marketSettings: {}, rooms: {}},
         global: null,
     };
@@ -75,24 +79,33 @@ function loadDefense() {
     };
     ctx.Creep.prototype.moveTo = function (...args) { return this.originMoveTo(...args); };
     ctx.Creep.prototype.$moveTo = function (...args) { return this.originMoveTo(...args); };
-    ctx.Creep.prototype.move = function () { return 0; };
+    ctx.Creep.prototype.move = function (direction) {
+        this.moveCalls = this.moveCalls || [];
+        this.moveCalls.push(direction);
+        return 0;
+    };
     ctx.Creep.prototype.pull = function () { return 0; };
     vm.runInNewContext(`Array.prototype.head = function () { return this.length ? this[0] : undefined; };`, ctx);
     vm.runInNewContext(source, ctx, {filename: "station_defense.js"});
     return ctx;
 }
 
-function makeRoom(ctx, {nukes = [], hostiles = []} = {}) {
+function makeRoom(ctx, {name = "W31N51", nukes = [], hostiles = [], exits = null} = {}) {
+    let nukeScans = 0;
     const room = {
-        name: "W31N51", my: true, memory: {},
-        storage: {pos: makePos(38, 37), store: {energy: 60000}},
+        name, my: true, memory: {},
+        nukeScans: () => nukeScans,
+        storage: {pos: makePos(38, 37, name), store: {energy: 60000}},
         getHostileCreeps: () => hostiles,
         creeps: () => [],
         tower: [], spawn: [], extension: [],
         find(type) {
-            if (type === ctx.FIND_NUKES) return nukes;
-            if (type === ctx.FIND_EXIT_TOP) return [makePos(25, 0)];
-            if (type === ctx.FIND_EXIT_LEFT) return [makePos(0, 25)];
+            if (type === ctx.FIND_NUKES) { nukeScans++; return nukes; }
+            if (exits && exits[type]) return exits[type];
+            if (type === ctx.FIND_EXIT_TOP) return [makePos(25, 0, name)];
+            if (type === ctx.FIND_EXIT_RIGHT) return [makePos(49, 25, name)];
+            if (type === ctx.FIND_EXIT_BOTTOM) return [makePos(25, 49, name)];
+            if (type === ctx.FIND_EXIT_LEFT) return [makePos(0, 25, name)];
             if (type === ctx.FIND_MY_STRUCTURES) return [];
             if (type === ctx.FIND_HOSTILE_CREEPS) return hostiles;
             return [];
@@ -107,50 +120,286 @@ function makeCreep(ctx, room, x, y, role = "worker") {
     const creep = new ctx.Creep();
     Object.assign(creep, {
         name: role + "-1", memory: {role, roomName: room.name, tasks: []},
-        room, spawning: false, pos: makePos(x, y),
+        room, spawning: false, pos: makePos(x, y, room.name),
         store: {energy: 500, getCapacity: () => 550, getFreeCapacity: () => 50},
         ticksToLive: 1000,
         lastTask: () => null, lastTaskObj: () => null,
     });
+    creep.pos.findClosestByPath = function (targets, options) {
+        creep.findClosestByPathCalls = creep.findClosestByPathCalls || [];
+        creep.findClosestByPathCalls.push({targets, options});
+        return creep.pathChoice || targets[0] || null;
+    };
+    creep.cancelOrderCalls = [];
+    creep.cancelOrder = function (kind) { this.cancelOrderCalls.push(kind); return 0; };
     return creep;
 }
 
-// ① 核弹临近 ⇒ 全员撤到最近出口对应的相邻房；平时不打扰。
+function setRoomExits(ctx, roomName, exits) {
+    ctx.roomExits[roomName] = exits;
+}
+
+// ① 全可见房扫描不因前面的安静房提前返回；普通房也按本房核弹独立登记。
 {
     const ctx = loadDefense();
     const S = ctx.StationDefense;
-    const room = makeRoom(ctx, {nukes: [{pos: makePos(38, 37), timeToLand: 100}]});
-    const creep = makeCreep(ctx, room, 30, 10);
-    assert.equal(S.nukeEvacTick(creep), true, "timeToLand≤120 必须撤离");
-    assert.equal(creep.nativeMoveToCalls.length, 1);
-    assert.equal(creep.nativeMoveToCalls[0].target.roomName, "W31N52",
-        "向北最近 ⇒ 撤到北侧相邻房");
+    const safeGeneric = makeRoom(ctx, {name: "E56S29", nukes: []});
+    const genericNukes = [{pos: makePos(10, 10, "E57S29"), timeToLand: 250}];
+    const genericThreat = makeRoom(ctx, {name: "E57S29", nukes: genericNukes});
+    const specialNukes = [
+        {pos: makePos(38, 37), timeToLand: 17},
+        {pos: makePos(36, 38), timeToLand: 80},
+        {pos: makePos(40, 37), timeToLand: 251},
+        {pos: makePos(30, 30), timeToLand: 9000},
+    ];
+    const special = makeRoom(ctx, {nukes: specialNukes});
+    const visible = [safeGeneric, genericThreat, special];
 
-    const far = makeRoom(ctx, {nukes: [{pos: makePos(38, 37), timeToLand: 5000}]});
-    const calm = makeCreep(ctx, far, 30, 10);
-    assert.equal(S.nukeEvacTick(calm), false, "还早则不打扰（正常任务继续）");
+    S.prepareNukeEvacuation(visible);
+    assert.equal(safeGeneric.nukeScans(), 1);
+    assert.equal(genericThreat.nukeScans(), 1, "前一间安静房不得让扫描提前返回");
+    assert.equal(special.nukeScans(), 1);
+    assert.equal(S.nukeEvacActive(safeGeneric), false, "无核弹的普通房保持正常运行");
+    assert.equal(S.nukeEvacActive(genericThreat), true,
+        "全可见普通房有 imminence 时也进入撤离窗口");
+    assert.equal(S.nukeEvacActive(special), true);
+    assert.equal(S.civilianSpawnPaused(genericThreat), true,
+        "撤离期 civilianSpawnPaused 暂停补员");
+    assert.equal(S.spawnAllowedDuringAlert(genericThreat, "worker"), false,
+        "撤离期间即使平时白名单角色也不得孵化");
+    assert.equal(S.spawnAllowedDuringAlert(safeGeneric, "worker"), true,
+        "无核弹普通房不被全局误挡");
+    assert.equal(ctx.Memory.nukeEvacuation.E57S29, 1253,
+        "250 tick 边界触发，截止点 = 落地 + 3（exclusive）");
+    assert.equal(ctx.Memory.nukeEvacuation.W31N51, 1083,
+        "两发近弹取较晚落地时间，251/远弹不提前拉长窗口");
+    assert.equal(special.nukeScans(), 1,
+        "同一 tick 的 active 查询复用本 tick 的 nuke 扫描");
+    S.prepareNukeEvacuation(visible);
+    assert.deepEqual(visible.map(room => room.nukeScans()), [1, 1, 1],
+        "同一 tick 重入 prepare 也只扫描每个可见房一次");
 
-    // 非特殊房不套用。
-    const other = {name: "E56S29", my: true, memory: {}, find: () => []};
-    ctx.Game.rooms.E56S29 = other;
-    const normal = makeCreep(ctx, other, 10, 10);
-    normal.memory.roomName = "E56S29";
-    assert.equal(S.nukeEvacTick(normal), false, "普通房不撤离");
+    const safeUnit = makeCreep(ctx, safeGeneric, 20, 20);
+    assert.equal(S.nukeEvacTick(safeUnit), false,
+        "其他房有核弹，不得让无核弹的普通房单位撤离");
+    assert.deepEqual(safeUnit.cancelOrderCalls, [], "安静房不取消原移动");
+
+    // 下一 tick 各房恰好重新扫描一次；递减后的 TTL 保持已登记端点不漂移。
+    ctx.Game.time++;
+    genericNukes[0].timeToLand--;
+    specialNukes.forEach(nuke => nuke.timeToLand--);
+    S.prepareNukeEvacuation(visible);
+    assert.deepEqual(visible.map(room => room.nukeScans()), [2, 2, 2]);
+    assert.equal(ctx.Memory.nukeEvacuation.W31N51, 1254,
+        "原 251 tick 的后续核弹进入窗口后延长到其落地 + 3");
+
+    // Verify the room-level guard is wired into the actual spawn entry points.
+    const hiveSrc = fs.readFileSync(path.join(root, "modules/station_hive.js"), "utf8");
+    assert.ok(/trySpawn\(room, targetRoomName, body, role, tasks, ops\) \{[\s\S]{0,800}spawnAllowedDuringAlert\(room, role\)/.test(hiveSrc),
+        "StationHive.trySpawn 必须经过核弹期间全角色暂停闸");
+    const upgradeSrc = fs.readFileSync(path.join(root, "modules/station_upgrade.js"), "utf8");
+    assert.ok(/trySpawnUpgrader\(room\) \{[\s\S]*?civilianSpawnPaused\?\.\(room\)/.test(upgradeSrc),
+        "upgrader 补员须经过 civilianSpawnPaused");
+    const sourcesSrc = fs.readFileSync(path.join(root, "modules/station_sources.js"), "utf8");
+    assert.ok(/trySpawnOuterHarKeeper\(roomName, spawnRoom\) \{[\s\S]*?civilianSpawnPaused\?\.\(spawnRoom\)/.test(sourcesSrc),
+        "外矿 keeper 补员须经过 civilianSpawnPaused");
+    assert.ok(/trySpawnOuterMineralKeeper\(roomName, spawnRoom\) \{[\s\S]*?civilianSpawnPaused\?\.\(spawnRoom\)/.test(sourcesSrc),
+        "外矿 mineral keeper 补员须经过 civilianSpawnPaused");
+    const highLevelSrc = fs.readFileSync(path.join(root, "modules/strategy_highLevel.js"), "utf8");
+    assert.ok(/workerManager\(room\) \{[\s\S]*?nukeEvacActive\(room\)/.test(highLevelSrc),
+        "worker 补员前置门须直接尊重 nukeEvacActive");
+    assert.ok(/trySpawnCarrier\(room\) \{[\s\S]*?nukeEvacActive\(room\)/.test(highLevelSrc),
+        "carrier 补员前置门须直接尊重 nukeEvacActive");
 }
 
-// ② 临近落地暂停民用补员。
+// ② 按路径选出口而非几何距离/硬编码邻房；警戒期仍允许紧急撤离。
 {
     const ctx = loadDefense();
     const S = ctx.StationDefense;
-    const room = makeRoom(ctx, {nukes: [{pos: makePos(38, 37), timeToLand: 60}]});
-    assert.equal(S.nukeEvacActive(room), true, "nukeEvacActive 为 true");
-    assert.equal(S.civilianSpawnPaused(room), true, "临近落地暂停民用补员");
-    const far = makeRoom(ctx, {nukes: [{pos: makePos(38, 37), timeToLand: 9000}]});
-    assert.equal(S.nukeEvacActive(far), false);
-    assert.equal(S.civilianSpawnPaused(far), false, "平时不暂停");
+    ctx.Game.time = 3000;
+    const north = makePos(25, 0, "W31N51");
+    const east = makePos(49, 17, "W31N51");
+    const south = makePos(25, 49, "W31N51");
+    const west = makePos(0, 25, "W31N51");
+    const nukes = [{pos: makePos(38, 37), timeToLand: 4}];
+    const armed = {getActiveBodyparts: part => part === "attack" ? 1 : 0};
+    const room = makeRoom(ctx, {nukes, hostiles: [armed], exits: {
+        [ctx.FIND_EXIT_TOP]: [north], [ctx.FIND_EXIT_RIGHT]: [east],
+        [ctx.FIND_EXIT_BOTTOM]: [south], [ctx.FIND_EXIT_LEFT]: [west],
+    }});
+    setRoomExits(ctx, "W31N51", {1: "W31N52", 3: "E32N51", 5: "W31S51", 7: "W30N51"});
+    S.prepareNukeEvacuation([room]);
+    assert.equal(S.safeZoneActive(room), true, "武装敌人激活既有 safeZone 警戒");
+
+    const creep = makeCreep(ctx, room, 38, 37);
+    creep.memory.tasks = [{taskName: "haul", target: "legacy-task"}];
+    const originalTasks = creep.memory.tasks.slice();
+    creep.pathChoice = east; // 故意选几何上不近的东出口，验证调用路径引擎。
+    assert.equal(S.nukeEvacTick(creep), true);
+    assert.equal(creep.findClosestByPathCalls.length, 1);
+    assert.equal(creep.findClosestByPathCalls[0].options.maxRooms, 1,
+        "出口寻路只限于当前一房");
+    assert.equal(creep.findClosestByPathCalls[0].targets.length, 4,
+        "路径候选是各方向可用出口格");
+    assert.equal(creep.nativeMoveToCalls.length, 1,
+        "safeZone 不能把核弹紧急移动改写成回核心区");
+    const borderMove = creep.nativeMoveToCalls[0];
+    assert.equal(borderMove.target.x, 49);
+    assert.equal(borderMove.target.y, 17);
+    assert.ok(borderMove.target instanceof ctx.RoomPosition,
+        "边界目标应是原生 RoomPosition");
+    assert.equal(borderMove.target.roomName, "W31N51",
+        "先走到所选源房边界格，不直接 moveTo 相邻房中心");
+    assert.equal(borderMove.options.range, 0);
+    assert.equal(borderMove.options.maxRooms, 1);
+    assert.deepEqual(creep.memory.tasks, originalTasks, "撤离不改写既有任务栈");
+    assert.deepEqual(creep.cancelOrderCalls, ["move"], "撤离先取消较早提交的移动 intent");
+
+    // 到边界后跨房使用方向 move；落地时核弹对象消失也继续在邻房待命。
+    ctx.Game.time++;
+    nukes[0].timeToLand--;
+    creep.pos.x = 49;
+    creep.pos.y = 17;
+    S.prepareNukeEvacuation([room]);
+    assert.equal(S.nukeEvacTick(creep), true);
+    assert.deepEqual(creep.moveCalls, [3], "在东侧边界格用 east 方向 move 跨房");
+
+    const shelter = makeRoom(ctx, {name: "E32N51", nukes: []});
+    creep.room = shelter;
+    creep.pos.roomName = shelter.name;
+    creep.pos.x = 0;
+    ctx.Game.time++;
+    nukes.splice(0, nukes.length); // 落地后房间内不再看见核弹对象。
+    S.prepareNukeEvacuation([room, shelter]);
+    assert.equal(S.nukeEvacActive(room), true, "落地后 grace 期仍有效");
+    assert.equal(S.nukeEvacTick(creep), true, "原撤离单位在相邻房继续 hold");
+    const inward = creep.nativeMoveToCalls[1];
+    assert.equal(inward.target.roomName, "E32N51");
+    assert.equal(inward.target.x, 25);
+    assert.equal(inward.target.y, 25);
+    assert.equal(inward.options.range, 21,
+        "避难点距离出口至少 3 格（中心 range 21）");
+    assert.deepEqual(creep.memory.tasks, originalTasks);
+
+    // 已站在避难区内就停车；任务仍保留，旧移动每 tick 都取消。
+    creep.pos.x = 25;
+    creep.pos.y = 25;
+    ctx.Game.time++;
+    S.prepareNukeEvacuation([room, shelter]);
+    assert.equal(S.nukeEvacTick(creep), true);
+    assert.equal(creep.nativeMoveToCalls.length, 2, "在安全内区不继续重发中心移动");
+    assert.deepEqual(creep.cancelOrderCalls, ["move", "move", "move", "move"]);
+    assert.deepEqual(creep.memory.tasks, originalTasks);
 }
 
-// ③ 常规修墙 + 无特批（用户 2026-12-04）：塔不碰核弹；核弹在途也不改编制。
+// 停车点落在单格走廊时继续向内走，避免先到单位堵住唯一出口。
+{
+    const ctx = loadDefense();
+    const S = ctx.StationDefense;
+    const origin = makeRoom(ctx, {nukes: [{pos: makePos(38, 37), timeToLand: 30}]});
+    const shelter = makeRoom(ctx, {name: "W30N51"});
+    ctx.TERRAIN_MASK_WALL = 1;
+    ctx.OBSTACLE_OBJECT_TYPES = [];
+    shelter.getTerrain = () => ({get: (x, y) => (x >= 8 || y === 25) ? 0 : 1});
+    const unit = makeCreep(ctx, shelter, 4, 25);
+    unit.memory._nukeEvac = {origin: origin.name};
+    S.prepareNukeEvacuation([origin, shelter]);
+    assert.equal(S.nukeEvacTick(unit), true);
+    assert.equal(unit.nativeMoveToCalls[0].options.range, 20,
+        "已离边界四格但仍在单格走廊时，必须继续让出道路");
+    unit.pos.x = 7;
+    ctx.Game.time++;
+    assert.equal(S.nukeEvacTick(unit), true);
+    assert.equal(unit.nativeMoveToCalls.length, 2, "有数个开格但在出口喉咙上时仍不能停车");
+    unit.pos.x = 9;
+    ctx.Game.time++;
+    assert.equal(S.nukeEvacTick(unit), true);
+    assert.equal(unit.nativeMoveToCalls.length, 2, "进入宽敞区后停车");
+}
+
+// 两只已停车单位留下的唯一通道，第三只不能再把它堵上。
+{
+    const ctx = loadDefense();
+    const S = ctx.StationDefense;
+    const origin = makeRoom(ctx, {nukes: [{pos: makePos(38, 37), timeToLand: 30}]});
+    const shelter = makeRoom(ctx, {name: "W30N51"});
+    ctx.TERRAIN_MASK_WALL = 1;
+    ctx.OBSTACLE_OBJECT_TYPES = [];
+    ctx.LOOK_STRUCTURES = "structure";
+    shelter.getTerrain = () => ({get: (x, y) => (x >= 9 || y === 25) ? 0 : 1});
+    shelter.lookForAt = (type, x, y) => type === "creep" && x === 9 && (y === 24 || y === 25)
+        ? [{my: true, memory: {_nukeEvac: {origin: origin.name, parked: {roomName: shelter.name, x, y}}}}] : [];
+    const unit = makeCreep(ctx, shelter, 9, 26);
+    unit.memory._nukeEvac = {origin: origin.name};
+    S.prepareNukeEvacuation([origin, shelter]);
+    assert.equal(S.nukeEvacTick(unit), true);
+    assert.equal(unit.nativeMoveToCalls.length, 1, "第三只不能封死通道，继续向宽敞处走");
+    assert.equal(unit.memory._nukeEvac.parked, undefined);
+}
+
+// ③ 无撤离状态的外房单位若正要跨入核弹房，也先在共享边境退到安全距离。
+{
+    const ctx = loadDefense();
+    const S = ctx.StationDefense;
+    ctx.Game.time = 4000;
+    const target = makeRoom(ctx, {nukes: [{pos: makePos(38, 37), timeToLand: 20}]});
+    const neighbor = makeRoom(ctx, {name: "W31N52", nukes: []});
+    setRoomExits(ctx, "W31N52", {5: "W31N51", 1: "W31N53"});
+    S.prepareNukeEvacuation([target, neighbor]);
+    const returner = makeCreep(ctx, neighbor, 24, 48, "outerHarvestEnergyCarrier");
+    returner.memory.roomName = "E56S29"; // 与核弹房无关的原任务 home。
+    returner.memory.tasks = [{taskName: "return-home", roomName: "E56S29"}];
+    const originalTasks = returner.memory.tasks.slice();
+    assert.equal(S.nukeEvacTick(returner), true,
+        "共享边界一格内识别相邻的活动核弹房并临时拦截回程");
+    assert.equal(returner.nativeMoveToCalls.length, 1);
+    assert.equal(returner.nativeMoveToCalls[0].target.roomName, "W31N52");
+    assert.equal(returner.nativeMoveToCalls[0].target.x, 25);
+    assert.equal(returner.nativeMoveToCalls[0].target.y, 25);
+    assert.equal(returner.nativeMoveToCalls[0].options.range, 21);
+    assert.deepEqual(returner.memory.tasks, originalTasks, "无关回程任务保留，不被撤离改写");
+}
+
+// ④ 负对照：251 tick 和远核弹都还不触发；清理 deadline 后撤离立即结束。
+{
+    const ctx = loadDefense();
+    const S = ctx.StationDefense;
+    ctx.Game.time = 5000;
+    const nuke = {pos: makePos(10, 10, "E56S29"), timeToLand: 251};
+    const room = makeRoom(ctx, {name: "E56S29", nukes: [nuke]});
+    const creep = makeCreep(ctx, room, 20, 20);
+    S.prepareNukeEvacuation([room]);
+    assert.equal(S.nukeEvacActive(room), false, "251 tick 不得提前启动撤离");
+    assert.equal(S.nukeEvacTick(creep), false, "过早时保留正常任务移动");
+    assert.deepEqual(creep.cancelOrderCalls, []);
+
+    // 截止点是 exclusive：截至 landing+2 保持，到 landing+3 精确清除。
+    nuke.timeToLand = 2;
+    ctx.Game.time = 5100;
+    S.prepareNukeEvacuation([room]);
+    assert.equal(ctx.Memory.nukeEvacuation.E56S29, 5105);
+    assert.equal(S.nukeEvacTick(creep), true, "deadline 内的单位开始撤离");
+    nuke.timeToLand = 1;
+    ctx.Game.time = 5101;
+    S.prepareNukeEvacuation([room]);
+    nuke.timeToLand = 0;
+    ctx.Game.time = 5102;
+    S.prepareNukeEvacuation([room]);
+    nuke.timeToLand = -1;
+    ctx.Game.time = 5103;
+    S.prepareNukeEvacuation([room]);
+    assert.equal(S.nukeEvacActive(room), true, "落地后第 2 tick 仍在撤离窗口");
+    assert.equal(S.nukeEvacTick(creep), true, "落地后 grace 期仍继续撤离/hold");
+    nuke.timeToLand = undefined;
+    ctx.Game.time = 5105;
+    S.prepareNukeEvacuation([room]);
+    assert.equal(S.nukeEvacActive(room), false, "exclusive endpoint 到时撤离结束");
+    assert.equal(S.nukeEvacTick(creep), false, "清理 endpoint 后 nukeEvacTick 必须恢复正常");
+    assert.equal(creep.memory._nukeEvac, undefined, "单位撤离状态在窗口结束后清除");
+    assert.equal(ctx.Memory.nukeEvacuation, undefined, "过期房间状态从 Memory 清理");
+}
+
+// ⑤ 常规修墙 + 无特批（用户 2026-12-04）：塔不碰核弹；核弹在途也不改编制。
 {
     const towerSrc = fs.readFileSync(path.join(root, "modules/station_tower.js"), "utf8");
     assert.ok(!/FIND_NUKES|nukeRepairTarget/.test(towerSrc),
@@ -174,7 +423,7 @@ function makeCreep(ctx, room, x, y, role = "worker") {
     assert.equal(S.repairWorkerCap(noNuke), 0, "无核弹 ⇒ 回普通规则（无特批地板）");
 }
 
-// ④ 先修低 hits 墙（用户 2026-12-04）：排序值 = hits - 核弹打击值；
+// ⑥ 先修低 hits 墙（用户 2026-12-04）：排序值 = hits - 核弹打击值；
 //    核弹期不许粘在圈外的旧墙，修到保护阈值（中心 12M / 环 6M）后让位。
 {
     const ctx = loadDefense();
@@ -240,7 +489,7 @@ function makeCreep(ctx, room, x, y, role = "worker") {
     delete S.needRepairWallMap["W31N51"];
 }
 
-// ⑤ 核弹抢修判据（nukeRepairActive = 有核弹且 5x5 内 rampart 未达标）：
+// ⑦ 核弹抢修判据（nukeRepairActive = 有核弹且 5x5 内 rampart 未达标）：
 //    2026-12-04 起只影响修墙（worker 编制 +2 / upgraderStarved 例外），
 //    升级本身完全不受核弹影响。
 {
@@ -259,7 +508,7 @@ function makeCreep(ctx, room, x, y, role = "worker") {
     assert.equal(S.nukeRepairActive(null), false, "空输入不炸");
 }
 
-// ⑥ 核弹期修墙能量地板降到 5k：30k 地板会在半程掐断修墙工补员。
+// ⑧ 核弹期修墙能量地板降到 5k：30k 地板会在半程掐断修墙工补员。
 {
     const ctx = loadDefense();
     const S = ctx.StationDefense;
@@ -271,7 +520,7 @@ function makeCreep(ctx, room, x, y, role = "worker") {
     assert.equal(S.repairWallAffordable(calm), false, "平时 2 万低于 3 万地板 ⇒ 不派");
 }
 
-// ⑦ nuke 存在期间 W31N51 worker 默认 3 只，直到不存在 nuke 才回普通公式。
+// ⑨ nuke 存在期间 W31N51 worker 默认 3 只，直到不存在 nuke 才回普通公式。
 {
     const ctx = loadDefense();
     const S = ctx.StationDefense;
@@ -289,7 +538,7 @@ function makeCreep(ctx, room, x, y, role = "worker") {
     delete S.needRepairWallMap["W31N51"];
 }
 
-// ⑧ 核弹落点 5x5 内的重要建筑（含 lab / factory）必须补 rampart 工地，
+// ⑩ 核弹落点 5x5 内的重要建筑（含 lab / factory）必须补 rampart 工地，
 //    且常规镀金不再被「本房已有工地」挡住（用户 2026-12-04）。
 {
     const src = fs.readFileSync(path.join(root, "modules/station_defense.js"), "utf8");

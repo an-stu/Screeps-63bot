@@ -73,9 +73,10 @@ function specialDefense(room) {
     return roomName && SPECIAL_DEFENSE[Game.shard.name] && SPECIAL_DEFENSE[Game.shard.name][roomName];
 }
 
-// 核弹撤离（用户 2026-12-04）：落地会把房里所有 creep 直接抹掉（无视
-// rampart），最后 NUKE_EVAC_LEAD tick 全员必须离房。
-const NUKE_EVAC_LEAD = 120;
+// 引擎在 landTime-1 清除整房 creep/PC。留出慢爬、绕路和排队出门的时间。
+const NUKE_EVAC_LEAD = 250;
+const NUKE_EVAC_GRACE = 3;
+const NUKE_EVAC_PARK_RANGE = 21; // center (25,25): at least 3 tiles from every exit
 // 核弹防护目标（用户 2026-12-04）：引擎落地判定是 `damage -= rampartHits`，
 // rampart 现有 hits ≥ 打击值（中心 10M / 5x5 环 5M）就能完整吸收、保住建筑。
 // 修到阈值以上留余量：中心 12M / 环 6M。
@@ -84,8 +85,12 @@ const NUKE_EVAC_LEAD = 120;
 const NUKE_DAMAGE_CENTER = 10000000;
 const NUKE_DAMAGE_RING = 5000000;
 function roomNukes(room) {
-    return room && typeof room.find === "function" && typeof FIND_NUKES !== "undefined"
-        ? (room.find(FIND_NUKES) || []) : [];
+    if (!room || typeof room.find !== "function" || typeof FIND_NUKES === "undefined") return [];
+    if (room._nukeScanTick !== Game.time) {
+        room._nukeScanTick = Game.time;
+        room._nukeScan = room.find(FIND_NUKES) || [];
+    }
+    return room._nukeScan;
 }
 /** 该墙吃到的核弹总伤害（中心格 10M、5x5 环 5M，多弹叠加）。 */
 function nukeDamageOn(wall, nukes) {
@@ -131,11 +136,107 @@ function nukeBlastRampartPositions(room, nukes) {
     }
     return out;
 }
-function imminentNuke(room) {
-    if (!room || typeof room.find !== "function") return null;
-    let nukes = room._nukeScan;
-    if (nukes === undefined) nukes = room._nukeScan = room.find(FIND_NUKES);
-    return (nukes || []).find(n => Number.isFinite(n.timeToLand) && n.timeToLand <= NUKE_EVAC_LEAD) || null;
+function nukeEvacUntil(room) {
+    if (!room) return 0;
+    if (room._nukeEvacTick !== Game.time) {
+        let until = Memory.nukeEvacuation?.[room.name] || 0;
+        for (const nuke of roomNukes(room)) {
+            if (Number.isFinite(nuke.timeToLand) && nuke.timeToLand >= 0 && nuke.timeToLand <= NUKE_EVAC_LEAD)
+                until = Math.max(until, Game.time + nuke.timeToLand + NUKE_EVAC_GRACE);
+        }
+        room._nukeEvacTick = Game.time;
+        room._nukeEvacUntil = until;
+    }
+    return room._nukeEvacUntil;
+}
+
+function nukeExits(room) {
+    return room._nukeEvacExits || (room._nukeEvacExits = Game.map?.describeExits?.(room.name) || {});
+}
+
+function nukeBorderDistance(pos, dir) {
+    switch (+dir) {
+        case 1: return pos.y;
+        case 3: return 49 - pos.x;
+        case 5: return 49 - pos.y;
+        case 7: return pos.x;
+        default: return Infinity;
+    }
+}
+
+function approachingNukedRoom(room, pos) {
+    if (Math.min(pos.x, 49 - pos.x, pos.y, 49 - pos.y) > 1) return undefined;
+    const exits = nukeExits(room);
+    for (const dir in exits) {
+        const next = exits[dir];
+        if (nukeBorderDistance(pos, dir) <= 1 && Memory.nukeEvacuation?.[next] > Game.time) return next;
+    }
+}
+
+function reachableNukeExit(unit, room, previous) {
+    const preferred = [], fallback = [];
+    const exits = nukeExits(room);
+    for (const dir in exits) {
+        const shelter = Game.rooms[exits[dir]];
+        if (Memory.nukeEvacuation?.[exits[dir]] > Game.time || nukeEvacUntil(shelter) > Game.time) continue;
+        const choices = shelter?.controller?.owner && !shelter.controller.my ? fallback : preferred;
+        for (const pos of room.find(+dir) || []) {
+            if (previous && previous.x === pos.x && previous.y === pos.y) continue;
+            choices.push(pos);
+        }
+    }
+    const options = {maxRooms: 1, maxOps: 1800, ignoreCreeps: !previous};
+    const pos = (preferred.length && unit.pos.findClosestByPath(preferred, options))
+        || (fallback.length && unit.pos.findClosestByPath(fallback, options));
+    if (!pos) return null;
+    const dir = Object.keys(exits).find(d => nukeBorderDistance(pos, d) === 0);
+    return dir ? {x: pos.x, y: pos.y, dir: +dir, shelter: exits[dir]} : null;
+}
+
+function moveForNuke(unit, target, range, reusePath = 5) {
+    // Do not route through BetterMove's room/role hooks or W31's safe-zone
+    // fence. Only this emergency intent is authorized to bypass the fence.
+    unit._nukeEvacMoveAuthorized = true;
+    try {
+        if (typeof target === "number") return unit.move(target);
+        const moveTo = unit.powers ? unit.moveTo : (unit.originMoveTo || unit.moveTo);
+        return moveTo.call(unit, target, {range, maxRooms: 1, reusePath, ignoreCreeps: false});
+    } finally {
+        unit._nukeEvacMoveAuthorized = false;
+    }
+}
+
+function nukeShelterCanPark(room, pos) {
+    const terrain = room.getTerrain?.();
+    if (!terrain) return true;
+    const open = [];
+    const unitTypes = [LOOK_CREEPS, LOOK_POWER_CREEPS];
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        if (!dx && !dy) continue;
+        const x = pos.x + dx, y = pos.y + dy;
+        if (terrain.get(x, y) & TERRAIN_MASK_WALL) continue;
+        const structures = room.lookForAt?.(LOOK_STRUCTURES, x, y) || [];
+        if (structures.some(s => s.structureType === STRUCTURE_RAMPART
+            ? !s.my && !s.isPublic : OBSTACLE_OBJECT_TYPES.includes(s.structureType))) continue;
+        if (unitTypes.some(type => (room.lookForAt?.(type, x, y) || []).some(unit => {
+            const evac = unit.my && unit.memory?._nukeEvac;
+            return evac?.parked?.roomName === room.name && evac.parked.x === x && evac.parked.y === y
+                && Memory.nukeEvacuation?.[evac.origin] > Game.time;
+        }))) continue;
+        open.push([x, y]);
+    }
+    if (open.length < 3) return false;
+    // Neighbours must be able to get around the parked unit. Merely counting
+    // open tiles would still park at the mouth of a one-tile passage.
+    const connected = [open.pop()];
+    for (let i = 0; i < connected.length && open.length; i++) {
+        const [x, y] = connected[i];
+        for (let j = open.length - 1; j >= 0; j--) {
+            if (Math.max(Math.abs(x - open[j][0]), Math.abs(y - open[j][1])) <= 1)
+                connected.push(open.splice(j, 1)[0]);
+        }
+    }
+    return !open.length;
 }
 
 const SAFE_ZONE_ALERT_TICKS = 50;
@@ -194,6 +295,7 @@ function setPullProtection(creep, protect) {
 }
 
 function safeZoneForCreep(creep) {
+    if (creep && creep._nukeEvacMoveAuthorized) return null;
     if (!isCivilian(creep)) {
         setPullProtection(creep, false);
         return null;
@@ -461,9 +563,26 @@ let pro = {
     civilianSpawnPaused(room) {
         return pro.safeZoneActive(room) || pro.nukeEvacActive(room);
     },
-    /** 核弹即将落地（特殊房）：暂停补员，孵化中的爬落地前也救不回来。 */
+    /** Same room-wide window for everyone, including ordinary rooms and PC. */
     nukeEvacActive(room) {
-        return !!(specialDefense(room) && imminentNuke(room));
+        return nukeEvacUntil(room) > Game.time;
+    },
+    prepareNukeEvacuation(rooms) {
+        let active = Memory.nukeEvacuation;
+        const hadEvacuation = !!active;
+        for (const room of rooms) {
+            const until = nukeEvacUntil(room);
+            if (until > Game.time) {
+                if (!active) active = Memory.nukeEvacuation = {};
+                active[room.name] = until;
+            }
+        }
+        if (active) {
+            for (const name in active) if (active[name] <= Game.time) delete active[name];
+            if (!Object.keys(active).length) delete Memory.nukeEvacuation;
+        }
+        // Also walk the units once on expiry to clear the parking state.
+        return hadEvacuation || !!active;
     },
     /**
      * 核弹抢修进行中：有在途核弹、且 5x5 内至少一面 rampart 未达保护
@@ -488,24 +607,71 @@ let pro = {
         return false;
     },
     /**
-     * 核弹落地前撤离：特殊房里所有 creep（含守军）在最后 NUKE_EVAC_LEAD
-     * tick 走到最近的相邻房间等待；落地后核弹对象消失、自动恢复任务。
+     * Pauses the task stack rather than replacing it. Keep the source room
+     * in creep Memory so crossing or a global reset cannot end the hold.
      */
     nukeEvacTick(creep) {
-        let room = creep && creep.room;
-        if (!room || !room.name || !specialDefense(room)) return false;
-        if (!imminentNuke(room)) return false;
-        let exits = Game.map && Game.map.describeExits ? Game.map.describeExits(room.name) : null;
-        let bestRoom = null, bestRange = Infinity;
-        for (let dir in exits || {}) {
-            let tiles = typeof room.find === "function" ? room.find(Number(dir)) : [];
-            for (let tile of tiles || []) {
-                let range = creep.pos.getRangeTo(tile);
-                if (range < bestRange) { bestRange = range; bestRoom = exits[dir]; }
+        const room = creep?.room;
+        const pos = creep?.pos;
+        if (!room || !pos || creep.spawning || !creep.memory) return false;
+        const leaving = pro.nukeEvacActive(room);
+        let state = creep.memory._nukeEvac;
+        if (!leaving && state && !(Memory.nukeEvacuation?.[state.origin] > Game.time)) {
+            delete creep.memory._nukeEvac;
+            state = undefined;
+        }
+        const origin = leaving ? room.name : state?.origin || approachingNukedRoom(room, pos);
+        if (!origin) return false;
+        if (state?.origin !== origin) state = creep.memory._nukeEvac = {origin};
+        creep._nukeEvacHandled = Game.time;
+        // Formation/strategy code may have submitted an earlier move intent.
+        creep.cancelOrder?.("move");
+        if (creep.fatigue > 0) return true;
+        if (!leaving) {
+            const parked = state.parked;
+            if (parked?.roomName === room.name && parked.x === pos.x && parked.y === pos.y) return true;
+            if (Math.min(pos.x, 49 - pos.x, pos.y, 49 - pos.y) < 3) {
+                moveForNuke(creep, new RoomPosition(25, 25, room.name), NUKE_EVAC_PARK_RANGE);
+            } else if (nukeShelterCanPark(room, pos)) {
+                state.parked = {roomName: room.name, x: pos.x, y: pos.y};
+            } else {
+                const distance = Math.max(Math.abs(pos.x - 25), Math.abs(pos.y - 25));
+                const range = Math.max(0, Math.min(NUKE_EVAC_PARK_RANGE, distance - 1));
+                moveForNuke(creep, new RoomPosition(25, 25, room.name), range, 0);
+            }
+            return true;
+        }
+        const progressed = state.lastX !== pos.x || state.lastY !== pos.y;
+        if (progressed) {
+            state.lastX = pos.x;
+            state.lastY = pos.y;
+            state.lastProgress = Game.time;
+        }
+        let exit = state.exit;
+        if (exit && (Memory.nukeEvacuation?.[exit.shelter] > Game.time
+            || (!progressed && Game.time - state.lastProgress >= 6))) {
+            state.avoid = exit;
+            delete state.exit;
+            exit = null;
+        }
+        if (!exit && !(state.retry > Game.time)) {
+            exit = reachableNukeExit(creep, room, state.avoid)
+                || (state.avoid && reachableNukeExit(creep, room, null));
+            if (exit) {
+                state.exit = exit;
+                state.lastProgress = Game.time;
+            } else state.retry = Game.time + 3;
+            delete state.avoid;
+        }
+        if (exit) {
+            const code = pos.x === exit.x && pos.y === exit.y
+                ? moveForNuke(creep, exit.dir)
+                : moveForNuke(creep, new RoomPosition(exit.x, exit.y, room.name), 0);
+            if (code === blockedMoveCode()) {
+                state.avoid = exit;
+                delete state.exit;
             }
         }
-        if (!bestRoom) bestRoom = "W31N52";
-        creep.moveTo(new RoomPosition(25, 25, bestRoom), {range: 22, reusePath: 10});
         return true;
     },
     /**
@@ -514,6 +680,7 @@ let pro = {
      * 处于警戒时，除内部运营（carrier/worker）与防守/战斗队外一律不孵。
      */
     spawnAllowedDuringAlert(room, role) {
+        if (pro.nukeEvacActive(room)) return false;
         if (!specialDefense(room)) return true;
         if (!safeZoneAlertActive(room, room && room.name)) return true;
         return SAFE_ZONE_ALERT_SPAWN_ROLES.has(role);
@@ -786,7 +953,7 @@ let pro = {
         // 核弹在途（用户 2026-12-04）：落点 5x5 内的重要建筑（含 lab / factory）
         // 立即补 rampart 工地 —— 即便本房已有别的工地（常规镀金被 hasConSite
         // 挡住）。同格主体工地（如工厂）建完后，这里下一 tick 自动补上。
-        let nukes = room.find(FIND_NUKES);
+        let nukes = roomNukes(room);
         if (nukes.length) {
             for (let p of nukeBlastRampartPositions(room, nukes)) {
                 if (created) break;
@@ -1017,7 +1184,8 @@ if (!Creep.prototype._w31SafeZoneMoveWrapped) {
         Creep.prototype.pull = function (target) {
             let actorInfo = safeZoneForCreep(this);
             let targetInfo = target && safeZoneForCreep(target);
-            if (actorInfo || targetInfo) return typeof ERR_BUSY === "undefined" ? -4 : ERR_BUSY;
+            if (actorInfo || targetInfo || this._nukeEvacHandled === Game.time || target?._nukeEvacHandled === Game.time)
+                return typeof ERR_BUSY === "undefined" ? -4 : ERR_BUSY;
             return nativePull.call(this, target);
         };
     }

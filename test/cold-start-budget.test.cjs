@@ -28,11 +28,11 @@ function boot(shard, source = main) {
         ticksToLive: 100, memory: {}, execRegFun() {},
         execLastTask() { events.push("power"); searches++; },
     };
-    function game(age) {
+    function game(age, bucket = 8000 - age) {
         return {
             time: start + age, shard: { name: shard }, rooms: {room}, creeps: {creep},
             powerCreeps: {power}, flags: { autoBlueprint: {} }, gcl: {}, gpl: {},
-            cpu: { bucket: 8000 - age, limit: shard === "shard3" ? 20 : 250, getUsed: () => cpu },
+            cpu: { bucket, limit: shard === "shard3" ? 20 : 250, getUsed: () => cpu },
         };
     }
     class Creep {}
@@ -41,6 +41,8 @@ function boot(shard, source = main) {
         Game: game(0), Creep, RawMemory: {}, module: {exports:{}},
         _: { values: Object.values, keys: Object.keys },
         Logger: { info() {}, log() {} },
+        ROLE_PRIORITY: {carrier: 1, worker: -5},
+        ROLE_PRIORITY_ALLOWED: role => role !== "worker",
         HelperError: {
             catchError: fn => fn(), runEach: (list, fn) => list.forEach(fn), throwAllError() {},
         },
@@ -85,9 +87,9 @@ function boot(shard, source = main) {
     vm.runInContext(source, ctx);
     return {
         ctx, creep, memory, requested, says,
-        tick(age, cost = 17) {
+        tick(age, cost = 17, bucket) {
             events.length = 0;
-            ctx.Game = game(age);
+            ctx.Game = game(age, bucket);
             tickCpu = cost;
             ctx.module.exports.loop();
             return events.slice();
@@ -148,6 +150,32 @@ const eager = boot("shard3");
 eager.ctx.require("闲聊 v1.0");
 eager.ctx.require("闲聊语料自定义");
 assert.throws(() => assertFirstTick(eager), /must not load either corpus/);
+
+function assertEmergencyDispatch(source) {
+    const instance = boot("shard3", source);
+    instance.creep.memory.role = "worker";
+    const pc = instance.ctx.Game.powerCreeps.power;
+    let active = true;
+    let evacs = [];
+    instance.ctx.StationDefense = {
+        prepareNukeEvacuation: () => active,
+        nukeEvacTick(unit) {
+            evacs.push(unit);
+            unit._nukeEvacHandled = instance.ctx.Game.time;
+        },
+    };
+    for (const [age, bucket] of [[0, 8000], [1, 500], [2, 5]]) {
+        evacs = [];
+        const events = instance.tick(age, 17, bucket);
+        assert.deepEqual(evacs, [instance.creep, pc], "evacuation must run for worker and PC even in MIN_CPU/bucket<=40");
+        assert.ok(!events.includes("carrier") && !events.includes("power"), "ordinary tasks cannot override evac intents");
+    }
+    active = false;
+    const recovered = instance.tick(3, 17, 8000);
+    assert.ok(recovered.includes("carrier") && recovered.includes("power"), "normal tasks resume once evacuation clears");
+}
+assertEmergencyDispatch(main);
+assert.throws(() => assertEmergencyDispatch(main.replaceAll("evacuateNukeRooms(objects);", "")), /evacuation must run/);
 
 for (const shard of ["shard2", "shard3"]) {
     let refresh = 0, invalidations = 0;

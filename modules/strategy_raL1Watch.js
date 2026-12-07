@@ -158,7 +158,7 @@ function ensureScouts(cfg) {
             if (!natural) slot.cleanSince = null;
         }
         // Killed early: nextSpawnAt is still 1500t after spawn, so wait.
-        if (Game.time < (slot.nextSpawnAt || 0)) continue;
+        if (Game.time < (slot.nextSpawnAt || 0) || global.StationDefense?.nukeEvacActive?.(home)) continue;
         const spawn = home.spawn.find(item => !item.spawning);
         if (!spawn || !spawn.spawnCreep) continue;
         const name = "raL1Watch_" + Game.time + "_s" + i;

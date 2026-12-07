@@ -306,9 +306,6 @@ Creep.prototype.execLastTask = function () {
     }
     this._taskExecDepth = depth;
     try {
-        // 核弹落地前全员撤离（W31 等特殊房）：优先于一切任务。
-        if (depth === 1 && global.StationDefense
-            && StationDefense.nukeEvacTick && StationDefense.nukeEvacTick(this)) return this;
         // Special-defense rooms (shard2/W31N51): during an armed incursion,
         // keep civilian creeps inside the rampart core and let workers repair
         // the ramparts there instead of walking into the attackers.

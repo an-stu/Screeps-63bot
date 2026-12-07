@@ -612,7 +612,7 @@ function trySwap(creep, pos, bypassHostileCreeps, ignoreCreeps) {     // ERR_NOT
             if (c.my) {
                 // originMove bypasses Creep's public guard. Do not push a
                 // defended civilian before it runs its own task this tick.
-                if (c.memory.dontPullMe || lockedW31Civilian(c)) {
+                if (c._nukeEvacHandled === Game.time || c.memory.dontPullMe || lockedW31Civilian(c)) {
                     return ERR_INVALID_TARGET;
                 }
                 if (creepMoveCache[c.name] != Game.time && originMove.call(c, getDirection(pos, creep.pos)) == ERR_NO_BODYPART && creep.pull) {
