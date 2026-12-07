@@ -1,3 +1,22 @@
+## v0.78.576 — keeper 按 regen source 等级扩体型；塔先打落单 Invader
+
+- 用户 2026-12-07（E34S29）：power creep P12 用 PWR_REGEN_SOURCE 3 级强化本房
+  两个 source（每 15 tick 各 +150 = +10/tick），加自然再生 10/tick ⇒ 20/tick；
+  旧 keeper 6 WORK 只能挖 12/tick，再生能量在源里浪费。
+  - `getHarvesterBodyConfig`：`lastPowerTime` 在 3000 tick 内且等级 >0 时按
+    regen = 3000/300 + level×50/15 计算所需 WORK（每组 2 WORK = 4/tick），
+    组数上限 16（50 部件）。等级 3 → 10W/5M/3C；等级 5 → 14W/7M/4C；
+    低能量仍按付得起的组数缩，不引入新地板；过期标记不放大体型。
+  - keeper 接班本来就按 WORK 数判 undersized，现役 6W keeper 会被更大体型替换。
+- 用户 2026-12-07（E53S21）：塔一直集火两只互相奶的大 healer，无视落单的
+  2A/3RA 攻击手。`station_tower` 新增「先打落单的」：
+  - 3 格内没有敌对奶妈支援、且塔能破防的目标优先（威胁降序、残血优先）；
+  - 当前粘性目标本身在落单名单里时保持集火（不逐 tick 换目标）；
+  - 打不穿的奶妈、玩家 probe、W31N51 专属窗口等原逻辑不变。
+- 测试：keeper-shard-sizing 增 regen 3/5 级、过期、低能量四例；
+  tower-target-breakable 增 E53S21 落单优先级用例。176 个测试全绿。
+- 按新部署政策：本版只推 GitHub，不上传游戏。
+
 ## v0.78.575 — salvage 搬运改 1C1M 交替；部署策略改为只推 GitHub、批量上线
 
 - 用户 2026-12-07：NPC 小队 salvage 的搬运爬改用 **1C1M 交替**

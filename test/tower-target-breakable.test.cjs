@@ -245,6 +245,17 @@ Array.prototype.minBy = function (fn) {
         "塔单独打不穿，但联合火力能破奶时应跟随驻军同目标");
 }
 
+// ── 10. 用户 2026-12-07 E53S21：先打落单的，不要一直打互相奶的两个大 healer ──
+{
+    const fighter = hostile({ id: "lone-fighter", hits: 5000, hitsMax: 5000, attack: 2, ranged: 3, owner: "Invader", x: 24, y: 37 });
+    const healerA = hostile({ id: "healer-a", hits: 5000, hitsMax: 5000, heal: 25, owner: "Invader", x: 13, y: 29 });
+    const healerB = hostile({ id: "healer-b", hits: 5000, hitsMax: 5000, heal: 25, owner: "Invader", x: 14, y: 30 });
+    const attacked = runTower({ towers: 2, towerDamage: 600, hostiles: [healerA, healerB, fighter] });
+    assert.ok(attacked.length >= 1, "塔必须开火");
+    assert.ok(attacked.every(id => id === "lone-fighter"),
+        "落单攻击手优先（旧代码会一直打 healer-a/b）");
+}
+
 // ── 9. 0/3 能量时，W31N51 的 unbreakable squad focus 也不触发空转 attack 调用 ──
 {
     const hostiles = Array.from({length: 6}, (_, i) => hostile({

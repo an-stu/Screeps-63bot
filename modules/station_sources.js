@@ -2202,9 +2202,25 @@ let pro = {
                 : LARGE_HOME_KEEPER_GROUPS;
             maxGroups = Math.max(1, Math.min(16, maxGroups));
         }
+        // 用户 2026-12-07（E34S29）：source 被 PWR_REGEN_SOURCE 强化后，
+        // 自然再生 10/tick + 每级 50/15≈3.33/tick 的额外产出，6W（12/tick）
+        // 挖不过来。按当前加成等级把 WORK 补到能覆盖再生速率：
+        // 每组 2 WORK = HARVEST_POWER*2 = 4/tick。等级上限 16 组 = 50 部件。
+        const powerActive = !!(data && Number.isFinite(data.lastPowerTime)
+            && Game.time - data.lastPowerTime <= 3000 && (data.lastPowerLevel || 0) > 0);
+        let regenCarry = false;
+        if (powerActive) {
+            const regen = (data.energyCapacity || 3000) / SOURCE_REGEN_TICKS
+                + (data.lastPowerLevel || 0) * 50 / 15;
+            const need = Math.ceil(regen / (HARVEST_POWER * 2));
+            if (need > maxGroups) { maxGroups = need; regenCarry = true; }
+        }
+        maxGroups = Math.max(1, Math.min(16, maxGroups));
         const groupCost = BODYPART_COST[WORK] * 2 + BODYPART_COST[MOVE];
         const carryFor = groups => !isOutRoom && groups === LARGE_HOME_KEEPER_GROUPS
-            ? 8 : Math.min(2, Math.ceil(groups / 5));
+            ? 8
+            : regenCarry && groups >= 5 ? Math.min(8, Math.max(3, Math.ceil(groups / 2)))
+            : Math.min(2, Math.ceil(groups / 5));
         let num = 0;
         let carry = 0;
         for (let groups = 1; groups <= maxGroups; groups++) {

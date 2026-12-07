@@ -31,7 +31,7 @@ const constants = {
     FIND_DROPPED_RESOURCES: 107, FIND_TOMBSTONES: 108, FIND_DEPOSITS: 109,
     FIND_STRUCTURES: 110, FIND_CONSTRUCTION_SITES: 111, FIND_MINERALS: 112,
     RESOURCE_ENERGY: "energy", RESOURCE_OPS: "ops", RESOURCE_POWER: "power",
-    PWR_REGEN_SOURCE: 13,
+    PWR_REGEN_SOURCE: 13, HARVEST_POWER: 2,
     BODYPART_COST: {move: 50, work: 100, carry: 50, attack: 80, ranged_attack: 150,
         heal: 250, claim: 600, tough: 10},
 };
@@ -184,5 +184,28 @@ assert.equal(shard3Context.StationSources.skipKeeperHarvestForCpu(makeCpuCreep(6
     "a 6W keeper must not be throttled below the source's 13.33/tick regeneration rate");
 assert.equal(shard3Context.StationSources.skipKeeperHarvestForCpu(makeCpuCreep(26), energySource, station), true,
     "a large shard3 keeper may skip when its WORK rate exceeds regeneration");
+
+// 用户 2026-12-07（E34S29）：PWR_REGEN_SOURCE 强化后 keeper 体型按等级扩 WORK。
+// 等级 3：自然 10 + 50*3/15 = 20/tick ⇒ 需 5 组（10 WORK）；等级 5 ⇒ 7 组。
+{
+    const regen3 = bodyFor({shard: "shard2", saveCpu: true}, 12900, false, 8,
+        {lastPowerTime: 99999, lastPowerLevel: 3});
+    assert.deepEqual(counts(regen3), {work: 10, move: 5, carry: 3},
+        "regen level 3 needs 10 WORK (20/tick) with a fuller carry buffer");
+    assertBodyLimit(regen3, "regen level 3");
+    const regen5 = bodyFor({shard: "shard2", saveCpu: true}, 12900, false, 8,
+        {lastPowerTime: 99999, lastPowerLevel: 5});
+    assert.deepEqual(counts(regen5), {work: 14, move: 7, carry: 4},
+        "regen level 5 needs 14 WORK (28/tick)");
+    assertBodyLimit(regen5, "regen level 5");
+    const stale = bodyFor({shard: "shard2", saveCpu: true}, 12900, false, 8,
+        {lastPowerTime: 90000, lastPowerLevel: 3});
+    assert.deepEqual(counts(stale), {work: 6, move: 3, carry: 1},
+        "a stale regen mark (older than 3000 ticks) must not inflate the body");
+    const lowEnergy = bodyFor({shard: "shard2", saveCpu: true}, 800, false, 8,
+        {lastPowerTime: 99999, lastPowerLevel: 3});
+    assert.deepEqual(counts(lowEnergy), {work: 6, move: 3, carry: 1},
+        "affordability still caps the regen body: 800 energy buys three groups");
+}
 
 console.log("keeper shard sizing checks passed");
