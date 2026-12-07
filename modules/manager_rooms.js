@@ -86,7 +86,10 @@ const managerRooms = {
             HelperError.catchError(() => managerRooms.refreshRoom(room), room.name);
             managerRooms.bootstrapRefreshPending = false;
         }
-        if ((Game.time + roomHash) % MOVEMENT_CACHE_REFRESH_INTERVAL == 0 || needsBootstrapRefresh) {
+        // On shard3 the bootstrap refresh starts from an empty BetterMove heap.
+        // Do not drop paths already built by other phases of this first tick.
+        if ((!isSaveCpu || !needsBootstrapRefresh)
+            && ((Game.time + roomHash) % MOVEMENT_CACHE_REFRESH_INTERVAL == 0 || needsBootstrapRefresh)) {
             if (global.BetterMove) BetterMove.deletePathInRoom(room.name);
         }
 

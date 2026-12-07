@@ -127,6 +127,7 @@ const originFindClosestByPath = RoomPosition.prototype.findClosestByPath;
 // CPU 统计会在每次 moveTo 前后调用 Game.cpu.getUsed()。20 CPU 额度下默认关闭，
 // 仅在诊断时通过 BetterMove.setCpuStats(true) 临时启用。
 let enableCpuStats = false;
+let bootSearchCount = -1;   // counts actual searches only while main samples a cold tick
 let startTime;
 let endTime;
 let startCacheSearch;
@@ -514,6 +515,7 @@ function generateCostMatrix(room, pos) {
                 for (let direction in neighbors) {
                     if (!isAvoidedRoom(neighbors[direction])) {
                         let exits = room.find(+direction);
+                        if (bootSearchCount >= 0) bootSearchCount++;
                         if (PathFinder.search(pos, exits, { maxRooms: 1, roomCallback: () => noStructureCostMat }).incomplete) {    // 此路不通
                             avoidRooms[neighbors[direction]] = 1;
                             avoids.push(neighbors[direction]);
@@ -668,6 +670,7 @@ function checkTemporalAvoidExit(pos, room, costMat) {    // 用于记录因creep
         if (!isAvoidedRoom(neighbors[direction])) {
             for (let direction in neighbors) {
                 let exits = room.find(+direction);
+                if (bootSearchCount >= 0) bootSearchCount++;
                 if (PathFinder.search(pos, exits, {
                     maxRooms: 1,
                     roomCallback: () => costMat
@@ -790,6 +793,7 @@ function findTemporalPath(creep, toPos, ops) {
         PathFinderOpts.roomCallback = bypassRoomCallback;
     }
 
+    if (bootSearchCount >= 0) bootSearchCount++;
     let result = PathFinder.search(creep.pos, { pos: toPos, range: ops.range }, PathFinderOpts).path;
     if (result.length) {
         let creepCache = creepPathCache[creep.name];
@@ -887,6 +891,7 @@ function findPath(fromPos, toPos, ops) {
         PathFinderOpts.roomCallback = roomCallback;
     }
 
+    if (bootSearchCount >= 0) bootSearchCount++;
     return PathFinder.search(fromPos, { pos: toPos, range: ops.range }, PathFinderOpts);
 }
 
@@ -1500,6 +1505,14 @@ Creep.prototype.moveTo = wrapFn(config.changeMoveTo ? betterMoveTo : originMoveT
 
 // module.exports
 global.BetterMove = {
+    startBootSearchSample() {
+        bootSearchCount = 0;
+    },
+    finishBootSearchSample() {
+        const count = bootSearchCount;
+        bootSearchCount = -1;
+        return count;
+    },
     setCpuStats(bool) {
         enableCpuStats = !!bool;
         return OK;

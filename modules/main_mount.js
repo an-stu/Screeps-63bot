@@ -39,7 +39,7 @@ global.isCpuFeatureEnabled = name => {
 // the online cross-shard feature gate is temporarily disabled.
 global.LOCAL_SHARD_NAME = Game.shard.name
 global.RUNTIME_PROFILE = {
-    version: "0.78.578",
+    version: "0.78.579",
     uploadedModules: 81,
     restoredSnapshotModules: 69,
     intentionallyExcluded: []
@@ -137,8 +137,17 @@ require('strategy_raL6');
 require('strategy_raL1Watch');
 require('strategy_raL1Siege');
 
-// 闲聊（creep 气泡）。语料 = 模块顶部那一行 `global.Talk = [...]`，换语料只改那里。
-// 默认开；`Memory.cpuFeatures.chat = false` 可关。调用点在 main.js 的 exec() 尾巴上。
-require('闲聊 v1.0');
-// 语料（由 scripts/build-chat-corpus.cjs 从本地歌词包生成）：非空则优先于内置语料。
-require('闲聊语料自定义');
+// Keep the console entry points without evaluating either large corpus at
+// boot. An explicit console call still works with automatic chat switched off.
+function loadChat() {
+    if (global.TalkCustom === undefined) require('闲聊语料自定义');
+    require('闲聊 v1.0');
+}
+global.TalkAll = function lazyTalkAll() {
+    loadChat();
+    if (global.TalkAll !== lazyTalkAll) return global.TalkAll();
+};
+Creep.prototype.randomSay = function lazyRandomSay(chance) {
+    loadChat();
+    if (Creep.prototype.randomSay !== lazyRandomSay) return Creep.prototype.randomSay.call(this, chance);
+};

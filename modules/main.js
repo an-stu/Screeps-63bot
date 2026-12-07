@@ -1,8 +1,30 @@
+// Measure before main_mount touches Memory or evaluates any dependencies.
+// The engine work before the first getUsed() is reported separately.
+const coldBoot = Game.shard.name === "shard3" ? {
+    tick: Game.time, bucket: Game.cpu.bucket, beforeMain: Game.cpu.getUsed()
+} : null;
+if (coldBoot) {
+    void global.Memory; // trigger the first lazy Memory read in its own phase
+    coldBoot.memory = Game.cpu.getUsed() - coldBoot.beforeMain;
+}
 require("main_mount");
+if (coldBoot) coldBoot.mount = Game.cpu.getUsed() - coldBoot.beforeMain - coldBoot.memory;
 Logger.info("Core", "Script reload", "bucket", Game.cpu.bucket, "version", RUNTIME_PROFILE.version);
 
 const CPU_PROFILE_INTERVAL = 97;
 const OPTIONAL_CPU_OFFSETS = {marketAutoBuy:19, autoPlanner:7, visual:3};
+const COLD_CPU_TICKS = 50;
+let coldOptionalTick;
+function canRunColdOptional(minAge) {
+    if (!coldBoot) return true;
+    const age = Game.time - coldBoot.tick;
+    if (age >= COLD_CPU_TICKS) return true;
+    // At most one background job starts per warmup tick. Leave a small margin
+    // instead of starting an expensive job after the primary loop hit the cap.
+    if (age < minAge || coldOptionalTick === Game.time || Game.cpu.getUsed() >= Game.cpu.limit - 2) return false;
+    coldOptionalTick = Game.time;
+    return true;
+}
 /**
  * Power creep 每 tick 执行（0.78.184 取消节流）。
  *
@@ -187,25 +209,27 @@ let pro = {
 
         // These jobs do not keep creeps alive or defend a room. Spread them
         // over several ticks and make them independently switchable in Memory.
-        if (!MIN_CPU && global.StrategyMarket && isCpuFeatureEnabled("market") && HelperCpuUsed.shouldRun(10)) {
+        if (!MIN_CPU && global.StrategyMarket && isCpuFeatureEnabled("market") && HelperCpuUsed.shouldRun(10)
+            && canRunColdOptional(8)) {
             let batch = Math.floor(Game.time / 10) % 4;
             for(let index=batch;index<objects.rooms.length;index+=4){
                 HelperError.catchError(() => StrategyMarket.exec(objects.rooms[index]), objects.rooms[index].name);
             }
         }
         if (!MIN_CPU && global.StrategyMarket && isCpuFeatureEnabled("market")
-            && HelperCpuUsed.shouldRun(100, OPTIONAL_CPU_OFFSETS.marketAutoBuy))
+            && HelperCpuUsed.shouldRun(100, OPTIONAL_CPU_OFFSETS.marketAutoBuy) && canRunColdOptional(32))
             HelperError.catchError(() => StrategyMarket.autoBuy());
         // Migrate existing roads independently of the optional full planner.
         // At most one room per slot, only with spare CPU; never replan buildings.
         const workTileInterval = Game.cpu.bucket <= 6000 ? 13 : 5;
         if (!MIN_CPU && global.ManagerAutoPlanner && (!taskDispatchThrottle || Game.time % workTileInterval === 4)
-            && (!isSaveCpu || Game.cpu.bucket > 3000) && Game.cpu.getUsed() < Game.cpu.limit)
+            && (!isSaveCpu || Game.cpu.bucket > 3000) && Game.cpu.getUsed() < Game.cpu.limit && canRunColdOptional(16))
             HelperError.catchError(() => ManagerAutoPlanner.updateWorkTileRoads(objects.rooms), "workTileRoads");
         if (!MIN_CPU && global.ManagerAutoPlanner && isCpuFeatureEnabled("autoPlanner")
             && (Game.flags.autoBlueprint || Game.flags.saveBlueprint)
             && (!isSaveCpu || Game.cpu.bucket >= 6000)
-            && (!taskDispatchThrottle || HelperCpuUsed.shouldRun(25, OPTIONAL_CPU_OFFSETS.autoPlanner)))
+            && (!taskDispatchThrottle || HelperCpuUsed.shouldRun(25, OPTIONAL_CPU_OFFSETS.autoPlanner))
+            && canRunColdOptional(24))
             HelperError.catchError(() => {
                 let plannerStart = Game.cpu.getUsed();
                 ManagerAutoPlanner.exec();
@@ -229,10 +253,11 @@ let pro = {
         // 每只正在唱的爬每 tick 推进一页（10 字），长句自然分成好几句。
         // 看它有没有真的在跑：控制台读 `__chatAll`（调用次数）/`__chatSays`（说出句数）。
         if (!MIN_CPU && global.TalkAll && isCpuFeatureEnabled("chat")
-            && (!isSaveCpu || Game.cpu.bucket >= 5000))
+            && (!isSaveCpu || Game.cpu.bucket >= 5000) && canRunColdOptional(36))
             HelperError.catchError(() => TalkAll());
         if (!MIN_CPU && global.HelperVisual && isCpuFeatureEnabled("visual")
-            && (!taskDispatchThrottle || HelperCpuUsed.shouldRun(10, OPTIONAL_CPU_OFFSETS.visual)))
+            && (!taskDispatchThrottle || HelperCpuUsed.shouldRun(10, OPTIONAL_CPU_OFFSETS.visual))
+            && canRunColdOptional(4))
             HelperError.catchError(() => HelperVisual.exec());
         if (cpuProfile) cpuProfile.optional = Game.cpu.getUsed() - phaseStart;
     },
@@ -367,7 +392,7 @@ let updateCodeHealth = function () {
         fullSourceContainers: fullConts,
         totalSourceContainers: totalConts,
         missingTaskHandlers: missingTaskHandlers,
-        phases: Game._coreCpuProfile || Memory.codeHealth.phases || {},
+        phases: Game._coreCpuProfile || previousHealth.phases || {},
     });
     // 一次性清掉历史遗留的两份重复副本，避免老内存继续占体积
     delete Memory.codeHealth.cpuLongTerm;
@@ -458,3 +483,52 @@ let main = function () {
 
 global.main = pro;
 module.exports.loop = main;
+
+if (coldBoot) {
+    const bootCpu = {
+        version: RUNTIME_PROFILE.version, startTick: coldBoot.tick, window: COLD_CPU_TICKS,
+        beforeMain: coldBoot.beforeMain, memory: coldBoot.memory, mount: coldBoot.mount,
+        bucketStart: coldBoot.bucket, samples: 0, total: 0, max: 0, betterMoveSearches: 0
+    };
+    function publishBootCpu(complete) {
+        const health = Memory.codeHealth = Memory.codeHealth || {};
+        health.coldBoot = {
+            ...bootCpu, average: bootCpu.samples ? bootCpu.total / bootCpu.samples : null, complete,
+            bucketLast: Game.cpu.bucket, bucketTick: Game.time, bucketDelta: Game.cpu.bucket - bootCpu.bucketStart
+        };
+    }
+    module.exports.loop = function coldLoop() {
+        const age = Game.time - coldBoot.tick;
+        if (age >= COLD_CPU_TICKS) {
+            // The following tick's balance includes the final sampled tick.
+            module.exports.loop = main;
+            try {
+                return main();
+            } finally {
+                publishBootCpu(bootCpu.samples === COLD_CPU_TICKS);
+            }
+        }
+        global.BetterMove?.startBootSearchSample?.();
+        try {
+            return main();
+        } finally {
+            const used = Game.cpu.getUsed();
+            const searches = global.BetterMove?.finishBootSearchSample?.() ?? 0;
+            if (age === 0) bootCpu.firstTickCpu = used;
+            if (used > bootCpu.max) {
+                bootCpu.max = used;
+                bootCpu.peakTick = Game.time;
+                bootCpu.peakTickBetterMoveSearches = searches;
+            }
+            bootCpu.total += used;
+            bootCpu.betterMoveSearches += searches;
+            bootCpu.samples++;
+            bootCpu.lastTick = Game.time;
+            // A bucket reading is the balance at the beginning of this tick.
+            // Publish early and then periodically in case of another reset.
+            if (bootCpu.samples === 1 || age % 10 === 9 || age === COLD_CPU_TICKS - 1) {
+                publishBootCpu(false);
+            }
+        }
+    };
+}
