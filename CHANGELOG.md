@@ -1,3 +1,22 @@
+## v0.78.578 — 外矿驻守彻底稳定：不再自占横跳/死角/战后离开
+
+- 用户 2026-12-07（`shard2_78620502_1` 驻守一直在移动；打掉 invader 后爬
+  仍离开房间、恢复左右横跳）：
+  - `station_sources.parkOuterDefender`：`pos.lookFor(LOOK_CREEPS)` 会把驻守
+    爬**自己**算进去 —— 旧逻辑永远认为脚下被占，每 tick 重挑相邻格，实测在
+    E32S29 (9,2)/(9,3) 来回横跳。现在排除自己；并要求驻守点至少有一个可走
+    邻格（拒绝「走不出去」的死角），附近找不到合格位置时返回 false 由调用方回收。
+  - `strategy_outerInvaderDefense.run`：战斗结束（op 已结束 / 成员丢失 /
+    until 过期 / plan 缺失）时，在矿房外的 defenser 不再直接回家回收 ——
+    只要记忆里的矿房已清（零 Invader、非 mixed/unknown）就走回矿房驻守；
+    矿房仍有危险才撤退/回收。
+  - 胜利驻守分支改为**原地治疗**（自愈 / 3 格内友军 rangedHeal），不再调用
+    会追着伤员走的 healOuterAfterInvader，保证找到位置后停住直到新 Invader。
+- 测试：outer-defense 增加「脚下只有自己不得判被占」「死角不得驻守」；
+  outer-invader-operation 增加「战后在矿房外必须走回驻守、不得回收」。
+  176 个测试全绿。
+- 按部署政策：本版只推 GitHub，不上传游戏。
+
 ## v0.78.577 — shard2 deposit 采集上限 100；超限即时撤旗清任务
 
 - 用户 2026-12-07：shard2 的 deposit 最大 lastCooldown 改为 **100**，达到 100

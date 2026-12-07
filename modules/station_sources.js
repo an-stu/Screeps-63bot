@@ -6628,13 +6628,26 @@ let pro = {
         if (!creep || !creep.pos) return true;
         const pos = creep.pos;
         const inner = p => p.x >= 2 && p.x <= 47 && p.y >= 2 && p.y <= 47;
-        const blocked = p => {
+        // 用户 2026-12-07：lookFor(LOOK_CREEPS) 会把自己也算进去 —— 旧写法永远
+        // 认为脚下「被占」，每 tick 重新挑相邻格，驻守爬在 (9,2)/(9,3) 左右横跳。
+        const blocked = (p, self) => {
             if (typeof p.lookFor !== "function") return false;
             if ((p.lookFor(LOOK_STRUCTURES) || []).some(s => s.structureType === STRUCTURE_ROAD
                 || s.structureType === STRUCTURE_CONTAINER)) return true;
-            return (p.lookFor(LOOK_CREEPS) || []).length > 0;
+            return (p.lookFor(LOOK_CREEPS) || []).some(c => c !== self);
         };
-        if (inner(pos) && !blocked(pos)) return true;
+        // 驻守点不能是「走不出去」的死角：至少有一个可走邻格。
+        const open = p => {
+            for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+                if (!dx && !dy) continue;
+                const x = p.x + dx, y = p.y + dy;
+                if (x < 0 || x > 49 || y < 0 || y > 49) continue;
+                const q = new RoomPosition(x, y, p.roomName);
+                if (typeof q.walkable !== "function" || q.walkable()) return true;
+            }
+            return false;
+        };
+        if (inner(pos) && !blocked(pos, creep) && open(pos)) return true;
         for (let r = 1; r <= 3; r++) {
             let best;
             for (let dx = -r; dx <= r && !best; dx++) for (let dy = -r; dy <= r; dy++) {
@@ -6643,7 +6656,7 @@ let pro = {
                 if (x < 2 || x > 47 || y < 2 || y > 47) continue;
                 const tile = new RoomPosition(x, y, pos.roomName);
                 if (typeof tile.walkable === "function" && !tile.walkable()) continue;
-                if (blocked(tile)) continue;
+                if (blocked(tile, creep) || !open(tile)) continue;
                 best = tile;
                 break;
             }

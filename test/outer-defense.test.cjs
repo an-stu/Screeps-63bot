@@ -1526,6 +1526,30 @@ console.log("outer defense adjacent combat: stay put and attack");
     assert.equal(S.parkOuterDefender(mk(6, 25, roadAt)), true);
     assert.equal(calls.length, 1, "道路格必须让开");
 
+    // 脚下只有自己时不能被判成「被占」（用户 2026-12-07：会左右横跳）。
+    calls.length = 0;
+    let selfRef;
+    const selfOccupied = {
+        name: "shard2_1_1",
+        pos: Object.assign(makePos(6, 25, "E53S22"), {
+            lookFor(type) { return type === "creeps" ? [selfRef] : []; },
+        }),
+        moveTo(target, opts) { calls.push([target, opts]); return 0; },
+    };
+    selfRef = selfOccupied;
+    assert.equal(S.parkOuterDefender(selfOccupied), true);
+    assert.equal(calls.length, 0, "脚下只有自己时必须原地驻守，不得每 tick 挑相邻格来回横跳");
+
+    // 走不出去的死角/四周不可走：不驻守，返回 false 让调用方回收。
+    const ctxDead = loadStation({STRUCTURE_ROAD: "road", STRUCTURE_CONTAINER: "container",
+        LOOK_CREEPS: "creeps",
+        RoomPosition: function (x, y, roomName) {
+            return Object.assign(makePos(x, y, roomName), {walkable: () => false, lookFor: () => []});
+        }});
+    assert.equal(ctxDead.StationSources.parkOuterDefender({
+        name: "dead", pos: makePos(25, 25, "E53S22"), moveTo() { return 0; },
+    }), false, "无路可走的死角不得驻守");
+
     // 半径 3 内全是道路（没有可站的内圈格）：返回 false，让调用方回收。
     const allRoad = type => (type === "structures" ? [{structureType: "road"}] : []);
     const ctx2 = loadStation({STRUCTURE_ROAD: "road", STRUCTURE_CONTAINER: "container",

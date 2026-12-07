@@ -391,11 +391,46 @@ function engageOrGarrison(creep, task) {
     if (creep.hits < creep.hitsMax) creep.heal(creep);
     return true;
 }
+/**
+ * 用户 2026-12-07：驻守要停住 —— 只做原地治疗（自愈 / 3 格内最重的友军），
+ * 不再为伤员移动（旧的 healOuterAfterInvader 会追着伤员走，驻守位置漂移）。
+ */
+function healInPlace(creep) {
+    if (!creep || typeof creep.getActiveBodyparts !== "function") return;
+    if (!creep.getActiveBodyparts(HEAL)) return;
+    if (creep.hits < creep.hitsMax) { creep.heal(creep); return; }
+    if (typeof FIND_MY_CREEPS === "undefined" || !creep.pos
+        || typeof creep.pos.findInRange !== "function") return;
+    const hurt = creep.pos.findInRange(FIND_MY_CREEPS, 3, {
+        filter: e => e !== creep && e.hits < e.hitsMax,
+    }).sort((a, b) => a.hits / a.hitsMax - b.hits / b.hitsMax)[0];
+    if (!hurt) return;
+    if (creep.pos.isNearTo(hurt)) creep.heal(hurt);
+    else if (typeof creep.rangedHeal === "function") creep.rangedHeal(hurt);
+}
+
 function tryGarrison(creep, task) {
     if (!creep || !creep.room || !task || creep.room.name !== task.roomName) return false;
     if (liveInvaderDanger(creep.room)) return false;
     if (!garrison(creep)) recycle(creep, task, false);
     return true;
+}
+
+/**
+ * 用户 2026-12-07：战斗结束后（operation 已结束/目标消失）不要在矿房外
+ * 直接回家 —— 只要记忆里的矿房已清（零 Invader、非 mixed/unknown），就
+ * 走回矿房驻守；矿房仍有危险时才按原逻辑撤退/回收。
+ */
+function backToGarrisonOrRecycle(creep, task) {
+    if (creep.room.name === task.roomName) {
+        if (tryGarrison(creep, task)) return;
+        return recycle(creep, task, true);
+    }
+    const intel = Memory.rooms[task.roomName]?.outerInvaderIntel;
+    const clear = intel && Array.isArray(intel.units) && intel.units.length === 0
+        && !intel.unknown && !intel.mixed;
+    if (clear) return moveRoom(creep, task.roomName);
+    return recycle(creep, task, true);
 }
 
 function nearbyTiles(creep, peer) {
@@ -662,8 +697,7 @@ function run(creep,task) {
         return;
     }
     if (!op || op.id !== order.id) {
-        if (tryGarrison(creep,task)) return;
-        return recycle(creep,task,true);
+        return backToGarrisonOrRecycle(creep,task);
     }
     if (hasUnclearedGroup(intel, atMine) && !(testedGroupPlan(op.choice?.plan, intel)
         && (testedGroup(intel) || liveGroupStillCovered(op,intel)))) {
@@ -671,26 +705,25 @@ function run(creep,task) {
         return recycle(creep,task,true);
     }
     if (atMine && (!intel || !intel.unknown && !intel.mixed && intel.units.length === 0)) {
-        if (StationSources.healOuterAfterInvader(creep)) return;
         // 用户 2026-12-04：胜利后原地驻守，不回收、不离开房间；
-        // 2026-12-06 补充：驻守必须找得到不堵路的站位，找不到就回收。
+        // 2026-12-06 补充：驻守必须找得到不堵路的站位，找不到就回收；
+        // 2026-12-07 补充：只原地治疗，不追伤员（追人会一直移动）。
+        healInPlace(creep);
         if (!garrison(creep)) recycle(creep, task, false);
         return;
     }
     if (op.result) {
         if(atMine && (op.result==="melee-reached"||op.result==="no-safe-kite") && op.choice?.plan?.kind==="ranged"
             && op.choice.plan.allowContact===false) return retreatNoContact(creep,task,op);
-        if (tryGarrison(creep,task)) return;
-        return recycle(creep,task,true);
+        return backToGarrisonOrRecycle(creep,task);
     }
     const until = refreshDeadline(op, intel);
     if (until === null || Game.time >= until) {
         finish(op,intel?.mixed ? "mixed-threat" : until === null ? "intel-unavailable" : "intel-expired");
-        if (tryGarrison(creep,task)) return;
-        return recycle(creep,task,true);
+        return backToGarrisonOrRecycle(creep,task);
     }
     const plan = op.choice?.plan;
-    if (!plan) return recycle(creep,task,true);
+    if (!plan) return backToGarrisonOrRecycle(creep,task);
     if (atMine && op.choice.rated && intel.units.some(u => u && op.choice.rated.some(r =>
         r.id === u.id && (u.attack > r.attack || u.ranged > r.ranged || u.heal > r.heal
             || u.boosts.some(boost => !r.boosts.includes(boost)))))) {
@@ -701,8 +734,7 @@ function run(creep,task) {
     if (mates.some(c => !c)) {
         if (op.lastSpawn === Game.time) return;
         finish(op,"member-lost");
-        if (tryGarrison(creep,task)) return;
-        return recycle(creep,task,true);
+        return backToGarrisonOrRecycle(creep,task);
     }
     if (mates.length < order.size || mates.some(c => c.spawning)) return;
     if (!atMine) return approach(creep,task,mates);

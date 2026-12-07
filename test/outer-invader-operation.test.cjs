@@ -1264,6 +1264,33 @@ function runScout(ctx, creep, task) {
 }
 
 
+// 用户 2026-12-07：战斗结束后（op 已结束）如果爬在矿房外，必须走回矿房
+// 驻守，不许直接回家回收；矿房记忆已清时才回。
+{
+    const fit = singleMeleeDispatchWorld(1350);
+    const spawned = fit.ctx.OuterInvaderDefense.dispatch(fit.roomName, fit.home, fit.room, fit.makeTasks);
+    assert.ok(spawned && spawned.name, "dispatch spawns the melee counter");
+    const creep = fit.ctx.Game.creeps[spawned.name];
+    creep.spawning = false;
+    const task = makeDefenseTask(fit.world.spawnCalls[0]);
+    // 目标房已清：observe 记录 units=0，再把 op 标成已结束
+    fit.room.setHostiles([]);
+    delete fit.ctx.Game._outerInvaderDefenseIntel;
+    fit.ctx.OuterInvaderDefense.observe(fit.room);
+    fit.ctx.Memory.rooms[fit.roomName].outerInvaderOperation.result = "intel-expired";
+    // 爬到相邻房（模拟战斗中撤出）
+    creep.room = makeRoom("W1W1");
+    creep.pos = makePos(10, 10, "W1W1");
+    const before = creep.calls.length;
+    fit.ctx.OuterInvaderDefense.run(creep, task);
+    const calls = creep.calls.slice(before);
+    assert.ok(!calls.some(c => c[0] === "popTask" || c[0] === "addTask"),
+        "清场后不得回收/换任务：" + JSON.stringify(calls));
+    const move = calls.find(c => c[0] === "moveTo");
+    assert.ok(move && move[1] === 25 && move[2] === 25,
+        "必须走回矿房中心驻守（moveRoom）：" + JSON.stringify(calls));
+}
+
 // 用户 2026-12-04：所有 defenser 打完（房间内无危险 Invader）后在矿房
 // 原地驻守 —— 不 recycle、不离开房间；op 删掉也一样，直到自然老死。
 {
