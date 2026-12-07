@@ -269,10 +269,11 @@ test("tested fighter+healer pair covers the live E42S29 composition", () => {
     assert.equal(rhBody[0], "tough", "TOUGH 必须放最前面（先吸收伤害/强化减伤从头部生效）");
     assert.equal(rhBody.find(p => p !== "tough"), "ranged_attack", "战斗部件里 RA 必须紧跟 TOUGH");
     assert.equal(rhBody[rhBody.length - 1], "heal", "HEAL 必须在身体最后面");
-    assert.equal(rhBody.filter(p => p === "tough").length, 5, "填充件最优解：5 对 TOUGH+MOVE");
-    assert.equal(rhBody.filter(p => p === "move").length, 13, "MOVE ≥ 非 MOVE/非 CARRY 重量（TOUGH5+RA4+HEAL4=13）");
-    assert.equal(plan.cost(rh.bodies[0]), 2300, "费用 2300（RCL6 容量 2300 内可出）");
-    assert.equal(rhBody.length, 26, "26 部件 = 2600 血（比 CARRY 版同价多 400 血）");
+    assert.equal(rhBody.filter(p => p === "tough").length, 3,
+        "3 对 TOUGH+MOVE：与 CARRY 版同为 22 部件/66 spawn tick，清场不变、血量更高");
+    assert.equal(rhBody.filter(p => p === "move").length, 11, "MOVE ≥ 非 MOVE/非 CARRY 重量（TOUGH3+RA4+HEAL4=11）");
+    assert.equal(plan.cost(rh.bodies[0]), 2180, "费用 2180（RCL6 容量内可出，比 CARRY 版省 120）");
+    assert.equal(rhBody.length, 22, "22 部件 = 2200 血，孵化时间不因 TOUGH 增加");
 
     // ranged-plus-healer：无强化纯远程 + 纯奶
     assert.equal(plan.isTestedRangedHealerPair([ranged, healer]), true);
@@ -426,10 +427,10 @@ test("chooses the documented minimum knockback body tiers", () => {
         },
         {
             name: "3RA plus 1A+1RA",
-            // 用户 2026-12-07：填充件最优解 = 1TOUGH+1MOVE 成对（60E/200血），
-            // 2300 预算 ⇒ 5 对 + 4RA + 8+5 MOVE + 4HEAL，2600 血。
+            // 用户 2026-12-07：3 对 TOUGH+MOVE 是孵化时间不增加的最优解
+            //（22 部件/66 tick，2180 能量，2200 血）；105 局/组胜率 105/105。
             units: [p("ranged-a", {ranged: 3}), p("mixed-b", {attack: 1, ranged: 1})], capacity: 2300,
-            expected: {kind: "ranged", bodies: [{tough: 5, heal: 4, move: 13, ranged_attack: 4}], costs: [2300]},
+            expected: {kind: "ranged", bodies: [{tough: 3, heal: 4, move: 11, ranged_attack: 4}], costs: [2180]},
         },
         {
             name: "double 3RA",

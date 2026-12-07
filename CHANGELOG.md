@@ -1,3 +1,26 @@
+## v0.78.586 — 全防守体型 TOUGH 填充对比：仅 ranged-plus-hybrid 取 3 对（4,200 场引擎模拟）
+
+- 用户 2026-12-07：其他体型也加 TOUGH 对做对比；考虑战斗速度和孵化时间，
+  选最好的一批结果，每组至少 100 次模拟。
+- 方法：`sim/audit/body-tough-matrix.mjs` + `body-tough-fixture.js`，直接跑真实
+  引擎战斗（移动/疲劳/伤害/治疗/强化/部件损毁）；防守 AI 对齐
+  `OuterInvaderDefense.fightSingle`（近战贴身后只攻击不奶；远程自愈+RA+后撤），
+  敌方按官方 Invader 直走一步并治疗最残友军。40 个体型 × 3 地形 × 35 随机
+  站位 = **每组 105 局、共 4,200 场**；孵化时间按 3 tick/部件另算。
+- 结论：
+  - 每对 TOUGH+MOVE 只增加 2 部件 = **+6 tick 孵化**，所有家族清场 p95 基本不变；
+    TOUGH 只买到血量余量（例如 melee-plus-healer 最低剩余 91.5%→94.4%→96.0%
+    对应 T5/T8/T11，但 p95 总时间 124→147→165）。
+  - 10 个家族里 9 个的**生产体型就是总时间最优**，不加 TOUGH。
+  - ranged-plus-hybrid：**3T+4RA+11M+4H**（2,180E / 22 部件 / 66 tick）
+    105/105 全胜、最低剩余 82.7%、p95 总时间 128；原 5 对方案 26 部件/78 tick、
+    最低 85.7%、总时间 139 —— 多 12 tick 只换 3% 余量，清场不变，故改为 3 对。
+  - 填充件放尾部（RA 前、CARRY 后）同 22 部件仅 76/105：填充件必须放最前吸伤。
+  - melee+healer 的 ATTACK 前置虽快 7 tick，但保守持续对拼边界差 20 血失败，
+    生产保持 MOVE 前置。
+- 仅推 GitHub（按部署政策不传游戏）；177 个测试全绿。详见
+  `sim/audit/body-tough-results.md`。
+
 ## v0.78.585 — ranged-plus-hybrid 填充件改 1TOUGH+1MOVE（血量/能量最优）
 
 - 用户 2026-12-07：比较 CARRY 填充与 1Tough1Move 配置，求最优解。

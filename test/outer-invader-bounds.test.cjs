@@ -42,12 +42,14 @@ test("E53S22 close-contact bound rejects the experimental 1250 solo and accepts 
     const enemies = [{[A]:1,[R]:1,work:1},{[R]:3}];
     const old = [...Array(3).fill(C),...Array(3).fill(H),...Array(4).fill(M),R];
     assert.equal(fight(old,enemies,{close:true}).won,false);
-    // 用户 2026-12-07：空载 CARRY 不计重量 ⇒ M8 即平地满速，费用 2300。
+    // 用户 2026-12-07：3 对 TOUGH+MOVE = 22 部件/66 spawn tick，2180 能量；
+    // 与 CARRY 版孵化时间相同且 105 局/组全胜，故 2179 以下才回退双人组。
     const validated = plan(enemies,2300);
     assert.equal(validated.kind,"ranged");
-    assert.equal(ctx.OuterInvaderPlan.cost(validated.bodies[0]),2300);
+    assert.equal(ctx.OuterInvaderPlan.cost(validated.bodies[0]),2180);
     assert.ok(ctx.OuterInvaderPlan.plainSpeed(validated.bodies[0]));
-    assert.equal(plan(enemies,2299).kind,"pair","below 2300 still falls back to the pair plan");
+    assert.equal(plan(enemies,2180).kind,"ranged","the 3-pair body still fits exactly at 2,180");
+    assert.equal(plan(enemies,2179).kind,"pair","below 2,180 falls back to the pair plan");
     assert.equal(fight(validated.bodies[0],enemies,{close:true}).won,true);
 });
 

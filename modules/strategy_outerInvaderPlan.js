@@ -555,6 +555,8 @@ function oipTwoCandidate(profiles, capacity) {
     for (const [melee, healer] of [[left, right], [right, left]]) {
         if (melee.a >= 1 && melee.a <= 3 && melee.r <= 1 && melee.h === 0 &&
             oipPureHealer(healer)) {
+            // 105 局/组实测 ATTACK 前置可快 7 tick，但保守“持续对拼”边界
+            //（无自愈、敌人不掉输出）会以 -20 血失败；MOVE 前置更稳，不改。
             return oipPlan("melee-plus-healer", "melee", [
                 [OIP_PART.MOVE, 11], [OIP_PART.ATTACK, 10], [OIP_PART.HEAL, 1]
             ], "attack", true);
@@ -563,16 +565,19 @@ function oipTwoCandidate(profiles, capacity) {
 
     for (const [ranged, hybrid] of [[left, right], [right, left]]) {
         if (oipPureRanged(ranged) && hybrid.a === 1 && hybrid.r === 1 && hybrid.h === 0) {
-            // 用户 2026-12-07：填充件的最优解是 1 TOUGH + 1 MOVE 成对，而不是 CARRY。
+            // 用户 2026-12-07：填充件最优解是 1 TOUGH + 1 MOVE 成对，而不是 CARRY。
             // 官方重量：TOUGH 计入移动重量、CARRY 空载不计；为保持 MOVE=重量
             //（平地 1 格/tick），每加 1 TOUGH 必须加 1 MOVE。收益：
             //   每对 60 能量 = 200 血（TOUGH 与 MOVE 各 100），即 0.30 能量/血；
-            //   CARRY 50 能量/100 血 = 0.50 能量/血。同预算下 T+M 的血量多 67%。
-            // 2300 预算（RCL6 容量）：5 对 ⇒ 5T+13M+4RA+4H，2600 血（CARRY 版 2200）。
-            // 引擎实测：平地 40 格 40 tick（满速）；1~3 只 Invader 全胜且几乎满血。
-            // TOUGH 必须放最前（先吸收伤害，强化时减伤折算也从头部生效），HEAL 最后。
+            //   CARRY 50 能量/100 血 = 0.50 能量/血。
+            // 引擎 105 局/组（3 地形 × 35 随机站位）对 Light ranger+hybrid：
+            //   3 对 ⇒ 22 部件/66 spawn tick，与 CARRY 版同孵化时间，胜率 105/105，
+            //   最低剩余 82.7%；5 对 ⇒ 26 部件/78 tick，只是把最低剩余抬到 85.7%，
+            //   清场 tick 不变。故取**孵化时间不增加的 3 对**（2180 能量、2200 血）。
+            // TOUGH 必须放最前（先吸收伤害），HEAL 最后；填充件不能放尾部
+            //（同血量的 CARRY 尾置版对同一组合只剩 76/105）。
             return oipPlan("ranged-plus-hybrid", "ranged", [
-                [OIP_PART.TOUGH, 5], [OIP_PART.RANGED_ATTACK, 4], [OIP_PART.MOVE, 13],
+                [OIP_PART.TOUGH, 3], [OIP_PART.RANGED_ATTACK, 4], [OIP_PART.MOVE, 11],
                 [OIP_PART.HEAL, 4]
             ], "ranged", true);
         }
