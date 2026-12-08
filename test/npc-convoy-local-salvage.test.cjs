@@ -30,6 +30,8 @@ const strip = s => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "")
     assert.ok(/getFlagsByPrefix\("npcConvoy"\)/.test(code), "支持 npcConvoy_<home>_<room> 插旗任务");
     assert.ok(/StationObserver\.requestRoom\(w\.room, w\.home, true\)/.test(code),
         "无视野时必须请求 observer 扫描");
+    assert.ok(/npcConvoyLocalScan/.test(code) && /RECHECK_INTERVAL/.test(code),
+        "observer 扫描必须按 RECHECK_INTERVAL 轮询，不能每 tick 请求");
     assert.ok(!/due = !intel \|\|/.test(code), "不得在无视野时凭旧 op 盲派");
     // 只认系统 cargo 的 XGH2O：真实 intel 与墓碑都必须过这个筛子。
     assert.ok(/RESOURCE_XGH2O/.test(code), "本地 salvage 只收 XGH2O");
@@ -44,6 +46,12 @@ const strip = s => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "")
         "旧 energy 误任务必须在执行端回主房");
     assert.ok(/task\.cargo\.every\(isSystemCargoName\)/.test(code),
         "执行端只接受系统 cargo 任务");
+    assert.ok(/createFlag\(name\)/.test(code) && /auto: true/.test(code),
+        "看到系统车队后才自动插旗，并标记 auto");
+    assert.ok(/localHaulerCount\(amount\)/.test(code), "按 XGH2O 总量计算搬运数量");
+    assert.ok(/localCapacityBoost/.test(code) && /BOOST_RES\["capacity"\]/.test(code),
+        "容量不足时按 deposit 同口径评估 KH 强化");
+    assert.ok(/haulerBody\(LOCAL_HAULER_PAIRS\)/.test(code), "NPC 搬运体型统一 1C1M×25");
     // pillage 不再承担车队回收
     const pillage = fs.readFileSync(path.join(__dirname, "../modules/strategy_pillage.js"), "utf8");
     assert.ok(!/holdUntil/.test(pillage), "pillage 不得再挂车队等待逻辑（已还原）");

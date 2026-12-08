@@ -1,3 +1,21 @@
+## v0.78.588 — NPC 车队按 deposit/powerbank 模式自动插旗 + 容量/强化计算
+
+- 用户 2026-12-08：对照 deposit/powerbank，有 NPC 小队才插旗；ob 看到一次
+  记录情报后派指定任务；计算搬运容量和是否强化。没有车队时不得预插旗。
+- NPC 车队本地任务改为：
+  - observer 扫描到系统车队（owner `Screeps`，`creep<24hex>_<n>`，XGH2O）后
+    **自动在目标房创建 `npcConvoy_<home>_<room>` 旗**，旗 memory 保存
+    `{resource,cargo,amount,deathTick,seenTick,expires,x,y,auto}`；
+  - 无视野时使用旗/Memory 里的一次性情报派发，不需要持续视野；
+  - 无车队/情报过期时自动移除 auto 旗；旧 `energy/cargo=[]` 误任务执行端直接回家；
+  - 按整个车队 XGH2O 总量计算搬运数（25C25M=1,250/只，最多 4 只）；
+    一趟装不下且 `StationLab.boostAble` 能配出容量强化时，按 deposit carrier
+    同口径加 KH（30/part）强化任务，否则不挂注定卡住的 boost 链；
+  - 未看到车队时 observer 扫描按 `RECHECK_INTERVAL`（37 tick）轮询，避免
+    v0.78.587 的每 tick 请求把 shard3 CPU 推到 21/20。
+- 误建的 `npcConvoy_E34S29_E30S30` 旗已删除；现在无车队时没有旗。
+- 测试更新；全量测试后推 GitHub 并部署。
+
 ## v0.78.587 — NPC 车队单次目击插旗任务 + 外矿危险途经房立即退出
 
 - 用户 2026-12-08：NPC 车队任务改为插旗设计，只需看到一次视野并记录时间/信息，
