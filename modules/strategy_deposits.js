@@ -416,7 +416,6 @@ Creep.prototype.depositMeleeTank = function () {
         const target = enemies[0];
         if (this.pos.isNearTo(target)) this.attack(target);
         else {
-            if (this.hits < this.hitsMax && this.getActiveBodyparts(HEAL)) this.heal(this);
             this.moveTo(target, {range: 1, reusePath: 4, maxRooms: 1});
         }
         return;
@@ -425,7 +424,6 @@ Creep.prototype.depositMeleeTank = function () {
     if (pb) {
         if (this.pos.isNearTo(pb)) this.attack(pb);
         else {
-            if (this.hits < this.hitsMax && this.getActiveBodyparts(HEAL)) this.heal(this);
             this.moveTo(pb, {range: 1, reusePath: 4, maxRooms: 1});
         }
         return;
@@ -561,7 +559,7 @@ let pro = {
         const hostiles = room.find(FIND_HOSTILE_CREEPS).filter(isPlayerHostile);
         const pb = room.find(FIND_STRUCTURES, {filter: s => s.structureType === STRUCTURE_POWER_BANK})[0];
         if (pb) {
-            // 用户 2026-12-08：PB 用 2×XGHO2 TOUGH+25M+22A+1H + 1R19H20M 近战坦克奶小队；
+            // 用户 2026-12-08：PB 用 2×XGHO2 TOUGH+25M+23A + 1R19H20M 近战坦克奶小队；
             // 先清敌方爬，再打 PB；一对老了/死了自动接力下一对。
             pro.trySpawnDepositMeleeSquad(home, flag);
             return;
@@ -629,9 +627,10 @@ let pro = {
         const canBoost = !!(global.StationLab && StationLab.boostAbleLevel && StationLab.boostAble);
         const roomEnergy = home.currentEnergyAvailable ?? home.energyAvailable;
         if (!tankAlive) {
-            // 正确顺序：TOUGH→MOVE→ATTACK→HEAL；攻击在尾部，不会被 720/tick 先打掉。
+            // 正确顺序：TOUGH→MOVE→ATTACK；攻击在尾部，不会被 720/tick 先打掉。
+            // 用户 2026-12-09：有专职奶，坦克不带 HEAL，原 1H 改为 1 ATTACK。
             const body = [...Array(2).fill(TOUGH), ...Array(25).fill(MOVE),
-                ...Array(22).fill(ATTACK), HEAL];
+                ...Array(23).fill(ATTACK)];
             if (roomEnergy < body.reduce((n, p) => n + BODYPART_COST[p], 0)) return;
             const tasks = [UtilsTask.taskData("depositMeleeTank", undefined, {
                 room: targetName, home: home.name, flagName: flag.name,

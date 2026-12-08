@@ -174,8 +174,8 @@ function makeFlag(roomName) {
     assert.equal(spawns[0].role, "depositMeleeTank");
     assert.equal(spawns[0].body.filter(p => p === "tough").length, 2);
     assert.equal(spawns[0].body.filter(p => p === "move").length, 25);
-    assert.equal(spawns[0].body.filter(p => p === "attack").length, 22);
-    assert.equal(spawns[0].body.filter(p => p === "heal").length, 1);
+    assert.equal(spawns[0].body.filter(p => p === "attack").length, 23);
+    assert.equal(spawns[0].body.filter(p => p === "heal").length, 0, "专职奶跟队，坦克不带 HEAL");
     assert.equal(f.memory.meleeTank, "unit1");
 
     ctx.Game.creeps.unit1 = {};
@@ -272,7 +272,7 @@ function makeFlag(roomName) {
         name: "tank1", hits: 4000, hitsMax: 5000, ticksToLive: 1000,
         pos: {x: 10, y: 10, roomName: NORMAL, isNearTo: () => true, getRangeTo: () => 1},
         headTask: () => ({taskName: "depositMeleeTank", room: NORMAL, flagName: f.name}),
-        getActiveBodyparts(t) { return t === "attack" ? 22 : t === "heal" ? 1 : 0; },
+        getActiveBodyparts(t) { return t === "attack" ? 23 : 0; },
         attack: t => { attackTarget = t; }, heal: () => {}, moveTo: () => {},
     };
     ctx.Game.creeps.tank1 = tank;

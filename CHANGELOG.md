@@ -1,3 +1,11 @@
+## v0.78.596 — PB 坦克去掉自带 1H，改为 23A
+
+- 用户 2026-12-09：坦克小队有专职 19H 奶，近战坦克不需要自带 HEAL；把 1H 改为 1 ATTACK。
+- PB 坦克体型：2×XGHO2 TOUGH + 25 MOVE + 23 ATTACK（50 部件，3110 能量）。
+- 模拟：该体型 + 1R19H20M 奶对 Zortea 1T3+25M24A / 1R19H20M 16 tick 全胜；
+  对实况 2×24A25M1H 17 tick 全胜（坦克剩 3727 HP）。
+- 测试更新后全量通过，推送并部署。
+
 ## v0.78.595 — shard2 PB 门槛 4000；deposit 分级驻守（Zortea 远程 / PB 坦克奶）；修 XGH2O 异常
 
 - shard2 powerBank 采集阈值 6000 → **4000**（其他 shard 仍 6000）。
