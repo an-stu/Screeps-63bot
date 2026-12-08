@@ -592,6 +592,18 @@ let pro = {
             flag.memory.defenderAt = Game.time;
         }
     },
+    /**
+     * 用户 2026-12-09：Zortea 五格内的 deposit 房，**远程守卫优先于采集/运输爬**。
+     * 没有存活的 rangedGuard 时先尝试孵化守卫，并返回 true 让本轮跳过
+     * harvester/carrier 孵化；守卫孵出（含 spawning）后才放行正常补员。
+     */
+    trySpawnDepositGuardFirst(home, flag) {
+        const targetName = flag.memory.roomName || (flag.pos && flag.pos.roomName);
+        if (!isZorteaSpecialRoom(targetName)) return false;
+        if (flag.memory.rangedGuard && Game.creeps[flag.memory.rangedGuard]) return false;
+        pro.trySpawnDepositRangedGuard(home, flag);
+        return true;
+    },
     trySpawnDepositRangedGuard(home, flag) {
         const targetName = flag.memory.roomName || flag.pos.roomName;
         if (flag.memory.rangedGuard && Game.creeps[flag.memory.rangedGuard]) return;
@@ -687,6 +699,9 @@ let pro = {
                 flag.memory.walkableAroundCnt = Math.min(flag.pos.walkableAroundCnt(), 3)
             }
             if (canHarvestDeposit(flag.memory)) {
+                // 用户 2026-12-09：Zortea 特殊房先派远程守卫；守卫没孵出前
+                // 不派采集/运输，避免 spawn 被采集爬占满、守卫一直排不上。
+                if (pro.trySpawnDepositGuardFirst(room, flag)) return;
                 pro.trySpawnDepositDefender(room, flag);
                 // ⚠️ 挨打后的「停 1200 tick」**只能挡住还没派人的任务**，不能停一个
                 // 已经在干的任务（用户 10-10 明确要求：任务要么不做，要么做完，

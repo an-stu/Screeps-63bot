@@ -291,4 +291,37 @@ function makeFlag(roomName) {
     assert.equal(attackTarget, pb, "奶不攻击 PB");
 }
 
+// 特殊房：远程守卫优先于采集/运输爬；守卫未孵出前本轮不放行补员
+{
+    const {ctx, spawns} = load();
+    const home = {name: HOME, my: true, energyAvailable: 1000, currentEnergyAvailable: 1000};
+    const f = makeFlag(SPECIAL);
+    ctx.Game.rooms[HOME] = home;
+    assert.equal(ctx.StrategyDeposits.trySpawnDepositGuardFirst(home, f), true,
+        "能量不足时也必须返回 true，先挡住采集/运输");
+    assert.equal(spawns.length, 0, "没钱就不生，但补员要继续等守卫");
+
+    home.energyAvailable = home.currentEnergyAvailable = 12900;
+    assert.equal(ctx.StrategyDeposits.trySpawnDepositGuardFirst(home, f), true);
+    assert.equal(spawns.length, 1, "先孵远程守卫");
+    assert.equal(spawns[0].role, "depositRangedGuard");
+    assert.equal(f.memory.rangedGuard, "unit1");
+
+    ctx.Game.creeps.unit1 = {};
+    assert.equal(ctx.StrategyDeposits.trySpawnDepositGuardFirst(home, f), false,
+        "守卫（含 spawning）存活后才放行采集/运输");
+    assert.equal(spawns.length, 1, "不重复孵守卫");
+
+    const nf = makeFlag(NORMAL);
+    assert.equal(ctx.StrategyDeposits.trySpawnDepositGuardFirst(home, nf), false,
+        "五格外的普通房不受守卫优先闸门影响");
+    assert.equal(spawns.length, 1);
+
+    // 源码 pin：exec 里守卫闸门必须先于 deposit 采集/运输补员
+    const guardIdx = src.indexOf("pro.trySpawnDepositGuardFirst(room, flag)");
+    const harIdx = src.indexOf("pro.trySpawnHarDeposits(room, flag.memory, needBoost)");
+    assert.ok(guardIdx > 0 && harIdx > guardIdx,
+        "trySpawnDepositGuardFirst 必须排在 trySpawnHarDeposits 之前");
+}
+
 console.log("deposit defender checks passed");
