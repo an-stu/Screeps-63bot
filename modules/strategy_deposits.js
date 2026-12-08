@@ -57,6 +57,26 @@ let ATTACKED_SLEEP = 1200
 let AVOID_ROOMS = ["W30N51", "W30N50", "W34N50", "E44S40"]
 let ATTACK_ROOMS = ['E50S31', 'E50S30', 'E50S29', 'E50S28', 'E50S27']
 
+/**
+ * 可打的抢矿爬：非 NPC、带 WORK（采集）或 CARRY（运输）；
+ * 大的攻击爬（ATTACK+RANGED_ATTACK >= 10）不选，避免小守卫去送。
+ */
+function isDepositThief(creep) {
+    if (!creep || creep.my || !creep.owner) return false;
+    const username = creep.owner.username;
+    if (!username || username === "Invader" || username === "Screeps") return false;
+    if (typeof creep.getActiveBodyparts !== "function") return false;
+    const work = creep.getActiveBodyparts(WORK);
+    const carry = creep.getActiveBodyparts(CARRY);
+    if (!work && !carry) return false;
+    const combat = creep.getActiveBodyparts(ATTACK) + creep.getActiveBodyparts(RANGED_ATTACK);
+    return combat < 10;
+}
+/** 采集爬优先于运输爬。 */
+function depositThiefRank(creep) {
+    return creep.getActiveBodyparts(WORK) > 0 ? 0 : 1;
+}
+
 
 Creep.prototype.registerHarvestDepositCarrier = function () {
     let headTask = this.headTask();
@@ -191,6 +211,54 @@ Creep.prototype.carryDeposit = function () {
     }
 };
 
+/**
+ * deposit 守卫：优先杀采集爬，其次运输爬；杀完在 deposit 附近驻守，
+ * 不追大的攻击爬；旗被撤或 TTL 不足才回家回收。
+ */
+Creep.prototype.depositDefender = function () {
+    const task = this.headTask();
+    if (!task) return;
+    const flag = Game.flags[task.flagName];
+    if (!flag) return this.popTask().addTask([UtilsTask.taskData("recycleCreep")]).execLastTask();
+    if (this.pos.roomName !== task.room) {
+        this.goTo(new RoomPosition(25, 25, task.room));
+        return;
+    }
+    const room = Game.rooms[task.room];
+    if (!room) {
+        this.goTo(new RoomPosition(25, 25, task.room));
+        return;
+    }
+    const thieves = room.find(FIND_HOSTILE_CREEPS).filter(isDepositThief)
+        .sort((a, b) => depositThiefRank(a) - depositThiefRank(b)
+            || this.pos.getRangeTo(a.pos) - this.pos.getRangeTo(b.pos));
+    if (!thieves.length) {
+        // 杀完/暂时没有目标：驻守。大攻击爬不在目标列表里，守卫不主动送。
+        if (this.ticksToLive <= 200) {
+            if (flag.memory.defender === this.name) delete flag.memory.defender;
+            return pro.sendDepositCreepHome(this);
+        }
+        if (this.hits < this.hitsMax && this.getActiveBodyparts(HEAL)) this.heal(this);
+        // 用户 2026-12-08：驻守不要落在 deposit 两格内，避免堵住采集路线。
+        // 保持在 range 3~4 的环上；太近/太远都回到 range 3。
+        if (flag.pos) {
+            const range = this.pos.getRangeTo(flag.pos);
+            if (range < 3 || range > 4) {
+                this.moveTo(flag.pos, {range: 3, reusePath: 10, maxRooms: 1});
+            }
+        }
+        return;
+    }
+    const target = thieves[0];
+    if (!target) return;
+    if (this.pos.isNearTo(target)) {
+        this.attack(target);
+        return;
+    }
+    if (this.hits < this.hitsMax && this.getActiveBodyparts(HEAL)) this.heal(this);
+    this.moveTo(target, {range: 1, reusePath: 4, maxRooms: 1});
+};
+
 let pro = {
 
     /**
@@ -261,6 +329,29 @@ let pro = {
             flag.remove();
         })
     },
+    trySpawnDepositDefender(home, flag) {
+        if (!home || !flag || !home.my) return;
+        const targetName = flag.memory.roomName || (flag.pos && flag.pos.roomName);
+        const room = targetName && Game.rooms[targetName];
+        if (!room) return;
+        const thieves = room.find(FIND_HOSTILE_CREEPS).filter(isDepositThief);
+        if (!thieves.length) return;
+        if (flag.memory.defender) {
+            if (Game.creeps[flag.memory.defender]) return;
+            delete flag.memory.defender;
+        }
+        if (flag.memory.defenderAt && Game.time - flag.memory.defenderAt < 300) return;
+        // 用户 2026-12-08：小攻击手 10A11M1H；先打采集爬，不追武装护卫。
+        const body = [...Array(10).fill(ATTACK), ...Array(11).fill(MOVE), HEAL];
+        const tasks = [UtilsTask.taskData("depositDefender", undefined, {
+            room: targetName, home: home.name, flagName: flag.name,
+        })];
+        const name = StationHive.trySpawn(home, home.name, body, "depositDefender", tasks);
+        if (name) {
+            flag.memory.defender = name;
+            flag.memory.defenderAt = Game.time;
+        }
+    },
     exec(room) {
         pro.cleanFlag();
         // **bucket 节流**（用户 2026-11-05：不要让 CPU 影响房间正常运行）：
@@ -282,6 +373,7 @@ let pro = {
                 flag.memory.walkableAroundCnt = Math.min(flag.pos.walkableAroundCnt(), 3)
             }
             if (canHarvestDeposit(flag.memory)) {
+                pro.trySpawnDepositDefender(room, flag);
                 // ⚠️ 挨打后的「停 1200 tick」**只能挡住还没派人的任务**，不能停一个
                 // 已经在干的任务（用户 10-10 明确要求：任务要么不做，要么做完，
                 // 不许中途暂停 —— 停了就永远完不成）。

@@ -1,3 +1,21 @@
+## v0.78.594 — deposit 被抢时派 10A11M1H 小攻击手
+
+- 用户 2026-12-08：检查 deposit 任务，发现有人抢就派小 attack 打敌方采集爬。
+- 现场：E40S33（home E41S29）有 Dakryolith 的 `Depositminer1E40S33`（20 WORK）；
+  E54S30（home E51S29）有 3 只 mikumiku `a#…`（22 WORK）。PowerHarvester/PowerHealer
+  （WORK=0）不算采集爬，不主动打。
+- 新增 `depositDefender`：
+  - `StrategyDeposits.trySpawnDepositDefender` 在 deposit 目标房可见且有非 NPC、
+    WORK>0（采集）或 CARRY>0（运输）的敌方爬时，从 home spawn
+    **10 ATTACK + 11 MOVE + 1 HEAL**；
+  - 同一旗同时只保留一只，死后 300 tick 冷却才可再派；
+  - 目标优先级：WORK 采集爬 > CARRY 运输爬；**ATTACK+RANGED_ATTACK ≥10 的
+    大攻击爬不选**，不追着打；
+  - 杀完/暂时无目标：在 deposit **range 3~4 驻守**（用户 2026-12-08：不要落在
+    两格内堵采集路线）；有新抢矿者再出手；
+  - TTL≤200 或旗被撤 → 回家回收；ROLE_PRIORITY 10。
+- 测试：新增 deposit-defense；全量测试后推 GitHub 并部署。
+
 ## v0.78.593 — 取消 lab 反应的房间能量门槛
 
 - 用户 2026-12-08：lab 反应不消耗能量，为什么还要看能量？门槛放低/取消。

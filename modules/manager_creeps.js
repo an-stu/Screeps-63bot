@@ -15,6 +15,7 @@ global.ROLE_PRIORITY= {
     "defenser":10,
     "harDeposits":-1,
     "carrierDeposits":-1,
+    "depositDefender":10,
     "carrier":1,
     "harvestEnergyKeeper":1,
     "worker":-5,
