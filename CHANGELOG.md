@@ -1,3 +1,18 @@
+## v0.78.593 — 取消 lab 反应的房间能量门槛
+
+- 用户 2026-12-08：lab 反应不消耗能量，为什么还要看能量？门槛放低/取消。
+- `StationLab.needReaction` 删除本房 storage+terminal 能量 ≥10 万/13 万的门槛：
+  `runReaction` 只消耗两种矿物，不消耗 energy；shard3 的 bucket<8000 CPU 保护保留。
+- 结果：E41S29（能量约 86k）也能正常选反应并填充 center labs；全房 lab 不再因
+  能量数字停摆/反复清空反应。
+- 工厂修复（同轮）：
+  - 删除 `StationFactory.exec/needPower` 的账号级 `isEnergyAbundant()` 门槛：
+    任一房缺能会把所有有 PC 的工厂一起重置（E34S29 20 万能量也不工作）；
+  - `noLevel/highLevel` 的本房能量门槛 **10 万 → 5 万**；
+  - E34S29（P12 OPF1）已进入 fill alloy；E41S29（P13 OPF2，约 86k）现在也能开始
+    基础/高等级配方；P13 只有在工厂选中 level>0 配方时才施加 OPF2（noLevel 优先）。
+- 全量测试后推 GitHub（按政策不自动部署）。
+
 ## v0.78.592 — 孵化格被占死时主动腾位（spawn 不再永久卡在 remainingTime 0）
 
 - 用户 2026-12-06：shard2/E51S29「完全卡住」。

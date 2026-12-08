@@ -575,28 +575,9 @@ let pro={
     },
     needReaction (room){
         let obj =  room.memory[pro.stationName];
-        // 动态平衡：全局能量不充裕，或本房能量低于 10 万时暂停 lab 合成。
-        let roomEnergy = (room.storage ? (room.storage.store[RESOURCE_ENERGY] || 0) : 0)
-            + (room.terminal ? (room.terminal.store[RESOURCE_ENERGY] || 0) : 0);
-        // 只看本房能量，不再叠加账号级 isEnergyAbundant()：那个信号取的是全账号
-        // 任一房的最低值，任何一房缺能都会把所有房间正在进行的反应打成 clear 并
-        // 把 center 原料抽回 storage，恢复后还要再搬回去（RCL7 十 lab 房一次翻转
-        // 约 3 万单位双向搬运 ≈ 20 趟 carrier，还会作废进行中的反应批次）。
-        // 本房能量充足时根本没有停的理由；账号级信号仍用于采购 / OPF / powerSpawn
-        // 这些真正账号级的决策。
-        //
-        // 另加滞回：已在反应的房间 10 万就停，还没起反应的房间要 13 万才起。
-        // 单一阈值会让能量恰好压在 10 万附近的房间在门槛两侧反复抖动——
-        // 每抖一次就要「起反应 → 抽原料 → 停 → 搬回去」。（线上 E55S31 就停在
-        // 100580，正贴在这个门槛上。）
-        let minEnergy = obj["reacting"] ? 100000 : 130000;
-        if (roomEnergy < minEnergy) {
-            if (obj["reacting"]) {
-                obj["stat"] = "clear";
-                delete obj["reacting"];
-            }
-            return undefined;
-        }
+        // 用户 2026-12-08：lab 反应本身**不消耗能量**（runReaction 只扣两种矿物），
+        // 原来的 10 万/13 万能量门槛会让新 RCL8 房（如 E41S29，96k）永远不起反应。
+        // 取消能量门槛；shard3 的 CPU bucket 保护仍保留在下面。
         if(obj["reacting"]) return obj["reacting"];
         if (Game.shard?.name === "shard3" && Game.cpu.bucket < 8000) return obj["reacting"];
         // 如果上次检查过了就不检查了

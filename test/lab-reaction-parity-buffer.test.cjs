@@ -13,6 +13,8 @@ const vm = require("node:vm");
 
 const root = path.resolve(__dirname, "..");
 const src = fs.readFileSync(path.join(root, "modules", "station_lab.js"), "utf8");
+assert.ok(!/minEnergy/.test(src) && !/roomEnergy/.test(src),
+    "lab reactions must not be gated on room energy (reaction consumes no energy)");
 
 function load() {
     const ctx = {

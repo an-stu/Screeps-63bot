@@ -151,12 +151,17 @@ const ENERGY_RICH = { energy: 150000 };
     assert.equal(out, undefined);
 }
 
-// ⑤ 能量不足 10 万：整条基础商品线停（既有护栏，别被这次改动带坏）
+// ⑤ 本房能量门槛 5 万（用户 2026-12-08 从 10 万降低）
 {
-    const ctx = load({ U: 9000, energy: 90000 });
+    const ctx = load({ U: 9000, energy: 40000 });
     assert.equal(ctx.StationFactory.noLevel({ name: "W33N53" }), undefined,
-        "本房能量 < 10 万时不压（既有护栏）");
+        "本房能量 < 5 万时不压");
     assert.equal(ctx.__calls.length, 0);
+
+    const ctx2 = load({ U: 9000, energy: 60000 });
+    const out = ctx2.StationFactory.noLevel({ name: "W33N53" });
+    assert.ok(out && out.produceResType === "utrium_bar",
+        "本房能量 >= 5 万即可开始基础商品");
 }
 
 // ⑥ oxidant 走同一条路（O → oxidant），确认映射没写反
