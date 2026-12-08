@@ -1,3 +1,25 @@
+## v0.78.595 — shard2 PB 门槛 4000；deposit 分级驻守（Zortea 远程 / PB 坦克奶）；修 XGH2O 异常
+
+- shard2 powerBank 采集阈值 6000 → **4000**（其他 shard 仍 6000）。
+- 修复线上 `RESOURCE_XGH2O is not defined`：npcConvoy 改用本地字符串常量，
+  线上 errorCount 1396 / lastError 不再增长。
+- deposit 房防守分级（用户 2026-12-09 最终版）：
+  - **普通房**：只有采集/运输爬时派 10A11M1H 小守卫；杀完在 deposit
+    **range 3~4** 驻守（不在 2 格内堵路线）；优先 WORK，其次 CARRY，
+    跳过 ≥10 攻击部件的大攻击爬。非 Zortea 的武装大攻击爬不触发重装小队。
+  - **Zortea 特殊房**：E29S31 是 Zortea 的 RCL8 核心房（另有 E29S27/E31S34）。
+    五格（房间线性距离）内的 deposit 房遇到 Zortea 时，纯 deposit 用
+    **单只 22R25M3H** 远程驻守（不配奶），风筝近战；没遇到 Zortea 走普通流程。
+    实况：E31S30 有 2× attacker-E29S31（24A25M1H）在抢采；E37S30（八格）
+    暂未发现 Zortea，保持普通。每房遭遇写入旗记忆 `zorteaSeenAt/zorteaSample`。
+  - **PB 房**：2×XGHO2 TOUGH+25M+22A+1H 近战坦克 + 1R19H20M 奶，
+    清完敌方爬后正常打 PB，一对老了/死了自动接力下一对；强化省资源
+    （坦克 TOUGH 用最高可用档，奶用最低可用档）。
+  - 模拟：单只 22R（KO）风筝 Zortea 1T3+25M24A + 1R19H20M 全胜（35~43 tick）；
+    对实况 2×24A25M1H 也全胜（KO 28~41 tick，无强化 55~72 tick），全程满血。
+    坦克+奶对 Zortea 小队 16 tick、对 2×24A 17 tick 全灭。
+- 测试：deposit-defense 覆盖普通房/Zortea 五格内外/PB 分级与风筝行为；全量后推送部署。
+
 ## v0.78.594 — deposit 被抢时派 10A11M1H 小攻击手
 
 - 用户 2026-12-08：检查 deposit 任务，发现有人抢就派小 attack 打敌方采集爬。

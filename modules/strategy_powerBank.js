@@ -4,7 +4,9 @@
 let avoidRoom = ["W35N50", "W34N50", "W33N50", "W33N60", "W32N60", "W31N60", "E44S40"]
 let hostileRoom = ['W30N53', "W30N51", "W30N52", "W30N54", "W30N55", 'W36N50', 'W37N50']
 
-let MIN_POWER = 6000 // 少于这个量的不去挖（用户 2026-10-08 从 5000 提到 6000）
+// 少于这个量的不去挖（用户 2026-10-08 从 5000 提到 6000；
+// 用户 2026-12-08：shard2 降到 4000）
+let MIN_POWER = (typeof Game !== "undefined" && Game.shard && Game.shard.name === "shard2") ? 4000 : 6000
 let MIN_DECAY = 4200 // 第一次看到的消失时间少于此值不采集
 let ROOM_MAX_POWER_CNT = 300000 // 房间抛瓦大于这么多就不挖了
 

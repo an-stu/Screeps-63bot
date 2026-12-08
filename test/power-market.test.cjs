@@ -132,11 +132,12 @@ function loadMarket() {
 }
 
 {
-    // ⑤ PB 采集阈值 = 6000（用户要求从 5000 抬到 6000）
+    // ⑤ PB 采集阈值：shard2=4000（用户 2026-12-08），其他 shard=6000
     const src = read("strategy_powerBank.js");
-    const m = src.match(/let\s+MIN_POWER\s*=\s*(\d+)/);
-    assert.ok(m, "strategy_powerBank.js 里必须有 MIN_POWER 常量");
-    assert.equal(Number(m[1]), 6000, "PB 采集阈值必须是 6000");
+    const m = src.match(/MIN_POWER\s*=\s*[^;]*"shard2"[^;]*\?\s*(\d+)\s*:\s*(\d+)/);
+    assert.ok(m, "strategy_powerBank.js 里必须有 shard 区分的 MIN_POWER");
+    assert.equal(Number(m[1]), 4000, "shard2 PB 采集阈值 = 4000");
+    assert.equal(Number(m[2]), 6000, "其他 shard PB 采集阈值 = 6000");
     // 那层「桶自适应」当年取值恒 ≤ 5000（后来的 MIN_POWER），等于死代码，
     // 而且 MIN_POWER 抬到 6000 后它会把阈值偷偷降回 5000 —— 必须删干净。
     // 断言前先剥掉 `//` 行注释：说明「它为什么被删」的注释里会原样引用那句表达式，

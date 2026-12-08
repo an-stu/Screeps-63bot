@@ -34,15 +34,15 @@ const strip = s => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "")
         "observer 扫描必须按 RECHECK_INTERVAL 轮询，不能每 tick 请求");
     assert.ok(!/due = !intel \|\|/.test(code), "不得在无视野时凭旧 op 盲派");
     // 只认系统 cargo 的 XGH2O：真实 intel 与墓碑都必须过这个筛子。
-    assert.ok(/RESOURCE_XGH2O/.test(code), "本地 salvage 只收 XGH2O");
+    assert.ok(/NPC_CONVOY_RESOURCE/.test(code), "本地 salvage 只收 XGH2O（线上无 RESOURCE_XGH2O 常量）");
     assert.ok(/function isSystemCargoName/.test(code), "系统 cargo 名字判定必须存在");
     assert.ok(/function localSystemTombstones/.test(code), "只从系统 cargo 墓碑建任务");
-    assert.ok(/t\.store\[RESOURCE_XGH2O\]/.test(code), "墓碑必须含 XGH2O");
+    assert.ok(/t\.store\[NPC_CONVOY_RESOURCE\]/.test(code), "墓碑必须含 XGH2O");
     assert.ok(/isSystemCargoName\(t\.creep && t\.creep\.name\)/.test(code),
         "墓碑必须匹配系统 cargo 名字");
     assert.ok(!/Object\.keys\(tombs\[0\]\.store\)\[0\]/.test(code),
         "不得再从任意墓碑的第一个资源键建任务");
-    assert.ok(/task\.resource !== RESOURCE_XGH2O/.test(code),
+    assert.ok(/task\.resource !== NPC_CONVOY_RESOURCE/.test(code),
         "旧 energy 误任务必须在执行端回主房");
     assert.ok(/task\.cargo\.every\(isSystemCargoName\)/.test(code),
         "执行端只接受系统 cargo 任务");

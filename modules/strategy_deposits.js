@@ -76,6 +76,98 @@ function isDepositThief(creep) {
 function depositThiefRank(creep) {
     return creep.getActiveBodyparts(WORK) > 0 ? 0 : 1;
 }
+function isPlayerHostile(creep) {
+    if (!creep || creep.my || !creep.owner) return false;
+    const username = creep.owner.username;
+    return !!username && username !== "Invader" && username !== "Screeps";
+}
+function depositCombatParts(creep) {
+    if (!creep || typeof creep.getActiveBodyparts !== "function") return 0;
+    return creep.getActiveBodyparts(ATTACK) + creep.getActiveBodyparts(RANGED_ATTACK);
+}
+/** 远程守卫目标优先级：敌方 ATTACK 先，其次 RANGED/WORK/CARRY/HEAL。 */
+function depositGuardRank(creep) {
+    if (creep.getActiveBodyparts(ATTACK) > 0) return 0;
+    if (creep.getActiveBodyparts(RANGED_ATTACK) > 0) return 1;
+    if (creep.getActiveBodyparts(WORK) > 0) return 2;
+    if (creep.getActiveBodyparts(CARRY) > 0) return 3;
+    return 4;
+}
+function depositGuardGarrison(creep, flag) {
+    if (!flag || !flag.pos) return;
+    if (creep.hits < creep.hitsMax && creep.getActiveBodyparts(HEAL)) creep.heal(creep);
+    const range = creep.pos.getRangeTo(flag.pos);
+    if (range < 3 || range > 4) {
+        creep.moveTo(flag.pos, {range: 3, reusePath: 10, maxRooms: 1});
+    }
+}
+/** 远程守卫贴身威胁时向远处退一格。 */
+function depositGuardKite(creep, threats) {
+    if (!threats || !threats.length) return false;
+    let best = null;
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        if (!dx && !dy) continue;
+        const x = creep.pos.x + dx, y = creep.pos.y + dy;
+        if (x < 1 || x > 48 || y < 1 || y > 48) continue;
+        const terrain = Game.map && Game.map.getRoomTerrain && Game.map.getRoomTerrain(creep.room.name);
+        if (terrain && terrain.get(x, y) === TERRAIN_MASK_WALL) continue;
+        const dist = Math.min(...threats.map(e =>
+            Math.max(Math.abs(x - e.pos.x), Math.abs(y - e.pos.y))));
+        if (!best || dist > best.dist) best = {x, y, dist};
+    }
+    if (!best) return false;
+    const dir = best.x > creep.pos.x ? (best.y > creep.pos.y ? 4 : best.y < creep.pos.y ? 2 : 3)
+        : best.x < creep.pos.x ? (best.y > creep.pos.y ? 6 : best.y < creep.pos.y ? 8 : 7)
+        : (best.y > creep.pos.y ? 5 : 1);
+    creep.move(dir);
+    return true;
+}
+
+/**
+ * 用户 2026-12-09：E29S31 是 Zortea 的 RCL8 核心房（其另有 E29S27/E31S34，均 RCL8）。
+ * 五格（房间线性距离）范围内的 deposit 房全部按 Zortea 特殊房处理：
+ * 驻守改用**纯近战坦克+奶小队**（与 PB 小队同型），不再使用普通 10A 小偷守卫。
+ *
+ * 实况记录（shard2，2026-12-09 查证）：
+ *   - E31S30（deposit_E34S29_E31S30_44_33，距 E29S31 两格）：
+ *     2× attacker-E29S31（24A25M1H）+ depositHarvester（24W1C25M）
+ *     + 2× hwCollector（25C25M），正在抢采；是当前唯一在五格内的 deposit 房。
+ *   - E40S33 是 Dakryolith 的 25A（不是 Zortea），E54S30 是 mikumiku 的采集爬，
+ *     都按普通房处理（只有采集/运输爬才派 10A 小守卫）。
+ *   - E37S30 距 E29S31 八格，暂未发现 Zortea，保持普通。
+ */
+const ZORTEA_CORE_ROOM = "E29S31";
+const ZORTEA_SPECIAL_RADIUS = 5;
+const ZORTEA_USER_ID = "578aa3883fd9069e6b56c901";
+function isZorteaSpecialRoom(roomName) {
+    if (!roomName || !Game.map || !Game.map.getRoomLinearDistance) return false;
+    try {
+        return Game.map.getRoomLinearDistance(ZORTEA_CORE_ROOM, roomName) <= ZORTEA_SPECIAL_RADIUS;
+    } catch (e) {
+        return false;
+    }
+}
+function isZorteaCreep(creep) {
+    if (!creep || !creep.owner) return false;
+    return creep.owner.id === ZORTEA_USER_ID || creep.owner.username === "Zortea";
+}
+
+/** 省资源：强化用最低可用档（T1 优先），只有低档确实配不出才用 T2/T3。 */
+function depositBoostLevel(home, action, parts) {
+    if (!global.StationLab || !StationLab.boostAbleLevel) return -1;
+    for (let level = 0; level <= 2; level++) {
+        if (StationLab.boostAbleLevel(home, action, parts, level, level) >= 0) return level;
+    }
+    return -1;
+}
+/** PB 坦克的 TOUGH 要尽量用 T3（XGHO2），低档只在 T3/T2 配不出时退回。 */
+function depositTopBoostLevel(home, action, parts) {
+    if (!global.StationLab || !StationLab.boostAbleLevel) return -1;
+    for (let level = 2; level >= 0; level--) {
+        if (StationLab.boostAbleLevel(home, action, parts, level, level) >= 0) return level;
+    }
+    return -1;
+}
 
 
 Creep.prototype.registerHarvestDepositCarrier = function () {
@@ -259,6 +351,129 @@ Creep.prototype.depositDefender = function () {
     this.moveTo(target, {range: 1, reusePath: 4, maxRooms: 1});
 };
 
+/** deposit 远程守卫：优先攻击敌方 ATTACK，其次 RANGED/WORK/CARRY/HEAL；无目标驻守 range 3~4。 */
+Creep.prototype.depositRangedGuard = function () {
+    const task = this.headTask();
+    if (!task) return;
+    const flag = Game.flags[task.flagName];
+    if (!flag) return this.popTask().addTask([UtilsTask.taskData("recycleCreep")]).execLastTask();
+    if (this.pos.roomName !== task.room) {
+        this.goTo(new RoomPosition(25, 25, task.room));
+        return;
+    }
+    const room = Game.rooms[task.room];
+    if (!room) {
+        this.goTo(new RoomPosition(25, 25, task.room));
+        return;
+    }
+    const enemies = room.find(FIND_HOSTILE_CREEPS).filter(isPlayerHostile)
+        .filter(c => depositCombatParts(c) > 0 || c.getActiveBodyparts(WORK) > 0
+            || c.getActiveBodyparts(CARRY) > 0 || c.getActiveBodyparts(HEAL) > 0)
+        .sort((a, b) => depositGuardRank(a) - depositGuardRank(b)
+            || this.pos.getRangeTo(a.pos) - this.pos.getRangeTo(b.pos));
+    if (!enemies.length) {
+        if (this.ticksToLive <= 300) {
+            if (flag.memory.rangedGuard === this.name) delete flag.memory.rangedGuard;
+            return pro.sendDepositCreepHome(this);
+        }
+        // PB 由 depositMeleeTank/depositMeleeHealer 专门处理；纯远程驻守不主动打 PB。
+        return depositGuardGarrison(this, flag);
+    }
+    const target = enemies[0];
+    const range = this.pos.getRangeTo(target.pos);
+    if (this.hits < this.hitsMax && this.getActiveBodyparts(HEAL)) this.heal(this);
+    if (range <= 3 && this.getActiveBodyparts(RANGED_ATTACK)) this.rangedAttack(target);
+    const melee = enemies.filter(e => e.getActiveBodyparts(ATTACK) > 0
+        && this.pos.getRangeTo(e.pos) <= 2);
+    if (melee.length) {
+        depositGuardKite(this, melee);
+        return;
+    }
+    if (range > 3) this.moveTo(target, {range: 3, reusePath: 4, maxRooms: 1});
+};
+
+/** deposit 近战坦克（PB 房专用）：先清敌方爬，再打 PB；攻击部件在尾部，贴身攻击。 */
+Creep.prototype.depositMeleeTank = function () {
+    const task = this.headTask();
+    if (!task) return;
+    const flag = Game.flags[task.flagName];
+    if (!flag) return this.popTask().addTask([UtilsTask.taskData("recycleCreep")]).execLastTask();
+    if (this.pos.roomName !== task.room) {
+        this.goTo(new RoomPosition(25, 25, task.room));
+        return;
+    }
+    const room = Game.rooms[task.room];
+    if (!room) {
+        this.goTo(new RoomPosition(25, 25, task.room));
+        return;
+    }
+    const enemies = room.find(FIND_HOSTILE_CREEPS).filter(isPlayerHostile)
+        .filter(c => depositCombatParts(c) > 0 || c.getActiveBodyparts(WORK) > 0
+            || c.getActiveBodyparts(CARRY) > 0 || c.getActiveBodyparts(HEAL) > 0)
+        .sort((a, b) => depositGuardRank(a) - depositGuardRank(b)
+            || this.pos.getRangeTo(a.pos) - this.pos.getRangeTo(b.pos));
+    if (enemies.length) {
+        const target = enemies[0];
+        if (this.pos.isNearTo(target)) this.attack(target);
+        else {
+            if (this.hits < this.hitsMax && this.getActiveBodyparts(HEAL)) this.heal(this);
+            this.moveTo(target, {range: 1, reusePath: 4, maxRooms: 1});
+        }
+        return;
+    }
+    const pb = room.find(FIND_STRUCTURES, {filter: s => s.structureType === STRUCTURE_POWER_BANK})[0];
+    if (pb) {
+        if (this.pos.isNearTo(pb)) this.attack(pb);
+        else {
+            if (this.hits < this.hitsMax && this.getActiveBodyparts(HEAL)) this.heal(this);
+            this.moveTo(pb, {range: 1, reusePath: 4, maxRooms: 1});
+        }
+        return;
+    }
+    if (this.ticksToLive <= 200) {
+        if (flag.memory.meleeTank === this.name) delete flag.memory.meleeTank;
+        return pro.sendDepositCreepHome(this);
+    }
+    depositGuardGarrison(this, flag);
+};
+
+/** deposit 近战奶：跟住坦克，优先奶坦克，其次自奶；不主动打 PB。 */
+Creep.prototype.depositMeleeHealer = function () {
+    const task = this.headTask();
+    if (!task) return;
+    const flag = Game.flags[task.flagName];
+    if (!flag) return this.popTask().addTask([UtilsTask.taskData("recycleCreep")]).execLastTask();
+    if (this.pos.roomName !== task.room) {
+        this.goTo(new RoomPosition(25, 25, task.room));
+        return;
+    }
+    const room = Game.rooms[task.room];
+    if (!room) {
+        this.goTo(new RoomPosition(25, 25, task.room));
+        return;
+    }
+    const tank = Game.creeps[flag.memory.meleeTank] || Game.creeps[task.tank];
+    const patient = tank && tank.hits < tank.hitsMax ? tank
+        : (this.hits < this.hitsMax ? this : null);
+    if (patient && this.getActiveBodyparts(HEAL)) {
+        if (this.pos.isNearTo(patient)) this.heal(patient);
+        else if (this.pos.inRangeTo(patient, 3)) this.rangedHeal(patient);
+        else this.moveTo(patient, {range: 1, reusePath: 4, maxRooms: 1});
+        return;
+    }
+    if (tank && !this.pos.isNearTo(tank)) {
+        this.moveTo(tank, {range: 1, reusePath: 4, maxRooms: 1});
+        return;
+    }
+    if (!tank) {
+        if (this.ticksToLive <= 200) {
+            if (flag.memory.meleeHealer === this.name) delete flag.memory.meleeHealer;
+            return pro.sendDepositCreepHome(this);
+        }
+        depositGuardGarrison(this, flag);
+    }
+};
+
 let pro = {
 
     /**
@@ -332,24 +547,124 @@ let pro = {
     trySpawnDepositDefender(home, flag) {
         if (!home || !flag || !home.my) return;
         const targetName = flag.memory.roomName || (flag.pos && flag.pos.roomName);
-        const room = targetName && Game.rooms[targetName];
-        if (!room) return;
-        const thieves = room.find(FIND_HOSTILE_CREEPS).filter(isDepositThief);
-        if (!thieves.length) return;
-        if (flag.memory.defender) {
-            if (Game.creeps[flag.memory.defender]) return;
-            delete flag.memory.defender;
+        if (!targetName) return;
+        const room = Game.rooms[targetName];
+        if (!room) {
+            // 目标房没视野时用 home 的 observer 扫描；车/守卫本身到场后也会带视野。
+            if (Game.time - (flag.memory.defenderScanAt || 0) >= 37
+                && typeof StationObserver !== "undefined" && StationObserver.requestRoom
+                && StationObserver.requestRoom(targetName, home.name, true)) {
+                flag.memory.defenderScanAt = Game.time;
+            }
+            return;
         }
+        const hostiles = room.find(FIND_HOSTILE_CREEPS).filter(isPlayerHostile);
+        const pb = room.find(FIND_STRUCTURES, {filter: s => s.structureType === STRUCTURE_POWER_BANK})[0];
+        if (pb) {
+            // 用户 2026-12-08：PB 用 2×XGHO2 TOUGH+25M+22A+1H + 1R19H20M 近战坦克奶小队；
+            // 先清敌方爬，再打 PB；一对老了/死了自动接力下一对。
+            pro.trySpawnDepositMeleeSquad(home, flag);
+            return;
+        }
+        const zorteaHostiles = hostiles.filter(isZorteaCreep);
+        if (zorteaHostiles.length && isZorteaSpecialRoom(targetName)) {
+            // 用户 2026-12-09：E29S31 五格内的 deposit 房遇到 Zortea 时，纯 deposit
+            // 用远程 22R25M3H 驻守（能风筝这两只 24A 近战爬）；没遇到 Zortea 就走
+            // 普通流程（10A 小守卫）。顺手记录每房遭遇，方便以后核对特殊房清单。
+            if (Game.time - (flag.memory.zorteaSeenAt || 0) > 100) {
+                flag.memory.zorteaSeenAt = Game.time;
+                flag.memory.zorteaSample = zorteaHostiles.slice(0, 3).map(c => c.name);
+            }
+            pro.trySpawnDepositRangedGuard(home, flag);
+            return;
+        }
+        const looters = hostiles.filter(isDepositThief);
+        if (!looters.length) return;
+        if (flag.memory.defender && Game.creeps[flag.memory.defender]) return;
+        if (flag.memory.defender) delete flag.memory.defender;
         if (flag.memory.defenderAt && Game.time - flag.memory.defenderAt < 300) return;
-        // 用户 2026-12-08：小攻击手 10A11M1H；先打采集爬，不追武装护卫。
         const body = [...Array(10).fill(ATTACK), ...Array(11).fill(MOVE), HEAL];
         const tasks = [UtilsTask.taskData("depositDefender", undefined, {
             room: targetName, home: home.name, flagName: flag.name,
         })];
+        home.spawnFailure = false;
         const name = StationHive.trySpawn(home, home.name, body, "depositDefender", tasks);
         if (name) {
             flag.memory.defender = name;
             flag.memory.defenderAt = Game.time;
+        }
+    },
+    trySpawnDepositRangedGuard(home, flag) {
+        const targetName = flag.memory.roomName || flag.pos.roomName;
+        if (flag.memory.rangedGuard && Game.creeps[flag.memory.rangedGuard]) return;
+        if (flag.memory.rangedGuard) delete flag.memory.rangedGuard;
+        if (flag.memory.rangedGuardAt && Game.time - flag.memory.rangedGuardAt < 300) return;
+        const body = [...Array(22).fill(RANGED_ATTACK), ...Array(25).fill(MOVE), ...Array(3).fill(HEAL)];
+        const roomEnergy = home.currentEnergyAvailable ?? home.energyAvailable;
+        if (roomEnergy < body.reduce((n, p) => n + BODYPART_COST[p], 0)) return;
+        const tasks = [UtilsTask.taskData("depositRangedGuard", undefined, {
+            room: targetName, home: home.name, flagName: flag.name,
+        })];
+        const canBoost = !!(global.StationLab && StationLab.boostAbleLevel && StationLab.boostAble);
+        const raLevel = canBoost ? depositBoostLevel(home, "rangedAttack", 22) : -1;
+        const raRes = raLevel >= 0 ? BOOST_RES["rangedAttack"][raLevel] : null;
+        if (raRes && StationLab.boostAble(home, {[raRes]: 30 * 22}))
+            tasks.push(StationLab.generatorBoostResTask({[raRes]: 30 * 22}, home).head());
+        home.spawnFailure = false;
+        const name = StationHive.trySpawn(home, home.name, body, "depositRangedGuard", tasks);
+        if (name) {
+            flag.memory.rangedGuard = name;
+            flag.memory.rangedGuardAt = Game.time;
+        }
+    },
+    trySpawnDepositMeleeSquad(home, flag) {
+        const targetName = flag.memory.roomName || flag.pos.roomName;
+        const tankAlive = flag.memory.meleeTank && Game.creeps[flag.memory.meleeTank];
+        const healerAlive = flag.memory.meleeHealer && Game.creeps[flag.memory.meleeHealer];
+        if (tankAlive && healerAlive) return;
+        if (!tankAlive && flag.memory.meleeTank) delete flag.memory.meleeTank;
+        if (!healerAlive && flag.memory.meleeHealer) delete flag.memory.meleeHealer;
+        if (!tankAlive && !healerAlive
+            && flag.memory.meleeSquadAt && Game.time - flag.memory.meleeSquadAt < 300) return;
+        const canBoost = !!(global.StationLab && StationLab.boostAbleLevel && StationLab.boostAble);
+        const roomEnergy = home.currentEnergyAvailable ?? home.energyAvailable;
+        if (!tankAlive) {
+            // 正确顺序：TOUGH→MOVE→ATTACK→HEAL；攻击在尾部，不会被 720/tick 先打掉。
+            const body = [...Array(2).fill(TOUGH), ...Array(25).fill(MOVE),
+                ...Array(22).fill(ATTACK), HEAL];
+            if (roomEnergy < body.reduce((n, p) => n + BODYPART_COST[p], 0)) return;
+            const tasks = [UtilsTask.taskData("depositMeleeTank", undefined, {
+                room: targetName, home: home.name, flagName: flag.name,
+            })];
+            const dmgLevel = canBoost ? depositTopBoostLevel(home, "damage", 2) : -1;
+            const toughRes = dmgLevel >= 0 ? BOOST_RES["damage"][dmgLevel] : null;
+            if (toughRes && StationLab.boostAble(home, {[toughRes]: 30 * 2}))
+                tasks.push(StationLab.generatorBoostResTask({[toughRes]: 30 * 2}, home).head());
+            home.spawnFailure = false;
+            const name = StationHive.trySpawn(home, home.name, body, "depositMeleeTank", tasks);
+            if (name) {
+                flag.memory.meleeTank = name;
+                flag.memory.meleeSquadAt = Game.time;
+            }
+            return;
+        }
+        if (!healerAlive) {
+            const body = [RANGED_ATTACK, ...Array(20).fill(MOVE), ...Array(19).fill(HEAL)];
+            if (roomEnergy < body.reduce((n, p) => n + BODYPART_COST[p], 0)) return;
+            const tasks = [UtilsTask.taskData("depositMeleeHealer", undefined, {
+                room: targetName, home: home.name, flagName: flag.name,
+                tank: flag.memory.meleeTank,
+            })];
+            const healLevel = canBoost ? depositBoostLevel(home, "heal", 19) : -1;
+            const healRes = healLevel >= 0 ? BOOST_RES["heal"][healLevel] : null;
+            if (healRes && StationLab.boostAble(home, {[healRes]: 30 * 19}))
+                tasks.push(StationLab.generatorBoostResTask({[healRes]: 30 * 19}, home).head());
+            home.spawnFailure = false;
+            const name = StationHive.trySpawn(home, home.name, body, "depositMeleeHealer", tasks);
+            if (name) {
+                flag.memory.meleeHealer = name;
+                flag.memory.meleeSquadAt = Game.time;
+            }
         }
     },
     exec(room) {

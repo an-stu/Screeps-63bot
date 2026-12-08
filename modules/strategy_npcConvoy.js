@@ -54,6 +54,8 @@ function range(a, b) { return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y))
 const SYSTEM_USERNAME = "Screeps";
 const SYSTEM_USER_ID = "59ce491bd1d0df62f816a8e6";
 const SYSTEM_CARGO_NAME = /^creep([a-f\d]{24})_\d+$/;
+// 线上环境没有 NPC_CONVOY_RESOURCE 常量（会 ReferenceError），用固定字符串。
+const NPC_CONVOY_RESOURCE = "XGH2O";
 function systemOwned(creep) {
     const owner = creep && creep.owner;
     return !!owner && (owner.id === SYSTEM_USER_ID || owner.username === SYSTEM_USERNAME);
@@ -962,14 +964,14 @@ function localConvoyIntel(room) {
         if (!g.cargo.length || !Number.isFinite(g.ttl)) continue;
         // 本地 salvage 只收系统补给车队的 XGH2O；其他资源（尤其 energy）
         // 不是该任务的目标，避免普通墓碑/掉落误触发。
-        const resource = (g.totals[RESOURCE_XGH2O] || 0) > 0 ? RESOURCE_XGH2O : null;
+        const resource = (g.totals[NPC_CONVOY_RESOURCE] || 0) > 0 ? NPC_CONVOY_RESOURCE : null;
         if (!resource) continue;
         // 容量要按**整个车队**的 XGH2O 总量算，不能被 4 只搬运上限截断；
         // 4 只是同时派发数，墓碑过滤/loot 需要保留全部 cargo 名字。
         const groupCargo = g.cargo.filter(c => (c.store[resource] || 0) > 0)
             .sort((a, b) => (b.store[resource] || 0) - (a.store[resource] || 0));
         if (!groupCargo.length) continue;
-        const amount = groupCargo.reduce((n, c) => n + (c.store[RESOURCE_XGH2O] || 0), 0);
+        const amount = groupCargo.reduce((n, c) => n + (c.store[NPC_CONVOY_RESOURCE] || 0), 0);
         const first = groupCargo[0];
         const intel = {
             id: g.id, resource, amount,
@@ -985,7 +987,7 @@ function localConvoyIntel(room) {
 
 function localSystemTombstones(room) {
     return room.find(FIND_TOMBSTONES).filter(t =>
-        t.store && (t.store[RESOURCE_XGH2O] || 0) > 0
+        t.store && (t.store[NPC_CONVOY_RESOURCE] || 0) > 0
         && isSystemCargoName(t.creep && t.creep.name));
 }
 
@@ -1024,7 +1026,7 @@ function localSalvageTick(creep, task) {
     if (task.flagName && !Game.flags[task.flagName]
         && Game.time > (task.createdTick || 0) + 5)
         return localSalvageReturn(creep, task);
-    if (task.resource !== RESOURCE_XGH2O || !Array.isArray(task.cargo)
+    if (task.resource !== NPC_CONVOY_RESOURCE || !Array.isArray(task.cargo)
         || !task.cargo.length || !task.cargo.every(isSystemCargoName))
         return localSalvageReturn(creep, task);
     const room = Game.rooms[task.room];
@@ -1143,10 +1145,10 @@ function execLocal() {
                 };
             } else if (tombs.length) {
                 const cargo = [...new Set(tombs.map(t => t.creep && t.creep.name).filter(Boolean))];
-                const amount = tombs.reduce((n, t) => n + (t.store[RESOURCE_XGH2O] || 0), 0);
+                const amount = tombs.reduce((n, t) => n + (t.store[NPC_CONVOY_RESOURCE] || 0), 0);
                 const first = tombs[0];
                 intel = {
-                    resource: RESOURCE_XGH2O, cargo, amount,
+                    resource: NPC_CONVOY_RESOURCE, cargo, amount,
                     roomName: room.name, x: first.pos.x, y: first.pos.y,
                     deathTick: Game.time, seenTick: Game.time, expires: Game.time + 5100,
                 };
@@ -1163,7 +1165,7 @@ function execLocal() {
             // 没视野：没有一次性情报时才请求 observer 扫描；已有情报直接派发，
             // 不再从旧 op 盲派，也不需要持续视野。
             intel = prev;
-            const valid = intel && intel.resource === RESOURCE_XGH2O
+            const valid = intel && intel.resource === NPC_CONVOY_RESOURCE
                 && Array.isArray(intel.cargo) && intel.cargo.length
                 && intel.cargo.every(isSystemCargoName);
             if (!valid && Game.time - (scans[w.room] || 0) >= RECHECK_INTERVAL
@@ -1173,7 +1175,7 @@ function execLocal() {
             }
         }
         if (w.flag && intel) w.flag.memory.intel = intel;
-        const validInt = intel && intel.resource === RESOURCE_XGH2O
+        const validInt = intel && intel.resource === NPC_CONVOY_RESOURCE
             && Array.isArray(intel.cargo) && intel.cargo.length
             && intel.cargo.every(isSystemCargoName);
         if (!validInt) {
@@ -1203,7 +1205,7 @@ function execLocal() {
         const task = UtilsTask.taskData("npcConvoySalvageLocal", undefined, {
             id: intel.id, flagName: liveFlag ? liveFlag.name : undefined,
             room: w.room, home: w.home, slot, cargo: intel.cargo,
-            resource: RESOURCE_XGH2O, deathTick, expires: intel.expires,
+            resource: NPC_CONVOY_RESOURCE, deathTick, expires: intel.expires,
             amount, createdTick: Game.time,
         });
         const tasks = [task];
