@@ -4482,6 +4482,15 @@ let pro = {
             && (creep.room.getHostileCreeps || creep.room.find)) {
             pro.outerTransitThreat(creep.room.name);
         }
+        // 已经身处危险的途经房：不要继续沿缓存路深入，先朝主房边界撤出。
+        // 旧逻辑只在“下一点房间危险”时等待；一旦从边界挤进来，moveOuterCarrierOnRoad
+        // 会继续沿路走，随后撤退逻辑又把它赶回去，形成跨边界反复横跳
+        // （实测 shard2_78642330_3 在 E48S29/E48S30 之间）。
+        if (task && !pro.outerTransitExempt(creep)
+            && pro.outerTransitInsideDanger(creep, task.roomName)) {
+            pro.outerTransitExit(creep, creep.memory.roomName);
+            return true;
+        }
         let path = data && pro.getOuterRoadPath(data);
         if (!path || !path.length) return false;
         let index = task.returnPathIndex;

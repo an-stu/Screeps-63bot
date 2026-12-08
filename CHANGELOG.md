@@ -1,3 +1,23 @@
+## v0.78.587 — NPC 车队单次目击插旗任务 + 外矿危险途经房立即退出
+
+- 用户 2026-12-08：NPC 车队任务改为插旗设计，只需看到一次视野并记录时间/信息，
+  不需要持续视野；同时修复 shard2/E41S29 外矿爬在边界反复横跳。
+- NPC 车队本地 salvage：
+  - 支持 `npcConvoy_<home>_<room>` 旗（旗放在目标房，Memory 配置仍兼容）；
+  - 无视野时只请求 observer 扫描（E30S30 由 E34S29 的 observer 覆盖，距离 4）；
+  - 一次目击即把 `{resource:XGH2O,cargo,deathTick,seenTick,expires}` 记录到
+    Memory 与旗 memory，之后无视野也可派发；不再每 tick 盲目请求/派发；
+  - 只认系统账号 `Screeps`、名字 `creep<24hex>_<n>` 的 XGH2O cargo，及其
+    XGH2O 墓碑；普通 energy 墓碑/掉落不再生成任务；
+  - 旧 `resource=energy,cargo=[]` 误任务在执行端直接回主房回收；
+  - 仍按 4 只上限、deathTick 前 LOCAL_LEAD+路程派第一波。
+- 外矿途经房：
+  - `moveOuterCarrierOnRoad` 入口增加 inside-danger 退出：民用爬一旦身处
+    危险途经房（如 E48S29 有 Invader），立即朝主房边界退出，不再继续沿
+    缓存路深入后被撤退逻辑赶回，消除 E48S29/E48S30 跨边界反复横跳
+    （实测 shard2_78642330_3）；战斗爬仍豁免。
+- 测试更新（npc convoy local salvage / outer transit avoid），全量测试后推 GitHub 并部署。
+
 ## v0.78.586 — 全防守体型 TOUGH 填充对比：仅 ranged-plus-hybrid 取 3 对（4,200 场引擎模拟）
 
 - 用户 2026-12-07：其他体型也加 TOUGH 对做对比；考虑战斗速度和孵化时间，

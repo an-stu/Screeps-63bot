@@ -229,4 +229,22 @@ function makeCreep(ctx, {room = "E43S29", x = 40, y = 25, parts = {}} = {}) {
     assert.equal(ctx.__moves[ctx.__moves.length - 1][3].range, 0, "退出移动落到出口格");
 }
 
+// ⑦ 身处危险途经房且缓存路不可用：入口级检查也必须先退出，不能交给 goTo。
+//    旧实现只在走到路点守卫时才检查；path 缺失/端点提前 return false 时会落到
+//    调用方的 goTo，重新穿过边界（shard2_78642330_3 在 E48S29/E48S30 横跳）。
+{
+    const ctx = loadStation();
+    const S = ctx.StationSources;
+    ctx.Memory.rooms.E57S29 = {outerInvaderSeen: {n: 1, t: 99990, expireAt: 110000}};
+    const creep = makeCreep(ctx, {room: "E57S29", x: 30, y: 25});
+    creep.memory.roomName = "E56S29";
+    const ret = S.moveOuterCarrierOnRoad(creep, {roomName: "E58S29"}, {}, 1);
+    assert.equal(ret, true, "危险途经房内即使没有缓存路也必须接管并退出");
+    assert.equal(ctx.__moves.length >= 1, true, "应发起朝主房边界的退出移动");
+    assert.equal(ctx.__moves[ctx.__moves.length - 1][3].range, 0, "退出移动落到出口格");
+
+    assert.ok(/outerTransitInsideDanger\(creep, task\.roomName\)[\s\S]{0,100}outerTransitExit/.test(source),
+        "moveOuterCarrierOnRoad 入口必须有 inside-danger 退出守卫");
+}
+
 console.log("outer transit avoidance checks passed");

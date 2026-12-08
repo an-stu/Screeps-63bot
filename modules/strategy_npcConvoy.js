@@ -53,14 +53,18 @@ function range(a, b) { return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y))
 // 实际调用，这里一并修正。
 const SYSTEM_USERNAME = "Screeps";
 const SYSTEM_USER_ID = "59ce491bd1d0df62f816a8e6";
+const SYSTEM_CARGO_NAME = /^creep([a-f\d]{24})_\d+$/;
 function systemOwned(creep) {
     const owner = creep && creep.owner;
     return !!owner && (owner.id === SYSTEM_USER_ID || owner.username === SYSTEM_USERNAME);
 }
+function isSystemCargoName(name) {
+    return SYSTEM_CARGO_NAME.test(String(name || ""));
+}
 function convoyGroup(creep) {
     // The portal event is owned by the system account, not the "Invader" faction.
     if (!creep || creep.my || !systemOwned(creep)) return;
-    return /^creep([a-f\d]{24})_\d+$/.exec(creep.name)?.[1];
+    return SYSTEM_CARGO_NAME.exec(creep.name)?.[1];
 }
 function portalPositions(room) {
     if (!room._npcConvoyPortals) room._npcConvoyPortals = room.find(FIND_STRUCTURES, {filter: s => s.structureType === STRUCTURE_PORTAL});
@@ -956,7 +960,9 @@ function localConvoyIntel(room) {
     let best;
     for (const g of Object.values(groups)) {
         if (!g.cargo.length || !Number.isFinite(g.ttl)) continue;
-        const resource = Object.keys(g.totals).sort((a, b) => g.totals[b] - g.totals[a])[0];
+        // 本地 salvage 只收系统补给车队的 XGH2O；其他资源（尤其 energy）
+        // 不是该任务的目标，避免普通墓碑/掉落误触发。
+        const resource = (g.totals[RESOURCE_XGH2O] || 0) > 0 ? RESOURCE_XGH2O : null;
         if (!resource) continue;
         const cargo = g.cargo.filter(c => (c.store[resource] || 0) > 0)
             .sort((a, b) => (b.store[resource] || 0) - (a.store[resource] || 0))
@@ -971,6 +977,12 @@ function localConvoyIntel(room) {
         if (!best || intel.deathTick < best.deathTick) best = intel;
     }
     return best;
+}
+
+function localSystemTombstones(room) {
+    return room.find(FIND_TOMBSTONES).filter(t =>
+        t.store && (t.store[RESOURCE_XGH2O] || 0) > 0
+        && isSystemCargoName(t.creep && t.creep.name));
 }
 
 function localLootLeft(room, task) {
@@ -1002,6 +1014,12 @@ function localSalvageReturn(creep, task) {
 }
 
 function localSalvageTick(creep, task) {
+    // 旧版本可能留下了 resource=energy / cargo=[] 的误任务；只认系统 cargo
+    // 的 XGH2O 战利品，其余一律回主房回收。
+    if (!task) return;
+    if (task.resource !== RESOURCE_XGH2O || !Array.isArray(task.cargo)
+        || !task.cargo.length || !task.cargo.every(isSystemCargoName))
+        return localSalvageReturn(creep, task);
     const room = Game.rooms[task.room];
     const full = creep.store.getFreeCapacity() < 50;
     if (full || Game.time > (task.expires || 0) || creep.ticksToLive <= 500)
@@ -1043,51 +1061,93 @@ Creep.prototype.npcConvoySalvageLocal = function () {
  */
 function execLocal() {
     if (MIN_CPU) return;
-    const watch = Array.isArray(Memory.npcConvoyLocalWatch) ? Memory.npcConvoyLocalWatch : [];
-    if (!watch.length) return;
+    const flags = ManagerFlags.getFlagsByPrefix("npcConvoy") || [];
+    const watches = [];
+    const covered = new Set();
+    for (const flag of flags) {
+        const split = flag.getNameSplit();
+        const home = (flag.memory && flag.memory.home) || split[1];
+        const room = flag.pos && flag.pos.roomName;
+        if (!home || !room || covered.has(room)) continue;
+        covered.add(room);
+        watches.push({room, home, flag});
+    }
+    for (const w of Array.isArray(Memory.npcConvoyLocalWatch) ? Memory.npcConvoyLocalWatch : []) {
+        if (!w || !w.room || !w.home || covered.has(w.room)) continue;
+        covered.add(w.room);
+        watches.push({room: w.room, home: w.home, flag: null});
+    }
+    if (!watches.length) return;
     const state = Memory.npcConvoyLocal = Memory.npcConvoyLocal || {};
-    for (const w of watch) {
+    for (const w of watches) {
         const room = Game.rooms[w.room];
-        const op = state[w.room];
-        // 无视野也可以按 Memory 里预置/上次的 op 出发（车一到目标房自带视野）
-        if (!room && !op) continue;
-        if (op && Game.time > (op.expires || 0)) { delete state[w.room]; continue; }
-        const intel = room ? localConvoyIntel(room) : undefined;
-        const tombs = room ? room.find(FIND_TOMBSTONES).filter(t => t.store && t.store.getUsedCapacity() > 0) : [];
-        const drops = room ? room.find(FIND_DROPPED_RESOURCES).filter(d => d.amount > 0 && d.resourceType !== RESOURCE_ENERGY) : [];
-        if (room && !intel && !tombs.length && !drops.length) { delete state[w.room]; continue; }
         const home = Game.rooms[w.home];
         if (!home || !home.my || !home.storage) continue;
-        const deathTick = intel ? intel.deathTick : (op?.deathTick || Game.time);
-        const resource = intel ? intel.resource
-            : (op?.resource || (tombs[0] ? Object.keys(tombs[0].store)[0] : drops[0]?.resourceType));
-        const cargo = intel ? intel.cargo : (op?.cargo || []);
-        if (!deathTick || !resource) continue;
+        const prev = state[w.room]
+            || (w.flag && w.flag.memory && w.flag.memory.intel) || null;
+        let intel;
+        if (room) {
+            const live = localConvoyIntel(room);
+            const tombs = localSystemTombstones(room);
+            if (live) {
+                intel = {
+                    id: live.id, resource: live.resource, cargo: live.cargo,
+                    deathTick: live.deathTick, seenTick: Game.time,
+                    expires: live.deathTick + 5100,
+                };
+            } else if (tombs.length) {
+                const cargo = [...new Set(tombs.map(t => t.creep && t.creep.name).filter(Boolean))];
+                intel = {
+                    resource: RESOURCE_XGH2O, cargo, deathTick: Game.time,
+                    seenTick: Game.time, expires: Game.time + 5100,
+                };
+            }
+            if (intel) state[w.room] = intel;
+            else delete state[w.room];
+            if (w.flag) {
+                if (intel) w.flag.memory.intel = intel;
+                else delete w.flag.memory.intel;
+            }
+        } else {
+            // 没视野：没有一次性情报时才请求 observer 扫描；已有情报直接派发，
+            // 不再从旧 op 盲派，也不需要持续视野。
+            intel = prev;
+            const valid = intel && intel.resource === RESOURCE_XGH2O
+                && Array.isArray(intel.cargo) && intel.cargo.length
+                && intel.cargo.every(isSystemCargoName);
+            if (!valid && typeof StationObserver !== "undefined" && StationObserver.requestRoom)
+                StationObserver.requestRoom(w.room, w.home, true);
+        }
+        if (w.flag && intel) w.flag.memory.intel = intel;
+        if (!intel || intel.resource !== RESOURCE_XGH2O
+            || !Array.isArray(intel.cargo) || !intel.cargo.length
+            || !intel.cargo.every(isSystemCargoName)) {
+            if (prev) delete state[w.room];
+            continue;
+        }
+        if (Game.time > (intel.expires || (intel.deathTick + 5100))) {
+            delete state[w.room];
+            continue;
+        }
         const travel = Game.map.getRoomLinearDistance(home.name, w.room) * 55 + 80;
-        const due = !intel || Game.time >= deathTick - travel - LOCAL_LEAD;
-        if (!due) continue;
-        if (Game.time > deathTick + 5100) { delete state[w.room]; continue; }
-        const next = state[w.room] = (op && Math.abs((op.deathTick || 0) - deathTick) < 100) ? op : {};
-        next.id = intel ? intel.id : next.id;
-        Object.assign(next, {deathTick, resource, cargo, expires: deathTick + 5100});
-        next.units = (next.units || []).filter(n => Game.creeps[n]);
-        if (next.units.length >= LOCAL_MAX_HAULERS) continue;
-        const slot = cargo[next.units.length] || cargo[0];
-        // 本地回收不 boost：boost 任务链会插在抢掠任务**前面**（LIFO），
-        // 一旦实验室环节卡住，搬运工就停在主房不出发（2026-12-04 实测）。
-        // 25C/25M 不够就多跑几趟；窗口（墓碑 5,000 tick）足够。
+        const deathTick = intel.deathTick;
+        if (Game.time < deathTick - travel - LOCAL_LEAD) continue;
+        const active = Object.values(Game.creeps).filter(c => {
+            const t = c.memory && c.memory.tasks && c.memory.tasks[0];
+            return t && t.taskName === "npcConvoySalvageLocal" && t.room === w.room;
+        }).length;
+        if (active >= LOCAL_MAX_HAULERS) continue;
+        const slot = intel.cargo[active % intel.cargo.length] || intel.cargo[0];
         const body = localPlainBody();
         if ((home.currentEnergyAvailable ?? home.energyAvailable) < Utils.getBodyEnergyNeed(body)) continue;
         const task = UtilsTask.taskData("npcConvoySalvageLocal", undefined, {
-            id: next.id, room: w.room, home: w.home, slot, cargo, resource,
-            deathTick, expires: next.expires,
+            id: intel.id, room: w.room, home: w.home, slot, cargo: intel.cargo,
+            resource: RESOURCE_XGH2O, deathTick, expires: intel.expires,
         });
         home.spawnFailure = false;
-        const name = StationHive.trySpawn(home, home.name, body, "npcSalvage", [task]);
-        if (name) next.units.push(name);
+        StationHive.trySpawn(home, home.name, body, "npcSalvage", [task]);
     }
 }
-
 global.missionFunc = global.missionFunc || {};
 global.missionFunc.npcConvoySalvageReady = salvageReady;
 global.missionFunc.npcConvoySalvageStage = salvageStageReceived;

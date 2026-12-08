@@ -24,8 +24,26 @@ const strip = s => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "")
     const park = code.indexOf("if (Game.time < task.deathTick) {");
     const withdraw = code.indexOf("creep.withdraw(stash, task.resource)");
     assert.ok(park > 0 && withdraw > park, "先贴身等待，到期后才抢墓碑");
-    // 观察房配置走 Memory，不写死
-    assert.ok(/Memory\.npcConvoyLocalWatch/.test(code), "观察房必须由 Memory 配置");
+    // 观察房配置走 Memory 或 npcConvoy_<home>_<room> 旗；无视野只请求 observer，
+    // 不凭旧 op 盲派。
+    assert.ok(/Memory\.npcConvoyLocalWatch/.test(code), "观察房必须支持 Memory 配置");
+    assert.ok(/getFlagsByPrefix\("npcConvoy"\)/.test(code), "支持 npcConvoy_<home>_<room> 插旗任务");
+    assert.ok(/StationObserver\.requestRoom\(w\.room, w\.home, true\)/.test(code),
+        "无视野时必须请求 observer 扫描");
+    assert.ok(!/due = !intel \|\|/.test(code), "不得在无视野时凭旧 op 盲派");
+    // 只认系统 cargo 的 XGH2O：真实 intel 与墓碑都必须过这个筛子。
+    assert.ok(/RESOURCE_XGH2O/.test(code), "本地 salvage 只收 XGH2O");
+    assert.ok(/function isSystemCargoName/.test(code), "系统 cargo 名字判定必须存在");
+    assert.ok(/function localSystemTombstones/.test(code), "只从系统 cargo 墓碑建任务");
+    assert.ok(/t\.store\[RESOURCE_XGH2O\]/.test(code), "墓碑必须含 XGH2O");
+    assert.ok(/isSystemCargoName\(t\.creep && t\.creep\.name\)/.test(code),
+        "墓碑必须匹配系统 cargo 名字");
+    assert.ok(!/Object\.keys\(tombs\[0\]\.store\)\[0\]/.test(code),
+        "不得再从任意墓碑的第一个资源键建任务");
+    assert.ok(/task\.resource !== RESOURCE_XGH2O/.test(code),
+        "旧 energy 误任务必须在执行端回主房");
+    assert.ok(/task\.cargo\.every\(isSystemCargoName\)/.test(code),
+        "执行端只接受系统 cargo 任务");
     // pillage 不再承担车队回收
     const pillage = fs.readFileSync(path.join(__dirname, "../modules/strategy_pillage.js"), "utf8");
     assert.ok(!/holdUntil/.test(pillage), "pillage 不得再挂车队等待逻辑（已还原）");
