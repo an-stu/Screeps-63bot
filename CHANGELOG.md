@@ -1,3 +1,26 @@
+## v0.78.590 — 同房寻路不再允许「出房绕行」：主房民用爬不会走出边界挨打
+
+- 2026-12-08 用户现场 shard2/E51S29：carrier `shard2_78644806_2`（33C/17M）
+  的任务全在本房（fillHive (15,19) + fillRes (5,14)），却从自家北边界走出去，
+  在 E51S30 (18,3) 被 NPC 打。它没有跨房任务，`memory._move` 也没有跨房目标。
+- 根因在移动层，不在任务层：`超级移动优化hotfix` 的 betterMove 在**同房**分支
+  只设了 maxOps 和 roomCallback，没设 `maxRooms` ⇒ `PathFinder.search` 用缺省
+  的 **16**；而 `roomCallback`/`bypassRoomCallback` 对任何房间都返回代价矩阵
+  （未缓存的房间用 emptyCostMatrix，连障碍都没有）。于是房内走廊被爬堵住、
+  或绕墙更贵时，解出来的是「出门绕一圈再回来」。
+- 实测对照（console，E51S29 (18,1)→(32,41)，同一组 plain/swamp 参数）：
+  `maxRooms:1` = 50 格全部在本房；`maxRooms:16` = 66 格、其中 13 格在 E52S29，
+  两者 cost 都是 148 —— 一样便宜，但 16 的那条要出房。
+- 修法：`findTemporalPath` 与 `findPath` 的同房分支都补
+  `PathFinderOpts.maxRooms = PathFinderOpts.maxRooms || 1`，与原生 moveTo 的
+  单房语义一致。调用方显式传 maxRooms（如外矿撤离用的 `maxRooms:2`）不受影响；
+  跨房目标仍按 `route.length + 1` 放开。
+- 回归：新增 `move-same-room-guard`，用桩 PathFinder 抓取真实 opts，覆盖
+  ①同房钉 1 ②显式 maxRooms:2 保留 ③跨房 route.length+1 ④findTemporalPath
+  同房也钉 1；负对照删除两处守卫后同房 maxRooms 回到 undefined（即 16 房搜索）。
+  全量 178 个测试通过。
+- 本版只推 GitHub，未上传游戏。
+
 ## v0.78.589 — 外矿 carrier 按需体型加 10C 下限，不再产出 2C1M 迷你车
 
 - 2026-12-08 现场 shard2：`shard2_78644333_3` 的 body 是 `2C+1M`（150 能量、

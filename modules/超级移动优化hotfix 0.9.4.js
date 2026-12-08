@@ -789,6 +789,15 @@ function findTemporalPath(creep, toPos, ops) {
         route = route.reduce(routeReduce, { [creep.pos.roomName]: 1 });     // 因为 key in Object 比 Array.includes(value) 快，但不知道值不值得reduce
         PathFinderOpts.roomCallback = bypassRoomCallbackWithRoute;
     } else {
+        // 同房目标**绝不允许**寻路跑到隔壁房间（2026-12-08 shard2/E51S29 现场：
+        // carrier `shard2_78644806_2` 从自家北边界 (18,0) 走出去，在 E51S30 里
+        // 被 NPC 打）。`PathFinder.search` 的 maxRooms 缺省是 16，而这里的
+        // roomCallback 对任何房间都返回代价矩阵 ⇒ 房间内走廊被爬堵住/绕墙更贵时，
+        // 解出来的是「出门绕一圈再回来」。实测 E51S29 (18,1)→(32,41)：
+        // maxRooms:1 是 50 格全在房内；maxRooms:16 是 66 格、其中 13 格在 E52S29。
+        // 原生 moveTo 对同房目标就是单房语义，这里对齐它；调用方显式传
+        // maxRooms（如撤离用的 maxRooms:2）仍然尊重。
+        PathFinderOpts.maxRooms = PathFinderOpts.maxRooms || 1;
         PathFinderOpts.maxOps = ops.maxOps;
         PathFinderOpts.roomCallback = bypassRoomCallback;
     }
@@ -887,6 +896,9 @@ function findPath(fromPos, toPos, ops) {
         //Logger.log("Move", fromPos + ' using route ' + JSON.stringify(route));
         PathFinderOpts.roomCallback = roomCallbackWithRoute;
     } else {
+        // 同上：同房目标的搜索范围固定在本房间。PathFinder 缺省 maxRooms=16，
+        // 而 roomCallback 对任何房间都有效 ⇒ 会解出「出房绕行再回来」的路线。
+        PathFinderOpts.maxRooms = PathFinderOpts.maxRooms || 1;
         PathFinderOpts.maxOps = ops.maxOps;
         PathFinderOpts.roomCallback = roomCallback;
     }
