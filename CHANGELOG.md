@@ -1,3 +1,23 @@
+## v0.78.589 — 外矿 carrier 按需体型加 10C 下限，不再产出 2C1M 迷你车
+
+- 2026-12-08 现场 shard2：`shard2_78644333_3` 的 body 是 `2C+1M`（150 能量、
+  100 容量、3 部件），绑定 E54S21 矿点（`pathTime` 79~86）。单趟 160+ tick 只带
+  100 能量（≈0.6/tick），而该源产出 10/tick；它还把 `carryAssigned` 记满，让
+  下一轮补员认为「运力已够」不再派车，同时占一个 spawn 槽位跑满 1,500 tick。
+- 成因：v0.78.500 的按需体型 `carrierTargetCarry = ceil(min(share, gap) * 1.1)`
+  没有下限。车队只差 1 个 CARRY 部件时 `gap=1` ⇒ `targetCarry=2` ⇒ 恰好孵出
+  2C1M；同批还有 6C3M、4C2M（线上 `<20 部件` 的车共 8 只）。
+- 现在 `targetCarry` 有 `OUTER_CARRIER_MIN_CARRY = 10` 下限（10C/5M，600 能量），
+  取自 `sim/RESULTS.md` 实测的最小能跟上产出的体型。残余缺口仍决定「要不要
+  派车」，下限只决定「派多大的车」；预算不足时照旧由
+  `getOuterHarCarrierBodyConfig` 按可负担上限收缩。
+- 回归：`outer-bootstrap-tail` 复现现场（`pathTime` 80 → need 32C，一只 31C 车
+  留下 1C 缺口 + 容器积压）断言产出的必须是 10C/5M，并附反向对照（32C 覆盖
+  已满时一只都不孵）；`outer-builder-balance` 的重叠车用例从 6C/3M 改为
+  10C/5M。负对照：把下限改回 `Math.max(1, ...)` 后两个用例都按预期失败
+  （`got 2C/1M`，正是线上那只）。177 个测试全部通过。
+- 本版只推 GitHub，未上传游戏。
+
 ## v0.78.588 — NPC 车队按 deposit/powerbank 模式自动插旗 + 容量/强化计算
 
 - 用户 2026-12-08：对照 deposit/powerbank，有 NPC 小队才插旗；ob 看到一次
@@ -148,7 +168,6 @@
   门控钉；lowlevel-carrier-cap / lowlevel-economy-priority 按动态上限更新。
   177 个测试全绿。
 - 按部署政策：本版只推 GitHub，不上传游戏。
-
 ## v0.78.580 — 核弹前全员撤离，越过房间边界后继续在外等待
 
 - 2026-12-07：shard2/W31N51 第二枚核弹的回放在 `78623845` 显示全房伤害，

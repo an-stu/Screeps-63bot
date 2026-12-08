@@ -102,6 +102,7 @@ const harness = {
     HARVEST_POWER: 2,
     SOURCE_REGEN_TICKS: 300,
     OUTER_CARRIER_PRESPAWN: 50,
+    OUTER_CARRIER_MIN_CARRY: 10,
     OUTER_ROAD_BUILDER_CNT: 1,
     STRUCTURE_CONTAINER: "container",
     UtilsTask: { task: () => ({}) },

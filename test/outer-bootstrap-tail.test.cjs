@@ -79,7 +79,7 @@ function makeHarness(opts = {}) {
         Game: { time: 5000, rooms: { W26N59: targetRoom }, getObjectById: id => byId[id] || null },
         Memory: { rooms: { W26N59: { stationSources: {
             src1: {
-                id: "src1", x: 10, y: 20, container: "cid", pathTime: 50,
+                id: "src1", x: 10, y: 20, container: "cid", pathTime: opts.pathTime ?? 50,
                 roadPathStr: "cached-path", carryCreeps: [],
             },
         } } }, marketSettings: {} },
@@ -90,6 +90,7 @@ function makeHarness(opts = {}) {
         HARVEST_POWER: 2,
         SOURCE_REGEN_TICKS: 300,
         OUTER_CARRIER_PRESPAWN: 100,
+        OUTER_CARRIER_MIN_CARRY: 10,
         OUTER_ROAD_SITE_BATCH: 20,
         OUTER_CARRIER_TRIP: 1650,
         TERRAIN_MASK_SWAMP: 2,
@@ -264,6 +265,53 @@ function cost(body) {
     active.pro.trySpawnOuterHarCarrier("W26N59", active.__spawnRoom);
     assert.equal(active.__spawned.length, 0,
         "an already-active road-bootstrap carrier suppresses a duplicate cold-start body");
+}
+
+// 2026-12-08 shard2 现场：`shard2_78644333_3` 是 3 部件 / 2C 的迷你车
+// （body `2C+1M`，150 能量、100 容量），跑 E54S21 这种 pathTime 79~86 tick 的
+// 矿点：单趟 160+ tick 只带 100 能量（≈0.6/tick，源产出 10/tick），却把
+// `carryAssigned` 记满、占掉一个 spawn 槽位并跑满 1,500 tick。
+// 成因是「残余缺口 1 个 CARRY 部件」经 `ceil(min(share,gap)*1.1)` 变成 targetCarry=2。
+// 现在按需体型有 10C 下限（sim/RESULTS.md 的最小可跟上体型）。
+{
+    const big = {
+        id: "big", ticksToLive: 1200, body: { length: 50 }, spawning: false,
+        headTask: () => ({ roomName: "W26N59", id: "src1" }),
+        getActiveBodyparts: part => part === CARRY ? 31 : 0,
+        getPartCnt: part => part === CARRY ? 31 : 0,
+    };
+    const h = makeHarness({
+        pathTime: 80, energy: 1700, roadComplete: true, site: false, spawnAvail: 1100,
+        roomCarriers: [big],
+    });
+    const data = h.Memory.rooms.W26N59.stationSources.src1;
+    assert.equal(h.pro.outerCarrierDemand(h.__spawnRoom, data).carryParts, 32,
+        "pathTime 80 at 10/tick needs 32 CARRY parts, so one 31C truck leaves a 1-part gap");
+    h.pro.trySpawnOuterHarCarrier("W26N59", h.__spawnRoom);
+    assert.equal(h.__spawned.length, 1,
+        "a backed-up container with a 1-part residual gap still refills the mine");
+    const body = counts(h.__spawned[0].body);
+    assert.ok(body.carry >= 10,
+        `a residual-gap refill must never be a minicar (got ${body.carry}C/${body.move}M)`);
+    assert.deepEqual(body, { work: 0, carry: 10, move: 5 },
+        "the floored body is the simulation-proven minimum 10C/5M");
+}
+
+// 反向对照：没有残余需求时一只都不孵（下限不能把「不需要」变成「需要」）。
+{
+    const big = {
+        id: "big2", ticksToLive: 1200, body: { length: 50 }, spawning: false,
+        headTask: () => ({ roomName: "W26N59", id: "src1" }),
+        getActiveBodyparts: part => part === CARRY ? 32 : 0,
+        getPartCnt: part => part === CARRY ? 32 : 0,
+    };
+    const h = makeHarness({
+        pathTime: 80, energy: 1700, roadComplete: true, site: false, spawnAvail: 1100,
+        roomCarriers: [big],
+    });
+    h.pro.trySpawnOuterHarCarrier("W26N59", h.__spawnRoom);
+    assert.equal(h.__spawned.length, 0,
+        "full coverage means no spawn — the 10C floor only sizes a body that is already warranted");
 }
 
 console.log("outer bootstrap tail: OK");

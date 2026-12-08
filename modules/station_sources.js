@@ -302,6 +302,23 @@ const OUTER_CARRIER_TRIP = 1650;
 const OUTER_CARRIER_PRESPAWN = 100;
 
 /**
+ * 按需体型（v0.78.500 `targetCarry`）的**最小 CARRY 下限** = 10 个部件。
+ *
+ * 现场 2026-12-08 shard2：`shard2_78644333_3` 只有 `2C+1M`（150 能量、100 容量），
+ * 而它跑的 E54S21 矿点 `pathTime` 是 79~86 tick ⇒ 单趟 160+ tick 只带 100 能量
+ * （≈0.6/tick），源产出却是 10/tick。它还把车队的 `carryAssigned` 记满，
+ * 让下一次补员认为「运力已够」不再派车。
+ *
+ * 成因：`carrierTargetCarry = ceil(min(share, gap) * 1.1)`，`gap` 是**残余缺口**。
+ * 当车队只差 1~2 个 CARRY 部件时，`gap=1` 会算成 `targetCarry=2` ⇒ 直接产出
+ * 2C1M。而当容器积压（`backlog`）已经成立时，真正缺的是吞吐，不是这 1 个部件。
+ *
+ * 10 来自 sim/RESULTS.md 实测的**最小能跟上产出的体型**（10C/5M，600 能量）；
+ * 预算吃不下时由 `getOuterHarCarrierBodyConfig` 照旧按可负担上限收缩。
+ */
+const OUTER_CARRIER_MIN_CARRY = 10;
+
+/**
  * 装货前的最低回程 TTL 余量（用户 2026-11-29）。
  *
  * 回程时间取实测 `pathTime`（keeper 走完整条路的时间；缺失时退回路线长度）。
@@ -6345,7 +6362,13 @@ let pro = {
                 // 拉满 29C15M 只是更长 spawn（132t vs 45~90t），会挤占主房 spawn。
                 // 车队数量仍由 CARRY 缺口决定；只有需要多车/长距离时才自然用大车。
                 const share=NeedCarryPartCnt/mineCarCap;
-                const carrierTargetCarry = Math.max(1, Math.ceil(Math.min(share,gap)*1.1));
+                // 残余缺口很小（只差 1~2 个 CARRY 部件）也**不许**产出迷你车：
+                // 按需体型至少 10C（见 OUTER_CARRIER_MIN_CARRY 的现场证据）。
+                // 车队只差一个部件时，多出来的这 1 个部件本身没有运输意义，
+                // 但一只 100 容量的车会把 `carryAssigned` 记满、占 spawn 槽位
+                // 并跑满 1,500 tick；给到 10C 才能真的把积压运走。
+                const carrierTargetCarry = Math.max(OUTER_CARRIER_MIN_CARRY,
+                    Math.ceil(Math.min(share, gap) * 1.1));
                 let maxPart = 50
                 // 出兵预算按**当前可用能量**算，而不是 hive 满容量。
                 //

@@ -127,7 +127,8 @@ function makeHarness(opts) {
     Array.prototype.head = function () { return this.length ? this[0] : undefined; };
     vm.runInNewContext(
         "Array.prototype.head = function(){ return this.length ? this[0] : undefined; };"
-        + "var OUTER_CARRIER_PRESPAWN = 100; var OUTER_CARRIER_TRIP = 1650; var pro = {"
+        + "var OUTER_CARRIER_PRESPAWN = 100; var OUTER_CARRIER_TRIP = 1650;"
+        + "var OUTER_CARRIER_MIN_CARRY = 10; var pro = {"
         + plainBodyBody[0] + buildBodyBody[0] + tripCapacityBody[0] + carryPartsBody[0]
         + budgetBody[0] + coversBody[0] + needKnownBody[0] + demandBody[0] + noSupplyBody[0] + boundPartsBody[0] + noteQueuedBody[0]
         + (opts.mutate ? opts.mutate(outBody[0]) : outBody[0]) + "\n};",
@@ -301,8 +302,10 @@ function makeIdleCarrier(id, ttl) {
         "one planned pure hauler covers the 27C gap instead of splitting at the 27C WORK cap");
 }
 
-// With a real backlog, an oversized existing fleet may get one overlap, but
-// its body is sized from the uncovered gap (5C), not its even share of need.
+// With a real backlog, an oversized existing fleet may get one overlap. Its
+// body follows the uncovered gap (5C) but is **floored at 10 CARRY** — a 5C
+// worth of missing capacity must not turn into a 6C/3M runt that idles for
+// 1,500 ticks and pads `carryAssigned` (2026-12-08 shard2_78644333_3).
 {
     const h = makeHarness({
         realSizing: true, roadComplete: true, level: 6,
@@ -318,8 +321,8 @@ function makeIdleCarrier(id, ttl) {
         "the scenario has 70C total demand");
     h.pro.trySpawnOuterHarCarrier("W26N59", h.__spawnRoom);
     assert.equal(h.__spawned.length, 1, "real backlog permits a single overlap");
-    assert.deepEqual(bodyCounts(h.__spawned[0].body), { carry: 6, move: 3, work: 0 },
-        "the overlap body follows the 5C uncovered gap, not the 23C even share");
+    assert.deepEqual(bodyCounts(h.__spawned[0].body), { carry: 10, move: 5, work: 0 },
+        "the overlap body follows the 5C uncovered gap but is floored at 10 CARRY");
 }
 
 // Accepted current-tick CARRY coverage must suppress a second dispatch for
