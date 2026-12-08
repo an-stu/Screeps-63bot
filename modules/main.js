@@ -219,6 +219,13 @@ let pro = {
             phaseStart = Game.cpu.getUsed();
         }
 
+        // 孵化格腾位（用户 2026-12-06，shard2 E51S29）：spawn 卡在 remainingTime 0
+        // 时，把占着仅有的孵化格的爬挪开一格。必须放在 creep 任务执行**之后**：
+        // 引擎同一 tick 先结算 movement 再跑 spawn tick，覆盖掉它们本 tick 的
+        // 移动意图才能让 _born-creep 看到空格。
+        if (global.StationHive && StationHive.rescueWaitingSpawns)
+            HelperError.catchError(() => StationHive.rescueWaitingSpawns(objects.rooms), "spawnHatchRescue");
+
         // These jobs do not keep creeps alive or defend a room. Spread them
         // over several ticks and make them independently switchable in Memory.
         if (!MIN_CPU && global.StrategyMarket && isCpuFeatureEnabled("market") && HelperCpuUsed.shouldRun(10)
