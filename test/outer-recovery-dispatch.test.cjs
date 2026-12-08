@@ -36,6 +36,7 @@ function makeFixture({flags, rooms, roomMemory, creeps = {}, distances = {}, ret
         FIND_MY_CREEPS: 102,
         FIND_HOSTILE_CREEPS: 101,
         FIND_HOSTILE_STRUCTURES: 103,
+        FIND_STRUCTURES: 107,
         FIND_SOURCES: 104,
         STRUCTURE_KEEPER_LAIR: "keeperLair",
         STRUCTURE_INVADER_CORE: "invaderCore",

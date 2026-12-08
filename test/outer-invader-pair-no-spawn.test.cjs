@@ -51,7 +51,7 @@ function makeWorld(hostiles, capacity = 1300) {
     const spawnCalls = [];
     const C = {
         MOVE, ATTACK, RANGED_ATTACK, HEAL, TOUGH, WORK,
-        OK:0, FIND_HOSTILE_CREEPS:1, FIND_HOSTILE_STRUCTURES:2,
+        OK:0, FIND_HOSTILE_CREEPS:1, FIND_HOSTILE_STRUCTURES:2, FIND_STRUCTURES:107,
         STRUCTURE_TOWER:"tower", STRUCTURE_RAMPART:"rampart",
         STRUCTURE_INVADER_CORE:"invaderCore", STRUCTURE_KEEPER_LAIR:"keeperLair",
         BODYPART_COST:{move:50, attack:80, ranged_attack:150, heal:250, tough:10, work:100, carry:50, claim:600},

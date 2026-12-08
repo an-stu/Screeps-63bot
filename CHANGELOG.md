@@ -1,3 +1,23 @@
+## v0.78.591 — 驻守爬闲置时拆低级 invader core（别再看着它发呆）
+
+- 用户 2026-12-06：shard2 `shard2_78647798_2`（E51S26 的 outerHarvestDefenser，
+  6M/4A/1H）驻守 E52S26 时，房间 (23,17) 有已部署的 lv0 invader core，
+  它却原地 park 等 coreBuster 专队走完 150+ tick 行军。
+- 现场：该爬的任务带 `outerInvaderOrder`（E52S26:78647798，result
+  `target-now-kites`、无活体敌人），raid 控制器在「操作已结束/无目标」分支
+  直接 `garrison`；legacy `outerDefense` 的注释也明确「防守爬只打活体敌人」。
+- 修法（用户 2026-12-06「看到 invader core 也打」）：
+  · raid 控制器新增 `strikeIdleCore`：无危险时若房里有**已部署且等级 ≤1**
+    的 core（1 级不刷怪、无塔），直接 attack/rangedAttack/接近；接进
+    `engageOrGarrison`、`tryGarrison` 和「胜利后驻守」分支，core 优先于 park。
+  · 同规则接进 legacy `outerDefense`（`defenderCoreTarget`，同 tick 同房缓存）
+    并让 `outerDefenderIdleShouldRetire` 在有可拆 core 时不按闲置退役。
+  · 未部署（攻击无效）与 ≥2 级（有塔+刷怪）的 core 仍交给 coreBuster 的
+    T3 专队，驻守爬不硬啃。
+- 测试：新增 `test/outer-core-idle-strike.test.cjs`（激活成员/非成员、近战/
+  远程/接近、未部署/2 级不碰、负对照）；`outer-defense.test.cjs` 重写
+  「不啃 core」用例为「有窝时岗位优先、没窝时拆已部署低级 core」。
+
 ## v0.78.590 — 同房寻路不再允许「出房绕行」：主房民用爬不会走出边界挨打
 
 - 2026-12-08 用户现场 shard2/E51S29：carrier `shard2_78644806_2`（33C/17M）

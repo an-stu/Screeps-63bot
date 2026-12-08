@@ -1552,6 +1552,27 @@ Creep.prototype.outerDefense = function () {
             return;
         }
 
+        // 用户 2026-12-06（shard2 E52S26）：没有活体威胁、也没有窝可守时，
+        // 看到**已部署的 1 级以下** invader core 直接拆（1 级不刷怪、无塔；
+        // 2 级起交给 coreBuster 专队）。之前这里只 park/回收，core 就在旁边
+        // 干等专队走完 150+ tick 的行军。
+        let idleCore = pro.defenderCoreTarget(this.room);
+        let coreMelee = this.getActiveBodyparts(ATTACK) > 0;
+        let coreRanged = this.getActiveBodyparts(RANGED_ATTACK) > 0;
+        if (idleCore && (coreMelee || coreRanged)) {
+            let coreDist = this.pos.getRangeTo(idleCore.pos);
+            if (coreMelee && coreDist <= 1) {
+                // 近战命中 tick：heal 会顶掉 attack（引擎冲突表），这一 tick 不奶。
+                this.attack(idleCore);
+                return;
+            }
+            if (coreRanged && coreDist <= 3) this.rangedAttack(idleCore);
+            let keepRange = coreRanged && !coreMelee ? 3 : 1;
+            if (coreDist > keepRange) pro.defenseStep(this, idleCore, keepRange);
+            if (this.hits < this.hitsMax) this.heal(this);
+            return;
+        }
+
         // **没有窝可守时不许再朝任务目标（能量矿的容器）走**。
         // 实测 shard2 E52S29（2026-11-21）：普通矿房 lair=0 ⇒ outerDefensePosts 返回空，
         // 两只防守爬于是都朝同一个 station 容器走，每 tick 互相把对方挤开 ——
@@ -6640,6 +6661,21 @@ let pro = {
         return room.getHostileStructures ? room.getHostileStructures() : room.find(FIND_HOSTILE_STRUCTURES);
     },
     /**
+     * 驻守爬可拆的 invader core（用户 2026-12-06，shard2 E52S26 现场：
+     * 驻守爬到矿房后看着 core 发呆、等 coreBuster 的 150+ tick 行军）。
+     * 只认**已部署**（未部署时攻击无效）且**等级 ≤1**（1 级不刷怪、无塔；
+     * 2 级起有塔和刷怪，交给 coreBuster 的 T3 专队）。同 tick 同房只查一次。
+     */
+    defenderCoreTarget(room) {
+        if (!room) return undefined;
+        if (room._defCoreTargetTick === Game.time) return room._defCoreTarget;
+        room._defCoreTargetTick = Game.time;
+        let core = pro.defenseHostileStructures(room)
+            .find(s => s && s.structureType == STRUCTURE_INVADER_CORE);
+        let attackable = !!core && !(core.ticksToDeploy > 0) && (core.level || 0) <= 1;
+        return room._defCoreTarget = attackable ? core : undefined;
+    },
+    /**
      * 防守爬配了平原满速，不能沿用旧慢体型的隔 tick 限制；有疲劳才等。
      * 该辅助函数也给矿工和搬运撤离使用，它们保留原有 shard3 节流。
      */
@@ -6960,6 +6996,8 @@ let pro = {
         // 单元测试的 room 桩 / 无视野伪 room：一律不退役
         if (typeof room.find != "function") return false;
         if (pro.defenseLairs(room).length) { delete creep.memory.idleSince; return false; }
+        // 有可拆的 core = 有活干，别按“闲置”退役（用户 2026-12-06）。
+        if (pro.defenderCoreTarget(room)) { delete creep.memory.idleSince; return false; }
         let hostiles = pro.defenseHostiles(room).filter(h => pro.outerHostileIsThreat(h));
         if (hostiles.length) { delete creep.memory.idleSince; return false; }
         // **超编立刻退**：编制 1 只却站着 2 只（历史遗留、或单个 invader 清完没退），

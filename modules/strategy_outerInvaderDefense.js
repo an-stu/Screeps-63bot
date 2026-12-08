@@ -388,13 +388,48 @@ function garrison(creep) {
     return true;
 }
 
+/**
+ * 用户 2026-12-06（shard2 E52S26 现场：驻守爬看着 invader core 发呆）：
+ * 驻守时若房间里有**已部署的 1 级以下** invader core（不刷怪、没有塔），
+ * 直接上去拆 —— 不必等 coreBuster 走完 150+ tick 的路。2 级起 core 有塔和
+ * 刷怪，交给 coreBuster 的 T3 专队，驻守爬硬啃会被打穿。
+ * 返回 true = 本 tick 已在处理 core（攻击或接近），调用方不要再 garrison。
+ */
+function strikeIdleCore(creep) {
+    if (!creep || !creep.room || typeof creep.getActiveBodyparts !== "function") return false;
+    const room = creep.room;
+    if (room._idleCoreTick !== Game.time) {
+        room._idleCoreTick = Game.time;
+        room._idleCore = (room.find(FIND_STRUCTURES) || []).find(s =>
+            s && s.structureType === STRUCTURE_INVADER_CORE
+            && !(s.ticksToDeploy > 0) && (s.level || 0) <= 1) || null;
+    }
+    const core = room._idleCore;
+    if (!core || !core.pos) return false;
+    const melee = creep.getActiveBodyparts(ATTACK) > 0;
+    const ranged = creep.getActiveBodyparts(RANGED_ATTACK) > 0;
+    if (!melee && !ranged) return false;
+    const dist = range(creep.pos, core.pos);
+    // 引擎：attack 与 heal 同 tick 冲突（heal 优先、attack 被跳过）。
+    // 近战够得着的这一 tick 只打不奶；其余时候照常自愈。
+    if (melee && dist <= 1) {
+        creep.attack(core);
+        return true;
+    }
+    if (ranged && dist <= 3) creep.rangedAttack(core);
+    else creep.moveTo(core, {range: melee ? 1 : 3, reusePath: 3});
+    if (creep.hits < creep.hitsMax) creep.heal(creep);
+    return true;
+}
+
 /** 用户 2026-12-04：驻军遇新危险直接打（打不过由外矿策略另派对应配置）。 */
 function engageOrGarrison(creep, task) {
     if (!creep || !creep.room || !task || creep.room.name !== task.roomName) return false;
     const enemies = hostileCreeps(creep.room)
         .filter(c => isInvader(c) && dangerous(OuterInvaderPlan.profile(c)));
     if (!enemies.length) {
-        if (!garrison(creep)) recycle(creep, task, false);
+        // 先拆旁边的低级 core（用户 2026-12-06），没 core 才原地驻守。
+        if (!strikeIdleCore(creep) && !garrison(creep)) recycle(creep, task, false);
         return true;
     }
     const target = (typeof creep.pos.findClosestByRange === "function"
@@ -427,6 +462,8 @@ function healInPlace(creep) {
 function tryGarrison(creep, task) {
     if (!creep || !creep.room || !task || creep.room.name !== task.roomName) return false;
     if (liveInvaderDanger(creep.room)) return false;
+    // 有可拆的低级 core 就先拆（用户 2026-12-06），别原地驻守干等专队。
+    if (strikeIdleCore(creep)) return true;
     if (!garrison(creep)) recycle(creep, task, false);
     return true;
 }
@@ -723,6 +760,8 @@ function run(creep,task) {
         // 用户 2026-12-04：胜利后原地驻守，不回收、不离开房间；
         // 2026-12-06 补充：驻守必须找得到不堵路的站位，找不到就回收；
         // 2026-12-07 补充：只原地治疗，不追伤员（追人会一直移动）。
+        // 用户 2026-12-06（E52S26）：房里还有已部署的低级 core 时先拆它。
+        if (strikeIdleCore(creep)) return;
         healInPlace(creep);
         if (!garrison(creep)) recycle(creep, task, false);
         return;

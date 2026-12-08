@@ -6,7 +6,7 @@ const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "..", "modules", "strategy_outerInvaderDefense.js"), "utf8");
 const C = {
     MOVE: "move", HEAL: "heal", RANGED_ATTACK: "ranged_attack", ATTACK: "attack",
-    OK: 0, FIND_HOSTILE_CREEPS: 1, FIND_HOSTILE_STRUCTURES: 2,
+    OK: 0, FIND_HOSTILE_CREEPS: 1, FIND_HOSTILE_STRUCTURES: 2, FIND_STRUCTURES: 107,
     STRUCTURE_TOWER: "tower", STRUCTURE_RAMPART: "rampart",
     STRUCTURE_INVADER_CORE: "invaderCore", STRUCTURE_KEEPER_LAIR: "keeperLair",
 };

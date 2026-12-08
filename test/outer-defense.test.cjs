@@ -439,7 +439,7 @@ function makeCreep(ctx, { x, y, hits = 5000, hitsMax = 5000, body = [], memory =
 }
 
 {
-    // === outerDefense：不再去啃 invaderCore（9-30 丢 13 只爬的根因之一） ===
+    // === outerDefense：有窝可守时不追 core（岗位优先；9-30 丢 13 只爬的教训） ===
     const ctx = loadStation();
     // 老 memory 把 targetId 钉在 core（结构）上
     const core = { id: "core1", structureType: "invaderCore", pos: makePos(11, 44, "W34N55") };
@@ -452,7 +452,7 @@ function makeCreep(ctx, { x, y, hits = 5000, hitsMax = 5000, body = [], memory =
     assert.equal(creep.memory.targetId, undefined,
         "a structure targetId must be dropped: defenders fight live creeps only, busters handle the core");
     assert.ok(!creep.calls.some(c => c[0] === "attack"),
-        "no live enemies -> no attack at all (no core-chasing marches)");
+        "with a post to guard, the core is left to the busters (post duty wins)");
 
     // 活体敌人每 tick 重查：即便 core id 还挂着，也会换成活体
     //（keeper 贴着窝出怪，真实场景里它必然落在守卫半径内）
@@ -467,6 +467,52 @@ function makeCreep(ctx, { x, y, hits = 5000, hitsMax = 5000, body = [], memory =
     ctx.Creep.prototype.outerDefense.call(creep);
     assert.equal(creep.memory.targetId, "k1", "live enemies take priority every tick");
     assert.ok(creep.calls.some(c => c[0] === "attack" && c[1] === "k1"));
+}
+
+{
+    // === outerDefense：没有窝可守时，**已部署的 1 级以下** core 直接拆
+    //（用户 2026-12-06：驻守爬看到 invader core 也要打，别发呆等专队） ===
+    const core = {
+        id: "core1", structureType: "invaderCore", level: 0,
+        hits: 100000, hitsMax: 100000, pos: makePos(11, 44, "W34N55"),
+    };
+    const coreRoom = (list) => ({
+        name: "W34N55",
+        find: c => (c == CONSTANTS.FIND_HOSTILE_STRUCTURES ? list : []),
+    });
+
+    const ctx = loadStation();
+    ctx.StationSources.outerDefensePosts = () => [];
+    const def = makeCreep(ctx, { x: 12, y: 43, body: [{ type: "attack" }, { type: "heal" }] });
+    def.room = coreRoom([core]);
+    ctx.Creep.prototype.outerDefense.call(def);
+    assert.ok(def.calls.some(c => c[0] === "attack" && c[1] === "core1"),
+        "an idle defender must attack a deployed level-0 core");
+    assert.ok(!def.calls.some(c => c[0] === "heal"),
+        "the melee hit tick must not set heal (heal cancels the attack intent)");
+
+    // 太远 → 走近，不在原地干等
+    const far = makeCreep(ctx, { x: 30, y: 40, body: [{ type: "attack" }] });
+    far.room = coreRoom([core]);
+    ctx.Creep.prototype.outerDefense.call(far);
+    assert.ok(far.calls.some(c => c[0] === "moveTo"), "out-of-range defender closes on the core");
+
+    // 未部署 / 2 级 core → 不碰（交给 coreBuster 专队）
+    const late = makeCreep(ctx, { x: 12, y: 43, body: [{ type: "attack" }] });
+    late.room = coreRoom([{ ...core, ticksToDeploy: 100 }]);
+    ctx.Creep.prototype.outerDefense.call(late);
+    assert.ok(!late.calls.some(c => c[0] === "attack"), "a deploying core is invulnerable: no attack");
+    const high = makeCreep(ctx, { x: 12, y: 43, body: [{ type: "attack" }] });
+    high.room = coreRoom([{ ...core, level: 2 }]);
+    ctx.Creep.prototype.outerDefense.call(high);
+    assert.ok(!high.calls.some(c => c[0] === "attack"), "level-2 cores stay with the T3 squad");
+
+    // 闲置判定：有可拆 core 时不许退役
+    const idle = makeCreep(ctx, { x: 12, y: 43, memory: { idleSince: 0 } });
+    idle.room = coreRoom([core]);
+    assert.equal(ctx.StationSources.outerDefenderIdleShouldRetire(idle, idle.room), false,
+        "an idle defender must not retire while a bustable core is present");
+    assert.equal(idle.memory.idleSince, undefined);
 }
 
 {
