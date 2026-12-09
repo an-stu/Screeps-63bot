@@ -96,13 +96,11 @@ function makeFlag(roomName) {
     assert.equal(healer.body.filter(p => p === "move").length, 20);
     assert.equal(healer.body.filter(p => p === "heal").length, 19);
     assert.equal(healer.tasks[0].taskName, "HealerPB");
-    const healBoost = healer.tasks.find(t => t.taskName === "boostRes");
-    assert.ok(healBoost, "有 XLHO2 时贴治疗强化");
-    assert.ok(Object.keys(healBoost.res).includes("H3"), "奶用 T3 治疗强化（XLHO2）");
-    assert.ok(!Object.keys(healBoost.res).includes("H1"), "用户 2026-12-09：不要 LO（T1 治疗）强化");
+    assert.ok(!healer.tasks.some(t => t.taskName === "boostRes"),
+        "用户 2026-12-09：Zortea 小队的奶妈禁止任何强化（LO/LHO2/XLHO2 都不贴）");
 }
 
-// ①b 只能配出 LO 时：奶妈**不贴**治疗强化（LO 不够扛 24A，用户明确不要）
+// ①b 实验室只能配出 T1 时：坦克退回 GO；奶妈仍然不贴任何强化
 {
     const pro = load(source, {boostAbleLevel: (_room, _action, _parts, min) => (min <= 0 ? 0 : -1)});
     const flag = makeFlag("E31S30");
@@ -110,10 +108,11 @@ function makeFlag(roomName) {
     const list = flag.memory.directSpawnQueue.spawnList;
     const tankBoost = list[0].tasks.find(t => t.taskName === "boostRes");
     assert.ok(tankBoost && Object.keys(tankBoost.res).includes("D1"), "坦克退回 T1 damage（GO）");
-    assert.ok(!list[1].tasks.some(t => t.taskName === "boostRes"), "只有 LO 可用时奶妈不贴强化");
+    assert.ok(!list[1].tasks.some(t => t.taskName === "boostRes"), "奶妈任何时候都不贴强化");
 }
 
-// ② 普通 PB 任务（E50S26 距 E29S31 很远）：保持原有攻击手 + 奶妈组合。
+// ② 普通 PB 任务（E50S26 距 E29S31 很远）：保持原有 T1/T2/T3 攻击手 + 奶妈组合，
+//    奶妈的强化任务照旧（用户 2026-12-09：去强化只针对 Zortea，不影响正常车队）。
 {
     const pro = load();
     const flag = makeFlag("E50S26");
@@ -124,6 +123,10 @@ function makeFlag(roomName) {
         "非 Zortea 房不能派 23A 坦克");
     assert.equal(list[0].body.filter(p => p === "attack").length, 20, "BOOST_L2 标准攻击手 20A");
     assert.equal(list[1].body.filter(p => p === "heal").length, 25, "BOOST_L2 标准奶 25H");
+    const atkBoost = list[0].tasks.find(t => t.taskName === "boostRes");
+    const healBoost = list[1].tasks.find(t => t.taskName === "boostRes");
+    assert.ok(atkBoost && Object.keys(atkBoost.res).includes("D3"), "正常 PB 攻击手保留 T3 damage 强化");
+    assert.ok(healBoost && Object.keys(healBoost.res).includes("H2"), "正常 PB 奶妈保留 LHO2 强化（不受 Zortea 规则影响）");
 }
 
 // ③ 负对照：去掉 Zortea 分支后，Zortea 房也只拿到标准组合。

@@ -90,3 +90,27 @@ terrain full-speed rule (`MOVE ≥ ATTACK + HEAL`). Test profiles:
 
 Boosted single targets still use the existing 10A-minimum search; pair and
 multi-unit strategies remain unchanged pending a separate formation simulation.
+
+## Zortea PB 坦克小队：奶妈强化档位 vs 24A 攻击手（2026-12-09）
+
+模型：`sim/zortea-tank-heal-sim.mjs`（解析模拟，按引擎「伤害逐部件结算」：
+XGHO2 TOUGH 先吃 0.3 倍，再按 body 顺序）。我方坦克 2T(XGHO2)+25M+23A =
+690/tick、有效血量约 5466；奶妈 1R+20M+19H（贴身 heal 12/part，3 格
+rangedHeal 4/part）。敌方 Zortea 24A25M1H：720/tick、5000 血、自愈 12/tick。
+用户 2026-12-09 决定：**Zortea 小队的奶妈禁止任何强化**（只针对 Zortea，
+普通 PB / 外矿的 T1/T2/T3 车队不受影响）。
+
+| 奶妈强化 | 1 敌（贴身） | 2 敌（贴身） | 1 敌（3 格） | 2 敌（3 格） |
+| --- | --- | --- | --- | --- |
+| 无强化 | 胜 9t，剩 43% | **败 5t** | 胜 9t，剩 7% | **败 4t** |
+| LO (T1) | 胜 9t，剩 100% | **败 6t** | 胜 9t，剩 23% | **败 5t** |
+| LHO2 (T2) | 胜 9t，剩 100% | **败 7t** | 胜 9t，剩 43% | **败 5t** |
+| XLHO2 (T3) | 胜 9t，剩 100% | 胜 17t，剩 62% | 胜 9t，剩 100% | **败 5t** |
+
+结论：
+
+- 奶妈不强化时，对**落单**的 24A 能赢（坦克剩 43%，3 格奶只剩 7%，尽量贴身站）；
+- **两只 24A 同时贴脸时，无强化/LO/LHO2 全败**；只有 XLHO2（×4=912 > 720/tick）
+  并且奶妈贴身才稳赢（17 tick、剩 62%）。
+- 按用户「奶妈禁止强化」的定稿，这套小队**不应在两只 24A 同时在场的房间开打**：
+  要么等它们分开、要么先不打（或另行决策是否恢复 XLHO2）。

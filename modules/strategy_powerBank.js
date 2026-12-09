@@ -511,18 +511,6 @@ let pro = {
         return -1;
     },
     /**
-     * Zortea 奶的强化（用户 2026-12-09：**不要 LO 强化**）：
-     * LO（T1）治疗量不够扛 Zortea 的 24A 近战（19 HEAL×12×2=456 < 720/tick），
-     * 贴了也是浪费。改用 XLHO2（×4=912 > 720）优先，其次 LHO2；都没有就不贴。
-     */
-    zorteaHealBoostLevel(room, action, parts) {
-        if (!global.StationLab || !StationLab.boostAbleLevel) return -1;
-        for (let level = 2; level >= 1; level--) {
-            if (StationLab.boostAbleLevel(room, action, parts, level, level) >= 0) return level;
-        }
-        return -1;
-    },
-    /**
      * Zortea 特殊房 PB 采集小队 —— 坦克：
      * 2×XGHO2 TOUGH + 25M + 23A，不带 HEAL（专职奶跟队）；先清敌再打 PB。
      * 这套体型只给 PB 的 Zortea 小队，deposit 一律 10A11M1H。
@@ -536,14 +524,14 @@ let pro = {
             tasks.push(StationLab.generatorBoostResTask({[toughRes]: 30 * 2}, room).head());
         return { body, tasks };
     },
-    /** Zortea 特殊房 PB 采集小队 —— 奶：1R19H20M，只奶坦克，不主动打 PB。 */
+    /**
+     * Zortea 特殊房 PB 采集小队 —— 奶：1R19H20M，只奶坦克，不主动打 PB。
+     * 用户 2026-12-09：**奶妈禁止任何强化**（LO/LHO2/XLHO2 都不贴）—— 只针对
+     * Zortea 这套坦克小队；普通 PB / 外矿的 T1/T2/T3 强化车队不受影响。
+     */
     PBZorteaHealerSpawnData(room, memory) {
         const tasks = [UtilsTask.taskData("HealerPB", "registerHealerPB", memory)];
         const body = ManagerCreeps.calcBodyPart([[RANGED_ATTACK, 1], [MOVE, 20], [HEAL, 19]]);
-        const healLevel = pro.zorteaHealBoostLevel(room, "heal", 19);
-        const healRes = healLevel >= 0 ? BOOST_RES["heal"][healLevel] : null;
-        if (healRes && StationLab.boostAble(room, {[healRes]: 30 * 19}))
-            tasks.push(StationLab.generatorBoostResTask({[healRes]: 30 * 19}, room).head());
         return { body, tasks };
     },
     PBAttackSpawnData(room, memory, boostType) {
