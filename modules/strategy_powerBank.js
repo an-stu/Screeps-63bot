@@ -510,10 +510,14 @@ let pro = {
         }
         return -1;
     },
-    /** Zortea 奶的强化：省资源按 T1→T3 最低可用档。 */
-    zorteaLowBoostLevel(room, action, parts) {
+    /**
+     * Zortea 奶的强化（用户 2026-12-09：**不要 LO 强化**）：
+     * LO（T1）治疗量不够扛 Zortea 的 24A 近战（19 HEAL×12×2=456 < 720/tick），
+     * 贴了也是浪费。改用 XLHO2（×4=912 > 720）优先，其次 LHO2；都没有就不贴。
+     */
+    zorteaHealBoostLevel(room, action, parts) {
         if (!global.StationLab || !StationLab.boostAbleLevel) return -1;
-        for (let level = 0; level <= 2; level++) {
+        for (let level = 2; level >= 1; level--) {
             if (StationLab.boostAbleLevel(room, action, parts, level, level) >= 0) return level;
         }
         return -1;
@@ -536,7 +540,7 @@ let pro = {
     PBZorteaHealerSpawnData(room, memory) {
         const tasks = [UtilsTask.taskData("HealerPB", "registerHealerPB", memory)];
         const body = ManagerCreeps.calcBodyPart([[RANGED_ATTACK, 1], [MOVE, 20], [HEAL, 19]]);
-        const healLevel = pro.zorteaLowBoostLevel(room, "heal", 19);
+        const healLevel = pro.zorteaHealBoostLevel(room, "heal", 19);
         const healRes = healLevel >= 0 ? BOOST_RES["heal"][healLevel] : null;
         if (healRes && StationLab.boostAble(room, {[healRes]: 30 * 19}))
             tasks.push(StationLab.generatorBoostResTask({[healRes]: 30 * 19}, room).head());

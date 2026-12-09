@@ -1,3 +1,15 @@
+## v0.78.599 — Zortea PB 坦克小队的奶妈不再贴 LO 治疗强化
+
+- 用户 2026-12-09：「你的 tank 小队不要进行 LO 强化」。
+- 原实现（.598）：坦克贴 damage 强化（XGHO2→GHO2→GO，T3 优先，2 个 TOUGH×30）；
+  奶妈贴 heal 强化按 **LO→LHO2→XLHO2 最低可用档** ⇒ 默认就是 LO。
+- 问题：LO（T1，治疗×2）19 HEAL = 456/tick，扛不住 Zortea 的 24A 近战
+  （720/tick），贴了也是浪费。
+- 改为：奶妈只用 **XLHO2（×4 = 912 > 720）优先、其次 LHO2**，两者都配不出就
+  **不贴强化**（不再回退到 LO）；坦克的 damage 强化不变。
+- 测试：`powerbank-zortea-tank` 断言坦克 T3 damage、奶妈 T3 heal 且不含 LO；
+  新增「只有 LO 可用 ⇒ 奶妈不贴强化、坦克退回 T1 damage」用例。全量回归通过。
+
 ## v0.78.598 — deposit 不再派 PB 坦克：坦克只属于 Zortea 特殊房的 PB 采集小队
 
 - 用户 2026-12-09：deposit 房派出了 `shard2_78660266_2`（depositMeleeTank，

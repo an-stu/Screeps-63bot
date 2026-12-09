@@ -16,7 +16,7 @@ function roomXY(name) {
     return [(m[1] === "E" ? 1 : -1) * +m[2], (m[3] === "N" ? -1 : 1) * +m[4]];
 }
 
-function load(text = source) {
+function load(text = source, lab = {}) {
     const ctx = {
         console,
         Creep: function () {},
@@ -59,7 +59,7 @@ function load(text = source) {
             },
         },
         StationLab: {
-            boostAbleLevel: (_room, _action, parts, min, max) => (min <= 2 ? 2 : -1),
+            boostAbleLevel: lab.boostAbleLevel || ((_room, _action, parts, min) => (min <= 2 ? 2 : -1)),
             boostAble: () => true,
             generatorBoostResTask: res => ({head: () => ({taskName: "boostRes", res})}),
         },
@@ -88,12 +88,29 @@ function makeFlag(roomName) {
     assert.equal(tank.body.filter(p => p === "attack").length, 23);
     assert.equal(tank.body.filter(p => p === "heal").length, 0, "专职奶跟队，坦克不带 HEAL");
     assert.equal(tank.tasks[0].taskName, "AttackerPB");
-    assert.ok(tank.tasks.some(t => t.taskName === "boostRes"), "T3 TOUGH 强化任务");
+    const tankBoost = tank.tasks.find(t => t.taskName === "boostRes");
+    assert.ok(tankBoost, "TOUGH 用 damage 强化任务");
+    assert.ok(Object.keys(tankBoost.res).includes("D3"), "坦克用 T3 damage 强化（XGHO2）");
     const healer = list[1];
     assert.equal(healer.body.filter(p => p === "ranged_attack").length, 1);
     assert.equal(healer.body.filter(p => p === "move").length, 20);
     assert.equal(healer.body.filter(p => p === "heal").length, 19);
     assert.equal(healer.tasks[0].taskName, "HealerPB");
+    const healBoost = healer.tasks.find(t => t.taskName === "boostRes");
+    assert.ok(healBoost, "有 XLHO2 时贴治疗强化");
+    assert.ok(Object.keys(healBoost.res).includes("H3"), "奶用 T3 治疗强化（XLHO2）");
+    assert.ok(!Object.keys(healBoost.res).includes("H1"), "用户 2026-12-09：不要 LO（T1 治疗）强化");
+}
+
+// ①b 只能配出 LO 时：奶妈**不贴**治疗强化（LO 不够扛 24A，用户明确不要）
+{
+    const pro = load(source, {boostAbleLevel: (_room, _action, _parts, min) => (min <= 0 ? 0 : -1)});
+    const flag = makeFlag("E31S30");
+    pro.spawnPBTeam({name: "E51S29"}, flag, 3);
+    const list = flag.memory.directSpawnQueue.spawnList;
+    const tankBoost = list[0].tasks.find(t => t.taskName === "boostRes");
+    assert.ok(tankBoost && Object.keys(tankBoost.res).includes("D1"), "坦克退回 T1 damage（GO）");
+    assert.ok(!list[1].tasks.some(t => t.taskName === "boostRes"), "只有 LO 可用时奶妈不贴强化");
 }
 
 // ② 普通 PB 任务（E50S26 距 E29S31 很远）：保持原有攻击手 + 奶妈组合。
