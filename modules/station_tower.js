@@ -9,9 +9,9 @@ Creep.prototype.registerTowerCarryInRoom=function () {
 
 StructureTower.prototype.getDamageTo = function (target){
     let range = this.pos.getRangeTo(target);
-    // 塔的攻击距离是 20；calTowerDamage 对 >20 仍返回 150 会高估，
-    // 让 towerDmgOn 误判“打得穿”。超出射程按 0 计。
-    if (range > 20) return 0;
+    // 塔在本房任意距离都能开火；TOWER_FALLOFF_RANGE(20) 只是伤害衰减封顶，
+    // 超出 20 格固定最低 150 伤/座（引擎 tower_power 把距离 clamp 到 20）。
+    // 不能再把 >20 格当成 0：那会让 towerDmgOn/canBreak 恒假，塔直接不选目标。
     return global.WarDamageCal ? WarDamageCal.calTowerDamage(range) : 0
 }
 
@@ -228,7 +228,7 @@ let pro={
                     } else if (hostiles.every(c => c.owner && c.owner.username == "Invader")) {
                         // 用户 2026-12-03：打 Invader 不要停火休息 —— 打不穿也
                         // 持续集火、一次性打死，优先治疗最弱/残血的那只。
-                        // 超过 20 格塔根本打不到，先从候选剔除避免空烧能量。
+                        // 超过 20 格只有 150 伤/座，但仍能持续消耗，不能剔除。
                         focus = hostiles.filter(c => towerDmgOn(c) > 0)
                             .sort((a, b) => effectiveHeal(a) - effectiveHeal(b)
                                 || a.hits - b.hits || String(a.id).localeCompare(String(b.id)))

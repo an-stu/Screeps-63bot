@@ -1,3 +1,16 @@
+## v0.78.602 — 修复塔对 >20 格目标不开火（塔的射程是整房）
+
+- 用户 2026-12-09：shard2/E56S29 的 Invader 站在 (37,37)，三座塔在 (10~12,4~18)，
+  距离 25~33 格，塔一直不攻击。
+- 根因：`StructureTower.prototype.getDamageTo` 把距离 >20 当成 0 伤害，
+  `towerDmgOn`/`canBreak` 恒假 ⇒ 目标被过滤，塔直接不选目标。
+- 官方机制：塔在房间内**任意距离**都能攻击；`TOWER_FALLOFF_RANGE=20` 只是伤害
+  衰减封顶，超过 20 格固定最低 150 伤/座（引擎 `tower_power` 把距离 clamp 到 20）。
+- 修复：`getDamageTo` 直接返回 `calTowerDamage(range)`（>20 即 150），
+  并把旧注释「超过 20 格塔根本打不到」纠正为「只有 150 伤/座但能持续消耗」。
+- 现场 3 塔 × 150 = 450/tick，5000 血 Invader 约 12 tick 击杀。
+- 新增 `test/tower-room-wide-range`；全量测试通过后推送（默认不部署）。
+
 ## v0.78.601 — 看到小一体机就放弃 deposit：撤任务、不采集不防守、不再重建
 
 - 用户 2026-12-09：E50S30 的 deposit (10,31) 被 mikumiku 的小型 hybrid
