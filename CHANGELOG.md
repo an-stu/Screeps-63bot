@@ -1,3 +1,21 @@
+## v0.78.601 — 看到小一体机就放弃 deposit：撤任务、不采集不防守、不再重建
+
+- 用户 2026-12-09：E50S30 的 deposit (10,31) 被 mikumiku 的小型 hybrid
+  `a#B3D0C785`（3T XGHO2 + 8RA XKHO2 + 4M XZHO2 + 5H XLHO2，20 部件、满速风筝，
+  3 格 128/tick、自愈 80/tick）守着；「看到这个小一体机并且没死就不采集和防守了，
+  取消任务」「不要一直送爬」。
+- 改动（`strategy_deposits`）：
+  · 新增 `smallHybridThreat(room)`：玩家 hybrid（远程>0、奶>0、**任意强化**、≤30 部件）；
+  · `createOrUpdateDepositMission`：房里有它就不建任务；另有 `Memory.depositAbandon`
+    窗口（记到本次 deposit 消失时间），窗口内**即使它暂时不在视野也不重建**，
+    避免它回家补能时又派一批采集爬去送；
+  · `cleanFlag`：发现它就在场 → 撤旗 + 把在岗/在途爬全部 `sendDepositCreepHome`，
+    并写 abandon 窗口。
+- 注意：这只针对「小一体机」；普通 work/carry 小偷与 Zortea 特殊房流程不变
+  （10A11M1H / 22R25M3H 远程守卫）。
+- 测试：`deposit-defense` 新增「在场不建任务 / 撤旗+送爬回家 / 它离开视野也不重建 /
+  deposit 过期后恢复」与「普通远程小偷不触发」负对照，全量回归通过。
+
 ## v0.78.600 — Zortea 坦克小队奶妈禁止任何强化（模拟：2×24A 同场会输）
 
 - 用户 2026-12-09：「奶妈禁止强化」——只针对 **Zortea 特殊房 PB 坦克小队**；

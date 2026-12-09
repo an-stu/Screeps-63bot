@@ -153,6 +153,21 @@ function isZorteaCreep(creep) {
     if (!creep || !creep.owner) return false;
     return creep.owner.id === ZORTEA_USER_ID || creep.owner.username === "Zortea";
 }
+/**
+ * 用户 2026-12-09（E50S30 的 a#B3D0C785）：小型「一体机」= 玩家 hybrid
+ * （远程 + 奶、带强化、≤30 部件）还活着时，这个 deposit 直接放弃：
+ * 不采集、不防守，撤任务。实测配置 3T(XGHO2)+8RA(XKHO2)+4M(XZHO2)+5H(XLHO2)，
+ * 满速风筝，10A 近战守卫追不上、远程守卫不强化也打不动。
+ */
+function smallHybridThreat(room) {
+    if (!room || typeof room.find !== "function") return null;
+    return (room.find(FIND_HOSTILE_CREEPS) || []).find(c =>
+        c && isPlayerHostile(c)
+        && c.body && c.body.filter(p => p.hits > 0).length <= 30
+        && c.getActiveBodyparts(RANGED_ATTACK) > 0
+        && c.getActiveBodyparts(HEAL) > 0
+        && c.body.some(p => p.hits > 0 && p.boost)) || null;
+}
 
 /** 省资源：强化用最低可用档（T1 优先），只有低档确实配不出才用 T2/T3。 */
 function depositBoostLevel(home, action, parts) {
@@ -405,6 +420,11 @@ let pro = {
 
     createOrUpdateDepositMission(targetRoomName, depositData) {//
         if (AVOID_ROOMS.indexOf(targetRoomName) !== -1) return;
+        // 用户 2026-12-09：小一体机还活着 → 不建任务；且放弃过的房间在本次 deposit
+        // 消失前不再重建（否则它回家补能/短暂离开时又派一批采集爬去送）。
+        if (smallHybridThreat(Game.rooms[targetRoomName])) return;
+        const abandon = Memory.depositAbandon && Memory.depositAbandon[targetRoomName];
+        if (abandon > Game.time) return;
         let spawnRoomName = StationObserver.getClosedMyRoomName(targetRoomName);
         if (!spawnRoomName) return;
         let flagName = "deposit_" + spawnRoomName + "_" + targetRoomName + "_" + depositData.x + "_" + depositData.y;
@@ -445,6 +465,22 @@ let pro = {
         ManagerFlags.getFlagsByPrefix("deposit").forEach(flag => {
             const home = Game.rooms[flag.getRoomName()];
             if (!home?.my) return flag.remove();
+            // 用户 2026-12-09：小一体机（远程+奶、带强化）还活着 → 放弃该 deposit：
+            // 不采集、不防守，撤旗并把在岗/在途爬全部送回家。
+            const target = Game.rooms[(flag.memory && flag.memory.roomName) || (flag.pos && flag.pos.roomName)];
+            if (smallHybridThreat(target)) {
+                // 用户 2026-12-09：看到小一体机还活着 → 放弃这个 deposit，并且
+                // 在本次 deposit 消失前**不再重建任务**（不要一直送爬）。
+                const roomName = (flag.memory && flag.memory.roomName) || (flag.pos && flag.pos.roomName);
+                Memory.depositAbandon = Memory.depositAbandon || {};
+                Memory.depositAbandon[roomName] = (flag.memory && flag.memory.disappearTime) || Game.time + 5000;
+                Object.values(Game.creeps).forEach(creep => {
+                    const task = creep.headTask && creep.headTask();
+                    if (task && task.flagName === flag.name) pro.sendDepositCreepHome(creep);
+                });
+                flag.remove();
+                return;
+            }
             if (canHarvestDeposit(flag.memory)) return;
             // 用户 2026-12-07：超出采集上限（shard2 lastCooldown ≥ 100）或 deposit
             // 已消失时，直接撤旗并把**所有关联任务**清掉 —— 在岗/在途的采掘与搬运

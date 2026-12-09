@@ -25,10 +25,14 @@ function roomXY(name) {
 
 function load() {
     const spawns = [];
+    const flags = [];
+    const createdFlags = [];
     const ctx = {
         console,
         Creep: function () {},
-        RoomPosition: function (x, y, roomName) { return {x, y, roomName}; },
+        RoomPosition: function (x, y, roomName) {
+            return {x, y, roomName, createFlag(name) { createdFlags.push(name); return name; }};
+        },
         Game: {
             time: 1000, shard: {name: "shard2"}, cpu: {bucket: 10000},
             flags: {}, creeps: {}, rooms: {}, getObjectById: () => null,
@@ -41,7 +45,7 @@ function load() {
                 getRoomTerrain: () => ({get: () => 0}),
             },
         },
-        Memory: {flags: {}},
+        Memory: {flags: {}, depositAbandon: {}},
         WORK: "work", CARRY: "carry", ATTACK: "attack", RANGED_ATTACK: "ranged_attack",
         MOVE: "move", HEAL: "heal", TOUGH: "tough",
         BODYPART_COST: {attack: 80, move: 50, heal: 250, ranged_attack: 150, carry: 50, tough: 10},
@@ -54,14 +58,15 @@ function load() {
             spawns.push({body, role, tasks}); return "unit" + spawns.length;
         }},
         StationSources: {sourcePathTime: () => 5},
-        StationObserver: {}, ManagerFlags: {}, StationLab: {}, StationCarry: {},
+        StationObserver: {getClosedMyRoomName: () => HOME},
+        ManagerFlags: {getFlagsByPrefix: () => flags}, StationLab: {}, StationCarry: {},
     };
     ctx.global = ctx;
     vm.runInNewContext(src, ctx, {filename: "strategy_deposits.js"});
     ctx.makeRoom = (name, hostiles, pb = false) => ({name, find: sel => sel === ctx.FIND_STRUCTURES
         ? (pb ? [{structureType: ctx.STRUCTURE_POWER_BANK, pos: {x: 30, y: 30, roomName: name}}] : [])
         : hostiles});
-    return {ctx, spawns};
+    return {ctx, spawns, flags, createdFlags};
 }
 
 function enemy(id, {work = 0, carry = 0, attack = 0, ranged = 0, heal = 0,
@@ -76,7 +81,23 @@ function enemy(id, {work = 0, carry = 0, attack = 0, ranged = 0, heal = 0,
 function makeFlag(roomName) {
     return {name: `deposit_${HOME}_${roomName}_10_10`, memory: {roomName},
         pos: {x: 10, y: 10, roomName}, getNameSplit: () => ["deposit", HOME, roomName, "10", "10"],
-        getRoomName: () => HOME};
+        getRoomName: () => HOME,
+        remove() { this.removed = true; }};
+}
+
+function smallHybrid(id = "hy1", roomName = NORMAL) {
+    return {
+        id, name: "a#B3D0C785", my: false, owner: {username: "mikumiku"},
+        pos: {x: 20, y: 20, roomName},
+        body: [
+            {type: "tough", hits: 100, boost: "XGHO2"},
+            {type: "ranged_attack", hits: 100, boost: "XKHO2"},
+            {type: "ranged_attack", hits: 100, boost: "XKHO2"},
+            {type: "heal", hits: 100, boost: "XLHO2"},
+            {type: "move", hits: 100, boost: "XZHO2"},
+        ],
+        getActiveBodyparts(t) { return this.body.filter(p => p.type === t && p.hits > 0).length; },
+    };
 }
 
 // 普通房：只有采集/运输爬 → 10A11M1H
@@ -295,6 +316,59 @@ function makeFlag(roomName) {
     const harIdx = src.indexOf("pro.trySpawnHarDeposits(room, flag.memory, needBoost)");
     assert.ok(guardIdx > 0 && harIdx > guardIdx,
         "trySpawnDepositGuardFirst 必须排在 trySpawnHarDeposits 之前");
+}
+
+// 用户 2026-12-09：小一体机（远程+奶+强化）还活着 → 不采集、不防守、撤任务，
+// 且本次 deposit 消失前不再重建（不要一直送爬）
+{
+    const {ctx, flags, createdFlags} = load();
+    ctx.Game.rooms[HOME] = {name: HOME, my: true};
+    const room = ctx.makeRoom(NORMAL, [smallHybrid()]);
+    ctx.Game.rooms[NORMAL] = room;
+    ctx.StrategyDeposits.sendDepositCreepHome = () => { ctx._sentHome = (ctx._sentHome || 0) + 1; };
+
+    // 1) 看到它还活着：不建新任务
+    ctx.StrategyDeposits.createOrUpdateDepositMission(NORMAL, {x: 10, y: 10, disappearTime: 9000, lastCooldown: 0});
+    assert.equal(createdFlags.length, 0, "小一体机在场 → 不建 deposit 任务");
+
+    // 2) 已有任务：撤旗 + 送爬回家 + 记录 abandon（到本次 deposit 消失）
+    const f = makeFlag(NORMAL);
+    f.memory.disappearTime = 9000;
+    flags.push(f);
+    ctx.Game.creeps = {h1: {name: "h1", headTask: () => ({taskName: "harvestDeposit", flagName: f.name})}};
+    ctx.StrategyDeposits.cleanFlag();
+    assert.equal(f.removed, true, "小一体机在场 → 撤旗");
+    assert.equal(ctx._sentHome, 1, "在岗/在途爬全部送回家");
+    assert.equal(ctx.Memory.depositAbandon[NORMAL], 9000, "本次 deposit 内不再重建");
+
+    // 3) 它离开视野（房间不再看到它）也不重建
+    ctx.Game.rooms[NORMAL] = ctx.makeRoom(NORMAL, []);
+    ctx.StrategyDeposits.createOrUpdateDepositMission(NORMAL, {x: 10, y: 10, disappearTime: 9000, lastCooldown: 0});
+    assert.equal(createdFlags.length, 0, "abandon 窗口内不重建（不要一直送爬）");
+
+    // 4) deposit 过期后窗口失效，正常恢复
+    ctx.Game.time = 9001;
+    ctx.StrategyDeposits.createOrUpdateDepositMission(NORMAL, {x: 10, y: 10, disappearTime: 20000, lastCooldown: 0});
+    assert.equal(createdFlags.length, 1, "窗口过期后正常建任务");
+}
+
+// 负对照：普通远程小偷（无奶/无强化）不触发放弃
+{
+    const {ctx, flags} = load();
+    ctx.Game.rooms[HOME] = {name: HOME, my: true};
+    const thief = {
+        id: "t1", name: "x", my: false, owner: {username: "mikumiku"}, pos: {x: 9, y: 9, roomName: NORMAL},
+        body: [{type: "ranged_attack", hits: 100}, {type: "move", hits: 100}],
+        getActiveBodyparts(t) { return this.body.filter(p => p.type === t && p.hits > 0).length; },
+    };
+    ctx.Game.rooms[NORMAL] = ctx.makeRoom(NORMAL, [thief]);
+    const f = makeFlag(NORMAL);
+    f.memory.disappearTime = 9000;
+    f.memory.lastCooldown = 0;
+    flags.push(f);
+    ctx.StrategyDeposits.cleanFlag();
+    assert.notEqual(f.removed, true, "普通远程小偷不触发撤旗");
+    assert.equal(ctx.Memory.depositAbandon[NORMAL], undefined);
 }
 
 console.log("deposit defender checks passed");
