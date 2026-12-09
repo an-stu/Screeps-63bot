@@ -4,11 +4,12 @@
   普通 PB / 外矿的 T1/T2/T3 强化车队不受影响（.599 的 XLHO2/LHO2 方案作废）。
 - 改动：`PBZorteaHealerSpawnData` 不再生成任何强化任务（LO/LHO2/XLHO2 全不贴），
   体型保持 1R/20M/19H；坦克的 damage 强化（XGHO2 优先）不变。
-- 模拟（新增 `sim/zortea-tank-heal-sim.mjs`，结果记入 `sim/RESULTS.md`）：
-  · 对 1 只 24A：无强化奶妈也稳赢（坦克剩 43%，3 格奶只剩 7%）；
-  · 对 2 只 24A 同时贴脸：无强化/LO/LHO2 全败（坦克 5~7 tick 阵亡），
-    只有 XLHO2+贴身奶才能赢（17 tick，剩 62%）。
-  ⇒ 按「奶妈禁止强化」定稿，这套小队**不应在两只 24A 同时在场的房间开打**。
+- 模拟（`sim/zortea-tank-heal-sim.mjs`，按引擎 `_damage`/`_recalc-body` 逐行核对；
+  结果记入 `sim/RESULTS.md`）：对方同型、奶妈同样不强化时 ——
+  · 对方 2×T3 TOUGH（完全镜像）：贴身僵持（每 tick 净伤 224 < 治疗 228），
+    3 格奶 10 tick 双方同亡（平局）；
+  · 对方只有 1 个 T3 TOUGH 部件：我方贴身 ~12 tick 打死对方、自身近满血（胜）。
+  ⇒ 奶妈不强化时，胜负取决于对方 T3 TOUGH 部件数；完全镜像打不死也磨不动 PB。
 - 测试：Zortea 用例改为奶妈永不贴强化（T3 可用/只有 T1 两条路径都断言），
   并显式断言普通 PB 攻击手保留 D3、奶妈保留 LHO2 —— T1/T2/T3 车队不受影响。
 
