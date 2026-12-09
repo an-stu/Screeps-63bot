@@ -11,7 +11,8 @@
 // 本测试钉住三件事：
 //   1. 单塔打不穿的奶妈 ⇒ 改打旁边那只打得死的攻击手；
 //   2. 塔够多、打得穿奶妈 ⇒ 仍然先打奶妈（原意图不许回退）；
-//   3. 全场只有打不死的目标 ⇒ 不许「什么都不打」（退回老逻辑照打）。
+//   3. 全场只有打不死的目标 ⇒ 停火省电（用户 2026-12-09：
+//      伤害 < 回复、打不穿就不要一直打）。
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -189,18 +190,24 @@ Array.prototype.minBy = function (fn) {
     assert.equal(attacked[0], "big", "没有奶妈时按威胁（对我们造成的伤害）排序，不是按残血比例");
 }
 
-// ── 5. 打不穿的 Invader 小队：不许停火休息，持续集火（用户 2026-12-03） ──
+// ── 5. 打不穿的 Invader 小队：停火省电（用户 2026-12-09 新政策） ──
 //
-// 用户实测：「tower 打 invader 不一次性打死，还要休息导致打的很慢」。
-// 旧政策（2026-11-25）是打不穿就停火省电；现在是每 tick 都打、一次性打死，
-// 优先治疗最弱/残血的目标。NPC 治疗目标切换不完美时持续火力能耗死它们。
+// 贴身 25H 给攻击手提供 300 治疗/tick；单塔 150 伤 < 300 ⇒ 打不穿。
+// 旧政策（2026-12-03）会每 tick 持续集火；新政策改为停火。
 {
     const healer = hostile({ id: "healer", hits: 5000, hitsMax: 5000, heal: 25, owner: "Invader", x: 10, y: 10 });
     const attacker = hostile({ id: "attacker", hits: 5000, hitsMax: 5000, attack: 2, ranged: 3, owner: "Invader", x: 11, y: 10 });
     const frames = [{tick: 100000}, {tick: 100001}, {tick: 100002}];
     const attacked = runTower({ towers: 1, towerDamage: 150, hostiles: [healer, attacker], frames });
-    assert.deepEqual(attacked, [["attacker"], ["attacker"], ["attacker"]],
-        "Invader 打不穿也不停火：每 tick 持续集火治疗最弱/残血的目标");
+    assert.deepEqual(attacked, [[], [], []],
+        "伤害 ≤ 回复、打不穿时停火，不再无限消耗");
+}
+
+// ── 5b. 单独一只打不穿的 Invader（25H）⇒ 停火 ──
+{
+    const healer = hostile({ id: "healer", hits: 5000, hitsMax: 5000, heal: 25, owner: "Invader", x: 42, y: 39 });
+    const attacked = runTower({ towers: 1, towerDamage: 150, hostiles: [healer] });
+    assert.equal(attacked.length, 0, "单独一只 25H Invader 打不穿 ⇒ 停火");
 }
 
 // ── 6. 打不穿的玩家部队 ⇒ 不持续烧电，但每 10 tick 换目标试探 ──
@@ -235,8 +242,8 @@ Array.prototype.minBy = function (fn) {
         roomName: "W31N51", shard: "shard2", towers: 3, towerDamage: 280,
         towerEnergy: 600, hostiles, garrisonFocus: hostiles[0],
     });
-    assert.deepEqual(Array.from(attacked), Array(3).fill("hydra-20-20"),
-        "本轮塔火力破不了防也持续消耗（用户 2026-12-03「不要停下来」），打治疗最弱的目标");
+    assert.deepEqual(Array.from(attacked), [],
+        "塔火力破不了防就不打（用户 2026-12-09），不再持续消耗");
     const coordinated = runTower({
         roomName: "W31N51", shard: "shard2", towers: 3, towerDamage: 280,
         towerEnergy: 600, hostiles, garrisonFocus: hostiles[0], combinedBreakable: true,
@@ -292,22 +299,20 @@ Array.prototype.minBy = function (fn) {
         "一个不能破防的驻军目标不能抹掉另一个已确认可击穿的 tower focus");
 }
 
-// 两塔对有 T3 TOUGH 的 hydralisk 打不穿总治疗，但也不停火：先追实际掉血的
-// 目标（治疗跟不上时能耗死），否则持续打治疗最弱的那只（用户 2026-12-03）。
+// 两塔对有 T3 TOUGH 的 hydralisk 打不穿总治疗 ⇒ 停火省电（用户 2026-12-09）。
 {
     const makeGroup=()=>Array.from({length:6},(_,i)=>hostile({id:"hydra-"+i,hits:5000,heal:4,healBoost:4,
         ranged:33,x:47+i%2,y:24+Math.floor(i/2),body:Array.from({length:3},()=>({type:"tough",hits:100,boost:"XGHO2"}))}));
     const frames=[{tick:100024},{tick:100025,hits:{"hydra-0":4904}},{tick:100026},{tick:100049}];
     const measured=runTower({roomName:"W31N51",shard:"shard2",towers:2,towerDamage:480,
         towerEnergy:700,hostiles:makeGroup(),frames});
-    assert.deepEqual(measured,[["hydra-0","hydra-0"],["hydra-0","hydra-0"],["hydra-0","hydra-0"],["hydra-1","hydra-1"]]);
-    // 低电也不再为 probe 保留 400：有 10 能量就继续消耗。
+    assert.deepEqual(measured,[[], [], [], []], "伤害低于回复时停火");
     const tired=runTower({roomName:"W31N51",shard:"shard2",towers:2,towerDamage:480,
         towerEnergy:390,hostiles:makeGroup(),frames:[frames[0]]});
-    assert.deepEqual(tired,[["hydra-0","hydra-0"]],"不足 400 也持续开火，不再为试探保留");
+    assert.deepEqual(tired,[[]],"低电时更不应为打不穿的目标烧电");
     const shield=runTower({roomName:"W31N51",shard:"shard2",towers:2,towerDamage:300,
         towerEnergy:700,hostiles:makeGroup(),frames:[frames[0]]});
-    assert.deepEqual(shield,[["hydra-0","hydra-0"]],"实伤不够破治疗也持续消耗（用户 2026-12-03）");
+    assert.deepEqual(shield,[[]],"实伤不够破治疗就停火（用户 2026-12-09）");
 }
 
 // ── 12. 严格窗口只限 W31N51/shard2：其他房保留原 squadFocus 行为 ──

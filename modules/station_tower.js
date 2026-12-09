@@ -24,8 +24,8 @@ const TOWER_SCAN_INTERVAL=10;
 const SAFE_MODE_CHECK_INTERVAL=3;
 // 敌情消失后还要保持多久的「受伤扫描」。见 exec 里的说明。
 const PEACEFUL_HEAL_WINDOW=400;
-// 全目标都打不穿时，玩家部队每 10 tick 轮换一次目标试探（利用对方治疗
-// 目标切换不完美）；塔电低于此值不再试探，优先留给真正能破防的目标。
+// 全目标都打不穿时：NPC 停火省电；玩家部队每 10 tick 轮换一次目标试探
+// （利用对方治疗目标切换不完美）；塔电低于此值不再试探。
 const TOWER_PROBE_INTERVAL=10;
 const TOWER_PROBE_ENERGY_FLOOR=300;
 const W31_PROBE_INTERVAL=25;
@@ -202,13 +202,12 @@ let pro={
                 focus = healer;
             } else if (!holdFire && hostiles.length) {
                 // 用户 2026-12-04（投到正常房，如 E41S29）：打 Invader 不许每 tick
-                // 换目标 —— 上一 tick 集火的目标还活着、仍打得到、且「能破防」
-                // （或全是 Invader 需要持续消耗）就一直集火到死，不重新排序。
+                // 换目标 —— 上一 tick 集火的目标还活着、仍打得到、且**能破防**
+                // 就一直集火到死，不重新排序。
+                // 用户 2026-12-09：伤害 < 回复（打不穿）就不要一直打，停火省电。
                 const sticky = !strictW31TowerWindow && lastAttackCreepMap[room.name]
                     && hostiles.find(h => h.id === lastAttackCreepMap[room.name].id);
-                if (sticky && towerDmgOn(sticky) > 0
-                    && (canBreak(sticky)
-                        || hostiles.every(c => c.owner && c.owner.username == "Invader"))) {
+                if (sticky && towerDmgOn(sticky) > 0 && canBreak(sticky)) {
                     focus = sticky;
                 } else {
                     // 没有（可击穿的）奶妈：先打「正在伤害我们」的那只，威胁相同时先补刀残血的。
@@ -224,19 +223,12 @@ let pro={
                     const last = lastAttackCreepMap[room.name];
                     const lastTarget = last && hostiles.find(h => h.id === last.id);
                     if (lastTarget && last.hits > lastTarget.hits) {
+                        // 上一 tick 确实掉血 = 实际伤害压过了治疗，继续追打；
+                        // 否则打不穿就停火（NPC 与玩家一样，用户 2026-12-09）。
                         focus = lastTarget;
-                    } else if (hostiles.every(c => c.owner && c.owner.username == "Invader")) {
-                        // 用户 2026-12-03：打 Invader 不要停火休息 —— 打不穿也
-                        // 持续集火、一次性打死，优先治疗最弱/残血的那只。
-                        // 超过 20 格只有 150 伤/座，但仍能持续消耗，不能剔除。
-                        focus = hostiles.filter(c => towerDmgOn(c) > 0)
-                            .sort((a, b) => effectiveHeal(a) - effectiveHeal(b)
-                                || a.hits - b.hits || String(a.id).localeCompare(String(b.id)))
-                            .head();
                     } else if (!hostiles.every(isNpc)
                         && hostiles.length > 1
-                        // W31N51 用自己的持续消耗窗口选目标，不走这个每 10 tick
-                        // 的通用轮换（用户 2026-12-03：被打时塔不要停）。
+                        // W31N51 用自己的窗口选目标，不走这个每 10 tick 的通用轮换。
                         && !strictW31TowerWindow
                         && totalTowerEnergy >= TOWER_PROBE_ENERGY_FLOOR
                         && Game.time % TOWER_PROBE_INTERVAL === 0) {
@@ -249,9 +241,9 @@ let pro={
             }
 
             // W31N51 uses its own measured window below, not the generic
-            // every-ten-tick guess. Urgent healing remains first. Its focus is
-            // never cleared for being unbreakable: the room keeps consuming
-            // the attacker (用户 2026-12-03「多使用 tower 消耗对面，不要停下来」).
+            // every-ten-tick guess. Urgent healing remains first.
+            // 用户 2026-12-09：打不穿（塔伤 ≤ 回复）就停火；只有实测掉血
+            // 才继续追打，不再无限消耗。
 
             // The opt-in cross-shard garrison scores the same target for all
             // RA defenders. Join that volley instead of splitting tower fire.
@@ -286,7 +278,7 @@ let pro={
                         && (Game.time+room.hashCode())%W31_PROBE_INTERVAL===0) {
                         // Probe only if a TOUGH-adjusted volley beats the
                         // target's self-heal. Its neighbours may not help it.
-                        const possible=hostiles.filter(c=>!isNpc(c)&&towerDmgOn(c)>selfHealOf(c)
+                        const possible=hostiles.filter(c=>!isNpc(c)&&canBreak(c)
                             && (!squadFocus||c===squadFocus))
                             .sort((a,b)=>(towerDmgOn(b)-selfHealOf(b))-(towerDmgOn(a)-selfHealOf(a))
                                 || a.hits-b.hits || String(a.id).localeCompare(String(b.id)));
@@ -296,10 +288,9 @@ let pro={
                             probeMode="probe";
                         }
                     }
-                    // 用户 2026-12-03：被打时不要停火 —— 打不穿也持续消耗，
-                    // 优先追上一 tick 确实掉血的目标（治疗跟不上时能耗死），
-                    // 否则打治疗最弱（贴身奶妈最少）的那只，残血优先。
-                    // NPC 的免费治疗仍无意义，保持停火省电。
+                    // 用户 2026-12-09：伤害 < 回复就别一直打 —— 停火省电；
+                    // 只有上一 tick 确实掉血（实际伤害压过治疗）才继续追打。
+                    // NPC 的免费治疗同样按此处理，不再无限消耗。
                     if (!focus) {
                         const last = state.lastShot;
                         const observed = last && last.tick === Game.time - 1
@@ -308,7 +299,7 @@ let pro={
                             focus = observed;
                             probeMode = "follow";
                         } else {
-                            const attritable = hostiles.filter(c => !isNpc(c))
+                            const attritable = hostiles.filter(c => !isNpc(c) && canBreak(c))
                                 .sort((a, b) => effectiveHeal(a) - effectiveHeal(b)
                                     || a.hits - b.hits || String(a.id).localeCompare(String(b.id)));
                             if (attritable.length) {
@@ -334,7 +325,7 @@ let pro={
                         if(probeMode&&ret===0)measuredShots++;
                         lastAttackCreepMap[room.name] = focus
                     } else if (holdFire) {
-                        // 打不穿：留着电，等目标走进 ≤5 格、奶妈离开，
+                        // 打不穿：留着电，等目标进入 ≤5 格（600 伤）或奶妈离开，
                         // 或 garrison 的 squadFocus 把多只爬的火力合起来。
                     }
                     return;
