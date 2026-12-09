@@ -17,8 +17,6 @@ global.ROLE_PRIORITY= {
     "carrierDeposits":-1,
     "depositDefender":10,
     "depositRangedGuard":10,
-    "depositMeleeTank":10,
-    "depositMeleeHealer":10,
     "carrier":1,
     "harvestEnergyKeeper":1,
     "worker":-5,

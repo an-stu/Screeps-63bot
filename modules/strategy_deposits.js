@@ -125,8 +125,10 @@ function depositGuardKite(creep, threats) {
 
 /**
  * 用户 2026-12-09：E29S31 是 Zortea 的 RCL8 核心房（其另有 E29S27/E31S34，均 RCL8）。
- * 五格（房间线性距离）范围内的 deposit 房全部按 Zortea 特殊房处理：
- * 驻守改用**纯近战坦克+奶小队**（与 PB 小队同型），不再使用普通 10A 小偷守卫。
+ * 五格（房间线性距离）范围内的 deposit 房遇到 Zortea 时用远程 22R25M3H 风筝驻守。
+ * **坦克小队只属于 PB 的 Zortea 特殊房采集队**（strategy_powerBank）：
+ * deposit 和 PowerBank 相互独立 —— deposit 守卫一律 10A11M1H（普通房）/ 远程守卫
+ * （Zortea 特殊房），不会因为房里恰好有 PB 就派坦克。
  *
  * 实况记录（shard2，2026-12-09 查证）：
  *   - E31S30（deposit_E34S29_E31S30_44_33，距 E29S31 两格）：
@@ -156,14 +158,6 @@ function isZorteaCreep(creep) {
 function depositBoostLevel(home, action, parts) {
     if (!global.StationLab || !StationLab.boostAbleLevel) return -1;
     for (let level = 0; level <= 2; level++) {
-        if (StationLab.boostAbleLevel(home, action, parts, level, level) >= 0) return level;
-    }
-    return -1;
-}
-/** PB 坦克的 TOUGH 要尽量用 T3（XGHO2），低档只在 T3/T2 配不出时退回。 */
-function depositTopBoostLevel(home, action, parts) {
-    if (!global.StationLab || !StationLab.boostAbleLevel) return -1;
-    for (let level = 2; level >= 0; level--) {
         if (StationLab.boostAbleLevel(home, action, parts, level, level) >= 0) return level;
     }
     return -1;
@@ -376,7 +370,7 @@ Creep.prototype.depositRangedGuard = function () {
             if (flag.memory.rangedGuard === this.name) delete flag.memory.rangedGuard;
             return pro.sendDepositCreepHome(this);
         }
-        // PB 由 depositMeleeTank/depositMeleeHealer 专门处理；纯远程驻守不主动打 PB。
+        // deposit 与 PB 独立：远程守卫只处理 deposit 房里的玩家爬，不管 PB（PB 由 PB 模块负责）。
         return depositGuardGarrison(this, flag);
     }
     const target = enemies[0];
@@ -390,86 +384,6 @@ Creep.prototype.depositRangedGuard = function () {
         return;
     }
     if (range > 3) this.moveTo(target, {range: 3, reusePath: 4, maxRooms: 1});
-};
-
-/** deposit 近战坦克（PB 房专用）：先清敌方爬，再打 PB；攻击部件在尾部，贴身攻击。 */
-Creep.prototype.depositMeleeTank = function () {
-    const task = this.headTask();
-    if (!task) return;
-    const flag = Game.flags[task.flagName];
-    if (!flag) return this.popTask().addTask([UtilsTask.taskData("recycleCreep")]).execLastTask();
-    if (this.pos.roomName !== task.room) {
-        this.goTo(new RoomPosition(25, 25, task.room));
-        return;
-    }
-    const room = Game.rooms[task.room];
-    if (!room) {
-        this.goTo(new RoomPosition(25, 25, task.room));
-        return;
-    }
-    const enemies = room.find(FIND_HOSTILE_CREEPS).filter(isPlayerHostile)
-        .filter(c => depositCombatParts(c) > 0 || c.getActiveBodyparts(WORK) > 0
-            || c.getActiveBodyparts(CARRY) > 0 || c.getActiveBodyparts(HEAL) > 0)
-        .sort((a, b) => depositGuardRank(a) - depositGuardRank(b)
-            || this.pos.getRangeTo(a.pos) - this.pos.getRangeTo(b.pos));
-    if (enemies.length) {
-        const target = enemies[0];
-        if (this.pos.isNearTo(target)) this.attack(target);
-        else {
-            this.moveTo(target, {range: 1, reusePath: 4, maxRooms: 1});
-        }
-        return;
-    }
-    const pb = room.find(FIND_STRUCTURES, {filter: s => s.structureType === STRUCTURE_POWER_BANK})[0];
-    if (pb) {
-        if (this.pos.isNearTo(pb)) this.attack(pb);
-        else {
-            this.moveTo(pb, {range: 1, reusePath: 4, maxRooms: 1});
-        }
-        return;
-    }
-    if (this.ticksToLive <= 200) {
-        if (flag.memory.meleeTank === this.name) delete flag.memory.meleeTank;
-        return pro.sendDepositCreepHome(this);
-    }
-    depositGuardGarrison(this, flag);
-};
-
-/** deposit 近战奶：跟住坦克，优先奶坦克，其次自奶；不主动打 PB。 */
-Creep.prototype.depositMeleeHealer = function () {
-    const task = this.headTask();
-    if (!task) return;
-    const flag = Game.flags[task.flagName];
-    if (!flag) return this.popTask().addTask([UtilsTask.taskData("recycleCreep")]).execLastTask();
-    if (this.pos.roomName !== task.room) {
-        this.goTo(new RoomPosition(25, 25, task.room));
-        return;
-    }
-    const room = Game.rooms[task.room];
-    if (!room) {
-        this.goTo(new RoomPosition(25, 25, task.room));
-        return;
-    }
-    const tank = Game.creeps[flag.memory.meleeTank] || Game.creeps[task.tank];
-    const patient = tank && tank.hits < tank.hitsMax ? tank
-        : (this.hits < this.hitsMax ? this : null);
-    if (patient && this.getActiveBodyparts(HEAL)) {
-        if (this.pos.isNearTo(patient)) this.heal(patient);
-        else if (this.pos.inRangeTo(patient, 3)) this.rangedHeal(patient);
-        else this.moveTo(patient, {range: 1, reusePath: 4, maxRooms: 1});
-        return;
-    }
-    if (tank && !this.pos.isNearTo(tank)) {
-        this.moveTo(tank, {range: 1, reusePath: 4, maxRooms: 1});
-        return;
-    }
-    if (!tank) {
-        if (this.ticksToLive <= 200) {
-            if (flag.memory.meleeHealer === this.name) delete flag.memory.meleeHealer;
-            return pro.sendDepositCreepHome(this);
-        }
-        depositGuardGarrison(this, flag);
-    }
 };
 
 let pro = {
@@ -557,13 +471,8 @@ let pro = {
             return;
         }
         const hostiles = room.find(FIND_HOSTILE_CREEPS).filter(isPlayerHostile);
-        const pb = room.find(FIND_STRUCTURES, {filter: s => s.structureType === STRUCTURE_POWER_BANK})[0];
-        if (pb) {
-            // 用户 2026-12-08：PB 用 2×XGHO2 TOUGH+25M+23A + 1R19H20M 近战坦克奶小队；
-            // 先清敌方爬，再打 PB；一对老了/死了自动接力下一对。
-            pro.trySpawnDepositMeleeSquad(home, flag);
-            return;
-        }
+        // 用户 2026-12-09：deposit 和 PowerBank 独立 —— 房里有没有 PB 与 deposit 防守无关，
+        // 一律走 10A11M1H（普通房）/ 远程守卫（Zortea 特殊房），不再派 PB 坦克小队。
         const zorteaHostiles = hostiles.filter(isZorteaCreep);
         if (zorteaHostiles.length && isZorteaSpecialRoom(targetName)) {
             // 用户 2026-12-09：E29S31 五格内的 deposit 房遇到 Zortea 时，纯 deposit
@@ -625,57 +534,6 @@ let pro = {
         if (name) {
             flag.memory.rangedGuard = name;
             flag.memory.rangedGuardAt = Game.time;
-        }
-    },
-    trySpawnDepositMeleeSquad(home, flag) {
-        const targetName = flag.memory.roomName || flag.pos.roomName;
-        const tankAlive = flag.memory.meleeTank && Game.creeps[flag.memory.meleeTank];
-        const healerAlive = flag.memory.meleeHealer && Game.creeps[flag.memory.meleeHealer];
-        if (tankAlive && healerAlive) return;
-        if (!tankAlive && flag.memory.meleeTank) delete flag.memory.meleeTank;
-        if (!healerAlive && flag.memory.meleeHealer) delete flag.memory.meleeHealer;
-        if (!tankAlive && !healerAlive
-            && flag.memory.meleeSquadAt && Game.time - flag.memory.meleeSquadAt < 300) return;
-        const canBoost = !!(global.StationLab && StationLab.boostAbleLevel && StationLab.boostAble);
-        const roomEnergy = home.currentEnergyAvailable ?? home.energyAvailable;
-        if (!tankAlive) {
-            // 正确顺序：TOUGH→MOVE→ATTACK；攻击在尾部，不会被 720/tick 先打掉。
-            // 用户 2026-12-09：有专职奶，坦克不带 HEAL，原 1H 改为 1 ATTACK。
-            const body = [...Array(2).fill(TOUGH), ...Array(25).fill(MOVE),
-                ...Array(23).fill(ATTACK)];
-            if (roomEnergy < body.reduce((n, p) => n + BODYPART_COST[p], 0)) return;
-            const tasks = [UtilsTask.taskData("depositMeleeTank", undefined, {
-                room: targetName, home: home.name, flagName: flag.name,
-            })];
-            const dmgLevel = canBoost ? depositTopBoostLevel(home, "damage", 2) : -1;
-            const toughRes = dmgLevel >= 0 ? BOOST_RES["damage"][dmgLevel] : null;
-            if (toughRes && StationLab.boostAble(home, {[toughRes]: 30 * 2}))
-                tasks.push(StationLab.generatorBoostResTask({[toughRes]: 30 * 2}, home).head());
-            home.spawnFailure = false;
-            const name = StationHive.trySpawn(home, home.name, body, "depositMeleeTank", tasks);
-            if (name) {
-                flag.memory.meleeTank = name;
-                flag.memory.meleeSquadAt = Game.time;
-            }
-            return;
-        }
-        if (!healerAlive) {
-            const body = [RANGED_ATTACK, ...Array(20).fill(MOVE), ...Array(19).fill(HEAL)];
-            if (roomEnergy < body.reduce((n, p) => n + BODYPART_COST[p], 0)) return;
-            const tasks = [UtilsTask.taskData("depositMeleeHealer", undefined, {
-                room: targetName, home: home.name, flagName: flag.name,
-                tank: flag.memory.meleeTank,
-            })];
-            const healLevel = canBoost ? depositBoostLevel(home, "heal", 19) : -1;
-            const healRes = healLevel >= 0 ? BOOST_RES["heal"][healLevel] : null;
-            if (healRes && StationLab.boostAble(home, {[healRes]: 30 * 19}))
-                tasks.push(StationLab.generatorBoostResTask({[healRes]: 30 * 19}, home).head());
-            home.spawnFailure = false;
-            const name = StationHive.trySpawn(home, home.name, body, "depositMeleeHealer", tasks);
-            if (name) {
-                flag.memory.meleeHealer = name;
-                flag.memory.meleeSquadAt = Game.time;
-            }
         }
     },
     exec(room) {

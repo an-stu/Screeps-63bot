@@ -3,7 +3,8 @@
  *   - 普通房（不在 E29S31 五格内）：只对采集/运输爬派 10A11M1H，杀完 range3~4 驻守；
  *   - Zortea 特殊房（E29S31 五格内，实况 E31S30）：遇到 Zortea 派纯远程
  *     22R25M3H 单爬（不配奶），风筝敌方近战；
- *   - PB 房：2×XGHO2 TOUGH+25M+22A+1H 坦克 + 1R19H20M 奶，先清敌再打 PB。
+ *   - PB 房（deposit flag 落在有 PB 的房间）：**与 PB 独立**，仍按上面两条走；
+ *     坦克小队只属于 PB 模块的 Zortea 特殊房采集队（见 powerbank-zortea-tank 测试）。
  */
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -162,30 +163,36 @@ function makeFlag(roomName) {
     assert.equal(spawns[0].role, "depositDefender", "五格外按普通流程");
 }
 
-// PB 房：先 2×XGHO2 TOUGH+25M+22A+1H 坦克，再 1R19H20M 奶
+// PB 房：deposit 与 PowerBank 独立 —— 有小偷走 10A11M1H，没小偷不派坦克
 {
     const {ctx, spawns} = load();
     const home = {name: HOME, my: true, energyAvailable: 12900, currentEnergyAvailable: 12900};
     const f = makeFlag(NORMAL);
     ctx.Game.rooms[HOME] = home;
-    ctx.Game.rooms[NORMAL] = ctx.makeRoom(NORMAL, [], true);
+    ctx.Game.rooms[NORMAL] = ctx.makeRoom(NORMAL, [
+        enemy("m1", {work: 20, room: NORMAL}), enemy("h1", {carry: 6, room: NORMAL}),
+    ], true);
     ctx.StrategyDeposits.trySpawnDepositDefender(home, f);
-    assert.equal(spawns.length, 1, "PB 先派坦克");
-    assert.equal(spawns[0].role, "depositMeleeTank");
-    assert.equal(spawns[0].body.filter(p => p === "tough").length, 2);
-    assert.equal(spawns[0].body.filter(p => p === "move").length, 25);
-    assert.equal(spawns[0].body.filter(p => p === "attack").length, 23);
-    assert.equal(spawns[0].body.filter(p => p === "heal").length, 0, "专职奶跟队，坦克不带 HEAL");
-    assert.equal(f.memory.meleeTank, "unit1");
+    assert.equal(spawns.length, 1, "房里恰好有 PB 不改变 deposit 防守");
+    assert.equal(spawns[0].role, "depositDefender", "deposit 一律 10A11M1H");
+    assert.equal(spawns[0].body.filter(p => p === "attack").length, 10);
+    assert.equal(spawns[0].body.filter(p => p === "move").length, 11);
+    assert.equal(spawns[0].body.filter(p => p === "heal").length, 1);
 
-    ctx.Game.creeps.unit1 = {};
-    ctx.StrategyDeposits.trySpawnDepositDefender(home, f);
-    assert.equal(spawns.length, 2, "坦克存活后补奶");
-    assert.equal(spawns[1].role, "depositMeleeHealer");
-    assert.equal(spawns[1].body.filter(p => p === "ranged_attack").length, 1);
-    assert.equal(spawns[1].body.filter(p => p === "move").length, 20);
-    assert.equal(spawns[1].body.filter(p => p === "heal").length, 19);
-    assert.equal(f.memory.meleeHealer, "unit2");
+    const empty = load();
+    const f2 = makeFlag(NORMAL);
+    empty.ctx.Game.rooms[HOME] = home;
+    empty.ctx.Game.rooms[NORMAL] = empty.ctx.makeRoom(NORMAL, [], true);
+    empty.ctx.StrategyDeposits.trySpawnDepositDefender(home, f2);
+    assert.equal(empty.spawns.length, 0, "只有 PB、没有小偷 → deposit 不派任何爬");
+    assert.equal(f2.memory.meleeTank, undefined);
+}
+
+// 源码 pin：deposit 模块不再保留 PB 坦克小队（已移交给 PB 模块的 Zortea 小队）
+{
+    assert.ok(!src.includes("depositMeleeTank") && !src.includes("depositMeleeHealer"),
+        "deposit 模块不得再包含 PB 坦克/奶角色");
+    assert.ok(!src.includes("trySpawnDepositMeleeSquad"));
 }
 
 // 小守卫：采集爬优先、大攻击不选、杀完 range3~4 驻守
@@ -255,40 +262,6 @@ function makeFlag(roomName) {
     creep.ticksToLive = 250;
     ctx.Creep.prototype.depositRangedGuard.call(creep);
     assert.equal(sentHome, true, "TTL <= 300 回家回收");
-}
-
-// PB 坦克/奶：坦克清完敌打 PB，奶只奶坦克不碰 PB
-{
-    const {ctx} = load();
-    const f = makeFlag(NORMAL);
-    f.memory.meleeTank = "tank1";
-    f.memory.meleeHealer = "heal1";
-    ctx.Game.flags[f.name] = f;
-    let attackTarget, healTarget, sentHome = false;
-    const pb = {structureType: "powerBank", pos: {x: 10, y: 10, roomName: NORMAL}};
-    ctx.Game.rooms[NORMAL] = {name: NORMAL, find: sel => sel === ctx.FIND_STRUCTURES ? [pb] : []};
-    ctx.StrategyDeposits.sendDepositCreepHome = () => { sentHome = true; };
-    const tank = {
-        name: "tank1", hits: 4000, hitsMax: 5000, ticksToLive: 1000,
-        pos: {x: 10, y: 10, roomName: NORMAL, isNearTo: () => true, getRangeTo: () => 1},
-        headTask: () => ({taskName: "depositMeleeTank", room: NORMAL, flagName: f.name}),
-        getActiveBodyparts(t) { return t === "attack" ? 23 : 0; },
-        attack: t => { attackTarget = t; }, heal: () => {}, moveTo: () => {},
-    };
-    ctx.Game.creeps.tank1 = tank;
-    ctx.Creep.prototype.depositMeleeTank.call(tank);
-    assert.equal(attackTarget, pb, "清完敌人后打 PB");
-    const healer = {
-        name: "heal1", hits: 4000, hitsMax: 4000, ticksToLive: 1000,
-        pos: {x: 10, y: 10, roomName: NORMAL, isNearTo: () => true, inRangeTo: () => true,
-            getRangeTo: () => 1},
-        headTask: () => ({taskName: "depositMeleeHealer", room: NORMAL, flagName: f.name, tank: "tank1"}),
-        getActiveBodyparts(t) { return t === "heal" ? 19 : 0; },
-        heal: t => { healTarget = t; }, rangedHeal: () => {}, moveTo: () => {},
-    };
-    ctx.Creep.prototype.depositMeleeHealer.call(healer);
-    assert.equal(healTarget, tank, "奶坦克");
-    assert.equal(attackTarget, pb, "奶不攻击 PB");
 }
 
 // 特殊房：远程守卫优先于采集/运输爬；守卫未孵出前本轮不放行补员

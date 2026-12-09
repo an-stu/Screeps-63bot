@@ -13,6 +13,19 @@ let ROOM_MAX_POWER_CNT = 300000 // 房间抛瓦大于这么多就不挖了
 // 600/tick 伤害 *（150生爬+(2组 +1）) = 450 ，移动时间最高为300 ，750 * 600 = 450000
 let CARRY_WAIT_HITS = 450000 // 生命值少于这么多的时候去运输562500
 
+// 用户 2026-12-09：Zortea 特殊房（E29S31 五格内）的 **PB 采集小队**才用 T3 TOUGH 坦克；
+// deposit 与 PB 独立，deposit 守卫不用这套（deposit 一律 10A11M1H / 远程守卫）。
+const ZORTEA_CORE_ROOM = "E29S31";
+const ZORTEA_SPECIAL_RADIUS = 5;
+function isZorteaSpecialRoom(roomName) {
+    if (!roomName || !Game.map || !Game.map.getRoomLinearDistance) return false;
+    try {
+        return Game.map.getRoomLinearDistance(ZORTEA_CORE_ROOM, roomName) <= ZORTEA_SPECIAL_RADIUS;
+    } catch (e) {
+        return false;
+    }
+}
+
 
 Creep.prototype.registerAttackerPB = function () {
     let headTask = this.headTask();
@@ -489,6 +502,46 @@ let pro = {
             index: index
         };
     },
+    /** Zortea 坦克的 TOUGH 强化：T3 优先，配不出退回 T2/T1。 */
+    zorteaTopBoostLevel(room, action, parts) {
+        if (!global.StationLab || !StationLab.boostAbleLevel) return -1;
+        for (let level = 2; level >= 0; level--) {
+            if (StationLab.boostAbleLevel(room, action, parts, level, level) >= 0) return level;
+        }
+        return -1;
+    },
+    /** Zortea 奶的强化：省资源按 T1→T3 最低可用档。 */
+    zorteaLowBoostLevel(room, action, parts) {
+        if (!global.StationLab || !StationLab.boostAbleLevel) return -1;
+        for (let level = 0; level <= 2; level++) {
+            if (StationLab.boostAbleLevel(room, action, parts, level, level) >= 0) return level;
+        }
+        return -1;
+    },
+    /**
+     * Zortea 特殊房 PB 采集小队 —— 坦克：
+     * 2×XGHO2 TOUGH + 25M + 23A，不带 HEAL（专职奶跟队）；先清敌再打 PB。
+     * 这套体型只给 PB 的 Zortea 小队，deposit 一律 10A11M1H。
+     */
+    PBZorteaTankSpawnData(room, memory) {
+        const tasks = [UtilsTask.taskData("AttackerPB", "registerAttackerPB", memory)];
+        const body = ManagerCreeps.calcBodyPart([[TOUGH, 2], [MOVE, 25], [ATTACK, 23]]);
+        const dmgLevel = pro.zorteaTopBoostLevel(room, "damage", 2);
+        const toughRes = dmgLevel >= 0 ? BOOST_RES["damage"][dmgLevel] : null;
+        if (toughRes && StationLab.boostAble(room, {[toughRes]: 30 * 2}))
+            tasks.push(StationLab.generatorBoostResTask({[toughRes]: 30 * 2}, room).head());
+        return { body, tasks };
+    },
+    /** Zortea 特殊房 PB 采集小队 —— 奶：1R19H20M，只奶坦克，不主动打 PB。 */
+    PBZorteaHealerSpawnData(room, memory) {
+        const tasks = [UtilsTask.taskData("HealerPB", "registerHealerPB", memory)];
+        const body = ManagerCreeps.calcBodyPart([[RANGED_ATTACK, 1], [MOVE, 20], [HEAL, 19]]);
+        const healLevel = pro.zorteaLowBoostLevel(room, "heal", 19);
+        const healRes = healLevel >= 0 ? BOOST_RES["heal"][healLevel] : null;
+        if (healRes && StationLab.boostAble(room, {[healRes]: 30 * 19}))
+            tasks.push(StationLab.generatorBoostResTask({[healRes]: 30 * 19}, room).head());
+        return { body, tasks };
+    },
     PBAttackSpawnData(room, memory, boostType) {
         let tasks = [UtilsTask.taskData("AttackerPB", "registerAttackerPB", memory)]
         let body;
@@ -548,12 +601,16 @@ let pro = {
     },
     spawnPBTeam(room, flag, boostLevel) {
         if (flag.memory.directSpawnQueue) return false;
+        const memory = pro.taskData(flag, flag.memory.index || 0);
+        // 用户 2026-12-09：Zortea 五格内的 PB 采集队改用 T3 TOUGH 坦克 + 专职奶；
+        // 其余 PB 任务保持原有攻击手 + 奶妈组合。
+        const spawnList = isZorteaSpecialRoom(flag.memory.roomName || flag.pos.roomName)
+            ? [pro.PBZorteaTankSpawnData(room, memory), pro.PBZorteaHealerSpawnData(room, memory)]
+            : [pro.PBAttackSpawnData(room, memory, boostLevel),
+                pro.PBHealSpawnData(room, memory, boostLevel)];
         flag.memory.directSpawnQueue = {
             createdAt: Game.time,
-            spawnList: [
-                pro.PBAttackSpawnData(room, pro.taskData(flag, flag.memory.index || 0), boostLevel),
-                pro.PBHealSpawnData(room, pro.taskData(flag, flag.memory.index || 0), boostLevel)
-            ]
+            spawnList,
         };
         return true;
     },

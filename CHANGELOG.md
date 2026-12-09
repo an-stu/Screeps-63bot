@@ -1,3 +1,24 @@
+## v0.78.598 — deposit 不再派 PB 坦克：坦克只属于 Zortea 特殊房的 PB 采集小队
+
+- 用户 2026-12-09：deposit 房派出了 `shard2_78660266_2`（depositMeleeTank，
+  2×XGHO2 TOUGH+25M+23A 的 T3 坦克），而它只是 `deposit_E51S29_E50S30_10_31`
+  的 deposit 任务 —— 房间里恰好有一个正在衰减的他家 power bank，
+  deposit 守卫逻辑却按「有 PB ⇒ 派 PB 坦克奶小队」处理。
+- 用户口径：**deposit 和 PowerBank 相互独立**。T3 TOUGH 坦克只属于
+  「**有 powerBank 旗帜且房间在 Zortea 五格（E29S31 半径 5）内**」的 PB 采集队；
+  普通 deposit 只派 10A11M1H 近战守卫（Zortea 特殊房 deposit 维持既有的
+  22R25M3H 远程风筝守卫）。
+- 改动：
+  · `strategy_deposits`：删除 `pb` 分支、`trySpawnDepositMeleeSquad`、
+    `depositMeleeTank`/`depositMeleeHealer` 处理器与角色优先级 —— deposit 模块
+    不再含任何 PB 坦克逻辑；
+  · `strategy_powerBank`：`spawnPBTeam` 在「PB 旗 + Zortea 五格内」改用
+    坦克（2T/25M/23A，T3 damage 强化优先，无 HEAL）+ 专职奶（1R/20M/19H），
+    其余 PB 任务保持原有攻击手+奶妈组合。
+- 测试：`deposit-defense` 改为「有 PB 也只派 10A11M1H / 只有 PB 不派爬」并加
+  源码 pin；新增 `powerbank-zortea-tank.test.cjs`（Zortea 房坦克+奶、普通房标准
+  组合、负对照）。全量回归通过。
+
 ## v0.78.597 — Zortea 特殊房：远程守卫优先于采集/运输（仅推送，不部署）
 
 - 用户 2026-12-09：E29S31 五格内的 deposit 房，以后先派远程守卫，再派采集/运输爬；
