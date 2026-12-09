@@ -50,7 +50,8 @@ function load() {
         MOVE: "move", HEAL: "heal", TOUGH: "tough",
         BODYPART_COST: {attack: 80, move: 50, heal: 250, ranged_attack: 150, carry: 50, tough: 10},
         FIND_HOSTILE_CREEPS: 101, FIND_STRUCTURES: 102, STRUCTURE_POWER_BANK: "powerBank",
-        TERRAIN_MASK_WALL: 1,
+        TERRAIN_MASK_WALL: 1, LOOK_CREEPS: "creeps", LOOK_STRUCTURES: "structures",
+        OBSTACLE_OBJECT_TYPES: ["spawn", "extension"],
         RESOURCE_MIST: "mist",
         isSaveCpu: false,
         UtilsTask: {taskData: (taskName, _reg, data) => ({taskName, ...(data || {})}), task: () => ({})},
@@ -369,6 +370,78 @@ function smallHybrid(id = "hy1", roomName = NORMAL) {
     ctx.StrategyDeposits.cleanFlag();
     assert.notEqual(f.removed, true, "普通远程小偷不触发撤旗");
     assert.equal(ctx.Memory.depositAbandon[NORMAL], undefined);
+}
+
+// 远程守卫不强化（用户 2026-12-09）
+{
+    const {ctx, spawns} = load();
+    ctx.StationLab = {
+        boostAble: () => true,
+        boostAbleLevel: () => 0,
+        generatorBoostResTask: () => ({head: () => ({taskName: "boost"})}),
+    };
+    ctx.global.StationLab = ctx.StationLab;
+    const home = {name: HOME, my: true, energyAvailable: 12900, currentEnergyAvailable: 12900};
+    const f = makeFlag(SPECIAL);
+    ctx.Game.rooms[HOME] = home;
+    ctx.Game.rooms[SPECIAL] = ctx.makeRoom(SPECIAL, [
+        enemy("attacker-E29S31", {attack: 24, owner: ZORTEA, room: SPECIAL}),
+    ]);
+    ctx.StrategyDeposits.trySpawnDepositDefender(home, f);
+    assert.equal(spawns.length, 1);
+    assert.equal(spawns[0].role, "depositRangedGuard");
+    assert.equal(spawns[0].tasks.length, 1, "远程守卫任务栈只有本体，不带强化");
+    assert.equal(spawns[0].tasks[0].taskName, "depositRangedGuard");
+}
+
+// 已有远程守卫：不再派 10A 近战；在岗近战召回
+{
+    const {ctx, spawns} = load();
+    const home = {name: HOME, my: true, energyAvailable: 12900, currentEnergyAvailable: 12900};
+    const f = makeFlag(SPECIAL);
+    f.memory.rangedGuard = "guard1";
+    f.memory.defender = "melee1";
+    ctx.Game.creeps.guard1 = {};
+    ctx.Game.creeps.melee1 = {name: "melee1"};
+    let recalled = null;
+    ctx.StrategyDeposits.sendDepositCreepHome = creep => { recalled = creep; };
+    ctx.Game.rooms[HOME] = home;
+    ctx.Game.rooms[SPECIAL] = ctx.makeRoom(SPECIAL, [enemy("thief", {work: 20, room: SPECIAL})]);
+    ctx.StrategyDeposits.trySpawnDepositDefender(home, f);
+    assert.equal(recalled && recalled.name, "melee1", "远程守卫在岗时近战小守卫应召回");
+    assert.equal(f.memory.defender, undefined);
+    assert.equal(spawns.length, 0, "有远程守卫就不再派近战");
+}
+
+// 风筝：先开火，再退到没被友军占用的更远格子
+{
+    const {ctx} = load();
+    const f = makeFlag(SPECIAL);
+    ctx.Game.flags[f.name] = f;
+    let moveDir, attackTarget;
+    const power = enemy("pw", {attack: 24, x: 11, y: 10, room: SPECIAL});
+    ctx.Game.rooms[SPECIAL] = ctx.makeRoom(SPECIAL, [power]);
+    const creep = {
+        name: "guard2", hits: 5000, hitsMax: 5000, ticksToLive: 1000,
+        room: {
+            name: SPECIAL,
+            lookForAt(type, x, y) {
+                return type === "creeps" && x === 9 && y === 9 ? [{name: "friendly"}] : [];
+            },
+        },
+        pos: {
+            x: 10, y: 10, roomName: SPECIAL,
+            getRangeTo(p) { const o = p.pos || p; return Math.max(Math.abs(this.x - o.x), Math.abs(this.y - o.y)); },
+            inRangeTo: () => true, isNearTo: () => false,
+        },
+        headTask: () => ({taskName: "depositRangedGuard", room: SPECIAL, flagName: f.name}),
+        getActiveBodyparts(t) { return t === "ranged_attack" ? 22 : t === "heal" ? 3 : 0; },
+        rangedAttack: t => { attackTarget = t; }, heal: () => {},
+        move: d => { moveDir = d; }, moveTo: () => {},
+    };
+    ctx.Creep.prototype.depositRangedGuard.call(creep);
+    assert.equal(attackTarget, power, "被贴身也要先开火");
+    assert.equal(moveDir, 7, "最佳格 (9,9) 被友军占用时退到 (9,10)（LEFT），不能撞人");
 }
 
 console.log("deposit defender checks passed");

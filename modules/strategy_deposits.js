@@ -104,18 +104,30 @@ function depositGuardGarrison(creep, flag) {
 /** 远程守卫贴身威胁时向远处退一格。 */
 function depositGuardKite(creep, threats) {
     if (!threats || !threats.length) return false;
+    const room = creep.room;
+    const terrain = Game.map && Game.map.getRoomTerrain && Game.map.getRoomTerrain(room.name);
+    const currentDist = Math.min(...threats.map(e =>
+        Math.max(Math.abs(creep.pos.x - e.pos.x), Math.abs(creep.pos.y - e.pos.y))));
     let best = null;
     for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
         if (!dx && !dy) continue;
         const x = creep.pos.x + dx, y = creep.pos.y + dy;
         if (x < 1 || x > 48 || y < 1 || y > 48) continue;
-        const terrain = Game.map && Game.map.getRoomTerrain && Game.map.getRoomTerrain(creep.room.name);
         if (terrain && terrain.get(x, y) === TERRAIN_MASK_WALL) continue;
+        // 不往别人/敌人站着的格子退（引擎会拒绝移动，原地挨打）。
+        if (room.lookForAt && typeof LOOK_CREEPS !== "undefined"
+            && (room.lookForAt(LOOK_CREEPS, x, y) || []).length) continue;
+        // 城墙/塔/extension 等障碍建筑同样不能落脚。
+        if (room.lookForAt && typeof LOOK_STRUCTURES !== "undefined"
+            && typeof OBSTACLE_OBJECT_TYPES !== "undefined"
+            && (room.lookForAt(LOOK_STRUCTURES, x, y) || [])
+                .some(st => OBSTACLE_OBJECT_TYPES.includes(st.structureType))) continue;
         const dist = Math.min(...threats.map(e =>
             Math.max(Math.abs(x - e.pos.x), Math.abs(y - e.pos.y))));
         if (!best || dist > best.dist) best = {x, y, dist};
     }
-    if (!best) return false;
+    // 没有比当前更远的落脚点：原地输出/自愈，别做无意义移动。
+    if (!best || best.dist <= currentDist) return false;
     const dir = best.x > creep.pos.x ? (best.y > creep.pos.y ? 4 : best.y < creep.pos.y ? 2 : 3)
         : best.x < creep.pos.x ? (best.y > creep.pos.y ? 6 : best.y < creep.pos.y ? 8 : 7)
         : (best.y > creep.pos.y ? 5 : 1);
@@ -521,6 +533,15 @@ let pro = {
             pro.trySpawnDepositRangedGuard(home, flag);
             return;
         }
+        // 用户 2026-12-09：远程守卫在岗（含 spawning）就够了，不再派 10A 近战；
+        // 已在岗的近战小守卫直接召回，避免两只驻守爬抢位/堵路。
+        const rangedGuard = flag.memory.rangedGuard && Game.creeps[flag.memory.rangedGuard];
+        if (rangedGuard) {
+            const meleeDefender = flag.memory.defender && Game.creeps[flag.memory.defender];
+            if (meleeDefender) pro.sendDepositCreepHome(meleeDefender);
+            if (flag.memory.defender) delete flag.memory.defender;
+            return;
+        }
         const looters = hostiles.filter(isDepositThief);
         if (!looters.length) return;
         if (flag.memory.defender && Game.creeps[flag.memory.defender]) return;
@@ -557,14 +578,11 @@ let pro = {
         const body = [...Array(22).fill(RANGED_ATTACK), ...Array(25).fill(MOVE), ...Array(3).fill(HEAL)];
         const roomEnergy = home.currentEnergyAvailable ?? home.energyAvailable;
         if (roomEnergy < body.reduce((n, p) => n + BODYPART_COST[p], 0)) return;
+        // 用户 2026-12-09：远程守卫**不强化**，省化合物；22R 不强化也能风筝
+        // 24A 近战爬（模拟 55~72 tick 全灭、满血）。
         const tasks = [UtilsTask.taskData("depositRangedGuard", undefined, {
             room: targetName, home: home.name, flagName: flag.name,
         })];
-        const canBoost = !!(global.StationLab && StationLab.boostAbleLevel && StationLab.boostAble);
-        const raLevel = canBoost ? depositBoostLevel(home, "rangedAttack", 22) : -1;
-        const raRes = raLevel >= 0 ? BOOST_RES["rangedAttack"][raLevel] : null;
-        if (raRes && StationLab.boostAble(home, {[raRes]: 30 * 22}))
-            tasks.push(StationLab.generatorBoostResTask({[raRes]: 30 * 22}, home).head());
         home.spawnFailure = false;
         const name = StationHive.trySpawn(home, home.name, body, "depositRangedGuard", tasks);
         if (name) {
