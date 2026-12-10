@@ -39,8 +39,8 @@ global.isCpuFeatureEnabled = name => {
 // the online cross-shard feature gate is temporarily disabled.
 global.LOCAL_SHARD_NAME = Game.shard.name
 global.RUNTIME_PROFILE = {
-    version: "0.78.606",
-    uploadedModules: 82,
+    version: "0.78.607",
+    uploadedModules: 83,
     restoredSnapshotModules: 69,
     intentionallyExcluded: []
 }
@@ -136,7 +136,8 @@ require('team_raL1');
 require('strategy_raL6');
 require('strategy_raL1Watch');
 require('strategy_raL1Siege');
-require('strategy_w31LocalDefense');
+require('strategy_meleeDefense');
+require('strategy_meleeDefenseLegacy');
 
 // Keep the console entry points without evaluating either large corpus at
 // boot. An explicit console call still works with automatic chat switched off.

@@ -25,3 +25,7 @@ the first deployment on a 20 CPU account. Start with `deploy/core-modules.json`
 and use the accompanying `CHANGELOG.md` to restore one optional module group at
 a time. The lowercase source module `algo_wasm_priorityqueue` is a WASM binary
 module, not JavaScript; preserve its exact raw representation when packaging.
+
+## 房间近战主防
+
+按房间配置基准岗、巡逻护墙和安全区：[通用近战主防配置](docs/melee-defense.md)。

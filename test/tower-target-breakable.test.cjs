@@ -133,7 +133,13 @@ function runTower(o) {
         _: { values: x => Object.values(x || {}), keys: x => Object.keys(x || {}) },
     };
     ctx.global = ctx;
-    if (o.sentries) ctx.W31LocalDefense = o.sentries;
+    if (o.meleeDefense || o.meleeDefenseEnabled !== undefined) {
+        const api = o.meleeDefense || {};
+        ctx.MeleeDefense = {
+            enabled: () => o.meleeDefenseEnabled === true,
+            ...api,
+        };
+    }
     if (o.garrisonFocus) ctx.CrossShardGarrison = {towerFocus: () => o.garrisonFocus,
         towerFocusIsBreakable: () => o.combinedBreakable === true};
     vm.runInNewContext(`
@@ -155,7 +161,7 @@ Array.prototype.minBy = function (fn) {
     });
     ctx.StationTower.exec(room);
     attacked.healed = healed;
-    attacked.localFocus = room._w31LocalSentryFocus?.id;
+    attacked.meleeFocus = room._meleeDefenseFocus?.id;
     return attacked;
 }
 
@@ -332,15 +338,80 @@ Array.prototype.minBy = function (fn) {
     const baseline = {roomName:"W31N51", shard:"shard2", towers:3, towerDamage:500,
         towerEnergy:700, hostiles:[dismantler,healer]};
     assert.equal(runTower(baseline).length,0,"塔单独打不穿");
-    const healed = runTower({...baseline, patients:[worker,sentry], sentries:{isSentry:c=>c===sentry}});
+    const healed = runTower({...baseline, patients:[worker,sentry], meleeDefenseEnabled:true,
+        meleeDefense:{isSentry:c=>c===sentry}});
     assert.deepEqual(Array.from(healed), []);
     assert.deepEqual(healed.healed, ["sentry","sentry","sentry"], "战斗中优先救受伤守军");
-    const combined=runTower({...baseline,sentries:{damageOn:(_,c)=>c===dismantler?4200:0}});
+    const combined=runTower({...baseline,meleeDefenseEnabled:true,
+        meleeDefense:{damageOn:(_,c)=>c===dismantler?4200:0}});
     assert.deepEqual(Array.from(combined),["ravager","ravager","ravager"]);
-    assert.equal(combined.localFocus,"ravager", "塔和在岗近战采用同一集火目标");
+    assert.equal(combined.meleeFocus,"ravager", "塔和在岗近战采用同一集火目标");
 }
 
-// ── 12. 严格窗口只限 W31N51/shard2：其他房保留原 squadFocus 行为 ──
+// Generic opt-in rooms get the same strict tactics without a W31 room-name
+// special case: live-marker defender healing, combined Tough-adjusted focus,
+// and the measured 25-tick probe window.
+{
+    const dismantler = hostile({id:"opt-in-ravager", hits:5000, x:36, y:30,
+        body:Array.from({length:5},()=>({type:"tough",hits:100,boost:"XGHO2"}))});
+    const healer = hostile({id:"opt-in-transfuser", hits:5000, heal:35, healBoost:4, x:37, y:29});
+    const worker = {id:"opt-in-worker", hits:200, hitsMax:5000, memory:{role:"worker"}};
+    const sentry = {id:"opt-in-sentry", hits:2200, hitsMax:5000, memory:{role:"meleeSentry"}};
+    const api = {
+        isSentry: c => c === sentry,
+        damageOn: (_, c) => c === dismantler ? 4200 : 0,
+    };
+    const healed = runTower({roomName:"E56S29", shard:"shard2", towers:3, towerDamage:500,
+        towerEnergy:700, hostiles:[dismantler,healer], patients:[worker,sentry],
+        meleeDefenseEnabled:true, meleeDefense:api});
+    assert.deepEqual(Array.from(healed), [], "urgent live-marker healing retains priority over combat");
+    assert.deepEqual(healed.healed, Array(3).fill(sentry.id),
+        "an opted-in room prioritizes its injured melee defender while enemies are present");
+
+    const combined = runTower({roomName:"E56S29", shard:"shard2", towers:3, towerDamage:500,
+        towerEnergy:700, hostiles:[dismantler,healer], meleeDefenseEnabled:true, meleeDefense:api});
+    assert.deepEqual(Array.from(combined), Array(3).fill(dismantler.id),
+        "raw current melee joins tower damage before Tough-adjusted breakability is decided");
+    assert.equal(combined.meleeFocus, dismantler.id,
+        "the selected focus is published under the generic same-tick field");
+
+    const shielded = hostile({id:"opt-in-shielded", hits:5000, heal:120, x:36, y:30,
+        body:Array.from({length:5},()=>({type:"tough",hits:100,boost:"XGHO2"}))});
+    const shieldedAttack = runTower({roomName:"E56S29", shard:"shard2", towers:3, towerDamage:500,
+        towerEnergy:700, hostiles:[shielded], meleeDefenseEnabled:true,
+        meleeDefense:{damageOn:(_, c) => c === shielded ? 1000 : 0}});
+    assert.deepEqual(Array.from(shieldedAttack), [],
+        "combined raw damage above healing is still held when boosted Tough reduces real damage below healing");
+
+    const makeGroup = () => Array.from({length:6}, (_, i) => hostile({id:`opt-hydra-${i}`,
+        hits:5000, heal:4, healBoost:4, ranged:33, x:47+i%2, y:24+Math.floor(i/2),
+        body:Array.from({length:3},()=>({type:"tough",hits:100,boost:"XGHO2"}))}));
+    const frames = [{tick:100024}, {tick:100025,hits:{"opt-hydra-0":4904}},
+        {tick:100026}, {tick:100049}];
+    const probes = runTower({roomName:"E56S29", shard:"shard2", towers:2, towerDamage:480,
+        towerEnergy:700, hostiles:makeGroup(), frames, meleeDefenseEnabled:true,
+        meleeDefense:{damageOn:()=>0}});
+    assert.deepEqual(probes, [["opt-hydra-0","opt-hydra-0"], ["opt-hydra-0","opt-hydra-0"], [],
+        ["opt-hydra-1","opt-hydra-1"]],
+    "opted-in non-W31 rooms use the same 25-tick probe/follow window");
+}
+
+// Without opt-in, a normal room keeps its legacy 10-tick generic probe and
+// does not consult the generic sentry damage API.
+{
+    let damageCalls = 0;
+    const hostiles = [
+        hostile({id:"legacy-probe-a", hits:5000, heal:25, owner:"EnemyPlayer", x:10, y:10}),
+        hostile({id:"legacy-probe-b", hits:4800, heal:25, owner:"EnemyPlayer", x:20, y:20}),
+    ];
+    const probed = runTower({roomName:"E56S29", shard:"shard2", towers:1, towerDamage:150,
+        towerEnergy:600, hostiles, time:100010, meleeDefenseEnabled:false,
+        meleeDefense:{damageOn:()=>{ damageCalls++; return 5000; }}});
+    assert.equal(probed.length, 1, "non-opted rooms preserve the generic 10-tick probe with one tower");
+    assert.equal(damageCalls, 0, "non-opted rooms do not include melee damage in tower decisions");
+}
+
+// ── 12. 未 opt-in 的普通房保留原 squadFocus 行为 ──
 {
     const hostiles = Array.from({length: 6}, (_, i) => hostile({
         id: `other-room-hydra-${i}`, hits: 5000, hitsMax: 5000,
