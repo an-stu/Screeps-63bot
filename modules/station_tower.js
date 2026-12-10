@@ -80,9 +80,15 @@ let pro={
             .map(e => e.id)
     },
     exec (room){
+        const strictW31TowerWindow = room.name === "W31N51"
+            && typeof Game !== "undefined" && Game.shard?.name === "shard2";
         // Keep peaceful repair pacing (tower energy), separate from combat detection.
         const maintenanceTick = !pro.lastUpdateMap[room.name] || pro.lastUpdateMap[room.name] <= 0;
-        const scanTick = global.taskDispatchThrottle === false || maintenanceTick;
+        const w31InjuredMark = Game._injuredRoomTick && Game._injuredRoomTick[room.name] === Game.time;
+        // A marked W31 combatant needs an immediate hostile scan even on a
+        // throttled shard; all other rooms keep the normal cadence.
+        const scanTick = global.taskDispatchThrottle === false || maintenanceTick
+            || (strictW31TowerWindow && w31InjuredMark);
         let hostiles = scanTick ? room.getHostileCreeps() : undefined;
         if (global.taskDispatchThrottle === false || (Game.time + room.hashCode()) % SAFE_MODE_CHECK_INTERVAL == 0) {
             StationDefense.checkSafeMode(room, hostiles);
@@ -112,11 +118,25 @@ let pro={
             // 房里真的站着受伤的爬时才做这两次带 filter 的全房 find，和平房
             // 依旧一次都不扫（省 CPU 的初衷不变），而且对伤害来源完全免疫。
             let injuredMark = Game._injuredRoomTick && Game._injuredRoomTick[room.name];
-            if(!hostiles.length
+            const urgentW31CombatHeal = strictW31TowerWindow && hostiles.length
+                && injuredMark === Game.time;
+            if((!hostiles.length
                 && (injuredMark == Game.time
-                    || (pro.lastHostileTimeMap[room.name]||0) + PEACEFUL_HEAL_WINDOW > Game.time)){
+                    || (pro.lastHostileTimeMap[room.name]||0) + PEACEFUL_HEAL_WINDOW > Game.time))
+                || urgentW31CombatHeal){
                 let damaged = room.find(FIND_MY_CREEPS, {filter:e=>e.hits < e.hitsMax})
                     .concat(room.find(FIND_MY_POWER_CREEPS, {filter:e=>e.hits < e.hitsMax}));
+                if (urgentW31CombatHeal) {
+                    const isW31Combatant = creep => {
+                        const memory=creep.memory||{};
+                        const garrisoned=memory.garrisonRoom===room.name
+                            || (memory.tasks||[]).some(task=>task?.taskName==="crossShardGarrison"
+                                && (task.garrisonRoom||task.roomName)===room.name);
+                        return !!(global.W31LocalDefense?.isSentry?.(creep)||garrisoned);
+                    };
+                    const defenders=damaged.filter(isW31Combatant);
+                    if(defenders.length)damaged=defenders;
+                }
                 injured = damaged.minBy(e=>e.hits/e.hitsMax);
             }
 
@@ -135,11 +155,19 @@ let pro={
             // tick 被别的逻辑占用。空塔的 getDamageTo 会把“打得穿”算成假。
             const towerReady = (tower) => !tower._used && (!tower.store
                 || (tower.store[RESOURCE_ENERGY] || 0) >= 10);
-            const strictW31TowerWindow = room.name === "W31N51"
-                && typeof Game !== "undefined" && Game.shard?.name === "shard2";
+            const localSentryDamageCache = strictW31TowerWindow && global.W31LocalDefense?.damageOn ? new Map() : null;
+            const localSentryDamageOn = (creep) => {
+                if (!localSentryDamageCache) return 0;
+                if (!localSentryDamageCache.has(creep)) {
+                    const raw=global.W31LocalDefense.damageOn(room,creep);
+                    localSentryDamageCache.set(creep,Number.isFinite(raw)&&raw>0?raw:0);
+                }
+                return localSentryDamageCache.get(creep);
+            };
+            const rawTowerDmgOn = (creep) => room.tower.reduce((sum,tower) =>
+                sum+(towerReady(tower)&&tower.getDamageTo?tower.getDamageTo(creep):0),0);
             const towerDmgOn = (creep) => {
-                const raw=room.tower.reduce((sum,tower) =>
-                    sum+(towerReady(tower)&&tower.getDamageTo?tower.getDamageTo(creep):0),0);
+                const raw=rawTowerDmgOn(creep)+localSentryDamageOn(creep);
                 return strictW31TowerWindow?w31DamageAfterTough(creep,raw):raw;
             };
             const selfHealOf = (creep) => creep.getActiveBodyparts(HEAL) > 0
@@ -194,7 +222,14 @@ let pro={
             } else if (healer && !canBreak(healer)) {
                 healer = undefined;  // 打不穿的奶妈不是目标
             }
-            if (!holdFire && isolated.length) {
+            const previousW31Target = strictW31TowerWindow && lastAttackCreepMap[room.name]
+                && hostiles.find(h => h.id === lastAttackCreepMap[room.name].id);
+            if (!holdFire && strictW31TowerWindow && previousW31Target
+                && towerDmgOn(previousW31Target) > 0 && canBreak(previousW31Target)) {
+                // Keep a W31 target that remains breakable, rather than
+                // splitting a still-profitable volley as health rankings move.
+                focus = previousW31Target;
+            } else if (!holdFire && isolated.length) {
                 // 粘性目标本身就在落单名单里时保持集火（不逐 tick 重排）；
                 // 只有它不再是落单目标（例如两只 healer 互相奶）才换。
                 focus = lastSticky && isolated.includes(lastSticky) ? lastSticky : isolated[0];
@@ -269,16 +304,18 @@ let pro={
                         && (t.store?.[RESOURCE_ENERGY]||0)>=reserve).length>=2;
                     const last=state.lastShot;
                     const observed=last?.tick===Game.time-1
-                        && hostiles.find(c=>c.id===last.id&&c.hits<last.hits);
+                        && hostiles.find(c=>c.id===last.id&&c.hits<last.hits&&!isNpc(c));
                     if (observed && readyWith(W31_FOLLOW_RESERVE)
-                        && (!squadFocus || observed===squadFocus) && towerDmgOn(observed)>selfHealOf(observed)) {
+                        && (!squadFocus || observed===squadFocus)) {
                         focus=observed;
                         probeMode="follow";
                     } else if (readyWith(W31_PROBE_RESERVE)
                         && (Game.time+room.hashCode())%W31_PROBE_INTERVAL===0) {
-                        // Probe only if a TOUGH-adjusted volley beats the
-                        // target's self-heal. Its neighbours may not help it.
-                        const possible=hostiles.filter(c=>!isNpc(c)&&canBreak(c)
+                        // Probe against the target's own heal only. Enemy
+                        // support can make the normal model pessimistic even
+                        // when this measured volley can still realize damage.
+                        const possible=hostiles.filter(c=>!isNpc(c)
+                                &&towerDmgOn(c)>selfHealOf(c)
                             && (!squadFocus||c===squadFocus))
                             .sort((a,b)=>(towerDmgOn(b)-selfHealOf(b))-(towerDmgOn(a)-selfHealOf(a))
                                 || a.hits-b.hits || String(a.id).localeCompare(String(b.id)));
@@ -288,33 +325,20 @@ let pro={
                             probeMode="probe";
                         }
                     }
-                    // 用户 2026-12-09：伤害 < 回复就别一直打 —— 停火省电；
-                    // 只有上一 tick 确实掉血（实际伤害压过治疗）才继续追打。
-                    // NPC 的免费治疗同样按此处理，不再无限消耗。
-                    if (!focus) {
-                        const last = state.lastShot;
-                        const observed = last && last.tick === Game.time - 1
-                            && hostiles.find(c => c.id === last.id && c.hits < last.hits);
-                        if (observed) {
-                            focus = observed;
-                            probeMode = "follow";
-                        } else {
-                            const attritable = hostiles.filter(c => !isNpc(c) && canBreak(c))
-                                .sort((a, b) => effectiveHeal(a) - effectiveHeal(b)
-                                    || a.hits - b.hits || String(a.id).localeCompare(String(b.id)));
-                            if (attritable.length) {
-                                focus = attritable[0];
-                                probeMode = "attrite";
-                            }
-                        }
-                    }
+                    // Only a fresh probe whose HP actually fell is followed;
+                    // a zero-loss probe waits for the next 25-tick window.
                 }
+            }
+
+            if (strictW31TowerWindow) {
+                if (!safeMode && focus) room._w31LocalSentryFocus=focus;
+                else delete room._w31LocalSentryFocus;
             }
 
             room.tower.filter(e=>!e._used).forEach(tower => {
 
                 if(injured){
-                    tower.heal(injured)
+                    if (!strictW31TowerWindow || towerReady(tower)) tower.heal(injured)
                     pro.lastUpdateMap[room.name]=1
                     return;
                 }

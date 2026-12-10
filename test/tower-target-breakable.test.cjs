@@ -89,6 +89,7 @@ function runTower(o) {
             getDamageTo: () => o.towerDamage,
         });
     }
+    const patients = o.patients || (o.injured ? [o.injured] : []);
     const room = {
         name: o.roomName || "E56S29",
         memory: {},
@@ -97,8 +98,8 @@ function runTower(o) {
         getStructures: () => [],
         hashCode: () => 1,
         find: (type, opts) => {
-            if (o.injured && type === "FIND_MY_CREEPS" && (!opts || !opts.filter || opts.filter(o.injured))) {
-                return [o.injured];
+            if (type === "FIND_MY_CREEPS") {
+                return opts?.filter ? patients.filter(opts.filter) : patients;
             }
             return [];
         },
@@ -110,7 +111,7 @@ function runTower(o) {
             time: o.time || 100000,
             shard: {name: o.shard || "shard2"},
             getObjectById: () => null,
-            _injuredRoomTick: o.injured ? {[o.roomName || "E56S29"]: o.time || 100000} : {},
+            _injuredRoomTick: patients.length ? {[o.roomName || "E56S29"]: o.time || 100000} : {},
         },
         Memory: { rooms: { E56S29: {} } },
         Creep: function () {},
@@ -132,6 +133,7 @@ function runTower(o) {
         _: { values: x => Object.values(x || {}), keys: x => Object.keys(x || {}) },
     };
     ctx.global = ctx;
+    if (o.sentries) ctx.W31LocalDefense = o.sentries;
     if (o.garrisonFocus) ctx.CrossShardGarrison = {towerFocus: () => o.garrisonFocus,
         towerFocusIsBreakable: () => o.combinedBreakable === true};
     vm.runInNewContext(`
@@ -153,6 +155,7 @@ Array.prototype.minBy = function (fn) {
     });
     ctx.StationTower.exec(room);
     attacked.healed = healed;
+    attacked.localFocus = room._w31LocalSentryFocus?.id;
     return attacked;
 }
 
@@ -299,20 +302,42 @@ Array.prototype.minBy = function (fn) {
         "一个不能破防的驻军目标不能抹掉另一个已确认可击穿的 tower focus");
 }
 
-// 两塔对有 T3 TOUGH 的 hydralisk 打不穿总治疗 ⇒ 停火省电（用户 2026-12-09）。
+// 单塔模型压不过总治疗时，偶尔试探；真实掉血才追打。
 {
     const makeGroup=()=>Array.from({length:6},(_,i)=>hostile({id:"hydra-"+i,hits:5000,heal:4,healBoost:4,
         ranged:33,x:47+i%2,y:24+Math.floor(i/2),body:Array.from({length:3},()=>({type:"tough",hits:100,boost:"XGHO2"}))}));
     const frames=[{tick:100024},{tick:100025,hits:{"hydra-0":4904}},{tick:100026},{tick:100049}];
     const measured=runTower({roomName:"W31N51",shard:"shard2",towers:2,towerDamage:480,
         towerEnergy:700,hostiles:makeGroup(),frames});
-    assert.deepEqual(measured,[[], [], [], []], "伤害低于回复时停火");
+    assert.deepEqual(measured,[["hydra-0","hydra-0"], ["hydra-0","hydra-0"], [], ["hydra-1","hydra-1"]],
+        "按 25 tick 轮换试探，实测不掉血立即停火");
+    const allHealed=runTower({roomName:"W31N51",shard:"shard2",towers:2,towerDamage:480,
+        towerEnergy:700,hostiles:makeGroup(),frames:[{tick:100024},{tick:100025},{tick:100026}]});
+    assert.deepEqual(allHealed,[["hydra-0","hydra-0"], [], []], "零掉血不允许持续试射");
     const tired=runTower({roomName:"W31N51",shard:"shard2",towers:2,towerDamage:480,
         towerEnergy:390,hostiles:makeGroup(),frames:[frames[0]]});
     assert.deepEqual(tired,[[]],"低电时更不应为打不穿的目标烧电");
     const shield=runTower({roomName:"W31N51",shard:"shard2",towers:2,towerDamage:300,
         towerEnergy:700,hostiles:makeGroup(),frames:[frames[0]]});
     assert.deepEqual(shield,[[]],"实伤不够破治疗就停火（用户 2026-12-09）");
+}
+
+// 还在交战时也要优先奶战斗爬；与在岗近战合击时选同一个能破防的拆墙爬。
+{
+    const dismantler = hostile({id:"ravager", hits:5000, x:36, y:30,
+        body:Array.from({length:5},()=>({type:"tough",hits:100,boost:"XGHO2"}))});
+    const healer = hostile({id:"transfuser", hits:5000, heal:35, healBoost:4, x:37, y:29});
+    const worker = {id:"worker", hits:200, hitsMax:5000, memory:{role:"worker"}};
+    const sentry = {id:"sentry", hits:2200, hitsMax:5000, memory:{role:"w31Sentry"}};
+    const baseline = {roomName:"W31N51", shard:"shard2", towers:3, towerDamage:500,
+        towerEnergy:700, hostiles:[dismantler,healer]};
+    assert.equal(runTower(baseline).length,0,"塔单独打不穿");
+    const healed = runTower({...baseline, patients:[worker,sentry], sentries:{isSentry:c=>c===sentry}});
+    assert.deepEqual(Array.from(healed), []);
+    assert.deepEqual(healed.healed, ["sentry","sentry","sentry"], "战斗中优先救受伤守军");
+    const combined=runTower({...baseline,sentries:{damageOn:(_,c)=>c===dismantler?4200:0}});
+    assert.deepEqual(Array.from(combined),["ravager","ravager","ravager"]);
+    assert.equal(combined.localFocus,"ravager", "塔和在岗近战采用同一集火目标");
 }
 
 // ── 12. 严格窗口只限 W31N51/shard2：其他房保留原 squadFocus 行为 ──
