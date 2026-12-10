@@ -40,6 +40,13 @@ description: Screeps 官方 API/机制硬事实与 63bot 项目约定。用于�
 - 疲劳 > 0 时不能移动。要满速 1 格/tick，需要 MOVE 数量 ≥ 其他部件总数。
 - **空 CARRY 不产生疲劳**；装载后才按 CARRY 部件计。
 
+## Rampart 与交火距离（官方 API）
+
+- 己方单位可站在私有 Rampart 上攻击。敌方不能走进该格，试图普通近战或单体远程攻击被护住的单位时，伤害结算到 Rampart。
+- 普通近战只能打相邻格，单体远程可以打三格内目标。所以单格通道可以限制贴墙人数，但后排仍可能同时远程打墙。
+- 本项目的 `safeZone` 是己方行为配置，不是控制器的安全模式，也不会替地形和私有 Rampart 阻挡对手。
+  [普通攻击](https://docs.screeps.com/api/#Creep.attack) · [远程攻击](https://docs.screeps.com/api/#Creep.rangedAttack)
+
 ## intents 与 store（官方 game-loop.html）
 
 - 代码里的 `transfer/withdraw/harvest` 等只登记 intent；对象属性（含 `store`、`pos`、`hits`）在**下一 tick 开始**才更新。

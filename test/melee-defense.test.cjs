@@ -394,6 +394,30 @@ function makeSentry(ctx, room, sector, x, y, {body = fullBoostedBody(), spawning
     assert.equal(patrol.moveCalls.length, 0, "no post-chase pathfinding is issued");
 }
 
+// A narrow gate gives melee contact with only the first unit. The tower can
+// prefer a rear ranged attacker, but that does not move the sentry off cover.
+{
+    const config = makeConfig({
+        safeZone: {minX: 30, maxX: 45, minY: 31, maxY: 40},
+        sectors: {gate: {post: [36, 31]}},
+    });
+    const {ctx, room} = load({config});
+    const sentry = makeSentry(ctx, room, "gate", 36, 31);
+    const queue = [30, 29, 28, 27].map(y => hostile(`outside-${y}`, 36, y, {ranged_attack: 32}));
+    room._hostiles = queue;
+    room._meleeDefenseFocus = queue[1];
+    ctx.MeleeDefense.hold(sentry, sentry.lastTask());
+    assert.deepEqual(sentry.attackCalls, [queue[0]], "the sentry hits only the adjacent front enemy even if towers focus the rear");
+    assert.equal(ctx.MeleeDefense.damageOn(room, queue[0]), ATTACK_DAMAGE);
+    assert.equal(ctx.MeleeDefense.damageOn(room, queue[1]), 0, "do not count melee damage on a rear ranged attacker");
+
+    room._hostiles = queue.slice(1);
+    ctx.MeleeDefense.hold(sentry, sentry.lastTask());
+    assert.deepEqual(sentry.attackCalls, [queue[0]], "no second strike until the next opponent is adjacent");
+    assert.deepEqual(sentry.directionCalls, []);
+    assert.deepEqual(sentry.moveCalls, [], "wait for the next enemy without stepping outside the gate");
+}
+
 // Invalid or overlapping layouts fail closed as a whole, including an overlap
 // introduced only by one sector's optional fallback coordinate.
 {
