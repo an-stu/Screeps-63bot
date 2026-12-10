@@ -37,6 +37,9 @@ Creep.prototype.registerFlag1t=function () {
         // Lab timeout must not admit a partially boosted 1W3H. Cancel its pending
         // departure and recycle the incomplete wave; the template may retry later.
         if (flag.memory.requireFullT3 && !flag.memory.fullT3Ready) {
+            // execRegFun visits every task in the stack, including the future
+            // combat registration while Lab boosting is still the active task.
+            if (!flag.memory.boostFailedAt && this.lastTask()?.taskName === 'boostCreepBodyPart') return;
             const complete = this.body?.length === 50 && this.body.every(p => p.boost?.startsWith('X'));
             if (flag.memory.boostFailedAt || !complete) {
                 if (!flag.memory.boostFailedAt && this.memory.boostDoneTime === Game.time) return;

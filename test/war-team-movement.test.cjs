@@ -39,10 +39,16 @@ assert.deepEqual(calls, [[0,'target',undefined],[1,0,undefined],[2,1,undefined],
     'once all members are adjacent the whole column resumes moving towards the flag');
 
 const strict = {memory:{requireFullT3:true}};
-const full = {id:'full', body:Array.from({length:50},()=>({boost:'XLHO2'})), memory:{}, headTaskFlag:()=>strict};
+const full = {id:'full', body:Array.from({length:50},()=>({boost:'XLHO2'})), memory:{}, headTaskFlag:()=>strict,
+    lastTask(){return {taskName:'doNothing'};}};
 const late = {id:'late',body:Array.from({length:50},()=>({})),memory:{boostDoneTime:1000},headTaskFlag:()=>strict,
-    popTask(){return this;},addTask(t){this.next=t;return this;}};
+    lastTask(){return {taskName:'doNothing'};},popTask(){return this;},addTask(t){this.next=t;return this;}};
+const stillBoosting = { ...late, id:'stillBoosting', memory:{}, lastTask(){return {taskName:'boostCreepBodyPart'};} };
 context.Creep.prototype.registerFlag1t.call(full);
+context.Creep.prototype.registerFlag1t.call(stillBoosting);
+assert.equal(strict._creeps.length,1,'a queued combat registration cannot enter the squad while its Lab task is active');
+assert.equal(strict.memory.boostFailedAt,undefined,'an unfinished Lab task is not a failed boost');
+assert.equal(stillBoosting.next,undefined,'a newly spawned member must not recycle before it gets a chance to boost');
 context.Creep.prototype.registerFlag1t.call(late);
 assert.equal(strict._creeps.length,1,'the last boost can take effect at the next tick');
 assert.equal(late.next,undefined);
