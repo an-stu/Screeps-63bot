@@ -1,9 +1,10 @@
 // Opt-in owner-room defense. The complete layout comes from room Memory.
 const ROLE = "meleeSentry";
 const TASK = "holdMeleeSentry";
-const PARTS = {tough: [5, "XGHO2"], attack: [35, "XUH2O"], move: [10, "XZHO2"]};
+// Front-row TOUGH is for burst protection; owned Ramparts and tower heals do the sustaining.
+const PARTS = {tough: [3, "XGHO2"], attack: [37, "XUH2O"], move: [10, "XZHO2"]};
 const BOOSTS_NEEDED = Object.fromEntries(Object.values(PARTS).map(([n, mineral]) => [mineral, n * 30]));
-const BODY_COST = 3350;
+const BODY_COST = Object.entries(PARTS).reduce((sum, [part, [count]]) => sum + count * BODYPART_COST[part], 0);
 const body = () => Array(PARTS.tough[0]).fill(TOUGH)
     .concat(Array(PARTS.attack[0]).fill(ATTACK), Array(PARTS.move[0]).fill(MOVE));
 const range = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));

@@ -32,7 +32,8 @@ Creep.prototype.defenseAttacker=function () {
     // 单参比较器恒返回正数：排序结果由引擎实现决定。按血量升序才是意图。
     let target = this.pos.findInRange(FIND_HOSTILE_CREEPS,1).sort((a,b)=>a.hits-b.hits).head()
     if(target&&this.room.my){
-        this.room.tower.forEach(e=>e.attack(target))
+        // Creep tasks run after StationTower. Never replace a sentry heal with this legacy volley.
+        if(this.room._meleeDefenseHealTick!==Game.time) this.room.tower.forEach(e=>e.attack(target))
         this.moveTo(target);
         // 旗可能已被 exec 删除（房间不可见/敌情消失 200 tick），41 行有
         // flag 守卫而这里没有——补上，否则敌爬路过即抛 TypeError

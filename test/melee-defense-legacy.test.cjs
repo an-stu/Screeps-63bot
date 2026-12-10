@@ -16,6 +16,7 @@ function setup({shard = "shard2", name = HOME, legacy, current} = {}) {
     };
     const ctx = {
         Creep, Game:{shard:{name:shard}, rooms:{[room.name]:room}}, Memory:{rooms:{}},
+        BODYPART_COST:{tough:10, attack:80, move:50},
         RoomPosition:function (x,y,roomName) { Object.assign(this,{x,y,roomName}); },
         UtilsTask:{taskData:taskName=>({taskName})},
     };

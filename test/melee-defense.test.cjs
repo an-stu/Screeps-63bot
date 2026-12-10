@@ -9,8 +9,8 @@ const HOME = "W31N51";
 const ROLE = "meleeSentry";
 const TASK = "holdMeleeSentry";
 const BOOSTS = {tough: "XGHO2", attack: "XUH2O", move: "XZHO2"};
-const BOOST_RECIPE = {XGHO2: 150, XUH2O: 1050, XZHO2: 300};
-const ATTACK_DAMAGE = 35 * 30 * 4;
+const BOOST_RECIPE = {XGHO2: 90, XUH2O: 1110, XZHO2: 300};
+const ATTACK_DAMAGE = 37 * 30 * 4;
 const DIRECTIONS = {top: 1, topRight: 2, right: 3, bottomRight: 4,
     bottom: 5, bottomLeft: 6, left: 7, topLeft: 8};
 
@@ -77,10 +77,10 @@ function hostile(id, x, y, parts = {}, roomName = HOME) {
         getActiveBodyparts(type) { return parts[type] || 0; }};
 }
 
-function fullBoostedBody() {
+function fullBoostedBody(tough = 3) {
     return [
-        ...Array(5).fill(null).map(() => ({type: "tough", boost: BOOSTS.tough})),
-        ...Array(35).fill(null).map(() => ({type: "attack", boost: BOOSTS.attack})),
+        ...Array(tough).fill(null).map(() => ({type: "tough", boost: BOOSTS.tough})),
+        ...Array(40 - tough).fill(null).map(() => ({type: "attack", boost: BOOSTS.attack})),
         ...Array(10).fill(null).map(() => ({type: "move", boost: BOOSTS.move})),
     ];
 }
@@ -95,6 +95,7 @@ function harness({shard = "shard2", time = 1000} = {}) {
         Memory: {rooms: {}},
         global: null,
         TOUGH: "tough", ATTACK: "attack", RANGED_ATTACK: "ranged_attack", MOVE: "move", WORK: "work",
+        BODYPART_COST: {tough: 10, attack: 80, move: 50},
         LEFT: 7, RIGHT: 3, TOP: 1, TOP_RIGHT: 2, BOTTOM_RIGHT: 4, BOTTOM: 5, BOTTOM_LEFT: 6, TOP_LEFT: 8,
         EVENT_ATTACK: "attack",
         ATTACK_POWER: 30,
@@ -113,7 +114,7 @@ function harness({shard = "shard2", time = 1000} = {}) {
                 if (!spawn) return null;
                 room.spawnedMap ||= {};
                 room.spawnedMap[spawn.id] = 1;
-                room.currentEnergyAvailable -= body.length === 50 ? 3350 : Infinity;
+                room.currentEnergyAvailable -= body.reduce((n, part) => n + {tough: 10, attack: 80, move: 50}[part], 0);
                 const name = `${room.name}-sentry-${++nextName}`;
                 spawnCalls.push({room, targetRoom, body: body.slice(), role, tasks: structuredClone(tasks)});
                 ctx.Game.creeps[name] = {spawning: true};
@@ -184,7 +185,7 @@ function makeSentry(ctx, room, sector, x, y, {body = fullBoostedBody(), spawning
         moveCalls: [],
         directionCalls: [],
         attackCalls: [],
-        getActiveBodyparts(type) { return type === "attack" ? 35 : 0; },
+        getActiveBodyparts(type) { return this.body.filter(part => part.type === type && part.hits !== 0).length; },
         originMoveTo(target, options) { this.moveCalls.push({target, options}); return 0; },
         moveTo(target, options) { this.moveCalls.push({target, options}); return 0; },
         move(direction) { this.directionCalls.push(direction); return 0; },
@@ -233,11 +234,11 @@ function makeSentry(ctx, room, sector, x, y, {body = fullBoostedBody(), spawning
         assert.equal(call.targetRoom, HOME);
         assert.equal(call.body.length, 50, "body must respect MAX_CREEP_SIZE");
         const body = Array.from(call.body);
-        assert.deepEqual(body.slice(0, 5), Array(5).fill("tough"));
-        assert.deepEqual(body.slice(5, 40), Array(35).fill("attack"));
+        assert.deepEqual(body.slice(0, 3), Array(3).fill("tough"));
+        assert.deepEqual(body.slice(3, 40), Array(37).fill("attack"));
         assert.deepEqual(body.slice(40), Array(10).fill("move"));
         assert.deepEqual(call.tasks[1].data, BOOST_RECIPE,
-            "boost data maps XGHO2→5 tough, XUH2O→35 attack and XZHO2→10 move parts");
+            "boost data maps XGHO2→3 tough, XUH2O→37 attack and XZHO2→10 move parts");
     }
     assert.deepEqual(boostChecks.map(x => x.recipe), [BOOST_RECIPE, BOOST_RECIPE]);
     ctx.MeleeDefense.exec(room);
@@ -252,6 +253,27 @@ function makeSentry(ctx, room, sector, x, y, {body = fullBoostedBody(), spawning
     ctx.MeleeDefense.exec(room);
     assert.deepEqual(spawnCalls.map(call => call.tasks[0].roomName), ["E12S7", "E12S7"]);
     assert.deepEqual(spawnCalls.map(call => call.tasks[0].sector), ["north", "west"]);
+}
+
+{
+    const {ctx, room, spawnCalls} = load({safeMode: 5});
+    room.currentEnergyAvailable = 3489;
+    ctx.MeleeDefense.exec(room);
+    assert.equal(spawnCalls.length, 0);
+    room.currentEnergyAvailable = 3490;
+    ctx.MeleeDefense.exec(room);
+    assert.equal(spawnCalls.length, 1);
+    assert.equal(room.currentEnergyAvailable, 0);
+}
+
+{
+    const {ctx, room} = load();
+    const live = makeSentry(ctx, room, "north", 36, 31, {body: fullBoostedBody(5)});
+    const target = hostile("old-body-target", 36, 32, {attack: 1});
+    room._hostiles.push(target);
+    ctx.MeleeDefense.hold(live, live.lastTask());
+    assert.deepEqual(live.attackCalls, [target], "existing 5/35/10 sentries keep their post after reload");
+    assert.equal(ctx.MeleeDefense.damageOn(room, target), 4200);
 }
 
 // Pressure is tracked independently by named sector, from nearby combat parts

@@ -77,14 +77,15 @@ function hostile(o) {
 function runTower(o) {
     const attacked = [];
     const healed = [];
+    const repaired = [];
     const towers = [];
     for (let i = 0; i < (o.towers || 1); i++) {
         towers.push({
             id: "t" + i,
-            _used: false,
-            ...(o.towerEnergy === undefined ? {} : {store: {energy: o.towerEnergy}}),
+            _used: i === o.usedTower,
+            ...(o.towerEnergy === undefined ? {} : {store: {energy: Array.isArray(o.towerEnergy) ? o.towerEnergy[i] : o.towerEnergy}}),
             heal: c => { healed.push(c.id); },
-            repair: () => {},
+            repair: c => { repaired.push(c.id); },
             attack: c => { attacked.push(c.id); return 0; },
             getDamageTo: () => o.towerDamage,
         });
@@ -92,10 +93,11 @@ function runTower(o) {
     const patients = o.patients || (o.injured ? [o.injured] : []);
     const room = {
         name: o.roomName || "E56S29",
+        my: true,
         memory: {},
         tower: towers,
         getHostileCreeps: () => o.hostiles || [],
-        getStructures: () => [],
+        getStructures: () => o.repairTarget ? [o.repairTarget] : [],
         hashCode: () => 1,
         find: (type, opts) => {
             if (type === "FIND_MY_CREEPS") {
@@ -107,10 +109,12 @@ function runTower(o) {
     const ctx = {
         console,
         global: null,
+        taskDispatchThrottle: o.throttle,
         Game: {
             time: o.time || 100000,
+            flags: {},
             shard: {name: o.shard || "shard2"},
-            getObjectById: () => null,
+            getObjectById: id => o.repairTarget?.id === id ? o.repairTarget : null,
             _injuredRoomTick: patients.length ? {[o.roomName || "E56S29"]: o.time || 100000} : {},
         },
         Memory: { rooms: { E56S29: {} } },
@@ -118,6 +122,7 @@ function runTower(o) {
         StructureTower: function () {},
         FIND_MY_CREEPS: "FIND_MY_CREEPS",
         FIND_MY_POWER_CREEPS: "FIND_MY_POWER_CREEPS",
+        FIND_HOSTILE_CREEPS: "FIND_HOSTILE_CREEPS",
         LOOK_STRUCTURES: "structures",
         LOOK_CONSTRUCTION_SITES: "constructionSite",
         STRUCTURE_WALL: "constructedWall",
@@ -152,6 +157,7 @@ Array.prototype.minBy = function (fn) {
 `, ctx);
     vm.runInNewContext(source, ctx, { filename: "station_tower.js" });
     ctx.StationTower.update(room);
+    if (o.skipMaintenance) ctx.StationTower.lastUpdateMap[room.name] = 4;
     if (o.frames) return o.frames.map(f=>{
         ctx.Game.time=f.tick;
         for(const c of o.hostiles)if(Object.hasOwn(f.hits||{},c.id))c.hits=f.hits[c.id];
@@ -160,7 +166,13 @@ Array.prototype.minBy = function (fn) {
         return attacked.slice(before);
     });
     ctx.StationTower.exec(room);
+    if (o.legacyAttacker) {
+        vm.runInNewContext(`(() => {\n${fs.readFileSync(path.join(root, "modules/war_defenseCore.js"), "utf8")}\n})()`, ctx);
+        ctx.Creep.prototype.defenseAttacker.call({room, headTask: () => ({}), moveTo: () => {},
+            pos: {findInRange: () => [o.legacyAttacker]}});
+    }
     attacked.healed = healed;
+    attacked.repaired = repaired;
     attacked.meleeFocus = room._meleeDefenseFocus?.id;
     return attacked;
 }
@@ -394,6 +406,27 @@ Array.prototype.minBy = function (fn) {
     assert.deepEqual(probes, [["opt-hydra-0","opt-hydra-0"], ["opt-hydra-0","opt-hydra-0"], [],
         ["opt-hydra-1","opt-hydra-1"]],
     "opted-in non-W31 rooms use the same 25-tick probe/follow window");
+}
+
+// Sentries take precedence even over a much more injured garrisoned defender.
+{
+    const sentry = {id:"sentry", hits:4999, hitsMax:5000, memory:{role:"meleeSentry"}};
+    const garrison = {id:"garrison", hits:900, hitsMax:5000, memory:{garrisonRoom:"E56S29"}};
+    const road = {id:"damaged-road", structureType:"road", hits:10, hitsMax:1000};
+    const base = {roomName:"E56S29", shard:"shard3", throttle:true, towers:4,
+        towerDamage:600, towerEnergy:[100, 9, 100, 100], usedTower:2, repairTarget:road,
+        patients:[garrison,sentry], meleeDefenseEnabled:true,
+        meleeDefense:{isSentry:c=>c===sentry, damageOn:()=>assert.fail("do not score fire while sentry is injured")}};
+    const enemy = hostile({id:"breakable", hits:500, attack:5, x:10, y:10});
+    for (const options of [{}, {skipMaintenance:true, hostiles:[enemy], legacyAttacker:enemy}]) {
+        const result = runTower({...base,...options});
+        assert.deepEqual(result.healed, [sentry.id,sentry.id], "heal the sentry first even with no enemy or off cadence");
+        assert.equal(result.length, 0, "no tower attack while supporting the injured sentry");
+        assert.deepEqual(result.repaired, [], "damage to a sentry supersedes maintenance");
+        assert.equal(result.meleeFocus, undefined, "do not publish a volley the towers will not fire");
+    }
+    const available = runTower({...base, patients:[], legacyAttacker:enemy, meleeDefense:{}});
+    assert.deepEqual(Array.from(available), Array(4).fill(enemy.id), "an unrelated tick keeps the legacy action");
 }
 
 // Without opt-in, a normal room keeps its legacy 10-tick generic probe and

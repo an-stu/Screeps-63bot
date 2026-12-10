@@ -92,6 +92,14 @@ let pro={
         // Keep peaceful repair pacing (tower energy), separate from combat detection.
         const maintenanceTick = !pro.lastUpdateMap[room.name] || pro.lastUpdateMap[room.name] <= 0;
         const liveInjuredMark = Game._injuredRoomTick && Game._injuredRoomTick[room.name] === Game.time;
+        const towerReady = tower => !tower._used && (!tower.store
+            || (tower.store[RESOURCE_ENERGY] || 0) >= 10);
+        // Local sentries depend on towers, unlike the self-healing garrison. Treat them
+        // before making any fire/repair decision, including the first tick after combat.
+        // ManagerCreeps already provides this mark, so idle rooms incur no new scan.
+        const localSentry = meleeDefenseEnabled && liveInjuredMark
+            && room.find(FIND_MY_CREEPS, {filter: c => !c.spawning && c.hits < c.hitsMax
+                && meleeDefense.isSentry?.(c)}).minBy(c => c.hits/c.hitsMax);
         // A marked defender needs an immediate hostile scan even on a
         // throttled shard; peaceful rooms keep the normal cadence.
         const scanTick = global.taskDispatchThrottle === false || maintenanceTick
@@ -103,6 +111,14 @@ let pro={
         if (scanTick) {
             if (maintenanceTick) pro.lastUpdateMap[room.name]=TOWER_SCAN_INTERVAL
             if (global.WarDefenseCore && isCpuFeatureEnabled("combat")) WarDefenseCore.checkNeedDefense(room, hostiles);
+            if (localSentry) {
+                if (hostiles.length) pro.lastHostileTimeMap[room.name] = Game.time;
+                delete room._meleeDefenseFocus;
+                room._meleeDefenseHealTick = Game.time;
+                for (const tower of room.tower) if (towerReady(tower)) tower.heal(localSentry);
+                pro.lastUpdateMap[room.name] = 0; // Recheck immediately, even after a full heal.
+                return;
+            }
             if(hostiles.length){
                 pro.lastUpdateMap[room.name] = 0;
                 hostiles = hostiles.slice().sort((a,b)=>a.hits/a.hitsMax!=b.hits/b.hitsMax?(a.hits/a.hitsMax-b.hits/b.hitsMax):a.hits-b.hits)
@@ -134,14 +150,13 @@ let pro={
                 let damaged = room.find(FIND_MY_CREEPS, {filter:e=>e.hits < e.hitsMax})
                     .concat(room.find(FIND_MY_POWER_CREEPS, {filter:e=>e.hits < e.hitsMax}));
                 if (urgentMeleeCombatHeal) {
-                    const isMeleeCombatant = creep => {
+                    const isGarrisoned = creep => {
                         const memory=creep.memory||{};
-                        const garrisoned=memory.garrisonRoom===room.name
+                        return memory.garrisonRoom===room.name
                             || (memory.tasks||[]).some(task=>task?.taskName==="crossShardGarrison"
                                 && (task.garrisonRoom||task.roomName)===room.name);
-                        return !!(meleeDefense?.isSentry?.(creep)||garrisoned);
                     };
-                    const defenders=damaged.filter(isMeleeCombatant);
+                    const defenders=damaged.filter(isGarrisoned);
                     if(defenders.length)damaged=defenders;
                 }
                 injured = damaged.minBy(e=>e.hits/e.hitsMax);
@@ -160,8 +175,6 @@ let pro={
             // 一个都没有才退回老逻辑（此时乱打与专打奶妈等价）。
             // 只统计**本 tick 真的能开火**的塔：塔里至少 10 能量，且没有在本
             // tick 被别的逻辑占用。空塔的 getDamageTo 会把“打得穿”算成假。
-            const towerReady = (tower) => !tower._used && (!tower.store
-                || (tower.store[RESOURCE_ENERGY] || 0) >= 10);
             const meleeDamageCache = meleeDefenseEnabled && typeof meleeDefense?.damageOn === "function" ? new Map() : null;
             const meleeDamageOn = (creep) => {
                 if (!meleeDamageCache) return 0;
