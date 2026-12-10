@@ -82,10 +82,16 @@ let pro={
     priorityMeleeSentry(room) {
         // Team combat runs before StationTower. Use the same tick-local patient for both
         // paths so an earlier attack intent cannot consume the sentry's healing towers.
-        if (Game._injuredRoomTick?.[room.name] !== Game.time || !global.MeleeDefense?.enabled?.(room)) return;
+        const defense = global.MeleeDefense;
+        if (!defense?.enabled?.(room)) return;
         if (room._towerSentryPatient?.tick !== Game.time) {
-            const creep = room.find(FIND_MY_CREEPS, {filter: c => !c.spawning && c.hits < c.hitsMax
-                && global.MeleeDefense.isSentry?.(c)}).minBy(c => c.hits/c.hitsMax);
+            // A healthy sentry exposed to fire needs a heal intent now, rather
+            // than a reaction after the first volley has already resolved.
+            let creep = defense.exposedSentry?.(room);
+            if (!creep && Game._injuredRoomTick?.[room.name] === Game.time) {
+                creep = room.find(FIND_MY_CREEPS, {filter: c => !c.spawning && c.hits < c.hitsMax
+                    && defense.isSentry?.(c)}).minBy(c => c.hits/c.hitsMax);
+            }
             room._towerSentryPatient = {tick: Game.time, creep};
         }
         return room._towerSentryPatient.creep;
@@ -108,11 +114,11 @@ let pro={
         // Local sentries depend on towers, unlike the self-healing garrison. Treat them
         // before making any fire/repair decision, including the first tick after combat.
         // ManagerCreeps already provides this mark, so idle rooms incur no new scan.
-        const localSentry = meleeDefenseEnabled && liveInjuredMark && pro.priorityMeleeSentry(room);
+        const localSentry = meleeDefenseEnabled && pro.priorityMeleeSentry(room);
         // A marked defender needs an immediate hostile scan even on a
         // throttled shard; peaceful rooms keep the normal cadence.
         const scanTick = global.taskDispatchThrottle === false || maintenanceTick
-            || (strictMeleeTowerWindow && liveInjuredMark);
+            || !!localSentry || (strictMeleeTowerWindow && liveInjuredMark);
         let hostiles = scanTick ? room.getHostileCreeps() : undefined;
         if (global.taskDispatchThrottle === false || (Game.time + room.hashCode()) % SAFE_MODE_CHECK_INTERVAL == 0) {
             StationDefense.checkSafeMode(room, hostiles);

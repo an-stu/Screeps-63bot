@@ -99,6 +99,7 @@ function harness({shard = "shard2", time = 1000} = {}) {
         LEFT: 7, RIGHT: 3, TOP: 1, TOP_RIGHT: 2, BOTTOM_RIGHT: 4, BOTTOM: 5, BOTTOM_LEFT: 6, TOP_LEFT: 8,
         EVENT_ATTACK: "attack",
         ATTACK_POWER: 30,
+        TERRAIN_MASK_WALL: 1, TERRAIN_MASK_SWAMP: 2,
         LOOK_STRUCTURES: "structures", LOOK_CREEPS: "creeps", LOOK_POWER_CREEPS: "powerCreeps",
         STRUCTURE_RAMPART: "rampart",
         OBSTACLE_OBJECT_TYPES: ["spawn", "constructedWall", "extension", "storage"],
@@ -148,6 +149,7 @@ function harness({shard = "shard2", time = 1000} = {}) {
             _hostiles: hostiles,
             creeps(role) { return role ? this._allCreeps.filter(c => c.memory.role === role) : this._allCreeps; },
             getStructures() { return [...this._ramparts, ...this._otherStructures]; },
+            getTerrain() { return {get: () => 0}; },
             getEventLog() { return events; },
             getHostileCreeps() { return this._hostiles; },
             lookForAt(type, x, y) {
@@ -181,6 +183,7 @@ function makeSentry(ctx, room, sector, x, y, {body = fullBoostedBody(), spawning
         pos: pos(x, y, room.name),
         spawning,
         body,
+        hits: 5000, hitsMax: 5000,
         memory: {role: ROLE, tasks: [{taskName: TASK, roomName: room.name, sector}]},
         moveCalls: [],
         directionCalls: [],
@@ -392,6 +395,40 @@ function makeSentry(ctx, room, sector, x, y, {body = fullBoostedBody(), spawning
     chase.ctx.MeleeDefense.hold(patrol, patrol.lastTask());
     assert.equal(patrol.directionCalls.length, 0, "a hostile beyond assigned cover cannot pull the sentry off post");
     assert.equal(patrol.moveCalls.length, 0, "no post-chase pathfinding is issued");
+}
+
+// Between the lab and the post, heal a full-HP sentry that can be shot this tick.
+// A healthy private rampart is cover even if it isn't part of this sector.
+{
+    const ra = hostile("t3-ranged", 36, 30, {ranged_attack:32});
+    const {ctx, room} = load({hostiles:[ra]});
+    const sentry = makeSentry(ctx, room, "north", 36, 33);
+    assert.equal(ctx.MeleeDefense.exposedSentry(room), sentry, "full HP does not suppress the entry heal request");
+    sentry.pos = pos(36, 34);
+    assert.equal(ctx.MeleeDefense.exposedSentry(room), undefined, "an enemy four tiles away cannot hit the guard yet");
+    sentry.pos = pos(36, 31);
+    assert.equal(ctx.MeleeDefense.exposedSentry(room), undefined, "the guard is protected at its post");
+
+    const setup = load({hostiles:[ra], ramparts:defaultRamps(makeConfig(), HOME).concat(makeRampart(36, 33))});
+    makeSentry(setup.ctx, setup.room, "north", 36, 33);
+    assert.equal(setup.ctx.MeleeDefense.exposedSentry(setup.room), undefined, "an inner rampart also protects the approach");
+}
+
+{
+    const ra = hostile("ranged", 36, 30, {ranged_attack:1});
+    const {ctx, room} = load({hostiles:[ra]});
+    const sentry = makeSentry(ctx, room, "north", 36, 33);
+    ctx.MeleeDefense.hold(sentry, sentry.lastTask());
+    const [{target, options}] = sentry.moveCalls;
+    assert.deepEqual([target.x, target.y, options.range], [36, 31, 0]);
+    const cells = new Map([[32*50+36, 255]]);
+    const matrix = {get: (x,y)=>cells.get(y*50+x)||0, set: (x,y,cost)=>cells.set(y*50+x,cost)};
+    options.costCallback(room.name, matrix);
+    assert.equal(matrix.get(36,32), 255, "the danger overlay cannot make a blocked tile walkable");
+    assert.equal(matrix.get(36,31), 0, "protected ramparts remain the preferred route");
+    assert.equal(matrix.get(36,34), 0, "movement outside enemy range is unchanged");
+    assert.ok(matrix.get(35,33) > 2 && matrix.get(35,33) < 255, "ranged exposure is costly but not an absolute blocker");
+    assert.equal(matrix.get(29,32), 255, "the safe-zone fence remains in force");
 }
 
 // A narrow gate gives melee contact with only the first unit. The tower can

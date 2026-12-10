@@ -347,6 +347,15 @@ Creep.prototype.execLastTask = function () {
     return this;
 };
 
+// Compatibility for watcher creeps spawned before strategy_raL1Watch was retired.
+// Pop only that dedicated role's obsolete task; other scouts/tasks are untouched.
+Creep.prototype.raL1Watch = function retireLegacyRaL1WatchTask() {
+    if (!this.memory || this.memory.role !== "raL1Watch") return this;
+    const task = this.lastTask();
+    if (task && task.taskName === "raL1Watch") this.popTask();
+    return this;
+};
+
 // Creep.prototype.execLastTask=function () {
 //     // this.memory.tasks = this.memory.tasks.flat()
 //     try{

@@ -116,7 +116,7 @@ function runTower(o) {
             flags: {},
             shard: {name: o.shard || "shard2"},
             getObjectById: id => o.repairTarget?.id === id ? o.repairTarget : null,
-            _injuredRoomTick: patients.length ? {[o.roomName || "E56S29"]: o.time || 100000} : {},
+            _injuredRoomTick: patients.some(c => c.hits < c.hitsMax) ? {[o.roomName || "E56S29"]: o.time || 100000} : {},
         },
         Memory: { rooms: { E56S29: {} } },
         Creep: function () {},
@@ -448,6 +448,18 @@ Array.prototype.minBy = function (fn) {
         squadOrder:enemy,objective:{id:"flagged-rampart"}});
     assert.equal(flagFight.length,0,"an early four-person squad order cannot reserve towers away from injured sentries");
     assert.deepEqual(flagFight.healed,Array(3).fill(sentry.id));
+}
+
+// The first volley can land before a damage mark exists. Even on a skipped
+// scan tick, a full-HP sentry exposed on its route reserves the towers.
+{
+    const sentry = {id:"entry-sentry", hits:5000, hitsMax:5000, memory:{role:"meleeSentry"}};
+    const enemy = hostile({id:"entry-attacker", hits:5000, ranged:32, x:36, y:30});
+    const answer = runTower({roomName:"E56S29", shard:"shard3", throttle:true, skipMaintenance:true,
+        towers:3, towerEnergy:[100,9,100], patients:[sentry], hostiles:[enemy], squadOrder:enemy,
+        meleeDefenseEnabled:true, meleeDefense:{exposedSentry:()=>sentry}});
+    assert.deepEqual(answer.healed,[sentry.id,sentry.id],"heal before the exposed full-HP guard takes its first hit");
+    assert.equal(answer.length,0,"the squad cannot take the towers away from the sentry's entry heal");
 }
 
 // Without opt-in, a normal room keeps its legacy 10-tick generic probe and

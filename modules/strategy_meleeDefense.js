@@ -5,6 +5,7 @@ const TASK = "holdMeleeSentry";
 const PARTS = {tough: [3, "XGHO2"], attack: [37, "XUH2O"], move: [10, "XZHO2"]};
 const BOOSTS_NEEDED = Object.fromEntries(Object.values(PARTS).map(([n, mineral]) => [mineral, n * 30]));
 const BODY_COST = Object.entries(PARTS).reduce((sum, [part, [count]]) => sum + count * BODYPART_COST[part], 0);
+const EXPOSED_STEP_COST = 12;
 const body = () => Array(PARTS.tough[0]).fill(TOUGH)
     .concat(Array(PARTS.attack[0]).fill(ATTACK), Array(PARTS.move[0]).fill(MOVE));
 const range = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
@@ -91,6 +92,22 @@ function usableCover(room, plan) {
     return room._meleeDefenseCover = positions;
 }
 
+function threatRanges(room) {
+    if (room.controller.safeMode) return [];
+    return room._meleeDefenseThreatRanges ??= room.getHostileCreeps().flatMap(enemy => {
+        if (enemy.spawning) return [];
+        const reach = enemy.getActiveBodyparts(RANGED_ATTACK) > 0 ? 3
+            : enemy.getActiveBodyparts(ATTACK) > 0 ? 1 : 0;
+        return reach ? [{pos: enemy.pos, reach}] : [];
+    });
+}
+
+function shieldTiles(room, plan) {
+    return room._meleeDefenseShieldTiles ??= new Set(room.getStructures()
+        .filter(s => s.structureType === STRUCTURE_RAMPART && s.my && !s.isPublic && s.hits >= plan.minRampartHits)
+        .map(s => keyOf(s.pos)));
+}
+
 function pressure(room, plan) {
     const pressed = new Set();
     if (typeof EVENT_ATTACK !== "undefined") {
@@ -131,9 +148,27 @@ function regroup(creep, plan, dest, goalRange) {
     if (creep.memory.dontPullMe) creep.memory.dontPullMe = false;
     const move = creep.originMoveTo || creep.moveTo;
     const options = {range: goalRange, reusePath: 0, maxRooms: 1};
-    if (inZone(plan, creep.pos)) options.costCallback = (name, matrix) => {
-        if (name === plan.roomName) for (let y = 0; y < 50; y++) for (let x = 0; x < 50; x++) {
+    const stayInZone = inZone(plan, creep.pos);
+    const threats = threatRanges(creep.room);
+    if (stayInZone || threats.length) options.costCallback = (name, matrix) => {
+        if (name !== plan.roomName) return matrix;
+        if (stayInZone) for (let y = 0; y < 50; y++) for (let x = 0; x < 50; x++) {
             if (!inside(plan.zone, x, y)) matrix.set(x, y, 255);
+        }
+        if (threats.length) {
+            const shield = shieldTiles(creep.room, plan);
+            const terrain = creep.room.getTerrain();
+            for (const {pos, reach} of threats) {
+                for (let y = Math.max(0, pos.y-reach); y <= Math.min(49, pos.y+reach); y++) {
+                    for (let x = Math.max(0, pos.x-reach); x <= Math.min(49, pos.x+reach); x++) {
+                        const cost = matrix.get(x, y), ground = terrain.get(x, y);
+                        if (cost === 255 || (ground & TERRAIN_MASK_WALL) || shield.has(cell(x, y))) continue;
+                        // Prefer a covered detour; keep a path available if the only
+                        // entrance is exposed and the towers can support the approach.
+                        matrix.set(x, y, Math.min(254, (cost || (ground & TERRAIN_MASK_SWAMP ? 10 : 2)) + EXPOSED_STEP_COST));
+                    }
+                }
+            }
         }
         return matrix;
     };
@@ -182,6 +217,19 @@ function bestPost(sector, cover) {
 const api = {
     isSentry,
     enabled: room => !!planFor(room),
+    exposedSentry(room) {
+        const plan = planFor(room);
+        if (!plan || room.controller.safeMode) return;
+        const guards = sentries(room).filter(c => !c.spawning && c.pos?.roomName === room.name
+            && plan.sectors.has(assignment(c).sector));
+        if (!guards.length) return;
+        const threats = threatRanges(room);
+        if (!threats.length) return;
+        const shield = shieldTiles(room, plan);
+        return guards.reduce((patient, c) => !shield.has(keyOf(c.pos))
+            && threats.some(({pos, reach}) => range(pos, c.pos) <= reach)
+            && (!patient || c.hits / c.hitsMax < patient.hits / patient.hitsMax) ? c : patient, undefined);
+    },
     exec(room) {
         const plan = planFor(room);
         if (!plan || (room.controller.safeMode || 0) > plan.prepareLead || StationDefense.nukeEvacActive(room)) return;

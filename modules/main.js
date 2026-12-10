@@ -114,10 +114,6 @@ let pro = {
             && Memory.crossShardGarrisons) HelperError.catchError(() => CrossShardGarrison.exec());
         if (global.RaL6Keeper && isCpuFeatureEnabled("crossShard"))
             HelperError.catchError(() => RaL6Keeper.exec(), "raL6Keeper");
-        // shard2/W31N52 视野哨 + hydralisk 触发插回 raL1 keeper 旗。
-        if (global.RaL1Watch && isCpuFeatureEnabled("crossShard"))
-            HelperError.catchError(() => RaL1Watch.exec(), "raL1Watch");
-
         // 配置资源
         let warTeamEnabled = global.WarTeamFlag && isCpuFeatureEnabled("combat")
             && ManagerFlags.hasAnyPrefix(["f4team","f2team","spawnTeam","target","team","r4","r1","a4","a2","w2"]);
