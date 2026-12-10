@@ -132,12 +132,14 @@ let pro = {
         let hist = (StrategyMarketPrice && StrategyMarketPrice.getHistory
             ? StrategyMarketPrice.getHistory(resType) : []) || [];
         let tw = 0, tv = 0;
-        hist.forEach(e => {
-            if (!e || !(e.avgPrice > 0)) return;
-            let v = Math.max(1, e.volume || 0);
-            tw += e.avgPrice * v;
-            tv += v;
-        });
+        if (Array.isArray(hist)) {
+            hist.forEach(e => {
+                if (!e || !(e.avgPrice > 0)) return;
+                let v = Math.max(1, e.volume || 0);
+                tw += e.avgPrice * v;
+                tv += v;
+            });
+        }
         mineralPrice = Math.max(mineralPrice, tv > 0 ? tw / tv : 0);
         let mine = energyPrice <= 0 || mineralPrice > energyPrice / 2;
         let custom = Memory.mineralSettings && Memory.mineralSettings[resType];

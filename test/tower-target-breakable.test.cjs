@@ -26,6 +26,7 @@ const source = fs.readFileSync(path.join(root, "modules/station_tower.js"), "utf
 // 建在宿主 realm、模块代码跑在 VM realm，两边的 Array.prototype 都要补上等价物
 //（否则 VM 里定义的那份对宿主数组不可见）。
 for (const [name, fn] of Object.entries({
+    toSet: function () { return new Set(this); },
     head: function () { return this.length ? this[0] : undefined; },
     minBy: function (f) {
         let best, bestV;
@@ -129,7 +130,7 @@ function runTower(o) {
         STRUCTURE_RAMPART: "rampart",
         STRUCTURE_ROAD: "road",
         RESOURCE_ENERGY: "energy",
-        HEAL, ATTACK,
+        HEAL, ATTACK, RANGED_ATTACK, WORK: "work",
         BOOSTS: {tough:{XGHO2:{damage:0.3}}},
         isCpuFeatureEnabled: () => false,
         StationDefense: { checkSafeMode: () => {} },
@@ -165,6 +166,22 @@ Array.prototype.minBy = function (fn) {
         ctx.StationTower.exec(room);
         return attacked.slice(before);
     });
+    if (o.squadOrder || o.objective) {
+        const teamSource = fs.readFileSync(path.join(root, "modules/war_teamCore.js"), "utf8");
+        vm.runInNewContext(`(() => {\n${teamSource}\n})()`, ctx);
+    }
+    if (o.squadOrder) {
+        const member = {room, getActiveBodyparts: () => 0};
+        ctx.WarTeamCore.action.autoAttack({_creeps:[member],_attackingTarget:o.squadOrder,_targets_select:[]},member,[]);
+    }
+    if (o.objective) {
+        const flag = {_targets_select:[o.objective],_support_hostile:[o.squadOrder],memory:{mode:"attack"}};
+        ctx.WarTeamCore.action.targetFilter(flag);
+        assert.equal(flag._targets[0], o.objective, "in normal advance a support contact cannot replace the flagged target");
+        flag._needFlee = true;
+        ctx.WarTeamCore.action.targetFilter(flag);
+        assert.equal(flag._targets[0], o.squadOrder, "an urgent retreat can still use the nearby threat");
+    }
     ctx.StationTower.exec(room);
     if (o.legacyAttacker) {
         vm.runInNewContext(`(() => {\n${fs.readFileSync(path.join(root, "modules/war_defenseCore.js"), "utf8")}\n})()`, ctx);
@@ -427,6 +444,10 @@ Array.prototype.minBy = function (fn) {
     }
     const available = runTower({...base, patients:[], legacyAttacker:enemy, meleeDefense:{}});
     assert.deepEqual(Array.from(available), Array(4).fill(enemy.id), "an unrelated tick keeps the legacy action");
+    const flagFight = runTower({...base,towers:3,towerEnergy:600,usedTower:undefined,hostiles:[enemy],
+        squadOrder:enemy,objective:{id:"flagged-rampart"}});
+    assert.equal(flagFight.length,0,"an early four-person squad order cannot reserve towers away from injured sentries");
+    assert.deepEqual(flagFight.healed,Array(3).fill(sentry.id));
 }
 
 // Without opt-in, a normal room keeps its legacy 10-tick generic probe and

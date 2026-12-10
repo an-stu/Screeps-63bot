@@ -101,6 +101,98 @@ global.teamL2Path = { path:
 global.teamL2Path = { path:
         [ { shard: 'shard2', roomName: 'E50S20', x: 36 , y: 26 }] }
 
+const TEAM_TEMPLATE_INTERVAL = 600;
+const TEAM_FLAG_PENDING_TTL = 10;
+const TEAM_TEMPLATE_NAME = /^teamL([124])_([^_]+)_([^_]+)(?:_crossShard&([^_]+))?_([0-9]+)$/;
+const TEAM_TEMPLATE_FACTORIES = new Set([
+    "W2H2Team", "cleanBoostW1Team", "cleanW1Team", "cleanWR1Team",
+    "R1H1Team", "W1R1Team", "W1H1Team", "InRoomA1H1Team",
+    "HighWayR1Team", "R2H2Team", "W1R1H2Team", "A2H2Team",
+    "R1Team", "R3600Team", "antiAttackTeam", "W1H3$3600",
+]);
+
+function parseTeamTemplate(flag, expectedTeamNumber) {
+    const match = flag && typeof flag.name == "string" && TEAM_TEMPLATE_NAME.exec(flag.name);
+    if (!match) return null;
+
+    const teamNumber = Number(match[1]);
+    const teamType = match[3];
+    if (teamNumber !== expectedTeamNumber || !TEAM_TEMPLATE_FACTORIES.has(teamType)
+        || !Object.prototype.hasOwnProperty.call(pro, teamType)
+        || typeof pro[teamType] != "function") return null;
+
+    return {
+        teamNumber,
+        spawnRoomName: match[2],
+        teamType,
+        toShard: match[4] || undefined,
+    };
+}
+
+function getControlFlagPosition(spawnRoomName, toShard) {
+    const rooms = Game.rooms || {};
+    const preferred = rooms[spawnRoomName];
+    if (preferred && preferred.my && typeof preferred.randomPosition == "function")
+        return preferred.randomPosition();
+
+    if (!toShard) return undefined;
+    const fallback = Object.values(rooms).find(room =>
+        room && room.my && typeof room.randomPosition == "function");
+    return fallback && fallback.randomPosition();
+}
+
+function deferTeamFlagPosition(flagName, position) {
+    const target = {x:position.x, y:position.y, roomName:position.roomName};
+    Memory.flags = Memory.flags || {};
+    const memory = Memory.flags[flagName] || (Memory.flags[flagName] = {});
+    memory.setPos = target;
+    const flag = Game.flags && Game.flags[flagName];
+    if (flag && flag.memory) flag.memory.setPos = target;
+}
+
+function hasAcceptedFlagCreate(result, flagName) {
+    // Screeps normally returns the created flag name. Some runtimes return
+    // undefined but expose the new flag immediately; in either case Game.flags
+    // is authoritative when the create intent is already visible.
+    return typeof result == "string" || !!(Game.flags && Game.flags[flagName]);
+}
+
+function cleanupPendingTeamFlag(flag) {
+    const name = flag.memory && flag.memory.pendingTeamFlagCleanup;
+    if (!name) return false;
+
+    const since = Number.isFinite(flag.memory.pendingTeamFlagCleanupAt)
+        ? flag.memory.pendingTeamFlagCleanupAt : Game.time;
+    const expired = Game.time - since > TEAM_FLAG_PENDING_TTL;
+    const orphan = Game.flags && Game.flags[name];
+    if (!orphan) {
+        if (expired) {
+            delete flag.memory.pendingTeamFlagCleanup;
+            delete flag.memory.pendingTeamFlagCleanupAt;
+            return false;
+        }
+        return true;
+    }
+
+    orphan.remove();
+    if (Game.flags[name] && !expired) return true;
+    delete flag.memory.pendingTeamFlagCleanup;
+    delete flag.memory.pendingTeamFlagCleanupAt;
+    return false;
+}
+
+function waitForPendingTeamFlag(flag) {
+    const name = flag.memory && flag.memory.pendingTeamFlagName;
+    if (!name) return false;
+    const since = Number.isFinite(flag.memory.pendingTeamFlagSince)
+        ? flag.memory.pendingTeamFlagSince : Game.time;
+    if (!(Game.flags && Game.flags[name])
+        && Game.time - since <= TEAM_FLAG_PENDING_TTL) return true;
+    delete flag.memory.pendingTeamFlagName;
+    delete flag.memory.pendingTeamFlagSince;
+    return false;
+}
+
 let pro = {
 
     getHighWayBoostRangeAttack (){
@@ -321,20 +413,130 @@ let pro = {
         return memory
     },
     execSpawn(flag,teamNumber){
-        if(flag.memory.spawnTime+600>Game.time)return;
-        flag.memory.spawnTime = Game.time
-        let split = flag.getNameSplit();
-        let spawnRoomName = split[1];
-        let toShard = flag.name.indexOf("crossShard")>=0?
-            split.find(e=>e.indexOf("crossShard")>=0).split("&")[1]
-            :undefined
-        let flagName = "team_"+ teamNumber +"_"+ randomId()
-        Logger.log("TeamL2", pro[split[2]])
-        flag.pos.createFlag(flagName)
-            ManagerCrossShard.addCrossShardRequest(toShard,{
-            func: "createSpawnFlagCressShard",
-            data: pro[split[2]](Game.flags[flagName],spawnRoomName,toShard)
-        })
+        if (!flag || !flag.memory) return false;
+        if (cleanupPendingTeamFlag(flag) || waitForPendingTeamFlag(flag)) return false;
+
+        if (Number.isFinite(flag.memory.spawnTime)
+            && flag.memory.spawnTime + TEAM_TEMPLATE_INTERVAL > Game.time) return false;
+
+        // Stamp attempts before validation/intents so invalid templates or
+        // failed work cannot log/retry every combat tick.
+        flag.memory.spawnTime = Game.time;
+
+        const template = parseTeamTemplate(flag, teamNumber);
+        if (!template) {
+            Logger.warning("TeamL2", "Skipping invalid team template", flag.name);
+            return false;
+        }
+
+        if (!flag.pos || !global.ManagerCrossShard
+            || typeof ManagerCrossShard.addCrossShardRequest != "function") {
+            Logger.warning("TeamL2", "Team template dependencies unavailable", flag.name);
+            return false;
+        }
+        if (!Number.isInteger(flag.pos.x) || !Number.isInteger(flag.pos.y)
+            || typeof flag.pos.roomName != "string") {
+            Logger.warning("TeamL2", "Team template has an invalid target position", flag.name);
+            return false;
+        }
+
+        // A local spawn queue is created by WarTeamFlag.createSpawnFlag, which
+        // requires a visible owned room. The template flag itself may be in an
+        // enemy target room; its position is for the team flag, not the spawn.
+        if (!template.toShard) {
+            const spawnRoom = Game.rooms && Game.rooms[template.spawnRoomName];
+            if (!spawnRoom || !spawnRoom.my) {
+                Logger.warning("TeamL2", "Local team spawn room is not visible/owned", template.spawnRoomName);
+                return false;
+            }
+        }
+
+        const flagName = "team_" + template.teamNumber + "_" + randomId();
+        if (Game.flags && Game.flags[flagName]) {
+            Logger.warning("TeamL2", "Generated team flag name already exists", flagName);
+            return false;
+        }
+
+        const controlFlagPosition = getControlFlagPosition(template.spawnRoomName, template.toShard);
+        if (!controlFlagPosition || typeof controlFlagPosition.createFlag != "function") {
+            Logger.warning("TeamL2", "No visible owned room can host the team flag", flag.name);
+            return false;
+        }
+
+        let spawnMemory;
+        try {
+            // Team constructors only require the flag name. Do not depend on
+            // Game.flags exposing the createFlag intent in the same tick.
+            spawnMemory = pro[template.teamType]({name:flagName},
+                template.spawnRoomName, template.toShard);
+        } catch (error) {
+            Logger.warning("TeamL2", "Team template construction failed", flag.name, error && error.message);
+            return false;
+        }
+        if (!spawnMemory || spawnMemory.roomName !== template.spawnRoomName
+            || !Array.isArray(spawnMemory.spawnList)
+            || spawnMemory.spawnList.length !== template.teamNumber) {
+            Logger.warning("TeamL2", "Team template roster does not match prefix", flag.name);
+            return false;
+        }
+
+        Logger.log("TeamL2", pro[template.teamType]);
+        let createResult;
+        try {
+            // RoomPosition.createFlag requires vision. Templates are often
+            // placed on unseen enemy targets, so create locally and use the
+            // existing deferred setPos contract to move the control flag.
+            createResult = controlFlagPosition.createFlag(flagName);
+        } catch (error) {
+            Logger.warning("TeamL2", "Team flag creation failed", flagName, error && error.message);
+            return false;
+        }
+        if (!hasAcceptedFlagCreate(createResult, flagName)) {
+            Logger.warning("TeamL2", "Team flag creation rejected", flagName, createResult);
+            return false;
+        }
+
+        deferTeamFlagPosition(flagName, flag.pos);
+        if (template.teamType === "W1H3$3600") {
+            Memory.flags[flagName].requireFullT3 = true;
+            spawnMemory.requiredT3Flag = flagName;
+        }
+
+        if (!(Game.flags && Game.flags[flagName])) {
+            // The create intent was accepted, but the Flag object is not yet
+            // visible. Keep this template from queueing another wave until the
+            // original control flag appears; the spawn tasks already carry its
+            // stable name.
+            flag.memory.pendingTeamFlagName = flagName;
+            flag.memory.pendingTeamFlagSince = Game.time;
+        }
+
+        let dispatchId;
+        try {
+            dispatchId = ManagerCrossShard.addCrossShardRequest(template.toShard, {
+                func: "createSpawnFlagCressShard",
+                data: spawnMemory,
+            });
+        } catch (error) {
+            Logger.warning("TeamL2", "Spawn queue dispatch failed", flag.name, error && error.message);
+        }
+        if (!dispatchId) {
+            Logger.warning("TeamL2", "Spawn queue dispatch rejected", flag.name);
+            delete flag.memory.pendingTeamFlagName;
+            delete flag.memory.pendingTeamFlagSince;
+
+            const createdFlag = Game.flags && Game.flags[flagName];
+            if (Memory.flags) delete Memory.flags[flagName];
+            if (createdFlag) {
+                createdFlag.remove();
+                if (!Game.flags[flagName]) return false;
+            }
+            flag.memory.pendingTeamFlagCleanup = flagName;
+            flag.memory.pendingTeamFlagCleanupAt = Game.time;
+            return false;
+        }
+
+        return dispatchId;
     },
     exec () {
         if(global.taskDispatchThrottle !== false && Game.time%3!=0)return;

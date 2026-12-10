@@ -418,6 +418,31 @@ function makeSentry(ctx, room, sector, x, y, {body = fullBoostedBody(), spawning
     assert.deepEqual(sentry.moveCalls, [], "wait for the next enemy without stepping outside the gate");
 }
 
+// Lab's last boost intent has not reached creep.body on the tick when the
+// task stack first starts the sentry. Do not recycle a valid defender early.
+{
+    const {ctx, room} = load();
+    const body = fullBoostedBody();
+    delete body.at(-1).boost;
+    const sentry = makeSentry(ctx, room, "north", 36, 31, {body});
+    sentry.memory.boostDoneTime = ctx.Game.time;
+    const target = hostile("adjacent-after-boost", 36, 30, {attack:1});
+    room._hostiles = [target];
+    ctx.MeleeDefense.hold(sentry, sentry.lastTask());
+    assert.equal(sentry.popped, undefined, "the sentry still waits for the final boost to settle");
+    assert.deepEqual(sentry.attackCalls, []);
+    assert.equal(ctx.MeleeDefense.damageOn(room, target), 0);
+    ctx.Game.time++;
+    body.at(-1).boost = BOOSTS.move;
+    ctx.MeleeDefense.hold(sentry, sentry.lastTask());
+    assert.deepEqual(sentry.attackCalls, [target]);
+
+    const failed = makeSentry(ctx, room, "west", 31, 31, {body: fullBoostedBody().slice(1)});
+    failed.memory.boostDoneTime = ctx.Game.time - 1;
+    ctx.MeleeDefense.hold(failed, failed.lastTask());
+    assert.equal(failed.addedTask?.taskName, "recycleCreep", "missing boosts on the following tick still fail closed");
+}
+
 // Invalid or overlapping layouts fail closed as a whole, including an overlap
 // introduced only by one sector's optional fallback coordinate.
 {

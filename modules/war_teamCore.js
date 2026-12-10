@@ -34,6 +34,17 @@ Creep.prototype.registerFlag1t=function () {
     if(this.spawning)return;
     let flag = this.headTaskFlag();
     if(flag){
+        // Lab timeout must not admit a partially boosted 1W3H. Cancel its pending
+        // departure and recycle the incomplete wave; the template may retry later.
+        if (flag.memory.requireFullT3 && !flag.memory.fullT3Ready) {
+            const complete = this.body?.length === 50 && this.body.every(p => p.boost?.startsWith('X'));
+            if (flag.memory.boostFailedAt || !complete) {
+                if (!flag.memory.boostFailedAt && this.memory.boostDoneTime === Game.time) return;
+                flag.memory.boostFailedAt ||= Game.time;
+                this.popTask().addTask(UtilsTask.taskData('recycleCreep'));
+                return;
+            }
+        }
         if(!flag._creeps) flag._creeps = []
         // if(!flag._creeps.contains(this)){
         flag._creeps.push(this) // 这里理论上每tick调用一次，不需要检测是否自己在里面
@@ -71,6 +82,10 @@ global.SpawnTeam = {
         let memory = this.getQueueMemory(flag);
         if (!memory || !Array.isArray(memory.spawnList)) {
             Logger.warning("WarTeam", "Removing invalid spawnTeam flag", flag.name);
+            this.removeQueue(flag);
+            return;
+        }
+        if (memory.requiredT3Flag && Game.flags[memory.requiredT3Flag]?.memory?.boostFailedAt) {
             this.removeQueue(flag);
             return;
         }
@@ -681,8 +696,9 @@ let action = {
                 flag._attackingTarget = list.filter(e => e.pos.getRangeTo(creep) <= 1).sort((a, b) => a.hits - b.hits).head()
             }
         }
-        if(flag._attackingTarget&&flag._creeps.head().room.my){
-            flag._creeps.head().room.tower.filter(e=>!e._used).forEach(e=>{
+        const home = flag._creeps?.head()?.room;
+        if(flag._attackingTarget&&home?.my&&!global.StationTower?.priorityMeleeSentry?.(home)){
+            home.tower.filter(e=>!e._used).forEach(e=>{
                 e.attack(flag._attackingTarget)
                 e._used = true;
             })
@@ -779,14 +795,15 @@ let action = {
                 }
                 return true;
             }
-        }else if(!(creeps.head().pos.crossRoomGetRangeTo(creeps[1])>2)){
-            creeps.head().moveTo(creeps[1]);
-            for(let i=1;i<creeps.length;i++){creeps[i].moveTo(creeps[i-1])}
         }else {
-            if(creeps.head().ticksToLive%3==0)creeps.head().moveTo(flag);
-            else if(creeps.head().ticksToLive%3==1)creeps.head().moveTo(creeps[1]);
-            let range = creeps.head().pos.crossRoomGetRangeTo(creeps[1])
-            for(let i=1;i<creeps.length;i++){if(creeps[i].pos.crossRoomGetRangeTo(creeps[i-1])>=range)creeps[i].moveTo(creeps[i-1])}
+            // Keep the front of a disconnected column still. Moving two already
+            // adjacent leaders into one another's tile made them swap in place,
+            // while the trailing members kept chasing a changing destination.
+            for(let i=1;i<creeps.length;i++){
+                if(!creeps[i].pos.isCrossRoomNearTo(creeps[i-1]))
+                    creeps[i].moveTo(creeps[i-1], {range: 1, reusePath: 5});
+            }
+            return false;
         }
         if(action.team4checkSquarePos(flag)) return true;
         return !action.team4reSquarePos(flag)
@@ -964,7 +981,10 @@ let action = {
         if(flag._needFlee)flag.memory.lastFleeTime = Game.time;
         let forceSpawn = flag.memory.lastFleeTime+50<Game.time
 
-        if(flag._support_hostile&&flag._support_hostile.length && flag.memory.mode == 'attack') flag._targets =flag._support_hostile
+        // Rejoin the explicitly flagged structure after a defensive evasive move;
+        // nearby support contacts should not silently replace the attack objective.
+        if(flag._support_hostile?.length && flag.memory.mode == 'attack'
+            && (!flag._targets_select?.length || flag._needFlee || flag._needAvoid)) flag._targets =flag._support_hostile
 
         if(!flag._targets){
             let room = Game.rooms[flag.pos.roomName]

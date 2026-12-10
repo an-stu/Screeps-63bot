@@ -91,6 +91,17 @@ function load(priceMap, mineralSettings, historyMap, overrides, marketSettings) 
 }
 
 {
+    // ②c 私服可能返回非数组历史；跳过无效历史并沿用 getResTypeHistory 价格。
+    const malformedHistory = { avgPrice: 100, volume: 10000 };
+    const S = load({ energy: 16, U: 10 }, null, { U: malformedHistory });
+    assert.equal(S.getMiningPolicy("U").mine, true,
+        "非数组历史不应报错，地图价 10 > 能量价一半 8 时仍采");
+    const S2 = load({ energy: 16, U: 7.9 }, null, { U: malformedHistory });
+    assert.equal(S2.getMiningPolicy("U").mine, false,
+        "非数组历史不应覆盖地图价；地图价 7.9 ≤ 8 时仍停采");
+}
+
+{
     // ③ 存量上限默认 Infinity（有矿就采），Memory.mineralSettings 可应急设上限
     const S = load({ energy: 16, U: 10 });
     assert.equal(S.getMiningPolicy("U").stop, Infinity, "默认不设存量上限");

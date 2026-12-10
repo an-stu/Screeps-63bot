@@ -235,7 +235,11 @@ const api = {
             return;
         }
         const plan = planFor(room), sector = plan?.sectors.get(task.sector);
-        if (!sector || !fullyBoosted(creep)) {
+        const boosted = fullyBoosted(creep);
+        // StationLab enters this task immediately after submitting its last boost.
+        // The engine does not publish the new body parts until the next tick.
+        if (sector && !boosted && creep.memory.boostDoneTime === Game.time) return;
+        if (!sector || !boosted) {
             if (creep.memory.dontPullMe) creep.memory.dontPullMe = false;
             creep.popTask().addTask(UtilsTask.taskData("recycleCreep"));
             return;

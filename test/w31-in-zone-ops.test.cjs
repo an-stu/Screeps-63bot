@@ -370,7 +370,7 @@ function loadHighLevel({alert}) {
     const ctx = loadDefense();
     const S = ctx.StationDefense;
     const room = makeRoom(ctx, [armed]);
-    for (const role of ["carrier", "worker", "team", "raL1", "outerHarvestDefenser", "atk2", "heal2"]) {
+    for (const role of ["carrier", "worker", "team", "raL1", "outerHarvestDefenser", "meleeSentry", "atk2", "heal2"]) {
         assert.equal(S.spawnAllowedDuringAlert(room, role), true, role + " 警戒期应允许孵化");
     }
     for (const role of ["upgrader", "harvestEnergyKeeper", "harvestMineralKeeper", "reserver",

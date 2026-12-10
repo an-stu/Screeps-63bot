@@ -318,6 +318,10 @@ let pro = {
                 flag.setPosition(new RoomPosition(p.x,p.y,p.roomName))
             }
 
+            if (flag.memory.requireFullT3 && !flag.memory.fullT3Ready) {
+                if (flag.memory.boostFailedAt || flag._creeps?.length !== teamNum) return;
+                flag.memory.fullT3Ready = true;
+            }
             if (flag.memory.creeps) {
                 ManageTeam.execCalDamage(flag)
                 if(flag.memory.creeps.length >= teamNum) {

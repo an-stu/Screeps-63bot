@@ -251,7 +251,7 @@ const SAFE_ZONE_CIVILIAN_ROLES = new Set([
 const SAFE_ZONE_ALERT_SPAWN_ROLES = new Set([
     "carrier", "worker",
     "team", "raL1", "raL2", "raL3", "raL4", "raL5",
-    "outerHarvestDefenser", "atk2", "heal2",
+    "outerHarvestDefenser", "meleeSentry", "atk2", "heal2",
 ]);
 
 function isCivilian(creep) {

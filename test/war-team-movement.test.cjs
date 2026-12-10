@@ -1,0 +1,54 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+
+const file = path.join(__dirname, '../modules/war_teamCore.js');
+const context = {Creep: function () {}, Game:{time:1000}, UtilsTask:{taskData:taskName=>({taskName})}};
+context.global = context;
+vm.runInNewContext(`
+    Array.prototype.head = function () { return this[0]; };
+    Array.prototype.contains = function (v) { return this.includes(v); };
+    ${fs.readFileSync(file, 'utf8')}
+`, context, {filename:file});
+
+const calls = [];
+function point(x, y) {
+    return {x, y, isCrossRoomNearTo(other) { return this.crossRoomGetRangeTo(other) <= 1; },
+        crossRoomGetRangeTo(other) { const p = other.pos || other; return Math.max(Math.abs(x-p.x),Math.abs(y-p.y)); }};
+}
+const members = [[16,23], [16,22], [17,20], [18,19]].map(([x,y],i) => ({
+    id: i, pos: point(x,y), memory: {}, ticksToLive: 900,
+    moveTo(target, opts) { calls.push([i,target.id,opts?.range]); },
+}));
+members.head = () => members[0];
+const flag = {id:'target', pos:point(2,22), _creeps:members};
+
+context.WarTeamCore.action.team4together(flag);
+assert.deepEqual(calls, [[2,1,1]], 'one gap closes without shuffling the already adjacent front pair or dragging the tail');
+
+calls.length = 0;
+members[2].pos = point(16,21);
+context.WarTeamCore.action.team4together(flag);
+assert.deepEqual(calls, [[3,2,1]], 'the next member joins the stationary column');
+
+calls.length = 0;
+members[3].pos = point(16,20);
+context.WarTeamCore.action.team4together(flag);
+assert.deepEqual(calls, [[0,'target',undefined],[1,0,undefined],[2,1,undefined],[3,2,undefined]],
+    'once all members are adjacent the whole column resumes moving towards the flag');
+
+const strict = {memory:{requireFullT3:true}};
+const full = {id:'full', body:Array.from({length:50},()=>({boost:'XLHO2'})), memory:{}, headTaskFlag:()=>strict};
+const late = {id:'late',body:Array.from({length:50},()=>({})),memory:{boostDoneTime:1000},headTaskFlag:()=>strict,
+    popTask(){return this;},addTask(t){this.next=t;return this;}};
+context.Creep.prototype.registerFlag1t.call(full);
+context.Creep.prototype.registerFlag1t.call(late);
+assert.equal(strict._creeps.length,1,'the last boost can take effect at the next tick');
+assert.equal(late.next,undefined);
+context.Game.time++;
+context.Creep.prototype.registerFlag1t.call(late);
+assert.equal(strict._creeps.length,1,'an unboosted member cannot complete a strict squad');
+assert.equal(strict.memory.boostFailedAt,1001);
+assert.equal(late.next.taskName,'recycleCreep');
+console.log('WarTeam movement: passed');

@@ -79,6 +79,17 @@ let pro={
             .sort((a, b) => a.hits / a.hitsMax - b.hits / b.hitsMax)
             .map(e => e.id)
     },
+    priorityMeleeSentry(room) {
+        // Team combat runs before StationTower. Use the same tick-local patient for both
+        // paths so an earlier attack intent cannot consume the sentry's healing towers.
+        if (Game._injuredRoomTick?.[room.name] !== Game.time || !global.MeleeDefense?.enabled?.(room)) return;
+        if (room._towerSentryPatient?.tick !== Game.time) {
+            const creep = room.find(FIND_MY_CREEPS, {filter: c => !c.spawning && c.hits < c.hitsMax
+                && global.MeleeDefense.isSentry?.(c)}).minBy(c => c.hits/c.hitsMax);
+            room._towerSentryPatient = {tick: Game.time, creep};
+        }
+        return room._towerSentryPatient.creep;
+    },
     exec (room){
         const w31Shard2TowerWindow = room.name === "W31N51"
             && typeof Game !== "undefined" && Game.shard?.name === "shard2";
@@ -97,9 +108,7 @@ let pro={
         // Local sentries depend on towers, unlike the self-healing garrison. Treat them
         // before making any fire/repair decision, including the first tick after combat.
         // ManagerCreeps already provides this mark, so idle rooms incur no new scan.
-        const localSentry = meleeDefenseEnabled && liveInjuredMark
-            && room.find(FIND_MY_CREEPS, {filter: c => !c.spawning && c.hits < c.hitsMax
-                && meleeDefense.isSentry?.(c)}).minBy(c => c.hits/c.hitsMax);
+        const localSentry = meleeDefenseEnabled && liveInjuredMark && pro.priorityMeleeSentry(room);
         // A marked defender needs an immediate hostile scan even on a
         // throttled shard; peaceful rooms keep the normal cadence.
         const scanTick = global.taskDispatchThrottle === false || maintenanceTick
