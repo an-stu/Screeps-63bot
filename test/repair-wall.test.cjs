@@ -34,6 +34,7 @@ function load({ storage = undefined, wallHits = undefined, marketSettings = {}, 
         console: { log() {} },
         Creep: function () {},
         STRUCTURE_RAMPART: "rampart",
+        STRUCTURE_WALL: "constructedWall",
         FIND_MY_STRUCTURES: 105,
         FIND_HOSTILE_CREEPS: 106,
         ATTACK: "attack",
@@ -184,6 +185,8 @@ function makeRoom(ctx, { name = "E53S21", level = 8, storageEnergy = 50000, hasS
         "特殊防守只作用于 shard2，不能误伤 shard3 同名房");
     assert.equal(s3.StationDefense.minUpgraderCount(shard3Room), 0,
         "shard3 同名房不启用 3 upgrader 特殊编制");
+    assert.equal(s3.StationDefense.repairTargetForWall(shard3Room, {pos: {x: 36, y: 31}}), 500000,
+        "同一坐标在 shard3 不增加外墙目标");
 
     assert.equal(S.wallHitsTarget(makeRoom(ctx, { name: "W31N51", level: 7 })), 29000000,
         "RCL7 不回落");
@@ -329,6 +332,44 @@ function makeRoom(ctx, { name = "E53S21", level = 8, storageEnergy = 50000, hasS
     assert.equal(intent.options.range, 0, "按所选内侧格子走，而非只按 rampart range=3");
     assert.equal(creep.memory.repairWallStand.x, intent.target.x,
         "墙外 cached stand 要替换成安全区内侧坐标");
+}
+
+// An in-progress trip must yield immediately to a higher-priority wall and
+// must not keep spending energy on a perimeter tile already at 39M.
+{
+    const ctx = load({shard: "shard2"});
+    const room = makeRoom(ctx, {name: "W31N51", level: 7});
+    const pos = (x, y) => new ctx.RoomPosition(x, y, room.name);
+    const walls = {
+        interior: {id: "interior", structureType: "rampart", pos: pos(38, 37), hits: 12_000_000, hitsMax: 100_000_000},
+        outer: {id: "outer", structureType: "rampart", pos: pos(36, 31), hits: 30_000_000, hitsMax: 100_000_000},
+        road: {id: "road", structureType: "road", pos: pos(37, 34), hits: 500, hitsMax: 5_000},
+    };
+    ctx.Game.getObjectById = id => walls[id];
+    ctx.StationDefense.needRepairWallMap[room.name] = ["interior", "outer"];
+    ctx.StationDefense.repairWallApproachPos = () => null;
+    const task = {taskName: "repairWall", roomName: room.name, id: "interior", x: 38, y: 37};
+    let currentTask = {taskName: "repairWall", roomName: room.name, id: "road"};
+    const repairs = [];
+    const creep = {room, memory: {}, store: {energy: 100},
+        lastTask: () => currentTask, lastTaskObj: () => walls[currentTask.id],
+        repair: wall => repairs.push(wall.id), popTask() { this.popped = true; }};
+    ctx.Creep.prototype.repairWall.call(creep);
+    assert.deepEqual(repairs, ["road"],
+        "cleanBuild 复用 repairWall 修路，不能截走道路维修");
+    repairs.length = 0;
+    currentTask = task;
+    ctx.Creep.prototype.repairWall.call(creep);
+    assert.equal(task.id, "outer", "旧的内墙任务切到外墙");
+    assert.deepEqual([task.x, task.y], [36, 31], "任务缓存坐标也要随目标更新");
+    assert.deepEqual(repairs, ["outer"]);
+    walls.outer.hits = 39_000_000;
+    ctx.Creep.prototype.repairWall.call(creep);
+    assert.deepEqual(repairs, ["outer", "interior"], "外墙达标后恢复内墙任务");
+    walls.interior.hits = 29_000_000;
+    ctx.Creep.prototype.repairWall.call(creep);
+    assert.equal(creep.popped, true, "所有目标达到计划值即结束，不一路修到 hitsMax");
+    assert.deepEqual(repairs, ["outer", "interior"]);
 }
 
 console.log("rampart repair energy-floor checks passed");

@@ -11,6 +11,7 @@ function load(shard = "shard2") {
         console: {log() {}},
         Creep: function () {},
         STRUCTURE_RAMPART: "rampart",
+        STRUCTURE_LAB: "lab",
         STRUCTURE_TOWER: "tower",
         STRUCTURE_SPAWN: "spawn",
         STRUCTURE_EXTENSION: "extension",
@@ -115,6 +116,53 @@ function makeCreep(ctx, role, x, y, room, task, obj, roomName = room.name) {
 
 const armed = {getActiveBodyparts: type => type === "attack" ? 1 : 0};
 
+// Lab logistics may finish the entire in-zone trip even during an attack.
+{
+    const ctx = load();
+    const room = makeRoom(ctx, [armed]);
+    const lab = {id: "boost-lab", structureType: "lab", pos: pos(34, 38)};
+    const externalLab = {...lab, pos: pos(30, 38)};
+    const foreignLab = {...lab, pos: pos(34, 38, "W31N52")};
+    const terminal = {id: "terminal", pos: pos(39, 38)};
+    const unboost = {id: "unboost", pos: pos(34, 37)};
+    room.storage.id = "storage";
+    room.terminal = terminal;
+    room.memory.stationLab = {unboostContainer:unboost.id};
+    ctx.Game.getObjectById = id => id === lab.id ? lab : null;
+    const task = {taskName: "fillRes", resType: "energy", id: lab.id};
+    const delivery = makeCreep(ctx, "carrier", 35, 38, room, task, lab);
+    assert.equal(ctx.StationDefense.safeZoneTick(delivery), false, "允许送强化 Lab 补给");
+    assert.equal(delivery.memory.dontPullMe, true, "放行任务不解除移动保护");
+    const pickup = {taskName: "carryRes", resType: "energy"};
+    const supply = makeCreep(ctx, "carrier", 38, 38, room, pickup, room.storage);
+    supply.memory.tasks = [task, pickup];
+    assert.equal(ctx.StationDefense.safeZoneTick(supply), false, "送 Lab 能量的嵌套取能也可在内区完成");
+    assert.equal(ctx.StationDefense.safeZoneTick(makeCreep(ctx, "carrier", 38, 38, room,
+        {...pickup, resType:"XUH2O", regFun:"registerCarryBoostRes"}, terminal)), false, "允许区内终端取 T3");
+    assert.equal(ctx.StationDefense.safeZoneTick(makeCreep(ctx, "carrier", 35, 38, room,
+        {...task, resType:"OH", regFun:"registerStationLabCarry"}, lab)), false, "普通反应也可搬运");
+    const salvage = {taskName:"carryAllTask", id:unboost.id};
+    assert.equal(ctx.StationDefense.safeZoneTick(makeCreep(ctx, "carrier", 35, 38, room,
+        salvage, unboost)), false, "允许从卸强化容器取货");
+    const pickupCompound = {taskName:"carryRes", id:unboost.id, resType:"XUH2O"};
+    const salvageCarrier = makeCreep(ctx, "carrier", 35, 38, room, pickupCompound, unboost);
+    salvageCarrier.memory.tasks = [salvage, pickupCompound];
+    assert.equal(ctx.StationDefense.safeZoneTick(salvageCarrier), false, "回收的逐个资源任务也能执行");
+    const dump = {taskName:"fillAllTask", id:room.storage.id, labLogistics:true};
+    assert.equal(ctx.StationDefense.safeZoneTick(makeCreep(ctx, "carrier", 35, 38, room,
+        dump, room.storage)), false, "允许把 Lab 回收物送回仓库");
+    const dumpCompound = {taskName:"fillRes", id:room.storage.id, resType:"XUH2O"};
+    const dumpCarrier = makeCreep(ctx, "carrier", 35, 38, room, dumpCompound, room.storage);
+    dumpCarrier.memory.tasks = [dump, dumpCompound];
+    assert.equal(ctx.StationDefense.safeZoneTick(dumpCarrier), false, "回收的逐个资源入库也能执行");
+    assert.equal(ctx.StationDefense.safeZoneTick(makeCreep(ctx, "carrier", 35, 38, room,
+        pickup, room.storage)), true, "不借 Lab 名义放行其他仓储取货");
+    assert.equal(ctx.StationDefense.safeZoneTick(makeCreep(ctx, "carrier", 35, 38, room,
+        task, externalLab)), true, "不能越出安全区");
+    assert.equal(ctx.StationDefense.safeZoneTick(makeCreep(ctx, "carrier", 35, 38, room,
+        task, foreignLab)), true, "其他房间的同坐标 Lab 不可放行");
+}
+
 // An outside carrier is redirected to storage; its native moveTo gets a new,
 // zone-fenced route instead of the optimizer's cached route.
 {
@@ -146,18 +194,22 @@ const armed = {getActiveBodyparts: type => type === "attack" ? 1 : 0};
         hits: 100, hitsMax: 30000000};
     const rampartB = {id: "rB", structureType: "rampart", my: true, pos: pos(36, 31),
         hits: 200, hitsMax: 30000000};
+    const inner = {id: "inner", structureType: "rampart", my: true, pos: pos(38, 37),
+        hits: 50, hitsMax: 30000000};
     const workers = [];
-    const room = makeRoom(ctx, [armed], [rampartA, rampartB], "W31N51", workers);
+    const room = makeRoom(ctx, [armed], [rampartA, rampartB, inner], "W31N51", workers);
+    room.level = 7;
     const workerA = makeCreep(ctx, "worker", 44, 30, room, {roomName: "W31N51"}, null);
     const workerB = makeCreep(ctx, "worker", 43, 30, room, {roomName: "W31N51"}, null);
     workerA.name = "a";
     workerB.name = "b";
+    workerA.memory.repairWallTarget = "inner";
     workers.push(workerA, workerB);
     S.safeZoneTick(workerA);
     S.safeZoneTick(workerB);
     assert.ok(workerA.repairCalls.length + (workerA.nativeMoveToCalls?.length || 0) > 0);
     assert.ok(workerB.repairCalls.length + (workerB.nativeMoveToCalls?.length || 0) > 0);
-    assert.equal(workerA.memory.repairWallTarget, "rA");
+    assert.equal(workerA.memory.repairWallTarget, "rA", "警戒期间也解除已安全的内墙目标，切到外墙");
     assert.equal(workerB.memory.repairWallTarget, "rA",
         "允许同修最低血的同一面墙（不再按名字槽拆散导致目标横跳）");
     const standA = workerA.memory.repairWallStand, standB = workerB.memory.repairWallStand;

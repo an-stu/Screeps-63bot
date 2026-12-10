@@ -27,6 +27,7 @@ function loadDefense(shard = "shard2") {
         console: {log() {}},
         Creep: function () {},
         STRUCTURE_RAMPART: "rampart",
+        STRUCTURE_LAB: "lab",
         STRUCTURE_TOWER: "tower",
         STRUCTURE_SPAWN: "spawn",
         STRUCTURE_EXTENSION: "extension",

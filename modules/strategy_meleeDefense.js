@@ -53,13 +53,9 @@ function validate(room, cfg) {
         sectors.set(id, {id, post, fallback, tiles});
     }
     if (!sectors.size) return null;
-    const settings = {prepareLead: 500, pressureTtl: 1500, minRampartHits: 100000};
-    for (const key in settings) {
-        if (cfg[key] === undefined) continue;
-        if (!Number.isInteger(cfg[key]) || cfg[key] < (key === "minRampartHits" ? 1 : 0)) return null;
-        settings[key] = cfg[key];
-    }
-    return {roomName: room.name, cfg, zone: z, retreat, sectors, ownedTiles, ...settings};
+    const minRampartHits = cfg.minRampartHits === undefined ? 100000 : cfg.minRampartHits;
+    if (!Number.isInteger(minRampartHits) || minRampartHits < 1) return null;
+    return {roomName: room.name, cfg, zone: z, retreat, sectors, ownedTiles, minRampartHits};
 }
 
 function planFor(room) {
@@ -108,32 +104,48 @@ function shieldTiles(room, plan) {
         .map(s => keyOf(s.pos)));
 }
 
-function pressure(room, plan) {
-    const pressed = new Set();
-    if (typeof EVENT_ATTACK !== "undefined") {
-        const attacked = new Set((room.getEventLog?.() || [])
-            .filter(e => e.event === EVENT_ATTACK && e.data?.damage > 0).map(e => e.data.targetId));
-        if (attacked.size) for (const wall of walls(room, plan)) {
-            if (attacked.has(wall.id)) pressed.add(plan.ownedTiles.get(keyOf(wall.pos)));
+function armedHostiles(room) {
+    let dismantlers;
+    return room.getHostileCreeps().flatMap(enemy => {
+        if (enemy.spawning || enemy.pos?.roomName !== room.name) return [];
+        let reach = enemy.getActiveBodyparts(RANGED_ATTACK) > 0 ? 3
+            : enemy.getActiveBodyparts(ATTACK) > 0 ? 1 : 0;
+        // WORK alone does not distinguish a dismantler from a visiting worker.
+        if (!reach && enemy.getActiveBodyparts(WORK) > 0
+            && typeof EVENT_ATTACK_TYPE_DISMANTLE !== "undefined") {
+            dismantlers ??= new Set((room.getEventLog?.() || [])
+                .filter(e => e.event === EVENT_ATTACK && e.data?.damage > 0
+                    && e.data.attackType === EVENT_ATTACK_TYPE_DISMANTLE)
+                .map(e => e.objectId));
+            if (dismantlers.has(enemy.id)) reach = 1;
         }
-    }
-    // Attack range on the planned tiles also counts when the wall just fell
-    // and the old target ID can no longer be resolved.
-    for (const enemy of room.getHostileCreeps()) {
-        const reach = enemy.getActiveBodyparts(RANGED_ATTACK) > 0 ? 3
-            : enemy.getActiveBodyparts(ATTACK) > 0 || enemy.getActiveBodyparts(WORK) > 0 ? 1 : 0;
-        if (!reach) continue;
+        return reach ? [{pos: enemy.pos, reach}] : [];
+    });
+}
+
+function threatenedSectors(plan, cover, hostiles) {
+    const selected = new Set();
+    for (const {pos, reach} of hostiles) {
+        let nearest, nearestDistance = Infinity, inReach = false;
         for (const sector of plan.sectors.values()) {
-            if (pressed.has(sector.id)) continue;
-            for (const p of sector.tiles.values()) {
-                if (range(p, enemy.pos) <= reach) { pressed.add(sector.id); break; }
+            let distance = Infinity;
+            for (const [key, p] of sector.tiles) {
+                if (cover.has(key)) distance = Math.min(distance, range(pos, p));
+            }
+            if (distance <= reach) {
+                selected.add(sector.id);
+                inReach = true;
+            }
+            if (distance < nearestDistance) {
+                nearest = sector.id;
+                nearestDistance = distance;
             }
         }
+        // It takes 150 ticks to spawn: an armed creep at the entrance is
+        // enough to cover the nearest sector, without staffing every sector.
+        if (!inReach && nearest !== undefined) selected.add(nearest);
     }
-    if (pressed.size) {
-        const history = state(plan.cfg, "pressure");
-        for (const id of pressed) history[id] = Game.time;
-    }
+    return selected;
 }
 
 function currentCover(plan, sector, cover, pos) {
@@ -232,23 +244,25 @@ const api = {
     },
     exec(room) {
         const plan = planFor(room);
-        if (!plan || (room.controller.safeMode || 0) > plan.prepareLead || StationDefense.nukeEvacActive(room)) return;
-        const preparing = room.controller.safeMode > 0;
-        if (!preparing) pressure(room, plan);
+        if (!plan || room.controller.safeMode > 0 || StationDefense.nukeEvacActive(room)) return;
+        const hostiles = armedHostiles(room);
+        if (!hostiles.length) return;
+        const cover = usableCover(room, plan);
+        if (!cover.size) { plan.cfg.blocked = "no usable cover"; return; }
+        const threatened = threatenedSectors(plan, cover, hostiles);
         const occupied = new Set(sentries(room).map(c => assignment(c).sector));
         const roster = state(plan.cfg, "roster");
         for (const sector of plan.sectors.values()) {
             const {id} = sector;
-            const lastPressure = ownValue(plan.cfg.pressure, id);
-            if (!preparing && (!Number.isFinite(lastPressure) || Game.time - lastPressure > plan.pressureTtl)) continue;
+            if (!threatened.has(id)) continue;
             const queued = ownValue(roster, id);
             if (occupied.has(id) || (queued && (Game.creeps[queued.name]?.spawning || Game.time === queued.tick))) continue;
-            if (!bestPost(sector, usableCover(room, plan))) { plan.cfg.blocked = "no usable cover: " + id; continue; }
             const free = room.spawn?.some(s => !s.spawning && !room.spawnedMap?.[s.id] && s.isActive());
             if (!free || (room.currentEnergyAvailable ?? room.energyAvailable) < BODY_COST) break;
             if (!StationLab.boostAble(room, BOOSTS_NEEDED)) { plan.cfg.blocked = "boost stock or labs"; break; }
+            const boost = {...BOOSTS_NEEDED};
             const tasks = [UtilsTask.taskData(TASK, undefined, {roomName: room.name, sector: id}),
-                ...StationLab.generatorBoostResTask({...BOOSTS_NEEDED}, room)];
+                ...StationLab.generatorBoostResTask(boost)];
             if (tasks.length < 2) { plan.cfg.blocked = "no boost task"; break; }
             const beforeFailure = room.spawnFailure;
             const name = StationHive.trySpawn(room, room.name, body(), ROLE, tasks);
@@ -257,6 +271,9 @@ const api = {
                 plan.cfg.blocked = "spawn rejected";
                 break;
             }
+            // Reserve after the spawn is accepted, in time for this room's
+            // Lab pass. Failed requests never occupy a lab or claim minerals.
+            (room._boost_need ||= []).unshift(boost);
             roster[id] = {name, tick: Game.time};
             delete plan.cfg.blocked;
         }

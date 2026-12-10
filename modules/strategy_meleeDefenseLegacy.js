@@ -37,7 +37,6 @@ function migrate(room) {
                 west: {post:[31,31], tiles:[[31,31]]},
             },
             roster: translate(old.roster),
-            pressure: translate(old.pressure),
         };
     }
     // Existing sentries must occupy their slots before the generic spawn pass.

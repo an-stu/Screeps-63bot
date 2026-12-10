@@ -423,8 +423,7 @@ function setRoomExits(ctx, roomName, exits) {
     assert.equal(S.repairWorkerCap(noNuke), 0, "无核弹 ⇒ 回普通规则（无特批地板）");
 }
 
-// ⑥ 先修低 hits 墙（用户 2026-12-04）：排序值 = hits - 核弹打击值；
-//    核弹期不许粘在圈外的旧墙，修到保护阈值（中心 12M / 环 6M）后让位。
+// ⑥ W31N51：先让核弹防护不足的墙安全，再修外墙，最后才补内墙常规耐久。
 {
     const ctx = loadDefense();
     const S = ctx.StationDefense;
@@ -432,7 +431,7 @@ function setRoomExits(ctx, roomName, exits) {
         c: {id: "c", structureType: "rampart", pos: makePos(38, 37), hits: 324491, hitsMax: 30000000},
         r1: {id: "r1", structureType: "rampart", pos: makePos(37, 35), hits: 206041, hitsMax: 30000000},
         r2: {id: "r2", structureType: "rampart", pos: makePos(39, 38), hits: 206841, hitsMax: 30000000},
-        n1: {id: "n1", structureType: "rampart", pos: makePos(45, 28), hits: 20305201, hitsMax: 30000000},
+        n1: {id: "n1", structureType: "rampart", pos: makePos(45, 28), hits: 20305201, hitsMax: 100000000},
     };
     ctx.Game.getObjectById = id => walls[id] || null;
     ctx.UtilsTask = {task: (obj, name) => ({id: obj.id, taskName: name})};
@@ -440,8 +439,9 @@ function setRoomExits(ctx, roomName, exits) {
     const makeWorker = (wallId) => ({name: "w", memory: {repairWallTarget: wallId}});
 
     const room = makeRoom(ctx, {nukes: [{pos: makePos(38, 37), timeToLand: 40000}]});
-    room.level = 6;
+    room.level = 7;
 
+    assert.equal(S.firstWallNeedingRepair(room).id, "c", "生产侧也优先发现核弹防护缺口");
     assert.equal(S.generatorRepairTask(room, makeWorker("n1"))[0].id, "c",
         "粘在圈外 (45,28) 20.3M 的 worker 必须改派到有效值最低的中心墙");
     assert.equal(S.generatorRepairTask(room, makeWorker("c"))[0].id, "c", "已在最低墙上的不动");
@@ -453,15 +453,29 @@ function setRoomExits(ctx, roomName, exits) {
         "中心修到 12M 保余量后让位给下一面（环 r1）");
     walls.r1.hits = 6000000;
     walls.r2.hits = 6000000;
+    assert.equal(S.generatorRepairTask(room, makeWorker("r1"))[0].id, "n1",
+        "所有核弹墙已经足够吸收伤害时，即使旧目标更薄也必须让位给外墙");
+    assert.equal(S.firstWallNeedingRepair(room).id, "n1", "生产和派工必须看到同一优先级");
+    assert.equal(S.repairTargetForWall(room, walls.n1), 39_000_000, "外墙从 29M 提到 39M");
+    assert.equal(S.repairTargetForWall(room, {...walls.n1, hitsMax: 30_000_000}), 30_000_000,
+        "实际修复上限不能高于这面墙的 hitsMax");
+    assert.equal(S.repairTargetForWall(room, walls.c), 30_000_000,
+        "同样不能要求内墙达到物理上限以上");
+    walls.n1.hits = 39_000_000;
     assert.equal(S.generatorRepairTask(room, makeWorker("r1"))[0].id, "r1",
-        "没有保护阈值：核弹墙按 hits-伤害 有效值排序继续修（r1 有效值 1M < 中心 2M）");
+        "外墙实际达标后继续维护内墙，内墙并非永久停修");
+    walls.n1.hits = 20_305_201;
 
     const calm = makeRoom(ctx, {nukes: []});
-    calm.level = 6;
+    calm.level = 7;
+    assert.equal(S.generatorRepairTask(calm, makeWorker("r2"))[0].id, "n1",
+        "即使没有核弹，常规修墙也先外墙");
+    walls.n1.hits = 39_000_000;
     assert.equal(S.generatorRepairTask(calm, makeWorker("r2"))[0].id, "r2",
         "两面墙有效值几乎相等（<=25 万滞回）时保留原目标，不来回横跳");
     assert.equal(S.generatorRepairTask(calm, makeWorker("n1"))[0].id, "r1",
-        "无核弹也按 hits 最小选（15M 的旧目标会切到 6M 的那面）");
+        "外墙达标后，内墙按 hits 最小选");
+    walls.n1.hits = 20_305_201;
     // 双弹叠在同一格（现场 2026-12-04：78,600,390 与 78,624,84x 两发都瞄
     // (38,37)）：中心总伤害 20M ⇒ 保护阈值 24M，12.1M 的中心墙必须重新
     // 进候选且排最前（固定 12M 阈值会把它错误地排除掉）。
@@ -470,16 +484,26 @@ function setRoomExits(ctx, roomName, exits) {
         {pos: makePos(38, 37), timeToLand: 40000},
         {pos: makePos(38, 37), timeToLand: 20000},
     ]});
-    double.level = 6;
+    double.level = 7;
     assert.equal(S.generatorRepairTask(double, makeWorker("n1"))[0].id, "c",
-        "双弹叠加：中心墙 12.1M < 24M 保护目标 ⇒ 仍是最小有效值目标");
+        "双弹叠加：中心墙 12.1M 无法吸收 20M 攻击 ⇒ 优先于外墙");
+    walls.r1.hits = walls.r2.hits = 11_000_000;
+    walls.c.hits = 20_100_000;
+    assert.equal(S.generatorRepairTask(double, makeWorker("n1"))[0].id, "c",
+        "离抗弹线只有 10 万血时仍需补自然衰减余量");
+    assert.equal(S.nukeRepairActive(double), true, "衰减余量也能触发核弹维修补员例外");
+    walls.c.hits = 20_200_000;
+    assert.equal(S.generatorRepairTask(double, makeWorker("c"))[0].id, "n1",
+        "抗弹余量足够后恢复外墙优先");
+    assert.equal(S.nukeRepairActive(double), false);
     // 用户 2026-12-04：「减去 nuke.damage 之后仍 > RCL 需要的 ram，都要修」
     // —— 中心墙 30M 虽已超过裸目标 29M，但吃一发 10M 后只剩 20M，
     // 修复目标应为 39M，必须继续修。
     walls.c.hits = 30000000;
+    walls.c.hitsMax = 100000000;
     S.needRepairWallMap["W31N51"] = ["c"];
     const oneNuke = makeRoom(ctx, {nukes: [{pos: makePos(38, 37), timeToLand: 40000}]});
-    oneNuke.level = 6;
+    oneNuke.level = 7;
     assert.equal(S.generatorRepairTask(oneNuke, makeWorker("c"))[0].id, "c",
         "30M 的中心墙在单弹下仍低于 29M+10M=39M ⇒ 继续修");
     assert.equal(S.needBuildWallWorkerFree(oneNuke), true, "动作侧同判据");
@@ -520,7 +544,7 @@ function setRoomExits(ctx, roomName, exits) {
     assert.equal(S.repairWallAffordable(calm), false, "平时 2 万低于 3 万地板 ⇒ 不派");
 }
 
-// ⑨ nuke 存在期间 W31N51 worker 默认 3 只，直到不存在 nuke 才回普通公式。
+// ⑨ W31N51 仅有安全内墙待维护时把修墙补员放缓至一只。
 {
     const ctx = loadDefense();
     const S = ctx.StationDefense;
@@ -529,12 +553,12 @@ function setRoomExits(ctx, roomName, exits) {
     S.needRepairWallMap["W31N51"] = ["c"];
     const room = makeRoom(ctx, {nukes: [{pos: makePos(38, 37), timeToLand: 40000}]});
     room.level = 6;
-    assert.equal(S.getRepairWorkerLimit(room), 3, "nuke 在途 ⇒ worker 默认 3 只");
+    assert.equal(S.getRepairWorkerLimit(room), 3, "核弹防护不足 ⇒ 允许补到 3 只");
     walls.c.hits = 12000000;
-    assert.equal(S.getRepairWorkerLimit(room), 3, "nuke 还在 ⇒ 仍 3 只（不因子墙达标回退）");
+    assert.equal(S.getRepairWorkerLimit(room), 1, "核弹还在但只剩安全内墙维护 ⇒ 只补 1 只");
     const calm = makeRoom(ctx, {nukes: []});
     calm.level = 6;
-    assert.equal(S.getRepairWorkerLimit(calm), 2, "没有 nuke ⇒ 回普通公式（缺口大 2 只）");
+    assert.equal(S.getRepairWorkerLimit(calm), 1, "没有 nuke、且只剩内墙时也只补 1 只");
     delete S.needRepairWallMap["W31N51"];
 }
 

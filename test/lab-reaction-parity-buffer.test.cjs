@@ -239,4 +239,42 @@ function runTicks(setupResult) {
     assert.equal(d.stat(), "clear", "shard2 must not defer the invalid-center check");
 }
 
+// Successful spawn demand can reserve a cooling lab during incubation.
+// boostCreep ignores reaction/unboost cooldown (unlike runReaction).
+{
+    const {ctx, room, runLabs} = setup("G", {outputCooldowns:[2025, 0]});
+    ctx.Game.shard.name = "shard2";
+    ctx.labTestMemory = room.memory.stationLab;
+    vm.runInNewContext("Array.prototype.head = function () { return this[0]; }; "
+        + "Array.prototype.contains = Array.prototype.includes; "
+        + "_.keys = o => Object.keys(o || {}); _.values = o => Object.values(o || {}); "
+        + "labTestMemory.otherLabs = Array.from(labTestMemory.otherLabs); "
+        + "labTestMemory.centerLabs = Array.from(labTestMemory.centerLabs);", ctx);
+    const lab = runLabs[0];
+    const calls = [];
+    lab.store = {XUH2O:1110, energy:740};
+    lab.getLabReactionCnt = () => lab.store.XUH2O;
+    lab.boostCreep = (creep, amount) => { calls.push(amount); return ctx.OK; };
+    ctx.StationLab.checkBoostLabsNeed(room);
+    assert.deepEqual(Object.keys(room.memory.stationLab.boostLabMap), [], "no idle Lab reservation");
+    const data = {XUH2O:1110};
+    room._boost_need = [data];
+    // The slot starts empty of this compound; the carrier fills it during spawn.
+    lab.store.XUH2O = 0;
+    ctx.StationLab.checkBoostLabsNeed(room);
+    assert.deepEqual(Array.from(room.memory.stationLab.boostLabMap.XUH2O), [lab.id]);
+    lab.store.XUH2O = 1110;
+    const task = {data, boostExpire:ctx.Game.time + 200};
+    const unit = new ctx.Creep();
+    Object.assign(unit, {room, memory:{}, say() {}, lastTask:() => task,
+        popTask() { this.popped = true; return this; }, execLastTask() {}});
+    ctx.Game.time += 150;
+    unit.boostCreepBodyPart();
+    assert.deepEqual(calls, [37], "already supplied cooling Lab can boost a freshly spawned guard");
+    assert.equal(unit.popped, true);
+    assert.equal(unit.memory.boostDoneTime, ctx.Game.time);
+    ctx.StationLab.checkBoostLabsNeed(room);
+    assert.deepEqual(Object.keys(room.memory.stationLab.boostLabMap), [], "finished demand releases the Lab");
+}
+
 console.log("lab reaction cooldown and shard cadence checks passed");

@@ -43,7 +43,7 @@ function setup({shard = "shard2", name = HOME, legacy, current} = {}) {
     assert.deepEqual(migrated.sectors.north, {post:[36,31],tiles:[[35,31],[36,31],[37,31]]});
     assert.deepEqual(migrated.sectors.west, {post:[31,31],tiles:[[31,31]]});
     assert.deepEqual(migrated.roster, {west:{name:"west-old",tick:7}});
-    assert.deepEqual(migrated.pressure, {north:12});
+    assert.equal(migrated.pressure, undefined, "legacy pressure is stale and is not copied forward");
     assert.equal(guard.memory.role, "meleeSentry");
     assert.deepEqual(guard.lastTask(), {taskName:"holdMeleeSentry",roomName:HOME,sector:"west"});
     assert.ok(ctx.MeleeDefense.enabled(room), "migrated data passes the generic validator");

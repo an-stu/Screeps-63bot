@@ -7,6 +7,10 @@ Creep.prototype.repairWall = function () {
         return this.popTask()
     }
     let task = this.lastTask && this.lastTask();
+    let obj = this.lastTaskObj();
+    if (task?.taskName === "repairWall" && pro.retargetPerimeterRepair)
+        obj = pro.retargetPerimeterRepair(this, task, obj);
+    if (!obj || obj.hits >= obj.hitsMax) return this.popTask();
     if (task && task.taskName === "repairWall"
         && pro.repairWallClaim && !pro.repairWallClaim(this, task)) {
         // 同一面墙已有别人在修，且没有第二面可去：在 storage 附近等，
@@ -15,11 +19,7 @@ Creep.prototype.repairWall = function () {
         if (home) this.moveTo(home, {range: 1, reusePath: 10});
         return;
     }
-    let obj = this.lastTaskObj();
     let code = this.repair(obj);
-    if (!obj || obj.hits >= obj.hitsMax) {
-        return this.popTask();
-    }
     // repair 的作用距离是 3；如果从矿房外绕过来，moveTo(obj,{range:3}) 会停在
     // 墙外侧。这里优先选一个「朝主房一侧」的站位，避免修墙工跑到墙外。
     let stand = pro.repairWallApproachPos(this, obj);
@@ -53,6 +53,10 @@ const SPECIAL_DEFENSE = {
     shard2: {
         W31N51: {
             minWallHits: 29000000,
+            perimeterHitBonus: 10000000,
+            // Live perimeter gates; core building and controller covers
+            // are not perimeter, even when listed in structMap.rampart.
+            perimeterTiles: new Set(["31,31", "35,31", "36,31", "37,31", "45,28"]),
             // 用户 2026-12-01：持续被打，修墙提速。storage 会随修复消耗下降，
             // 不能再用 5 万当硬闸；同时允许 worker boost。
             // 用户 2026-11-30（后续）：6 只 worker 会互相堵路，回落编制到 4，
@@ -77,13 +81,12 @@ function specialDefense(room) {
 const NUKE_EVAC_LEAD = 250;
 const NUKE_EVAC_GRACE = 3;
 const NUKE_EVAC_PARK_RANGE = 21; // center (25,25): at least 3 tiles from every exit
-// 核弹防护目标（用户 2026-12-04）：引擎落地判定是 `damage -= rampartHits`，
-// rampart 现有 hits ≥ 打击值（中心 10M / 5x5 环 5M）就能完整吸收、保住建筑。
-// 修到阈值以上留余量：中心 12M / 环 6M。
-// 引擎真实伤害：中心格 10M、5x5 环 5M；保护目标 = 伤害 × 1.2（单弹即
-// 12M/6M，用户 2026-12-04；多弹叠在同一格时自动升到 24M/12M）。
+// 落点中心 10M，5x5 环 5M；同格多发伤害叠加，rampart 先吸收。
 const NUKE_DAMAGE_CENTER = 10000000;
 const NUKE_DAMAGE_RING = 5000000;
+// Covers up to 150k natural rampart decay during a full 50k-tick flight,
+// plus a margin. Keep the bonus separate from routine repair targets.
+const PERIMETER_NUKE_MARGIN = 200000;
 function roomNukes(room) {
     if (!room || typeof room.find !== "function" || typeof FIND_NUKES === "undefined") return [];
     if (room._nukeScanTick !== Game.time) {
@@ -102,6 +105,42 @@ function nukeDamageOn(wall, nukes) {
         else if (dist <= 2) dmg += NUKE_DAMAGE_RING;
     }
     return dmg;
+}
+
+function isPerimeterCover(cfg, wall) {
+    return wall?.pos && cfg.perimeterTiles.has(wall.pos.x + "," + wall.pos.y);
+}
+
+function perimeterRepairTarget(cfg, wall, base, damage, outer = isPerimeterCover(cfg, wall)) {
+    return Math.min(wall?.hitsMax ?? Infinity, base + damage + (outer ? cfg.perimeterHitBonus : 0));
+}
+
+function needsNukeCover(wall, damage, margin = 0) {
+    return damage > 0 && wall.hits - damage < margin;
+}
+
+// For W31N51, one priority rule serves spawn demand, normal work and the
+// siege safe-zone override. Keep stickiness only within the same priority.
+function selectPerimeterRepair(room, candidates, pinnedId, margin = 1) {
+    if (!candidates?.length) return;
+    const cfg = specialDefense(room);
+    const nukes = roomNukes(room), base = pro.wallHitsTarget(room);
+    let best, pinned;
+    for (const candidate of candidates) {
+        const wall = typeof candidate === "string" ? Game.getObjectById(candidate) : candidate;
+        if (!wall) continue;
+        const outer = isPerimeterCover(cfg, wall);
+        const damage = nukeDamageOn(wall, nukes);
+        if (wall.hits >= perimeterRepairTarget(cfg, wall, base, damage, outer) * margin) continue;
+        const effectiveHits = wall.hits - damage;
+        const rank = needsNukeCover(wall, damage, PERIMETER_NUKE_MARGIN) ? 0 : outer ? 1 : 2;
+        const entry = {wall, effectiveHits, rank};
+        if (wall.id === pinnedId) pinned = entry;
+        if (!best || rank < best.rank || (rank === best.rank && effectiveHits < best.effectiveHits)) best = entry;
+    }
+    if (pinned && pinned.rank === best.rank && pinned.effectiveHits <= best.effectiveHits + 250000)
+        return pinned.wall;
+    return best?.wall;
 }
 /**
  * 核弹 5x5 内需要补 rampart 的重要建筑格（用户 2026-12-04：被打的 lab /
@@ -356,6 +395,29 @@ function isInZone(info, pos) {
         && pos.y >= zone.minY && pos.y <= zone.maxY);
 }
 
+function safeLabLogistics(creep, room, task, obj, inside) {
+    if (creep.memory.role !== "carrier" || !task || obj?.pos?.roomName !== room.name || !inside(obj.pos)) return false;
+    const job = task.taskName;
+    if (obj.structureType === STRUCTURE_LAB) return job === "carryRes" || job === "fillRes";
+    if (obj.id && obj.id === room.memory.stationLab?.unboostContainer) {
+        return job === "carryAllTask" || (job === "carryRes"
+            && creep.memory.tasks?.some(leaf => leaf.taskName === "carryAllTask" && leaf.id === obj.id));
+    }
+    if (obj !== room.storage && obj !== room.terminal) return false;
+    if (task.labLogistics) return job === "fillAllTask" || job === "fillRes";
+    if (job === "fillRes") return !!creep.memory.tasks?.some(leaf =>
+        leaf.labLogistics && leaf.taskName === "fillAllTask" && leaf.id === obj.id);
+    if (job !== "carryRes") return false;
+    if (task.regFun === "registerCarryBoostRes" || task.regFun === "registerStationLabCarry") return true;
+    // fillRes can push an ordinary withdrawal from storage/terminal. Let it
+    // finish only if its pending delivery is to a Lab in the safe zone.
+    return creep.memory.tasks?.some(leaf => {
+        if (leaf.taskName !== "fillRes" || leaf.resType !== task.resType) return false;
+        const lab = Game.getObjectById(leaf.id);
+        return lab?.structureType === STRUCTURE_LAB && lab.pos?.roomName === room.name && inside(lab.pos);
+    });
+}
+
 function distanceToZone(zone, pos) {
     return Math.max(zone.minX - pos.x, 0, pos.x - zone.maxX,
         zone.minY - pos.y, pos.y - zone.maxY);
@@ -521,15 +583,10 @@ let pro = {
                 && room.energyAvailable < room.energyCapacityAvailable * 0.98;
             if (hiveStarved && safeZoneLogistics(creep, info, room)) return true;
             let ramparts = room.find(FIND_MY_STRUCTURES, {filter: s =>
-                s.structureType === STRUCTURE_RAMPART && s.hits < s.hitsMax && inside(s.pos)})
-                .sort((a, b) => a.hits - b.hits);
-            if (ramparts.length) {
-                // 用户 2026-12-03：允许同修一面墙，但每只 worker 固定自己的目标
-                // （按 hits 排序取名字槽会让目标随血量每 tick 互换 → 反复横跳），
-                // 站位由 repairWallApproachPos 分配成不同格子。
-                let pinned = creep.memory.repairWallTarget
-                    && ramparts.find(r => r.id === creep.memory.repairWallTarget);
-                let rampart = pinned || ramparts[0];
+                s.structureType === STRUCTURE_RAMPART && s.hits < s.hitsMax && inside(s.pos)});
+            const rampart = selectPerimeterRepair(room, ramparts, creep.memory.repairWallTarget);
+            if (rampart) {
+                // 允许同修一面墙，站位仍由 repairWallApproachPos 分开。
                 creep.memory.repairWallTarget = rampart.id;
                 let base = room.storage || room.controller;
                 let coreSide = !!(base && base.pos
@@ -546,10 +603,8 @@ let pro = {
         }
         let task = creep.lastTask && creep.lastTask();
         let obj = creep.lastTaskObj && creep.lastTaskObj();
-        // 用户 2026-12-03：警戒期运营**只考虑补墙、填 hive、填塔**。worker 的
-        // 修墙在上一分支；这里只放行「向区内塔/spawn/extension 的 fillRes」，
-        // 其余任务（升级容器、link、控制器、外矿、搬运…）一律转区内后勤或
-        // 回 anchor，等警戒结束再恢复。
+        if (safeLabLogistics(creep, room, task, obj, inside)) return false;
+        // 其余只放行区内塔/spawn/extension 的 fillRes，不放开区外搬运。
         let defensiveFill = !!(task && task.taskName === "fillRes" && obj && obj.pos
             && inside(obj.pos) && (obj.structureType === STRUCTURE_TOWER
                 || obj.structureType === STRUCTURE_SPAWN
@@ -596,13 +651,12 @@ let pro = {
         if (!nukes.length) return false;
         let map = pro.needRepairWallMap[room.name];
         if (!map || !map.length) return false;
-        // 用户 2026-12-04：不设保护阈值——任一核弹覆盖墙
-        // `hits - nuke.damage < 0`（还吃不下一发总伤害）就算抢修中。
+        const margin = specialDefense(room)?.perimeterTiles ? PERIMETER_NUKE_MARGIN : 0;
         for (let id of map) {
             let w = Game.getObjectById(id);
             if (!w || !w.pos) continue;
             let dmg = nukeDamageOn(w, nukes);
-            if (dmg && w.hits < dmg) return true;
+            if (needsNukeCover(w, dmg, margin)) return true;
         }
         return false;
     },
@@ -744,9 +798,12 @@ let pro = {
         let target = wall ? pro.repairTargetForWall(room, wall) : pro.wallHitsTarget(room);
         let special = specialDefense(room);
         if (special) {
-            // 用户 2026-12-04：有 nuke（任意一发在途）⇒ worker 默认 3 只，
-            // 直到不存在 nuke 才回普通公式。
-            if (roomNukes(room).length) return 3;
+            const nukes = roomNukes(room);
+            // Only urgent blast cover and perimeter work can justify
+            // replacing multiple repair workers in W31N51.
+            if (wall?.pos && special.perimeterTiles && !isPerimeterCover(special, wall)
+                && !needsNukeCover(wall, nukeDamageOn(wall, nukes), PERIMETER_NUKE_MARGIN)) return 1;
+            if (nukes.length) return 3;
             if (!wall || !target) return 1;
             // 警戒期间 spawn 要同时补 carrier（塔/hive 补给）和修墙工：修墙
             // 编制降到 2 只，其余 spawn 窗口留给 carrier（用户 2026-12-03：
@@ -774,20 +831,20 @@ let pro = {
      * 否则就是 E41S23 那种「出生时修得起、干到一半闸关了 ⇒ 原地站桩」的挂机循环。
      */
     /**
-     * 该墙的修复目标：`对应 RCL 的墙目标 + 本墙吃到的核弹总伤害`（用户
-     * 2026-12-04：「减去 nuke.damage 之后仍 > 对应 RCL 需要的 ram，都要修」）。
-     * 例：W31 RCL7 目标 29M；中心吃 2 发（20M）⇒ 目标 49M，环 1 发（10M）⇒ 39M。
+     * 常规维护目标加本墙受到的核弹总伤害，保持爆炸后的基础耐久。
+     * W31N51 另按墙的位置加外墙目标差，并受结构实际 hitsMax 限制。
      */
     repairTargetForWall(room, wall) {
         let base = pro.wallHitsTarget(room);
-        let nukes = roomNukes(room);
-        if (!nukes.length) return base;
-        return base + nukeDamageOn(wall, nukes);
+        let damage = nukeDamageOn(wall, roomNukes(room));
+        const cfg = specialDefense(room);
+        return cfg?.perimeterTiles ? perimeterRepairTarget(cfg, wall, base, damage) : base + damage;
     },
     /** needRepairWallMap 里第一面「低于自身修复目标」的墙（map 头可能已达标）。 */
     firstWallNeedingRepair(room, margin) {
         let map = pro.needRepairWallMap[room.name];
         if (!map || !map.length) return;
+        if (specialDefense(room)?.perimeterTiles) return selectPerimeterRepair(room, map, undefined, margin);
         let ratio = margin || 1;
         for (let i = 0; i < map.length; i++) {
             let w = Game.getObjectById(map[i]);
@@ -885,9 +942,29 @@ let pro = {
         if (creep && creep.memory && task && task.id) creep.memory.repairWallTarget = task.id;
         return true;
     },
+    retargetPerimeterRepair(creep, task, wall) {
+        const room = creep.room;
+        if (!wall || !specialDefense(room)?.perimeterTiles || task.roomName !== room.name
+            || (wall.structureType !== STRUCTURE_RAMPART && wall.structureType !== STRUCTURE_WALL)) return wall;
+        // Retarget a loaded worker without waiting for it to spend a full
+        // carry on safe interior cover after an urgent/outer job appears.
+        const next = selectPerimeterRepair(room, pro.needRepairWallMap[room.name], task.id);
+        if (next && next.id !== task.id) {
+            Object.assign(task, {id: next.id, x: next.pos.x, y: next.pos.y});
+            delete creep.memory.repairWallStand;
+            return next;
+        }
+        return wall.hits < pro.repairTargetForWall(room, wall) ? wall : null;
+    },
     generatorRepairTask(room, creep) {
         let map = pro.needRepairWallMap[room.name];
         if (!map || !map.length) return [];
+        if (specialDefense(room)?.perimeterTiles) {
+            const wall = selectPerimeterRepair(room, map, creep?.memory?.repairWallTarget);
+            if (!wall) return [];
+            if (creep?.memory) creep.memory.repairWallTarget = wall.id;
+            return [UtilsTask.task(wall, "repairWall", "registerUsed")];
+        }
         // 用户 2026-12-04：候选 = `hits < 对应 RCL 目标 + nuke.damage`（每墙
         // 各自算），排序由 `hits - nuke.damage`（全部在途核弹伤害求和）升序
         // 决定——核弹墙扣完伤害仍不足 RCL 需求的，负有效值自然排最前。

@@ -549,10 +549,12 @@ let pro={
         for(let resType in room._boost_requires){
             for(let v of (boostLabMap[resType]||[])){
                 let lab = Game.getObjectById(v)
+                if (!lab) continue;
                 let currentResType = lab.store.getLabReactionResType()
                 if(currentResType&&currentResType!=resType) { // 清理垃圾
-                    tasks.unshift(UtilsTask.task(room.storage, "fillRes", undefined,{resType: resType,fromStorage:false}))
-                    tasks.push(UtilsTask.task(lab, "carryRes", "registerCarryBoostRes", {resType: currentResType}))
+                    tasks.unshift(UtilsTask.task(room.storage, "fillRes", undefined,
+                        {resType: currentResType, fromStorage:false, labLogistics:true}));
+                    tasks.push(UtilsTask.task(lab, "carryRes", "registerCarryBoostRes", {resType:currentResType}));
                 }
             }
         }
@@ -560,14 +562,18 @@ let pro={
         for(let resType in room._boost_requires){
             for(let v of (boostLabMap[resType]||[])){
                 let lab = Game.getObjectById(v)
+                if (!lab) continue;
+                let from = (room.storage.store[resType]||0)>=(room.terminal&&room.terminal.store[resType]||0)?room.storage:room.terminal;
+                const available = from?.store[resType] || 0;
+                if (!available) continue;
                 let fillAbleCnt = 3000 - lab.store.getUsedCapacity(resType)
                 if(fillAbleCnt){
-                    let carryCnt = Math.min(fillAbleCnt,room._boost_requires[resType])
+                    let carryCnt = Math.min(fillAbleCnt, room._boost_requires[resType], available);
                     room._boost_requires[resType]-=carryCnt;
                     if(room._boost_requires[resType] == 0 )delete room._boost_requires[resType]
-                    tasks.unshift(UtilsTask.task(lab, "fillRes", "registerCarryBoostRes", {resType: resType,resCount:carryCnt,fromStorage:false}))
-                    let from = (room.storage.store[resType]||0)>=(room.terminal&&room.terminal.store[resType]||0)?room.storage:room.terminal
-                    tasks.push(UtilsTask.task(from, "carryRes", "registerCarryBoostRes", {resType: resType,resCount:carryCnt}))
+                    tasks.unshift(UtilsTask.task(lab, "fillRes", "registerCarryBoostRes",
+                        {resType, resCount:carryCnt, fromStorage:false}));
+                    tasks.push(UtilsTask.task(from, "carryRes", "registerCarryBoostRes", {resType, resCount:carryCnt}));
                 }
             }
         }
@@ -655,7 +661,7 @@ let pro={
         if(room.carryLabs)return [];
         let obj =  room.memory[pro.stationName];
         if(!obj||!obj.centerLabs||!obj.centerLabs.length)return[];
-        let fillTask = [UtilsTask.task(room.storage,"fillAllTask",undefined)]
+        let fillTask = [UtilsTask.task(room.storage, "fillAllTask", undefined, {labLogistics:true})]
 
         let container = pro.getUnboostContainer(room)
         if(container&&!room.used[container.id]&&container.store.getResTypeList().length){ // 如果 container 里面有东西先清理掉

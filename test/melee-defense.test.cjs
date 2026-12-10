@@ -73,7 +73,7 @@ function defaultRamps(config, roomName) {
 }
 
 function hostile(id, x, y, parts = {}, roomName = HOME) {
-    return {id, pos: pos(x, y, roomName), hits: 1000,
+    return {id, pos: pos(x, y, roomName), hits: 1000, spawning: false,
         getActiveBodyparts(type) { return parts[type] || 0; }};
 }
 
@@ -85,7 +85,7 @@ function fullBoostedBody(tough = 3) {
     ];
 }
 
-function harness({shard = "shard2", time = 1000} = {}) {
+function harness({shard = "shard2", time = 1000, boostAvailable = true} = {}) {
     const spawnCalls = [], boostChecks = [];
     let nextName = 0;
     const ctx = {
@@ -98,6 +98,7 @@ function harness({shard = "shard2", time = 1000} = {}) {
         BODYPART_COST: {tough: 10, attack: 80, move: 50},
         LEFT: 7, RIGHT: 3, TOP: 1, TOP_RIGHT: 2, BOTTOM_RIGHT: 4, BOTTOM: 5, BOTTOM_LEFT: 6, TOP_LEFT: 8,
         EVENT_ATTACK: "attack",
+        EVENT_ATTACK_TYPE_DISMANTLE: "dismantle",
         ATTACK_POWER: 30,
         TERRAIN_MASK_WALL: 1, TERRAIN_MASK_SWAMP: 2,
         LOOK_STRUCTURES: "structures", LOOK_CREEPS: "creeps", LOOK_POWER_CREEPS: "powerCreeps",
@@ -106,7 +107,7 @@ function harness({shard = "shard2", time = 1000} = {}) {
         RoomPosition: function (x, y, roomName) { Object.assign(this, pos(x, y, roomName)); },
         StationDefense: {nukeEvacActive(room) { return room.nuke === true; }},
         StationLab: {
-            boostAble(room, recipe) { boostChecks.push({room, recipe: {...recipe}}); return true; },
+            boostAble(room, recipe) { boostChecks.push({room, recipe: {...recipe}}); return boostAvailable; },
             generatorBoostResTask(recipe) { return [{taskName: "boostCreepBodyPart", data: {...recipe}}]; },
         },
         StationHive: {
@@ -220,16 +221,33 @@ function makeSentry(ctx, room, sector, x, y, {body = fullBoostedBody(), spawning
         "an unowned room cannot activate a player defense plan");
 }
 
-// Preparation creates one named-sector sentry with the standard T3 body. Named
-// sector IDs, not numeric slots or a fixed shard, are carried in the task.
+// Safe mode suppresses dispatch even when it contains witnessed combat threats.
 {
-    const late = load({safeMode: 501});
-    late.ctx.MeleeDefense.exec(late.room);
-    assert.equal(late.spawnCalls.length, 0, "do not start before the preparation lead");
-
-    const {ctx, room, spawnCalls, boostChecks} = load({safeMode: 500});
+    const worker = hostile("safe-mode-dismantler", 36, 31, {work: 1});
+    const {ctx, room, spawnCalls} = load({safeMode: 1, hostiles: [worker], events: [
+        {event: "attack", objectId: worker.id, data: {attackType: "dismantle", damage: 500}},
+    ]});
     ctx.MeleeDefense.exec(room);
-    assert.equal(spawnCalls.length, 2, "the exact safe-mode lead boundary is eligible");
+    assert.equal(spawnCalls.length, 0, "safe mode blocks dispatch even after a qualifying hostile action");
+    assert.equal(room.memory.meleeDefense.roster, undefined, "safe mode does not queue sentries");
+}
+
+{
+    const {ctx, room, spawnCalls} = load({nuke: true,
+        hostiles: [hostile("nuke-raider", 36, 31, {attack: 1})]});
+    ctx.MeleeDefense.exec(room);
+    assert.equal(spawnCalls.length, 0, "nuke evacuation blocks dispatch despite a current hostile");
+    assert.equal(room.memory.meleeDefense.roster, undefined, "nuke evacuation does not queue sentries");
+}
+
+// Dispatch creates one named-sector sentry per current threatened sector, with
+// the standard T3 body. Named IDs, not numeric slots, are carried in tasks.
+{
+    const {ctx, room, spawnCalls, boostChecks} = load({
+        hostiles: [hostile("gate-raider", 36, 31, {attack: 1})],
+    });
+    ctx.MeleeDefense.exec(room);
+    assert.equal(spawnCalls.length, 2, "one hostile in range of both cover sectors dispatches both sentries");
     assert.deepEqual(spawnCalls.map(call => call.tasks[0].sector), ["north", "west"]);
     assert.deepEqual(spawnCalls.map(call => call.tasks[0].roomName), [HOME, HOME]);
     for (const call of spawnCalls) {
@@ -244,22 +262,32 @@ function makeSentry(ctx, room, sector, x, y, {body = fullBoostedBody(), spawning
             "boost data maps XGHO2→3 tough, XUH2O→37 attack and XZHO2→10 move parts");
     }
     assert.deepEqual(boostChecks.map(x => x.recipe), [BOOST_RECIPE, BOOST_RECIPE]);
+    assert.deepEqual(Array.from(room._boost_need, need => ({...need})), [BOOST_RECIPE, BOOST_RECIPE],
+        "accepted spawns register both T3 requests immediately for this tick's Lab pass");
     ctx.MeleeDefense.exec(room);
     assert.equal(spawnCalls.length, 2, "queued sector records suppress duplicate requests");
     assert.deepEqual(Object.keys(room.memory.meleeDefense.roster).sort(), ["north", "west"]);
 }
 
+{
+    const {ctx, room} = load({hostiles: [hostile("armed", 36, 29, {ranged_attack: 1})]});
+    ctx.StationHive.trySpawn = () => null;
+    ctx.MeleeDefense.exec(room);
+    assert.equal(room._boost_need, undefined, "a rejected spawn does not reserve compounds or Lab slots");
+}
+
 // A second room on shard3 uses the same generic implementation and its own
 // configuration, rather than inheriting the old W31/shard2 gate.
 {
-    const {ctx, room, spawnCalls} = load({shard: "shard3", roomName: "E12S7", safeMode: 500});
+    const {ctx, room, spawnCalls} = load({shard: "shard3", roomName: "E12S7",
+        hostiles: [hostile("shard3-raider", 36, 31, {attack: 1}, "E12S7")]});
     ctx.MeleeDefense.exec(room);
     assert.deepEqual(spawnCalls.map(call => call.tasks[0].roomName), ["E12S7", "E12S7"]);
     assert.deepEqual(spawnCalls.map(call => call.tasks[0].sector), ["north", "west"]);
 }
 
 {
-    const {ctx, room, spawnCalls} = load({safeMode: 5});
+    const {ctx, room, spawnCalls} = load({hostiles: [hostile("energy-raider", 36, 31, {ranged_attack: 1})]});
     room.currentEnergyAvailable = 3489;
     ctx.MeleeDefense.exec(room);
     assert.equal(spawnCalls.length, 0);
@@ -279,49 +307,99 @@ function makeSentry(ctx, room, sector, x, y, {body = fullBoostedBody(), spawning
     assert.equal(ctx.MeleeDefense.damageOn(room, target), 4200);
 }
 
-// Pressure is tracked independently by named sector, from nearby combat parts
-// or a positive attack event on owned covered ramparts.
+// Dispatch is based on a visible hostile's active capability and current cover
+// geometry, not saved pressure or an event without its current hostile.
 {
-    const row = defaultRamps(makeConfig(), HOME);
-    const eventTarget = row.find(r => r.pos.x === 38 && r.pos.y === 31);
-    const {ctx, room, spawnCalls} = load({ramparts: row,
-        hostiles: [hostile("west-melee", 34, 31, {attack: 1})],
-        events: [{event: "attack", data: {targetId: eventTarget.id, damage: 5000}}]});
+    const {ctx, room, spawnCalls} = load({hostiles: [
+        hostile("west-melee-a", 34, 31, {attack: 1}),
+        hostile("west-melee-b", 33, 31, {attack: 1}),
+    ]});
     ctx.MeleeDefense.exec(room);
-    assert.deepEqual(spawnCalls.map(call => call.tasks[0].sector), ["north", "west"]);
-    assert.equal(room.memory.meleeDefense.pressure.north, ctx.Game.time,
-        "a positive rampart event selects its owning sector");
-    assert.equal(room.memory.meleeDefense.pressure.west, ctx.Game.time,
-        "a melee threat at the west cover selects only that sector");
+    assert.deepEqual(spawnCalls.map(call => call.tasks[0].sector), ["west"],
+        "only sectors with cover within current attack range are selected");
+    assert.equal(room.memory.meleeDefense.pressure, undefined, "current threats do not create saved pressure state");
 
-    const far = load({hostiles: [hostile("far", 45, 27, {attack: 1})]});
-    far.ctx.MeleeDefense.exec(far.room);
-    assert.equal(far.spawnCalls.length, 0, "safe far hostiles do not wake a sector");
+    const unavailableBoost = load({boostAvailable: false,
+        hostiles: [hostile("boost-check-raider", 36, 31, {attack: 1})]});
+    unavailableBoost.ctx.MeleeDefense.exec(unavailableBoost.room);
+    assert.equal(unavailableBoost.spawnCalls.length, 0, "missing boost stock blocks dispatch");
+    assert.equal(unavailableBoost.room.memory.meleeDefense.blocked, "boost stock or labs");
 
-    const withinTtl = load({time: 2500});
-    withinTtl.room.memory.meleeDefense.pressure = {north: 1000, west: 1000};
-    withinTtl.ctx.MeleeDefense.exec(withinTtl.room);
-    assert.deepEqual(withinTtl.spawnCalls.map(call => call.tasks[0].sector), ["north", "west"],
-        "pressure holds through the exact 1500-tick boundary");
-    const expired = load({time: 2501});
-    expired.room.memory.meleeDefense.pressure = {north: 1000, west: 1000};
-    expired.ctx.MeleeDefense.exec(expired.room);
-    assert.equal(expired.spawnCalls.length, 0, "pressure expires after 1500 ticks");
+    const saved = load();
+    saved.room.memory.meleeDefense.pressure = {north: saved.ctx.Game.time, west: saved.ctx.Game.time};
+    saved.ctx.MeleeDefense.exec(saved.room);
+    assert.equal(saved.spawnCalls.length, 0, "saved pressure alone never dispatches a sentry");
+
+    const eventOnly = load({events: [{event: "attack", data: {
+        attackType: "dismantle", damage: 500,
+    }, objectId: "no-longer-visible"}]});
+    eventOnly.ctx.MeleeDefense.exec(eventOnly.room);
+    assert.equal(eventOnly.spawnCalls.length, 0, "a prior event without its visible hostile is not enough");
+
+    for (const [label, event] of [
+        ["wrong object", {attackType: "dismantle", objectId: "other-creep", damage: 500}],
+        ["wrong attack type", {attackType: "melee", objectId: "worker", damage: 500}],
+        ["nonpositive damage", {attackType: "dismantle", objectId: "worker", damage: 0}],
+    ]) {
+        const worker = hostile("worker", 34, 31, {work: 1});
+        const rejected = load({hostiles: [worker], events: [{event: "attack", objectId: event.objectId, data: {
+            attackType: event.attackType, damage: event.damage,
+        }}]});
+        rejected.ctx.MeleeDefense.exec(rejected.room);
+        assert.equal(rejected.spawnCalls.length, 0, `${label} does not qualify a WORK-only hostile`);
+    }
+
+    const worker = hostile("worker", 34, 31, {work: 1});
+    const dismantle = load({hostiles: [worker], events: [{event: "attack", data: {
+        attackType: "dismantle", damage: 500,
+    }, objectId: worker.id}]});
+    dismantle.ctx.MeleeDefense.exec(dismantle.room);
+    assert.deepEqual(dismantle.spawnCalls.map(call => call.tasks[0].sector), ["west"],
+        "a matching positive dismantle event qualifies its current WORK hostile");
+
+    const workWithoutEvent = load({hostiles: [hostile("worker", 34, 31, {work: 1})]});
+    workWithoutEvent.ctx.MeleeDefense.exec(workWithoutEvent.room);
+    assert.equal(workWithoutEvent.spawnCalls.length, 0, "WORK without a matching dismantle event is not a threat");
+
+    const ranged = load({hostiles: [hostile("ranged-raider", 36, 31, {ranged_attack: 1})]});
+    ranged.ctx.MeleeDefense.exec(ranged.room);
+    assert.deepEqual(ranged.spawnCalls.map(call => call.tasks[0].sector), ["north", "west"],
+        "ranged reach selects every sector with usable cover within range three");
+
+    const tieConfig = makeConfig({sectors: {
+        west: {post: [31, 31], tiles: [[32, 31], [33, 31], [34, 31], [35, 31]]},
+        north: {post: [36, 31], tiles: [[37, 31], [38, 31], [39, 31], [40, 31]]},
+    }});
+    const nearest = load({config: tieConfig, hostiles: [hostile("distant-raider", 35, 33, {attack: 1})]});
+    nearest.ctx.MeleeDefense.exec(nearest.room);
+    assert.deepEqual(nearest.spawnCalls.map(call => call.tasks[0].sector), ["west"],
+        "an out-of-range hostile chooses its nearest usable sector, with ties resolved by config order");
+
+    const spawning = hostile("spawning-worker", 34, 31, {attack: 1});
+    spawning.spawning = true;
+    const ignoredSpawning = load({hostiles: [spawning]});
+    ignoredSpawning.ctx.MeleeDefense.exec(ignoredSpawning.room);
+    assert.equal(ignoredSpawning.spawnCalls.length, 0, "spawning hostiles cannot trigger dispatch");
+
+    const noCombatParts = load({hostiles: [hostile("unarmed", 34, 31)]});
+    noCombatParts.ctx.MeleeDefense.exec(noCombatParts.room);
+    assert.equal(noCombatParts.spawnCalls.length, 0, "hostiles without active combat parts do not trigger dispatch");
 }
 
-// Same sector names in separate rooms have isolated pressure, rosters and
-// damage accounting. A sentry in one room cannot claim melee damage in another.
+// Same sector names in separate rooms have isolated rosters and damage
+// accounting. A sentry in one room cannot claim melee damage in another.
 {
     const {ctx, addRoom, spawnCalls} = harness({shard: "shard3"});
-    const roomA = addRoom({roomName: "W31N51", safeMode: 500});
-    const roomB = addRoom({roomName: "W32N51", safeMode: 500});
+    const roomA = addRoom({roomName: "W31N51", hostiles: [hostile("a-raider", 36, 31, {attack: 1})]});
+    const roomB = addRoom({roomName: "W32N51",
+        hostiles: [hostile("b-raider", 36, 31, {attack: 1}, "W32N51")]});
     ctx.MeleeDefense.exec(roomA);
     ctx.MeleeDefense.exec(roomB);
     assert.equal(spawnCalls.length, 4);
     assert.notEqual(roomA.memory.meleeDefense.roster.north.name,
         roomB.memory.meleeDefense.roster.north.name);
-    assert.equal(roomA.memory.meleeDefense.pressure?.north, undefined);
-    assert.equal(roomB.memory.meleeDefense.pressure?.north, undefined);
+    assert.equal(roomA.memory.meleeDefense.pressure, undefined);
+    assert.equal(roomB.memory.meleeDefense.pressure, undefined);
 
     const sentryA = makeSentry(ctx, roomA, "north", 36, 31);
     makeSentry(ctx, roomB, "north", 36, 31);
@@ -336,11 +414,6 @@ function makeSentry(ctx, room, sector, x, y, {body = fullBoostedBody(), spawning
         "a target in another room receives no cross-room melee credit");
     assert.equal(ctx.MeleeDefense.damageOn(roomB, {pos: pos(36, 32, roomB.name)}), ATTACK_DAMAGE);
     assert.ok(sentryA);
-
-    roomA.memory.meleeDefense.pressure ||= {};
-    roomA.memory.meleeDefense.pressure.north = ctx.Game.time;
-    assert.equal(roomB.memory.meleeDefense.pressure?.north, undefined,
-        "same sector IDs do not share pressure history across rooms");
 }
 
 // Only a ready, boosted sentry standing on its own private cover contributes
@@ -485,7 +558,7 @@ function makeSentry(ctx, room, sector, x, y, {body = fullBoostedBody(), spawning
 {
     const overlaps = makeConfig();
     overlaps.sectors.west.tiles.push([37, 31]);
-    const invalid = load({config: overlaps, safeMode: 500});
+    const invalid = load({config: overlaps});
     assert.equal(invalid.ctx.MeleeDefense.enabled(invalid.room), false);
     invalid.ctx.MeleeDefense.exec(invalid.room);
     assert.equal(invalid.spawnCalls.length, 0, "an overlapping sector layout cannot spawn partial defense");
@@ -493,7 +566,7 @@ function makeSentry(ctx, room, sector, x, y, {body = fullBoostedBody(), spawning
 
     const fallbackOverlap = makeConfig();
     fallbackOverlap.sectors.north.fallback = [32, 31]; // already assigned to west
-    const fallbackInvalid = load({config: fallbackOverlap, safeMode: 500});
+    const fallbackInvalid = load({config: fallbackOverlap});
     assert.equal(fallbackInvalid.ctx.MeleeDefense.enabled(fallbackInvalid.room), false,
         "fallback coordinates participate in the same disjointness check");
     fallbackInvalid.ctx.MeleeDefense.exec(fallbackInvalid.room);
@@ -523,7 +596,7 @@ function makeSentry(ctx, room, sector, x, y, {body = fullBoostedBody(), spawning
     assert.equal(sentry.moveCalls[0].target.y, 32,
         "a broken post regroups behind its own configured fallback");
 
-    const noCover = load({safeMode: 500,
+    const noCover = load({hostiles: [hostile("cover-raider", 36, 31, {attack: 1})],
         ramparts: defaultRamps(makeConfig(), HOME).map(r => ({...r, isPublic: true}))});
     noCover.ctx.MeleeDefense.exec(noCover.room);
     assert.equal(noCover.spawnCalls.length, 0, "a sector without viable private cover cannot spawn a sentry");

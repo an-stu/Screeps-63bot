@@ -334,10 +334,9 @@ assert.ok(prototypeRoom.includes("getStructures"), "combat cost matrices must sh
 assert.ok(prototypeRoom.includes("_cpuHostileCreepCache") && !prototypeRoom.includes("this._hostileCreeps"), "tactical cache keys must not collide with engine Room internals");
 assert.ok(prototypeRoom.includes("Array.isArray(this._cpuHostileCreepCache)"), "Room tactical caches must tolerate the structure-cache prototype Proxy");
 assert.ok(stationDefense.includes("checkSafeMode(room, hostiles)"), "safe-mode detection must reuse the immediate hostile scan");
-// 用户 2026-12-04：W31N51 在 nuke 存在期间 worker 默认 3 只（唯一合法的
-// `return 3;`）；其余路径仍是「缺口大 2 / 平时 1」。
+// W31N51 在核弹窗口只有外墙/核弹抢修可补到 3 只，其余最多 2 只。
 {
-    const sanctioned = stationDefense.replace(/if \(roomNukes\(room\)\.length\) return 3;/g, "")
+    const sanctioned = stationDefense.replace(/if \(nukes\.length\) return 3;/g, "")
         .replace(/if \(cfg && roomNukes\(room\)\.length\) return 3;/g, "");
     assert.ok(stationDefense.includes("getRepairWorkerLimit(room)") && stationDefense.includes("target * 0.6")
         && !sanctioned.includes("return 3;"),
