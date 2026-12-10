@@ -14,19 +14,21 @@ const POST_COORDS = [[36, 31], [31, 31]];
 const ATTACK_DAMAGE = 35 * 30 * 4;
 
 function load({shard = "shard2", roomName = HOME, enabled = true, safeMode = 0, nuke = false,
-    ramparts = [], hostiles = []} = {}) {
+    ramparts = [], hostiles = [], events = [], time = 1000} = {}) {
     const spawnCalls = [];
     const boostChecks = [];
     let nextName = 0;
     const ctx = {
         console: {log() {}},
         Creep: function () {},
-        Game: {time: 1000, shard: {name: shard}, rooms: {}, creeps: {}},
+        Game: {time, shard: {name: shard}, rooms: {}, creeps: {}},
         Memory: {rooms: {}},
         global: null,
-        TOUGH: "tough", ATTACK: "attack", MOVE: "move", WORK: "work",
+        TOUGH: "tough", ATTACK: "attack", RANGED_ATTACK: "ranged_attack", MOVE: "move", WORK: "work",
+        LEFT: 7, RIGHT: 3,
+        EVENT_ATTACK: "attack",
         ATTACK_POWER: 30,
-        LOOK_STRUCTURES: "structures",
+        LOOK_STRUCTURES: "structures", LOOK_CREEPS: "creeps", LOOK_POWER_CREEPS: "powerCreeps",
         STRUCTURE_RAMPART: "rampart",
         OBSTACLE_OBJECT_TYPES: ["spawn", "constructedWall", "extension", "storage"],
         RoomPosition: function (x, y, name) { this.x = x; this.y = y; this.roomName = name; },
@@ -78,12 +80,18 @@ function load({shard = "shard2", roomName = HOME, enabled = true, safeMode = 0, 
         nuke,
         _allCreeps: [],
         _ramparts: ramparts,
+        _otherStructures: [],
         _hostiles: hostiles,
         creeps(role) { return this._allCreeps.filter(c => c.memory.role === role); },
-        getStructures() { return this._ramparts; },
+        getStructures() { return [...this._ramparts, ...this._otherStructures]; },
+        getEventLog() { return events; },
         getHostileCreeps() { return this._hostiles; },
         lookForAt(type, x, y) {
-            return type === "structures" ? this._ramparts.filter(s => s.pos.x === x && s.pos.y === y) : [];
+            if (type === "structures") return [...this._ramparts, ...this._otherStructures]
+                .filter(s => s.pos.x === x && s.pos.y === y);
+            if (type === "creeps") return [...this._allCreeps, ...this._hostiles]
+                .filter(c => c.pos.x === x && c.pos.y === y);
+            return [];
         },
     };
     ctx.Game.rooms[roomName] = room;
@@ -94,8 +102,13 @@ function load({shard = "shard2", roomName = HOME, enabled = true, safeMode = 0, 
 
 function pos(x, y, roomName = HOME) { return {x, y, roomName}; }
 
-function rampart(x, y, hits = 100000) {
-    return {id: `r-${x}-${y}`, structureType: "rampart", my: true, hits, pos: pos(x, y)};
+function rampart(x, y, hits = 100000, {my = true, isPublic = false} = {}) {
+    return {id: `r-${x}-${y}`, structureType: "rampart", my, isPublic, hits, pos: pos(x, y)};
+}
+
+function hostile(id, x, y, parts = {}) {
+    return {id, pos: pos(x, y), hits: 1000,
+        getActiveBodyparts(type) { return parts[type] || 0; }};
 }
 
 function fullBoostedBody() {
@@ -116,10 +129,12 @@ function makeSentry(ctx, room, slot, x, y, {body = fullBoostedBody(), spawning =
         body,
         memory: {role: ROLE, tasks: [{taskName: TASK, slot}]},
         moveCalls: [],
+        directionCalls: [],
         attackCalls: [],
         getActiveBodyparts(type) { return type === "attack" ? 35 : 0; },
         originMoveTo(target, options) { this.moveCalls.push({target, options}); return 0; },
         moveTo(target, options) { this.moveCalls.push({target, options}); return 0; },
+        move(direction) { this.directionCalls.push(direction); return 0; },
         attack(target) { this.attackCalls.push(target); return 0; },
         popTask() { this.popped = true; return this; },
         addTask(task) { this.addedTask = task; return this; },
@@ -148,9 +163,10 @@ function makeSentry(ctx, room, slot, x, y, {body = fullBoostedBody(), spawning =
     assert.equal(spawnCalls.length, 2, "the exact safe-mode lead boundary is eligible");
 }
 
-// Spawn exactly one slot per post, with a 50-part body and the T3 mineral map.
+// During preparation, spawn exactly one sentry per sector, with a 50-part body
+// and the T3 mineral map.
 {
-    const {ctx, room, spawnCalls, boostChecks} = load();
+    const {ctx, room, spawnCalls, boostChecks} = load({safeMode: 500});
     ctx.W31LocalDefense.exec();
     assert.equal(spawnCalls.length, 2, "one sentry is created for each fixed post");
     assert.deepEqual(spawnCalls.map(call => call.tasks[0].slot), [0, 1]);
@@ -173,8 +189,60 @@ function makeSentry(ctx, room, slot, x, y, {body = fullBoostedBody(), spawning =
     assert.equal(Object.keys(room.memory.w31LocalDefense.roster).length, 2);
 }
 
-// The fixed posts are the only targets, and movement stays within a single room
-// with an explicit safe-zone cost fence (including on a route cached pre-breach).
+// Outside the safe-mode preparation window, spawn only the sector with recent
+// pressure. Adjacent WORK/ATTACK contacts use melee range, ranged contacts use
+// range 3, and attack events are attributed to the rampart's owning sector.
+{
+    const row = Array.from({length: 15}, (_, i) => rampart(31 + i, 31));
+    const eastAttack = hostile("east-attacker", 37, 31, {attack: 1});
+    const eastOnly = load({ramparts: row, hostiles: [eastAttack]});
+    eastOnly.ctx.W31LocalDefense.exec();
+    assert.deepEqual(eastOnly.spawnCalls.map(call => call.tasks[0].slot), [0],
+        "slot 0 alone spawns when only x>=34 cover is threatened");
+    assert.equal(eastOnly.room.memory.w31LocalDefense.pressure[0], eastOnly.ctx.Game.time);
+    assert.equal(eastOnly.room.memory.w31LocalDefense.pressure[1], undefined,
+        "safe slot 1 receives no pressure credit from the east attack");
+    eastOnly.ctx.W31LocalDefense.exec();
+    assert.equal(eastOnly.spawnCalls.length, 1, "same-tick roster prevents duplicate pressure spawns");
+
+    const both = load({ramparts: row, hostiles: [
+        hostile("east-worker", 38, 30, {work: 1}),
+        hostile("west-melee", 32, 30, {attack: 1}),
+    ]});
+    both.ctx.W31LocalDefense.exec();
+    assert.deepEqual(both.spawnCalls.map(call => call.tasks[0].slot), [0, 1],
+        "each threatened sector independently receives one sentry");
+
+    const ranged = load({ramparts: row, hostiles: [hostile("ranged-at-range-3", 40, 34, {ranged_attack: 1})]});
+    ranged.ctx.W31LocalDefense.exec();
+    assert.deepEqual(ranged.spawnCalls.map(call => call.tasks[0].slot), [0],
+        "a ranged attacker three tiles from east-sector cover is pressure");
+
+    const eventTarget = row.find(r => r.pos.x === 40);
+    const eventOnly = load({ramparts: row, events: [
+        {event: "attack", data: {targetId: eventTarget.id, damage: 5000}},
+    ]});
+    eventOnly.ctx.W31LocalDefense.exec();
+    assert.deepEqual(eventOnly.spawnCalls.map(call => call.tasks[0].slot), [0],
+        "a positive damage event on one sector's rampart selects only that slot");
+
+    const safeFar = load({ramparts: row, hostiles: [hostile("far", 45, 27, {attack: 1})]});
+    safeFar.ctx.W31LocalDefense.exec();
+    assert.equal(safeFar.spawnCalls.length, 0, "safe far hostiles outside attack reach do not wake either sector");
+
+    const withinWindow = load({ramparts: row, time: 2500});
+    withinWindow.room.memory.w31LocalDefense.pressure = {0: 1000, 1: 1000};
+    withinWindow.ctx.W31LocalDefense.exec();
+    assert.deepEqual(withinWindow.spawnCalls.map(call => call.tasks[0].slot), [0, 1],
+        "pressure holds its sector through the exact 1500-tick boundary");
+    const expired = load({ramparts: row, time: 2501});
+    expired.room.memory.w31LocalDefense.pressure = {0: 1000, 1: 1000};
+    expired.ctx.W31LocalDefense.exec();
+    assert.equal(expired.spawnCalls.length, 0, "pressure expires after 1500 ticks");
+}
+
+// Off-row arrivals still converge on their fixed base ramparts through a single
+// room with an explicit safe-zone cost fence (including a route cached pre-breach).
 {
     const ramps = POST_COORDS.map(([x, y]) => rampart(x, y));
     const {ctx, room} = load({ramparts: ramps});
@@ -238,17 +306,119 @@ function makeSentry(ctx, room, slot, x, y, {body = fullBoostedBody(), spawning =
         "a stale/out-of-range tower focus cannot pull the sentry away from local defense");
 }
 
-// A ready sentry holds position and does not chase a hostile beyond melee range.
+// Patrol only connected, owned, private, healthy cover in each assigned lane.
+// Offensive contacts trigger exactly one horizontal step; native moveTo must
+// never be used to chase them or route around a gap in the covered row.
 {
-    const ramps = POST_COORDS.map(([x, y]) => rampart(x, y));
-    const hostile = {id: "far", pos: pos(40, 31), hits: 1000,
-        getActiveBodyparts: () => 1};
-    const {ctx, room} = load({ramparts: ramps, hostiles: [hostile]});
-    const sentry = makeSentry(ctx, room, 0, 36, 31);
+    const ramps = Array.from({length: 12}, (_, i) => rampart(34 + i, 31));
+    const hostileParts = ["work", "attack", "ranged_attack"];
+    for (const part of hostileParts) {
+        const threat = hostile(`contact-${part}`, 39, 31, {[part]: 1});
+        const {ctx, room} = load({ramparts: ramps, hostiles: [threat]});
+        const sentry = makeSentry(ctx, room, 0, 36, 31);
+        ctx.W31LocalDefense.hold(sentry, sentry.lastTask());
+        assert.deepEqual(sentry.directionCalls, [ctx.RIGHT], `${part} contact advances one tile east`);
+        assert.equal(sentry.moveCalls.length, 0, `${part} contact cannot use native moveTo`);
+        assert.equal(sentry.attackCalls.length, 0, "do not attack before melee contact exists");
+
+        // Movement is an intent: the creep remains at x=36 until the next tick.
+        // A future x=38 contact must not be credited to damageOn yet.
+        assert.equal(ctx.W31LocalDefense.damageOn(room, threat), 0,
+            "damageOn uses the actual tile, never the pending movement destination");
+        sentry.pos = pos(37, 31);
+        sentry.directionCalls.length = 0;
+        ctx.W31LocalDefense.hold(sentry, sentry.lastTask());
+        assert.deepEqual(sentry.directionCalls, [ctx.RIGHT], "approach continues by only one tile next tick");
+        assert.equal(sentry.attackCalls.length, 0);
+
+        sentry.pos = pos(38, 31);
+        sentry.directionCalls.length = 0;
+        ctx.W31LocalDefense.hold(sentry, sentry.lastTask());
+        assert.equal(sentry.directionCalls.length, 0, "at current melee contact, stop moving");
+        assert.deepEqual(sentry.attackCalls, [threat], "attack the current melee contact");
+        assert.equal(ctx.W31LocalDefense.damageOn(room, threat), ATTACK_DAMAGE,
+            "damageOn begins only after the actual tile is adjacent");
+        assert.equal(sentry.moveCalls.length, 0, "no leg of an offensive approach uses moveTo");
+    }
+
+    // WORK threats outrank otherwise equally reachable ATTACK / RANGED contacts.
+    const worker = hostile("worker", 41, 31, {work: 1});
+    const ranged = hostile("ranged", 35, 31, {ranged_attack: 1});
+    const {ctx, room} = load({ramparts: ramps, hostiles: [ranged, worker]});
+    const sentry = makeSentry(ctx, room, 0, 38, 31);
     ctx.W31LocalDefense.hold(sentry, sentry.lastTask());
-    assert.equal(sentry.moveCalls.length, 0, "holding at a post must not become a pursuit move");
-    assert.equal(sentry.attackCalls.length, 0, "hostiles outside range 1 are not chased/attacked");
-    assert.equal(sentry.memory.dontPullMe, true);
+    assert.deepEqual(sentry.directionCalls, [ctx.RIGHT], "WORK contact wins the equal-distance lane choice");
+    assert.equal(sentry.moveCalls.length, 0);
+}
+
+// With no hostiles, each sentry returns to its fixed base tile along its own
+// covered row, one direct step per tick (slot 0 east lane; slot 1 west lane).
+{
+    const ramps = [
+        ...Array.from({length: 8}, (_, i) => rampart(34 + i, 31)),
+        rampart(31, 31), rampart(32, 31), rampart(33, 31),
+    ];
+    const {ctx, room} = load({ramparts: ramps});
+    const sentry0 = makeSentry(ctx, room, 0, 40, 31);
+    const sentry1 = makeSentry(ctx, room, 1, 33, 31);
+    ctx.W31LocalDefense.hold(sentry0, sentry0.lastTask());
+    ctx.W31LocalDefense.hold(sentry1, sentry1.lastTask());
+    assert.deepEqual(sentry0.directionCalls, [ctx.LEFT], "slot 0 takes one westward step toward post x=36");
+    assert.deepEqual(sentry1.directionCalls, [ctx.LEFT], "slot 1 takes one westward step toward post x=31");
+    assert.equal(sentry0.moveCalls.length + sentry1.moveCalls.length, 0,
+        "unthreatened return stays on the covered row without moveTo");
+}
+
+// Negative control for the old v0.78.605 post-only behavior: an attractive
+// hostile beyond any forbidden tile must not provoke even a moveTo back to the
+// fixed post. Each fixture makes the next tile missing, weak, public, foreign,
+// occupied, or beyond the safe-zone/lane boundary.
+{
+    const blockers = [
+        ["missing rampart", ramps => ramps],
+        ["low-HP rampart", ramps => [...ramps, rampart(41, 31, 99999)]],
+        ["public rampart", ramps => [...ramps, rampart(41, 31, 100000, {isPublic: true})]],
+        ["foreign rampart", ramps => [...ramps, rampart(41, 31, 100000, {my: false})]],
+    ];
+    for (const [label, addBlocker] of blockers) {
+        const rails = [
+            ...Array.from({length: 7}, (_, i) => rampart(34 + i, 31)), // x=34..40
+            rampart(42, 31),
+        ];
+        const bait = hostile(`beyond-${label}`, 42, 31, {attack: 1});
+        const {ctx, room} = load({ramparts: addBlocker(rails), hostiles: [bait]});
+        const sentry = makeSentry(ctx, room, 0, 40, 31);
+        ctx.W31LocalDefense.hold(sentry, sentry.lastTask());
+        assert.equal(sentry.directionCalls.length, 0, `${label}: cannot cross the forbidden tile`);
+        assert.equal(sentry.moveCalls.length, 0, `${label}: cannot fall back to native pathing`);
+        assert.equal(sentry.attackCalls.length, 0, `${label}: target beyond the barrier is not in contact`);
+    }
+
+    const rails = [...Array.from({length: 7}, (_, i) => rampart(34 + i, 31)), rampart(42, 31)];
+    const bait = hostile("beyond-occupied", 42, 31, {attack: 1});
+    const {ctx, room} = load({ramparts: [...rails, rampart(41, 31)], hostiles: [bait]});
+    room._allCreeps.push({name: "blocker", pos: pos(41, 31), memory: {role: "worker"}});
+    const sentry = makeSentry(ctx, room, 0, 40, 31);
+    ctx.W31LocalDefense.hold(sentry, sentry.lastTask());
+    assert.equal(sentry.directionCalls.length, 0, "occupied tile blocks this tick's row reachability");
+    assert.equal(sentry.moveCalls.length, 0, "must not use moveTo to route around an occupied rampart");
+    assert.equal(sentry.attackCalls.length, 0);
+
+    const slot1Ramps = [rampart(31, 31), rampart(32, 31), rampart(33, 31), rampart(34, 31), rampart(35, 31)];
+    const outsideLane = hostile("slot1-outside-lane", 35, 31, {ranged_attack: 1});
+    const west = load({ramparts: slot1Ramps, hostiles: [outsideLane]});
+    const sentry1 = makeSentry(west.ctx, west.room, 1, 33, 31);
+    west.ctx.W31LocalDefense.hold(sentry1, sentry1.lastTask());
+    assert.equal(sentry1.directionCalls.length, 0, "slot 1 never walks east across x=33");
+    assert.equal(sentry1.moveCalls.length, 0, "slot 1 cannot route outside its assigned lane");
+
+    const capRamps = [rampart(44, 31), rampart(45, 31), rampart(46, 31)];
+    const outsideSafeZone = hostile("outside-safe-zone", 47, 31, {attack: 1});
+    const edge = load({ramparts: capRamps, hostiles: [outsideSafeZone]});
+    const sentry0 = makeSentry(edge.ctx, edge.room, 0, 45, 31);
+    edge.ctx.W31LocalDefense.hold(sentry0, sentry0.lastTask());
+    assert.equal(sentry0.directionCalls.length, 0, "slot 0 respects the safe-zone cap at x=45");
+    assert.equal(sentry0.moveCalls.length, 0, "outside-zone cover cannot become a detour target");
 }
 
 // If a post is breached (rampart below the walkable HP floor), remain behind the
