@@ -33,6 +33,12 @@ const MELEE_PROBE_RESERVE=400;
 const MELEE_FOLLOW_RESERVE=100;
 const meleeDefenseVolley = {};
 
+function towerHealAt(tower, patient) {
+    const d=tower.pos.getRangeTo?.(patient)??Math.max(Math.abs(tower.pos.x-patient.pos.x),Math.abs(tower.pos.y-patient.pos.y));
+    // Heal falloff: 400 through range 5, 100 from range 20 onward.
+    return 400-20*Math.min(15,Math.max(0,d-5));
+}
+
 function damageAfterTough(creep, raw) {
     let effective=0;
     for(const p of creep.body||[]){
@@ -156,8 +162,24 @@ let pro={
             // 房里真的站着受伤的爬时才做这两次带 filter 的全房 find，和平房
             // 依旧一次都不扫（省 CPU 的初衷不变），而且对伤害来源完全免疫。
             let injuredMark = Game._injuredRoomTick && Game._injuredRoomTick[room.name];
+            const squadAid=hostiles.length&&!room.controller?.safeMode
+                ? global.CrossShardGarrison?.towerAssist?.(room) : undefined;
+            let healDuty;
+            if(squadAid?.patient&&squadAid.deficit>0){
+                healDuty=new Set();
+                const patient=squadAid.patient;
+                let remaining=squadAid.deficit;
+                const towers=room.tower.filter(towerReady)
+                    .map(tower=>({tower,heal:towerHealAt(tower,patient)})).sort((a,b)=>b.heal-a.heal);
+                for(const {tower,heal} of towers){
+                    if(remaining<=0)break;
+                    if(!(heal>0))continue;
+                    healDuty.add(tower);
+                    remaining-=heal;
+                }
+            }
             const urgentMeleeCombatHeal = strictMeleeTowerWindow && hostiles.length
-                && injuredMark === Game.time;
+                && injuredMark === Game.time && !squadAid;
             if((!hostiles.length
                 && (injuredMark == Game.time
                     || (pro.lastHostileTimeMap[room.name]||0) + PEACEFUL_HEAL_WINDOW > Game.time))
@@ -373,6 +395,10 @@ let pro={
 
             room.tower.filter(e=>!e._used).forEach(tower => {
 
+                if(healDuty?.has(tower)){
+                    tower.heal(squadAid.patient);
+                    return;
+                }
                 if(injured){
                     if (!strictMeleeTowerWindow || towerReady(tower)) tower.heal(injured)
                     pro.lastUpdateMap[room.name]=1

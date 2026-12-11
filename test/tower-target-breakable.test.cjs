@@ -83,6 +83,7 @@ function runTower(o) {
     for (let i = 0; i < (o.towers || 1); i++) {
         towers.push({
             id: "t" + i,
+            pos: {x: 25 + i, y: 25},
             _used: i === o.usedTower,
             ...(o.towerEnergy === undefined ? {} : {store: {energy: Array.isArray(o.towerEnergy) ? o.towerEnergy[i] : o.towerEnergy}}),
             heal: c => { healed.push(c.id); },
@@ -146,8 +147,18 @@ function runTower(o) {
             ...api,
         };
     }
-    if (o.garrisonFocus) ctx.CrossShardGarrison = {towerFocus: () => o.garrisonFocus,
-        towerFocusIsBreakable: () => o.combinedBreakable === true};
+    if (o.garrisonFocus || Object.hasOwn(o, "towerAssist")) {
+        ctx.CrossShardGarrison = {
+            towerFocus: () => o.garrisonFocus,
+            towerFocusIsBreakable: () => o.combinedBreakable === true,
+        };
+        if (Object.hasOwn(o, "towerAssist")) {
+            ctx.CrossShardGarrison.towerAssist = queriedRoom => {
+                assert.equal(queriedRoom, room, "towerAssist receives the room being defended");
+                return o.towerAssist;
+            };
+        }
+    }
     vm.runInNewContext(`
 Array.prototype.head = function () { return this.length ? this[0] : undefined; };
 Array.prototype.minBy = function (fn) {
@@ -513,6 +524,36 @@ Array.prototype.minBy = function (fn) {
     assert.deepEqual(Array.from(frames[0]), ["stickyA", "stickyA"], "首帧按「威胁相同选残血」打 A");
     assert.deepEqual(Array.from(frames[1]), ["stickyA", "stickyA"], "B 变得更残也必须继续集火 A（能破防）");
     assert.deepEqual(Array.from(frames[2]), ["stickyA", "stickyA"], "持续集火，不重新排序");
+}
+
+// W31N51 shard2: CrossShardGarrison.towerAssist distinguishes an active
+// combat squad from ordinary garrison healing. Active squads reserve only the
+// tower healing needed for their projected deficit; remaining ready towers
+// join the same breakable towerFocus.
+{
+    const target = hostile({id:"shared-breakable-focus", hits:5000, attack:1, x:20, y:20});
+    const patient = {id:"garrison-patient", hits:4500, hitsMax:5000,
+        memory:{garrisonRoom:"W31N51"}, pos:{x:26,y:25}};
+    const base = {roomName:"W31N51", shard:"shard2", towers:3, towerDamage:600,
+        towerEnergy:600, hostiles:[target], patients:[patient], garrisonFocus:target,
+        combinedBreakable:true};
+
+    const noSquad = runTower({...base, towerAssist:undefined});
+    assert.deepEqual(Array.from(noSquad), [], "undefined towerAssist preserves the legacy heal path");
+    assert.deepEqual(noSquad.healed, Array(3).fill(patient.id),
+        "without an active combat squad, all ready towers retain legacy garrison healing");
+
+    const selfSustaining = runTower({...base, towerAssist:{}});
+    assert.deepEqual(selfSustaining.healed, [], "a self-sustaining squad does not reserve tower healing");
+    assert.deepEqual(Array.from(selfSustaining), Array(3).fill(target.id),
+        "all ready towers attack the shared breakable focus when squad deficit is zero");
+
+    const deficit = runTower({...base, towers:4, towerEnergy:[600,600,600,9],
+        towerAssist:{patient, deficit:100}});
+    assert.deepEqual(deficit.healed, [patient.id],
+        "a 100-point squad deficit reserves one ready tower heal, not the full battery");
+    assert.deepEqual(Array.from(deficit), Array(2).fill(target.id),
+        "the other ready towers attack the same shared breakable focus");
 }
 
 console.log("tower target breakable checks passed");

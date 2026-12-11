@@ -1464,4 +1464,71 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
         "no ranged-attack intent is issued when this creep used rangedHeal");
 }
 
+// The 78698335 ingress was four entrants in a line. Neither a partial
+// landing nor a four-creep column should be sent to the inner post alone.
+{
+    const ctx=load({shard:"shard2"});
+    cfg(ctx,{anchor:{x:41,y:35}});
+    const enemy=hostile(ctx,"shooting-at-ingress",36,21);
+    const room=combatRoom(ctx,{hostiles:[enemy]});
+    const members=[[38,19],[40,18],[39,18],[41,19]].map((p,i)=>combatCreep(ctx,room,"ingress"+i,i,p));
+    installCombatCrew(ctx,room,members.slice(0,3));
+    const partial=ctx.CrossShardGarrison.combatFrame(room);
+    assert.equal(partial.entryRally,true,"do not route the first three independently onto the front line");
+    delete room._garrisonCombatFrame;
+    delete ctx.Game._crossGarrisonUnits;
+    installCombatCrew(ctx,room,members);
+    const frame=ctx.CrossShardGarrison.combatFrame(room);
+    assert.equal(frame.formed,false);
+    assert.equal(frame.entryRally,true);
+    assert.ok(frame.posts.length===4&&frame.posts.every(p=>p.y<28),"rally nearby before entering");
+    assert.equal(frame.focus,enemy,"an enemy within range can be shot regardless of entry position");
+    ctx.CrossShardGarrison.defend(members[0],members[0].task);
+    assert.ok(members[0].actions.some(a=>a[0]==="rangedAttack"));
+}
+
+// Two walkable north ramparts cover the ranged slots of a legal square;
+// the anchor several tiles deeper must not pull it away from that option.
+{
+    const ctx=load({shard:"shard2"});
+    cfg(ctx,{anchor:{x:41,y:35}});
+    const enemy=hostile(ctx,"at-the-wall",37,30);
+    const room=combatRoom(ctx,{hostiles:[enemy]});
+    const ramps=[35,36,37].map(x=>({structureType:"rampart",my:true,hits:1_234_000,
+        pos:{x,y:31,roomName:room.name}}));
+    const coveredRoomFind=room.find;
+    room.find=function(type){return type===ctx.FIND_STRUCTURES?ramps:coveredRoomFind.call(this,type);};
+    const members=[[37,33],[37,34],[38,33],[38,34]].map((p,i)=>{
+        const c=combatCreep(ctx,room,"covered"+i,i,p);
+        c.body.push({type:ctx.MOVE,hits:100});
+        return c;
+    });
+    installCombatCrew(ctx,room,members);
+    ctx.WarCache={getMoveAbleCostMatrix(){return {clone(){return this;},set(){}};}};
+    const moves=[];
+    ctx.WarTeamCore={action:{team4checkSquarePos:()=>true,
+        moveByDirection:args=>{moves.push(args._direction);return true;}}};
+    const frame=ctx.CrossShardGarrison.combatFrame(room);
+    assert.equal(frame.formed,true);
+    assert.ok([frame.posts[0],frame.posts[2]].every(p=>p.y===31&&p.x>=35&&p.x<=37));
+    assert.equal(frame.transfer?.post.y,31,"shared repositioning targets rampart cover");
+    for(const c of members)ctx.CrossShardGarrison.defend(c,c.task);
+    assert.equal(moves.length,1,"cover advance issues only one shared square step");
+    assert.ok(members.every(c=>!c.actions.some(a=>a[0]==="moveTo")));
+}
+
+// Wounds alone do not trigger tower support when assigned squad healing
+// more than covers the incoming shot.
+{
+    const ctx=load({shard:"shard2"});
+    cfg(ctx,{anchor:{x:41,y:35}});
+    const enemy=hostile(ctx,"weak-volley",42,33);
+    const room=combatRoom(ctx,{hostiles:[enemy]});
+    const members=[[41,35],[41,36],[42,35],[42,36]].map(([x,y],i)=>
+        combatCreep(ctx,room,"heal"+i,i,[x,y],{heal:i===1||i===3,hits:i===0?400:1000}));
+    installCombatCrew(ctx,room,members);
+    assert.equal(ctx.CrossShardGarrison.towerAssist(room)?.patient,undefined);
+    assert.ok(ctx.CrossShardGarrison.towerAssist(room),"squad takes responsibility for its own healing");
+}
+
 console.log("cross-shard garrison checks passed");
