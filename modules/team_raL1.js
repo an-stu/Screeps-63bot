@@ -1579,19 +1579,22 @@ const garrisonPro = {
         if(!wave)return;
         const combat=wave.combat ||= garrisonKeeperCombat(room,wave.crew);
         garrisonIssueCombat(creep,combat);
-        if(!wave.full||wave.slots[task.slot]!==creep)return;
-        const p=wave.goal;
+        const hostiles=garrisonHostiles(room).filter(c=>!c.spawning);
         const engaged=!garrisonIdleShooter(wave.crew,combat.shots);
         if(engaged)return;
         // A held gate with nothing in range is how the crew idled while the
         // base was dismantled: close in on a hostile instead of standing guard.
-        if(wave.pivot&&garrisonHostiles(room).some(c=>!c.spawning)){
-            garrisonNavigateSquare(wave.crew,wave.pivot,[],task.roomName+":keeper-contact:"+task.wave,
-                undefined,true,garrisonContactGoals);
-            if(room._garrisonSquareTick!==Game.time)
-                garrisonFileToContact(creep,wave.crew,garrisonHostiles(room).filter(c=>!c.spawning));
+        // An unformed wave files in rather than waiting to square up at the post.
+        if(hostiles.length){
+            if(wave.pivot){
+                garrisonNavigateSquare(wave.crew,wave.pivot,[],task.roomName+":keeper-contact:"+task.wave,
+                    undefined,true,garrisonContactGoals);
+                if(room._garrisonSquareTick!==Game.time)garrisonFileToContact(creep,wave.crew,hostiles);
+            }else garrisonFileToContact(creep,wave.crew,hostiles);
             return;
         }
+        if(!wave.full||wave.slots[task.slot]!==creep)return;
+        const p=wave.goal;
         if(garrisonRange(wave.pivot,p)===0)return;
         const closed=garrisonBlocks(room,wave.crew),terrain=Game.map.getRoomTerrain(room.name);
         if(!garrisonSquareLegal(room,p.x,p.y,closed,terrain))return;

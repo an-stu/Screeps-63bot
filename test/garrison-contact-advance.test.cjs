@@ -271,7 +271,7 @@ const defendKeeperSource = extractMethod(source, "defendKeeper(creep,task,room) 
 const idleShooterSource = extractFunction(source, "garrisonIdleShooter");
 const fileContactSource = extractFunction(source, "garrisonFileToContact");
 
-function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true} = {}) {
+function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, pivot} = {}) {
     const calls = [];
     const post = position(46, 18);
     // Slots 0/2 carry the squad's firepower, 1/3 are the healers' side arms.
@@ -285,12 +285,13 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true} = {
         RoomPosition: function (x, y, roomName) { this.x = x; this.y = y; this.roomName = roomName; },
         RANGED_ATTACK: "ranged_attack", ATTACK: "attack", HEAL: "heal", MOVE: "move",
         GARRISON_OFFSETS: [[0, 0], [0, 1], [1, 0], [1, 1]],
-        Game: { map: { getRoomTerrain: () => ({ id: "terrain" }) } },
+        Game: { time: 100, map: { getRoomTerrain: () => ({ id: "terrain" }) } },
         garrisonHostiles: () => hostiles,
         garrisonKeeperCombat: () => ({ heal: new Map(), shots: new Map(targets.map(t => [t.who, t.target])) }),
         garrisonIssueCombat: () => calls.push(["combat"]),
         garrisonContactGoals: () => [{ pos: position(34, 35), range: 3 }],
         garrisonNavigateSquare: (...args) => { calls.push(["navigate", args[3], args[6] === ctx.garrisonContactGoals]); return true; },
+        garrisonFileToContact: () => { calls.push(["file"]); return true; },
         garrisonBlocks: () => new Set(),
         garrisonSquareLegal: () => true,
         garrisonRange: (a, b) => {
@@ -306,7 +307,8 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true} = {
     `, ctx, { filename: "team_raL1.defend-keeper.vm.js" });
     const creep = crew[0];
     const wave = {
-        crew, slots: crew, full: true, pivot: pivotAtPost ? post : position(40, 30),
+        crew, slots: crew, full: true,
+        pivot: pivot !== undefined ? pivot : (pivotAtPost ? post : position(40, 30)),
         goal: post, combat: null,
     };
     return {
@@ -349,6 +351,13 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true} = {
     const h = makeKeeperHarness({hostiles: []});
     const calls = h.run();
     assert.ok(!calls.some(c => c[0] === "navigate"), "a cleared room returns the crew to the gate post");
+}
+
+{
+    const h = makeKeeperHarness({hostiles: [{name: "ravager", pos: position(34, 35)}], pivot: null});
+    const calls = h.run();
+    assert.ok(calls.some(c => c[0] === "file"),
+        "an unformed wave with nothing in range files in instead of squaring up at the gate");
 }
 
 // ── ⑥ A square that cannot move files toward the same contact target ────────
