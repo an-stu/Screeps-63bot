@@ -83,13 +83,14 @@ function armedHostiles(room) {
     if (typeof FIND_HOSTILE_CREEPS == "undefined") return null;
     let hostiles = room.find(FIND_HOSTILE_CREEPS);
     if (!Array.isArray(hostiles)) return null;
+    let threatParts = [ATTACK, RANGED_ATTACK];
     return hostiles.filter(creep => {
         if (!creep) return false;
         if (typeof creep.getActiveBodyparts == "function") {
-            return creep.getActiveBodyparts(ATTACK) > 0 || creep.getActiveBodyparts(RANGED_ATTACK) > 0;
+            return threatParts.some(part => creep.getActiveBodyparts(part) > 0);
         }
         return Array.isArray(creep.body) && creep.body.some(part => part && part.hits !== 0
-            && (part.type == ATTACK || part.type == RANGED_ATTACK));
+            && threatParts.includes(part.type));
     });
 }
 
@@ -100,6 +101,7 @@ function copyOptionsInto(cfg, options) {
     }
     if (options.spawnRoom !== undefined && validRoomName(options.spawnRoom)) cfg.spawnRoom = options.spawnRoom;
     if (options.builders !== undefined) cfg.builders = normalizeBuilderCount(options.builders, cfg.builders);
+    if (options.requireKeeperPost !== undefined) cfg.requireKeeperPost = options.requireKeeperPost === true;
 
     // The first valid route is copied into Memory once. Workers receive a
     // separate copy, so moveCrossShardByPath's mutable index cannot change the
@@ -141,6 +143,7 @@ let pro = {
             originShard:legacy.originShard,
             spawnRoom:legacy.spawnRoom,
             builders:legacy.builders,
+            requireKeeperPost:legacy.requireKeeperPost,
             path:legacy.path,
         });
         if (!cfg) return;
@@ -220,13 +223,23 @@ let pro = {
         }
         let spawns = room.find(FIND_MY_SPAWNS);
         let level = room.controller.level || 0;
-        // RCL<3 持续援建（用户政策）：spawn 建成也不转入本地自产，继续派跨 shard
-        // 建筑爬援建剩余工地，直到 RCL3 才 COMPLETE。低级房 spawn 只产防守爬。
+        // Normally bootstrap ends at RCL3. The explicit keeper-post aid mode
+        // also serves higher-RCL rooms, but only while owned construction sites
+        // remain; empty sites complete the operation as usual.
         if (spawns.length && level >= 3) {
-            pro.recordOperation(cfg, "COMPLETE", {mySpawns:spawns.length, level:level});
-            delete ensureBuildMap()[cfg.roomName];
-            if (Memory.crossShardBuild && (Memory.crossShardBuild.room == cfg.roomName
-                || Memory.crossShardBuild.roomName == cfg.roomName)) delete Memory.crossShardBuild;
+            let sites = room.find(FIND_MY_CONSTRUCTION_SITES);
+            if (cfg.requireKeeperPost !== true || !sites.length) {
+                pro.recordOperation(cfg, "COMPLETE", {mySpawns:spawns.length, level:level});
+                delete ensureBuildMap()[cfg.roomName];
+                if (Memory.crossShardBuild && (Memory.crossShardBuild.room == cfg.roomName
+                    || Memory.crossShardBuild.roomName == cfg.roomName)) delete Memory.crossShardBuild;
+                return;
+            }
+        }
+        if (spawns.length && cfg.requireKeeperPost === true) {
+            // Recovery mode's keeper/hostile check must precede any rebuild
+            // or cleanup; unlike bootstrap this room already has a spawn.
+            pro.dispatchBuilders(cfg);
             return;
         }
 
@@ -288,16 +301,35 @@ let pro = {
 
     /** Keep pending bounded by the configured concurrent-builder target. */
     dispatchBuilders(cfg) {
+        let room = Game.rooms && Game.rooms[cfg.roomName];
+        if (cfg.requireKeeperPost === true) {
+            let keeperStatus = global.CrossShardGarrison?.keeperStatus?.(room);
+            if (keeperStatus?.ready !== true) {
+                pro.recordOperation(cfg, "WAITING_FOR_KEEPER_POST", {
+                    ready:keeperStatus?.ready === true,
+                });
+                return;
+            }
+        }
         // 武装敌对爬在场时暂停派单（见 armedHostiles 的实测记录）。必须放在
         // reconcilePending / 重试**之前**：本 tick 一只都不该发出去。
         // 敌情消失后自动恢复，pending 里的老 request 由既有超时逻辑自然清理。
-        let threat = armedHostiles(Game.rooms && Game.rooms[cfg.roomName]);
+        // WORK-only dismantlers cannot attack a worker; they're a target for
+        // the defenders, not a reason to freeze recovery dispatch.
+        let threat = armedHostiles(room);
         if (threat && threat.length) {
             pro.recordOperation(cfg, "BLOCKED_HOSTILES", {
                 hostiles:threat.length,
                 owners:[...new Set(threat.map(creep => creep.owner && creep.owner.username).filter(Boolean))].slice(0,4),
             });
             return;
+        }
+        if (cfg.requireKeeperPost === true && global.ManagerAutoPlanner?.tryCreateStructs) {
+            let map=room.memory?.structMap;
+            if (map?.[STRUCTURE_TOWER] && Game.time-(cfg.lastTowerSiteCheck??-Infinity)>=50) {
+                cfg.lastTowerSiteCheck=Game.time;
+                ManagerAutoPlanner.tryCreateStructs(room,map,STRUCTURE_TOWER);
+            }
         }
         pro.reconcilePending(cfg);
         // Retry expired requests with the same slotId (source deduplication
@@ -709,8 +741,11 @@ Creep.prototype.buildCrossShardRoom = function () {
     }
     let spawns = room.find(FIND_MY_SPAWNS);
     let level = room.controller ? (room.controller.level || 0) : 0;
-    if (spawns.length && level >= 3) {
-        // RCL3 起才转入本地经济。不 suicide、不丢货，常规 worker 管理器接手。
+    let requireKeeperPost = Memory.crossShardBuilds?.[roomName]?.requireKeeperPost === true;
+    if (spawns.length && level >= 3
+        && !(requireKeeperPost && room.find(FIND_MY_CONSTRUCTION_SITES).length)) {
+        // Standard bootstrap hands off at RCL3. Keeper-post aid remains on
+        // owned construction sites above RCL3, then hands off without losing cargo.
         this.memory.role = "worker";
         delete this.memory.crossShardBuildRoom;
         delete this.memory.crossShardBuildSlotId;
@@ -721,8 +756,8 @@ Creep.prototype.buildCrossShardRoom = function () {
     let sites = room.find(FIND_MY_CONSTRUCTION_SITES);
     let byRange = (left, right) => this.pos.getRangeTo(left) - this.pos.getRangeTo(right);
     let spawnSite = sites.filter(site => site.structureType == STRUCTURE_SPAWN).sort(byRange)[0];
-    // RCL<3 持续援建：spawn 未建时优先 spawn；spawn 已建则援建任意工地
-    // （extensions/roads 等），不再只盯 spawn，也不转入本地自产。
+    // Prefer the spawn site; after a spawn exists, aid any owned site while
+    // bootstrap/keeper-post policy keeps this creep in the building role.
     let buildSite = spawnSite || (spawns.length ? sites.slice().sort(byRange)[0] : undefined);
     let nearDowngrade = room.controller && room.controller.ticksToDowngrade !== undefined
         && room.controller.ticksToDowngrade < DOWNGRADE_PROTECTION_TICKS;

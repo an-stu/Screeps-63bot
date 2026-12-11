@@ -1747,4 +1747,36 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
     assert.ok([...plan.heal.values()].some(h=>h.patient===members[2]),"remaining heals still cover the other incoming volley");
 }
 
+// A foe already in the residential square must not be ignored just because
+// the only sheltered holding post is too far away (or has been destroyed).
+{
+    const ctx=load({shard:"shard2"});
+    cfg(ctx,{anchor:{x:31,y:28}});
+    const intruder=hostile(ctx,"inside-dismantler",40,36);
+    intruder.body[0].type=ctx.WORK;
+    const room=combatRoom(ctx,{hostiles:[intruder]});
+    const members=[[31,28],[31,29],[32,28],[32,29]].map((p,i)=>combatCreep(ctx,room,"clear"+i,i,p));
+    installCombatCrew(ctx,room,members);
+    installReplayPathing(ctx,room,members);
+    const frame=ctx.CrossShardGarrison.combatFrame(room);
+    assert.ok(frame.transfer,"leave the idle initial post to intercept an intruder already inside");
+    assert.ok(frame.posts.every(p=>Math.max(Math.abs(p.x-40),Math.abs(p.y-36))<=3),
+        "prioritize a legal firing square over a stationary shelter outside attack range");
+
+    // Live split: two sheltered members are too far apart to form around both
+    // walls. With a WORK-only intruder, no live volley can punish regrouping.
+    delete room._garrisonCombatFrame;
+    delete room._garrisonOwnedCover;
+    delete ctx.Game._crossGarrisonUnits;
+    const find=room.find.bind(room);
+    room.find=type=>type===ctx.FIND_STRUCTURES?[31,36].map(x=>({structureType:"rampart",my:true,
+        hits:20_000_000,pos:{x,y:31,roomName:room.name}})):find(type);
+    const split=[[31,31],[36,31],[35,30],[36,30]].map((p,i)=>combatCreep(ctx,room,"split-clear"+i,i,p));
+    installCombatCrew(ctx,room,split);
+    installReplayPathing(ctx,room,split);
+    const pursuit=ctx.CrossShardGarrison.combatFrame(room);
+    assert.equal(pursuit.reform,undefined,"distant ramparts must not lock a squad without incoming fire");
+    assert.ok(pursuit.posts.every(p=>Math.max(Math.abs(p.x-40),Math.abs(p.y-36))<=3));
+}
+
 console.log("cross-shard garrison checks passed");

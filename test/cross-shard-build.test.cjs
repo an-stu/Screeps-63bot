@@ -696,7 +696,8 @@ function runExec(sb, time) {
 // 12. execRoom：RCL>=3 + spawn 才 COMPLETE 并删配置。
 {
     const sb = makeWorld({ensureCreatesSite:true});
-    makeRoom(sb, "E51S29", {level:3, spawns:[{id:"spawn1"}], memory:{structMap:{spawn:"encoded"}}, sites:[]});
+    makeRoom(sb, "E51S29", {level:3, spawns:[{id:"spawn1"}], memory:{structMap:{spawn:"encoded"}},
+        sites:[{id:"extension", structureType:STRUCTURE_EXTENSION, pos:new RoomPosition(31, 16, "E51S29")} ]});
     sb.StrategyBuildCrossShard.start("E51S29", {
         originShard:"shard3", spawnRoom:"E49S31", builders:2,
         path:{path:[{shard:"shard3", roomName:"E50S30", x:15, y:5}]},
@@ -924,6 +925,89 @@ function runExec(sb, time) {
     assert.equal(reqs[0].mission.data.targetRoomName, "E51S29");
     assert.equal(reqs[0].mission.data.spawnRoom, "E49S31");
     assert.equal(reqs[0].mission.data.role, "crossShardBuilder");
+}
+
+// 21. Keeper-post aid is opt-in, waits closed for the target-side status, and
+//     rejects direct-attack threats but not WORK-only units. At RCL7 it helps existing sites;
+//     once they are gone, both the config and builder task complete normally.
+{
+    const sb = makeWorld({ensureCreatesSite:true});
+    const site = {id:"extension", structureType:STRUCTURE_EXTENSION,
+        pos:new RoomPosition(31, 16, "W31N51")};
+    const room = makeRoom(sb, "W31N51", {level:7, spawns:[{id:"spawn1"}],
+        memory:{structMap:{spawn:"encoded",tower:"planned"}}, sites:[site]});
+    const plannedRepairs=[];
+    sb.STRUCTURE_TOWER="tower";
+    sb.ManagerAutoPlanner={tryCreateStructs(target,map,type){plannedRepairs.push([target,map,type]);}};
+    const path = {path:[{shard:"shard3", roomName:"W30N50", x:30, y:8}]};
+    const cfg = sb.StrategyBuildCrossShard.start("W31N51", {
+        originShard:"shard3", spawnRoom:"W31N55", builders:1, path, requireKeeperPost:true,
+    });
+    sb.StrategyBuildCrossShard.start("W31N51", {originShard:"shard3", spawnRoom:"W31N55"});
+    assert.equal(cfg.requireKeeperPost, true, "a hot start without the option preserves the opt-in gate");
+
+    let status;
+    sb.CrossShardGarrison = {keeperStatus(target) {
+        assert.equal(target, room, "keeper readiness is checked against the visible target room");
+        return status;
+    }};
+    runExec(sb, 1000);
+    assert.equal(world.missions.length, 0, "missing status fails closed");
+    assert.equal(cfg.pending.length, 0, "waiting for the keeper creates no pending request");
+    assert.equal(sb.Memory.crossShardBuilds.W31N51, cfg,
+        "RCL7 spawn does not complete keeper-gated aid while owned sites remain");
+    assert.equal(world.operations.at(-1).state, "WAITING_FOR_KEEPER_POST");
+
+    status = {ready:true};
+    room.hostiles = [{owner:{username:"fighter"}, body:[{type:"ranged_attack", hits:100}]}];
+    runExec(sb, 1005);
+    assert.equal(world.missions.length, 0, "a live ranged attacker blocks new aid");
+    assert.equal(cfg.pending.length, 0, "a hostile block does not create pending requests");
+    assert.equal(world.operations.at(-1).state, "BLOCKED_HOSTILES");
+    assert.deepEqual(plannedRepairs, [], "don't expose recovery sites before the keeper and enemy gates clear");
+
+    // A WORK-only unit cannot attack workers. It doesn't hold up aid.
+    room.hostiles = [{owner:{username:"dismantler"}, body:[{type:"work", hits:100}]}];
+    runExec(sb, 1010);
+    assert.equal(world.missions.length, 1, "WORK-only dismantlers do not block a ready keeper's builders");
+    assert.deepEqual(plannedRepairs, [[room,room.memory.structMap,"tower"]], "restore tower sites from the existing blueprint");
+    assert.equal(cfg.requireKeeperPost, true);
+
+    const builder = makeBuilder(sb, "W31N51", {name:"gated-builder", energy:100});
+    let built;
+    builder.build = target => { built = target; return OK; };
+    builder.moveTo = () => OK;
+    sb.Game.creeps = {[builder.name]:builder};
+    builder.buildCrossShardRoom();
+    assert.equal(builder.memory.role, "crossShardBuilder", "gated aid stays assigned while owned sites remain");
+    assert.equal(built, site, "the cross-shard builder continues building the existing extension site");
+
+    room.sites = [];
+    builder.buildCrossShardRoom();
+    assert.equal(builder.memory.role, "worker", "builder hands off when the last owned site is gone");
+    runExec(sb, 1015);
+    assert.equal(sb.Memory.crossShardBuilds.W31N51, undefined, "empty high-RCL operation completes");
+    assert.equal(world.operations.at(-1).state, "COMPLETE");
+}
+
+// 22. A hot-recovered bootstrap config retains requireKeeperPost, so an
+//     accidentally lost config cannot silently reopen the W31N51 dispatch.
+{
+    const sb = makeWorld({ensureCreatesSite:true});
+    const room = makeRoom(sb, "W31N51", {level:5, spawns:[],
+        memory:{structMap:{spawn:"encoded"}, crossShardBootstrap:{originShard:"shard3", spawnRoom:"W31N55",
+            builders:1, requireKeeperPost:true,
+            path:{path:[{shard:"shard3", roomName:"W30N50", x:30, y:8}]}}}});
+    let ready = false;
+    sb.CrossShardGarrison = {keeperStatus:() => ({ready})};
+    runExec(sb, 2000);
+    const cfg = sb.Memory.crossShardBuilds.W31N51;
+    assert.equal(cfg.requireKeeperPost, true, "bootstrap recovery restores the opt-in flag");
+    runExec(sb, 2005);
+    assert.equal(world.missions.length, 0, "recovered config still waits for the keeper post");
+    ready = true;
+    runExec(sb, 2010);
+    assert.equal(world.missions.length, 1, "fresh ready status releases the recovered aid config");
 }
 
 console.log("cross-shard build checks passed");

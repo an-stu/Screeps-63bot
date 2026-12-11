@@ -615,6 +615,17 @@ function w31Garrison(cfg) {
     return cfg.roomName === "W31N51" && cfg.targetShard === "shard2";
 }
 
+function garrisonKeeperConfig(cfg) {
+    const p=cfg?.keeper;
+    if(!p||!Number.isInteger(p.x)||!Number.isInteger(p.y)||!Number.isInteger(p.firstWave)
+        ||p.firstWave<=0||p.x<2||p.x>47||p.y<3||p.y>47)return;
+    return p;
+}
+
+function garrisonKeeperWave(keeper,wave) {
+    return !!keeper&&wave>=keeper.firstWave&&wave>(keeper.releasedThrough||0);
+}
+
 function w31Interior(room, p) {
     if (room?.name !== "W31N51" || Game.shard.name !== "shard2") return true;
     const z = GARRISON_W31_ZONE;
@@ -844,13 +855,18 @@ function garrisonW31EntryMuster(room,slots,crew,hostiles) {
     return best?.map(p=>new RoomPosition(p.x,p.y,room.name))||[];
 }
 
-function garrisonW31FiringPosts(room,crew,hostiles,cover) {
-    if(!cover.size)return [];
+function garrisonW31FiringPosts(room,crew,hostiles,cover,pressInside=false,threats=hostiles) {
+    if(!pressInside&&!cover.size)return [];
     const terrain=Game.map.getRoomTerrain(room.name),closed=garrisonBlocks(room,crew);
     const pivot=garrisonPivot(crew);
     const offsets=pivot?crew.map(c=>[c.pos.x-pivot.x,c.pos.y-pivot.y]):GARRISON_OFFSETS.slice(0,4);
     const origins=new Set();
-    for(const cell of cover.keys()){
+    if(pressInside){
+        const z=GARRISON_W31_ZONE;
+        for(let x=z.minX;x<z.maxX;x++)for(let y=z.minY;y<z.maxY;y++){
+            if(hostiles.some(h=>h.pos.x>=x-3&&h.pos.x<=x+4&&h.pos.y>=y-3&&h.pos.y<=y+4))origins.add(x*50+y);
+        }
+    }else for(const cell of cover.keys()){
         if(!garrisonHealthyCover(cover,cell))continue;
         const x=Math.floor(cell/50), y=cell%50;
         for(const [dx,dy] of GARRISON_OFFSETS.slice(0,4))
@@ -867,7 +883,10 @@ function garrisonW31FiringPosts(room,crew,hostiles,cover) {
         if(!shots)continue;
         const sheltered=posts.reduce((sum,p,i)=>sum+(garrisonHealthyCover(cover,p.x*50+p.y)?(i%2===0?2:1):0),0);
         const distance=Math.max(...posts.map((p,i)=>garrisonRange(p,crew[i].pos)));
-        const value=sheltered*500+shots-distance*20;
+        // Inside the base, range on intruders matters more than an idle
+        // shelter. Keep covering tiles where they don't cost firing lanes.
+        if(pressInside&&posts.some((p,i)=>garrisonIncomingOn(crew[i],p,threats,cover)>crew[i].hits*0.35))continue;
+        const value=pressInside?shots*3+sheltered*20-distance*35:sheltered*500+shots-distance*20;
         if(value>score){
             // Keep slot zero as the top-left navigation goal even if the
             // live square is rotated; the cover score uses live offsets.
@@ -1105,11 +1124,37 @@ function garrisonIngressGoals(room,crew,closed,terrain) {
     return goals;
 }
 
-function garrisonNavigateSquare(crew, pivot, goals, key, fallbackGoals) {
+function garrisonKeeperCombat(room,crew) {
+    const enemies=room.controller?.safeMode?[]:garrisonHostiles(room);
+    const cover=garrisonOwnedCover(room), incoming=new Map();
+    const ranged=crew.filter(c=>c.getActiveBodyparts(RANGED_ATTACK)>0);
+    const inRange=new Map(ranged.map(c=>[c.name,enemies.filter(e=>garrisonRange(c,e)<=3)]));
+    for(const c of crew)incoming.set(c.name,garrisonIncomingOn(c,c.pos,enemies,cover));
+    const {heal}=garrisonPlanHealing(crew,incoming,new Set([...inRange].filter(([,a])=>a.length).map(([n])=>n)));
+    const output=ranged.filter(c=>heal.get(c.name)?.direct!==false);
+    const choices=enemies.map(e=>({e,power:output.reduce((n,c)=>n+(inRange.get(c.name).includes(e)
+        ?garrisonPower(c,RANGED_ATTACK,"rangedAttack",10):0),0)})).filter(o=>o.power>0);
+    choices.sort((a,b)=>Number(b.power>=b.e.hits)-Number(a.power>=a.e.hits)
+        ||b.power-a.power||a.e.hits-b.e.hits||String(a.e.name).localeCompare(String(b.e.name)));
+    const shots=new Map(output.map(c=>[c.name,choices.find(o=>inRange.get(c.name).includes(o.e))?.e]));
+    return {heal,shots};
+}
+
+function garrisonIssueCombat(creep,frame) {
+    const heal=frame.heal.get(creep.name);
+    if(heal)creep[heal.direct?"heal":"rangedHeal"](heal.patient);
+    const target=frame.shots.get(creep.name);
+    if(!target)return;
+    const range=garrisonRange(creep,target);
+    if(range<=1)creep.rangedMassAttack();
+    else if(range<=3)creep.rangedAttack(target);
+}
+
+function garrisonNavigateSquare(crew, pivot, goals, key, fallbackGoals, forKeeper=false) {
     if((!goals.length&&!fallbackGoals)||crew.some(c=>c.fatigue))return;
     const {room}=crew[0], goalKey=goals.map(g=>g.pos.x+":"+g.pos.y+":"+g.range).join(";");
     const terrain=Game.map.getRoomTerrain(room.name),closed=garrisonBlocks(room,crew);
-    const inside=room.name==="W31N51"&&Game.shard.name==="shard2"&&crew.every(c=>w31Interior(room,c.pos));
+    const inside=!forKeeper&&room.name==="W31N51"&&Game.shard.name==="shard2"&&crew.every(c=>w31Interior(room,c.pos));
     if(inside)key+=":interior";
     if(fallbackGoals){
         // Each member executes the same frame; failed pathfinding is still
@@ -1316,6 +1361,70 @@ const garrisonPro = {
     spec(creep) {
         return creep.memory?.tasks?.find(t=>t?.taskName==="crossShardGarrison"||t?.taskName==="crossShardGarrisonScout");
     },
+    keeperIntercept(room,keeper) {
+        if(!keeper||!w31Garrison(this.config(room.name))||room.controller?.safeMode)return false;
+        if(room._garrisonKeeperIntercept!==undefined)return room._garrisonKeeperIntercept;
+        const intruder=garrisonHostiles(room).some(c=>w31Interior(room,c.pos)&&garrisonArmed(c));
+        if(!intruder)return room._garrisonKeeperIntercept=false;
+        const base=this.units(room.name).filter(c=>!c.spawning&&c.room.name===room.name
+            &&this.spec(c).taskName==="crossShardGarrison"&&!garrisonKeeperWave(keeper,this.spec(c).wave));
+        // A second quartet keeps the entrance. If this is the only available
+        // quartet, an active breach inside the base takes precedence.
+        return room._garrisonKeeperIntercept=base.length<4;
+    },
+    keeperFrame(room) {
+        if(room._garrisonKeeperFrame)return room._garrisonKeeperFrame;
+        const cfg=this.config(room.name),keeper=garrisonKeeperConfig(cfg);
+        if(!keeper||cfg.active===false||cfg.targetShard!==Game.shard.name||!room.controller?.my)return;
+        const main=new RoomPosition(keeper.x,keeper.y,room.name);
+        const standby=new RoomPosition(keeper.x,keeper.y-2,room.name);
+        const waves=new Map();
+        for(const c of this.units(room.name)){
+            const t=this.spec(c);
+            if(c.spawning||c.room.name!==room.name||t.taskName!=="crossShardGarrison"||!garrisonKeeperWave(keeper,t.wave))continue;
+            if(!waves.has(t.wave))waves.set(t.wave,[]);
+            waves.get(t.wave).push(c);
+        }
+        const groups=[...waves.entries()].sort((a,b)=>a[0]-b[0]).map(([wave,list])=>{
+            const slots=garrisonBestSlots(list,c=>this.spec(c)),crew=slots.filter(Boolean),pivot=garrisonPivot(crew);
+            const full=crew.length===4&&slots.every((c,i)=>garrisonBodyReady(c,i));
+            return {wave,slots,crew,pivot,full};
+        });
+        const on=(group,p)=>group?.full&&garrisonRange(group.pivot,p)===0;
+        let holder=groups.find(g=>g.wave===keeper.holdingWave)||groups.find(g=>on(g,main))||groups.find(g=>g.full);
+        if(holder&&on(holder,main))keeper.holdingWave=holder.wave;
+        const successor=holder&&keeper.holdingWave===holder.wave
+            ?groups.find(g=>g.wave>holder.wave&&on(g,standby)):undefined;
+        if(successor){
+            // Both 2×2 squares cover the same gate. Do not give up the
+            // current watch until four fully boosted replacements occupy it.
+            keeper.releasedThrough=holder.wave;
+            keeper.holdingWave=successor.wave;
+            holder=successor;
+        }
+        const byWave=new Map(groups.filter(g=>garrisonKeeperWave(keeper,g.wave)).map(g=>[g.wave,{
+            ...g,goal:g===holder?main:standby,
+        }]));
+        const ready=!this.keeperIntercept(room,keeper)&&!!holder&&(on(holder,main)||(keeper.holdingWave===holder.wave&&holder.full
+            &&holder.pivot?.x===main.x&&holder.pivot.y>=standby.y&&holder.pivot.y<=main.y));
+        const status={ready,wave:holder?.wave,position:{x:main.x,y:main.y},members:holder?.crew.map(c=>c.name)||[]};
+        return room._garrisonKeeperFrame={byWave,status};
+    },
+    keeperStatus(room) { return this.keeperFrame(room)?.status; },
+    defendKeeper(creep,task,room) {
+        const wave=this.keeperFrame(room)?.byWave.get(task.wave);
+        if(!wave)return;
+        garrisonIssueCombat(creep,wave.combat ||= garrisonKeeperCombat(room,wave.crew));
+        if(!wave.full||wave.slots[task.slot]!==creep)return;
+        const p=wave.goal;
+        if(garrisonRange(wave.pivot,p)===0)return;
+        const closed=garrisonBlocks(room,wave.crew),terrain=Game.map.getRoomTerrain(room.name);
+        if(!garrisonSquareLegal(room,p.x,p.y,closed,terrain))return;
+        if(wave.pivot)return garrisonNavigateSquare(wave.crew,wave.pivot,[{pos:p,range:0}],
+            task.roomName+":keeper:"+task.wave,undefined,true);
+        const [dx,dy]=GARRISON_OFFSETS[task.slot], spot=new RoomPosition(p.x+dx,p.y+dy,room.name);
+        if(garrisonRange(creep,spot)>0)creep.moveTo(spot,{range:0,maxRooms:1,reusePath:5});
+    },
     reportTripwire(room, home) {
         const cfg=this.config(home);
         return cfg && cfg.active!==false && cfg.targetShard===Game.shard.name
@@ -1405,13 +1514,21 @@ const garrisonPro = {
             if(scout)(cfg.tripwireSentAt ||= {})[scoutRoom]=Game.time;
         }
         const hostiles=garrisonHostiles(room), units=this.units(cfg.roomName);
+        const keeper=garrisonKeeperConfig(cfg), keeperStatus=keeper?this.keeperStatus(room):undefined;
         const armedPlayer=hostiles.some(c=>c.owner?.username!=="Invader"
             && c.owner?.username!=="Source Keeper"&&garrisonArmed(c));
-        const open=w31Garrison(cfg) ? !safe&&(armedPlayer||tripwire)
+        const open=keeper?!safe:w31Garrison(cfg) ? !safe&&(armedPlayer||tripwire)
             : safe<=lead&&(hostiles.length>0||tripwire);
         const prepare=open||w31Garrison(cfg)&&!safe&&staging;
         const fighters=units.filter(c=>this.spec(c).taskName==="crossShardGarrison");
-        const members=fighters.map(c=>[this.spec(c).slot,c.name,c.ticksToLive??1500,c.room.name===cfg.roomName,this.spec(c).wave]);
+        const members=fighters.map(c=>{
+            const t=this.spec(c),landed=c.room.name===cfg.roomName;
+            // A keeper wave isn't a deployment until it owns a real firing
+            // square; arrival in a room alone must not start its replacement.
+            const onDuty=landed&&(!garrisonKeeperWave(keeper,t.wave)
+                ||keeperStatus?.ready&&keeperStatus.wave===t.wave);
+            return [t.slot,c.name,c.ticksToLive??1500,!!onDuty,t.wave];
+        });
         const scoutTtl=Math.max(0,...units.filter(c=>this.spec(c).taskName==="crossShardGarrisonScout").map(c=>c.ticksToLive??1500));
         const inRoom=fighters.filter(c=>c.room.name===cfg.roomName);
         cfg.audit={tick:Game.time,safeMode:safe,safeModeAvailable:room.controller.safeModeAvailable,
@@ -1424,6 +1541,7 @@ const garrisonPro = {
             inTransit:fighters.length-inRoom.length,towers:(room.tower||[]).map(t=>t.store[RESOURCE_ENERGY]||0),
             lastHostileTick:hostiles.length?Game.time:(cfg.audit?.lastHostileTick||0),dispatchWindow:lead,
             tripwire,scoutRoom,watchRooms:watch,prepare,open,
+            ...(keeperStatus?{keeper:keeperStatus}:{}),
         };
         if (hostiles.length) cfg.lastAttack=Object.assign({tick:Game.time}, {
             creeps:hostiles.slice(0,8).map(c=>[c.owner?.username,c.name,c.pos.x,c.pos.y,
@@ -1461,7 +1579,9 @@ const garrisonPro = {
         const atTarget=cfg.remote.members.filter(x=>x[3]&&x[4]===cfg.wave);
         const complete=new Set(atTarget.map(x=>x[0])).size>=4;
         if(complete)cfg.waveDeployed=true;
-        if(!cfg.wave||(cfg.waveDeployed&&(!complete||atTarget.some(x=>x[2]<=GARRISON_REPLACE_TTL)))){
+        const keeper=garrisonKeeperConfig(cfg),replacementLead=keeper?900:GARRISON_REPLACE_TTL;
+        const stillComplete=keeper?new Set(cfg.remote.members.filter(x=>x[4]===cfg.wave&&x[2]>0).map(x=>x[0])).size>=4:complete;
+        if(!cfg.wave||(cfg.waveDeployed&&(!stillComplete||atTarget.some(x=>x[2]<=replacementLead)))){
             cfg.wave=Game.time; cfg.waveDeployed=false;cfg.roster={};
         }
         cfg.roster=cfg.roster||{};
@@ -1641,8 +1761,9 @@ const garrisonPro = {
         if(room._garrisonCombatFrame)return room._garrisonCombatFrame;
         const cfg=this.config(room.name);
         if(!cfg||cfg.active===false||cfg.targetShard!==Game.shard.name)return;
+        const keeper=garrisonKeeperConfig(cfg),intercept=this.keeperIntercept(room,keeper);
         const all=this.units(room.name).filter(c=>!c.spawning&&c.room.name===room.name
-            && this.spec(c).taskName==="crossShardGarrison");
+            &&this.spec(c).taskName==="crossShardGarrison"&&(intercept||!garrisonKeeperWave(keeper,this.spec(c).wave)));
         if(!all.length)return;
         const waves=new Map();
         for(const c of all){
@@ -1705,7 +1826,12 @@ const garrisonPro = {
         const pivot=garrisonPivot(crew),formed=!!pivot;
         if(formed)delete garrisonReformRetreat[room.name];
         const underFire=w31&&crew.some(c=>incoming.get(c.name)>0);
-        const reform=cover&&!formed?garrisonProtectedReform(room,slots,armed,cover,innerPosts,ready[0].wave,underFire):undefined;
+        const intruders=w31?armed.filter(e=>w31Interior(room,e.pos)):[];
+        // Sheltered regrouping applies to incoming fire. Otherwise two
+        // separated friendly ramparts must not pin the squad out of range
+        // of intruders already occupying the base.
+        const reform=cover&&!formed&&(!intruders.length||underFire)
+            ?garrisonProtectedReform(room,slots,armed,cover,innerPosts,ready[0].wave,underFire):undefined;
         const danger=armed.length&&crew.some(c=>c.hits<c.hitsMax*0.7||(projected.get(c.name)||0)>c.hits*0.22);
         if(danger&&entryPosts.every(Boolean)&&entryPosts.length===4)garrisonFallBackUntil[room.name]=Game.time+35;
         const fallBack=(garrisonFallBackUntil[room.name]||0)>Game.time;
@@ -1714,7 +1840,7 @@ const garrisonPro = {
         const outside=w31&&crew.every(c=>!w31Interior(room,c.pos));
         const entryRally=!!cover&&armed.length>0&&outside&&!formed;
         const firingPosts=w31&&cover&&armed.length&&crew.length===4&&!entryRally&&!reform
-            ?garrisonW31FiringPosts(room,crew,armed,cover):[];
+            ?garrisonW31FiringPosts(room,crew,intruders.length?intruders:armed,cover,!!intruders.length,armed):[];
         const posts=entryRally?garrisonW31EntryMuster(room,slots,crew,armed):firingPosts.length?firingPosts:
             hasEntry?(fallBack&&fallbackPosts.every(Boolean)&&fallbackPosts.length===4?fallbackPosts:entryPosts):innerPosts;
         // If the approach/retreat is longer than a combat maneuver, route
@@ -1768,6 +1894,10 @@ const garrisonPro = {
             if(!task.landingRoute)creep.moveTo(new RoomPosition(25,25,task.roomName));
             return;
         }
+        const keeper=garrisonKeeperConfig(this.config(task.roomName));
+        if(garrisonKeeperWave(keeper,task.wave)&&!this.keeperIntercept(creep.room,keeper)
+            &&this.keeperFrame(creep.room)?.byWave.has(task.wave))
+            return this.defendKeeper(creep,task,creep.room);
         const f=this.combatFrame(creep.room);
         if(!f)return;
         const i=task.slot,other=f.slots[i],post=f.posts[i];
@@ -1781,17 +1911,7 @@ const garrisonPro = {
             } else if(creep.hits<creep.hitsMax)creep.heal(creep);
             return;
         }
-        const heal=f.heal.get(creep.name);
-        if(heal)creep[heal.direct?"heal":"rangedHeal"](heal.patient);
-        // 相邻 heal 可以和远程攻击同 tick；rangedHeal 会与远程攻击冲突。
-        // 贴脸时用 rangedMassAttack（10/part，和单点相同但命中全部敌人）；
-        // 2~3 格用 rangedAttack 集火 f.focus。塔也通过 towerFocus 打同一只。
-        const target=f.shots.get(creep.name);
-        if(target){
-            const range=garrisonRange(creep,target);
-            if(range<=1)creep.rangedMassAttack();
-            else if(range<=3)creep.rangedAttack(target);
-        }
+        garrisonIssueCombat(creep,f);
         if(f.transfer)garrisonNavigateSquare(f.slots,f.transfer.pivot,
             f.transfer.post?[{pos:f.transfer.post,range:0}]:[],task.roomName+":post-transfer",
             f.transfer.ingress?garrisonIngressGoals:undefined);
