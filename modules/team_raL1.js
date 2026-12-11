@@ -1234,6 +1234,27 @@ function garrisonDoorGoals(room,crew,closed,terrain) {
     return goals;
 }
 
+// Melee that reaches the squad kills it outright: step out of every armed
+// hostile's reach first, keep the ranged volley, and re-engage from distance.
+function garrisonKiteStep(creep,hostiles) {
+    if(creep.fatigue||!global.WarCache||!hostiles.length)return false;
+    const threats=hostiles.filter(garrisonArmed);
+    if(!threats.length)return false;
+    const reach=h=>h.getActiveBodyparts(RANGED_ATTACK)>0?4:2;
+    if(!threats.some(h=>garrisonRange(h,creep)<=reach(h)))return false;
+    const avoid=threats.map(h=>({pos:h.pos,range:reach(h)}));
+    const matrix=WarCache.getMoveAbleCostMatrix(creep.room.name,[creep],1000,undefined,0,true,false,false,5);
+    const result=PathFinder.search(creep.pos,avoid,{flee:true,maxRooms:1,maxOps:4000,
+        roomCallback:name=>name===creep.room.name?matrix:false});
+    if(!result.path.length)return false;
+    const step=result.path[0];
+    const dx=Math.sign(step.x-creep.pos.x),dy=Math.sign(step.y-creep.pos.y);
+    const direction=[[0,0],[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1]]
+        .findIndex(([a,b])=>a===dx&&b===dy);
+    if(direction<=0)return false;
+    return creep.move(direction)===OK;
+}
+
 function garrisonKeeperCombat(room,crew) {
     const enemies=room.controller?.safeMode?[]:garrisonHostiles(room);
     const cover=garrisonOwnedCover(room), incoming=new Map();
@@ -1627,6 +1648,7 @@ const garrisonPro = {
         const combat=wave.combat ||= garrisonKeeperCombat(room,wave.crew);
         garrisonIssueCombat(creep,combat);
         const hostiles=garrisonHostiles(room).filter(c=>!c.spawning);
+        if(garrisonKiteStep(creep,hostiles))return;
         const engaged=!garrisonIdleShooter(wave.crew,combat.shots);
         if(engaged)return;
         // A held gate with nothing in range is how the crew idled while the
@@ -2221,6 +2243,7 @@ const garrisonPro = {
             return;
         }
         garrisonIssueCombat(creep,f);
+        if(garrisonKiteStep(creep,f.armed))return;
         if(f.transfer)garrisonNavigateSquare(f.slots,f.transfer.pivot,
             f.transfer.post?[{pos:f.transfer.post,range:0}]:[],task.roomName+":post-transfer",
             f.transfer.ingress?garrisonIngressGoals:undefined,false,garrisonContactGoals);

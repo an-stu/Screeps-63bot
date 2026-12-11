@@ -272,6 +272,7 @@ const defendKeeperSource = extractMethod(source, "defendKeeper(creep,task,room) 
 const idleShooterSource = extractFunction(source, "garrisonIdleShooter");
 const fileContactSource = extractFunction(source, "garrisonFileToContact");
 const doorGoalsSource = extractFunction(source, "garrisonDoorGoals");
+const kiteSource = extractFunction(source, "garrisonKiteStep");
 
 function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, pivot} = {}) {
     const calls = [];
@@ -294,6 +295,7 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
         garrisonContactGoals: () => [{ pos: position(34, 35), range: 3 }],
         garrisonNavigateSquare: (...args) => { calls.push(["navigate", args[3], args[6] === ctx.garrisonContactGoals]); return true; },
         garrisonFileToContact: () => { calls.push(["file"]); return true; },
+        garrisonKiteStep: () => false,
         garrisonBlocks: () => new Set(),
         garrisonSquareLegal: () => true,
         garrisonRange: (a, b) => {
@@ -429,6 +431,7 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
         garrisonKeeperConfig: () => undefined,
         garrisonKeeperWave: () => false,
         garrisonSoloCombat: () => false,
+        garrisonKiteStep: () => false,
         console: { log() {} },
     };
     ctx.global = ctx;
@@ -472,6 +475,45 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
     const walled = { get: (x, y) => (x === 49 && y === 20 ? 1 : 0) };
     const blocked = ctx.doorGoals({ name: "W31N51" }, crew, new Set(), walled);
     assert.notEqual(blocked[0].pos.y, 20, "a walled edge tile is skipped");
+}
+
+// ── ⑨ Kite away from melee before it reaches the squad ─────────────────────
+{
+    const moves = [];
+    const matrix = { id: "matrix" };
+    const ctx = {
+        global: null, OK: 0, RANGED_ATTACK: "ranged_attack", ATTACK: "attack",
+        WarCache: { getMoveAbleCostMatrix: () => matrix },
+        PathFinder: {
+            search(from, goals, options) {
+                assert.ok(options.flee, "kiting searches with flee");
+                return { path: [{ x: from.x - 1, y: from.y }] };
+            },
+        },
+        garrisonArmed: c => c.armed,
+        garrisonRange: (a, b) => {
+            const p = a && a.pos ? a.pos : a, q = b && b.pos ? b.pos : b;
+            return Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y));
+        },
+    };
+    ctx.global = ctx;
+    vm.runInNewContext(`${kiteSource}\nthis.kite = garrisonKiteStep;`, ctx,
+        { filename: "team_raL1.kite.vm.js" });
+    const creep = {
+        room: { name: "W31N51" }, fatigue: 0,
+        pos: { x: 20, y: 20, roomName: "W31N51", getDirectionTo: () => 7 },
+        move(direction) { moves.push(direction); return 0; },
+    };
+    const melee = { name: "zergling", armed: true, pos: { x: 21, y: 20, roomName: "W31N51" },
+        getActiveBodyparts: type => type === "attack" ? 35 : 0 };
+    const rangedFar = { name: "hydralisk", armed: true, pos: { x: 40, y: 40, roomName: "W31N51" },
+        getActiveBodyparts: type => type === "ranged_attack" ? 17 : 0 };
+
+    assert.equal(ctx.kite(creep, [rangedFar]), false, "a distant ranged hostile does not trigger a retreat");
+    assert.deepEqual(moves, []);
+    assert.equal(ctx.kite(creep, [melee]), true, "a melee hostile in reach triggers a retreat");
+    assert.deepEqual(moves, [7], "the creep steps away from the threat");
+    assert.equal(ctx.kite(creep, []), false, "an empty room never retreats");
 }
 
 console.log("garrison-contact-advance.test.cjs: ok");
