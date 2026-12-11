@@ -286,13 +286,15 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
         pos: Object.assign(position(46 + (i % 2), 18 + Math.floor(i / 2)), {
             findPathTo(target, options) {
                 calls.push(["findPathTo", target.x, target.y, options.maxRooms]);
-                return [position(target.x, target.y)];
+                // Plain coordinates, exactly like the live helper returns.
+                return [{ x: target.x, y: target.y }];
             },
         }),
         body: Array.from({length: i % 2 === 0 ? 21 : 8}, () => ({type: "ranged_attack", hits: 100})),
         getActiveBodyparts: type => crew[i].body.filter(p => p.type === type && p.hits > 0).length,
         moveTo(target, options) { calls.push(["moveTo", target.x, target.y, options.range]); return 0; },
         move(direction) { calls.push(["move", direction]); return 0; },
+        // The live position has no getDirectionTo for plain coordinates.
     }));
     const ctx = {
         RoomPosition: function (x, y, roomName) { this.x = x; this.y = y; this.roomName = roomName; },

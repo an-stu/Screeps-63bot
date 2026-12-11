@@ -1692,7 +1692,12 @@ const garrisonPro = {
                 // edge column was blocked, and the guard bounced between rooms.
                 if(garrisonRange(creep,seat)>0){
                     const next=creep.pos.findPathTo(seat,{range:0,maxRooms:1,maxOps:1500})[0];
-                    if(next)creep.move(creep.pos.getDirectionTo(next));
+                    // findPathTo hands back plain coordinates, which
+                    // getDirectionTo cannot resolve; derive the direction here.
+                    const dx=next?Math.sign(next.x-creep.pos.x):0,dy=next?Math.sign(next.y-creep.pos.y):0;
+                    const direction=[[0,0],[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1]]
+                        .findIndex(([a,b])=>a===dx&&b===dy);
+                    if(direction>0)creep.move(direction);
                     // An unreachable remembered seat would pin the guard for
                     // good; drop it so the next tick picks a reachable one.
                     else if(Memory.rooms[room.name])delete Memory.rooms[room.name].garrisonDoorSeat;
