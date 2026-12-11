@@ -544,6 +544,16 @@ function fullMember(ctx, name, slot = 0) {
     assert.equal(ctx.CrossShardGarrison.canEnterPortal(fullMember(ctx, "armed-clear"), portalTask(), portal), false);
 }
 {
+    // Opting out of the landing gate lets a wave cross on a stale or unsafe
+    // report (user 2026-12-11: nobody camps the landing room).
+    const {ctx, portal} = makePortalContext({
+        landing: {observedAt: Date.now() - 700000, room: "W30N50", clear: false},
+    });
+    ctx.Memory.crossShardGarrisons.W31N51.landingGate = false;
+    assert.equal(ctx.CrossShardGarrison.canEnterPortal(fullMember(ctx, "gate-off"), portalTask(), portal), true,
+        "landingGate:false crosses without a fresh clear report");
+}
+{
     const {ctx, portal} = makePortalContext({
         landing: {observedAt: Date.now(), room: "W31N51", clear: true},
     });

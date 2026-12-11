@@ -1722,8 +1722,12 @@ const garrisonPro = {
             ||!garrisonFresh(cfg.remote,GARRISON_PLAN_MAX_AGE)||!cfg.remote.open) return false;
         const scout=task.garrisonPortal.kind==="scout";
         if(!scout&&(!state||tag.wave!==undefined&&tag.wave!==state.wave))return false;
-        if(!scout&&(!garrisonBodyReady(creep,task.garrisonPortal.slot)||!garrisonFresh(cfg.landing,GARRISON_LANDING_MAX_AGE)
-            ||cfg.landing.room!==route.landingRoom||!cfg.landing.clear))return false;
+        // `landingGate:false` opts a room out of the fresh-landing requirement
+        // (user 2026-12-11: nobody camps the landing room, go out and fight).
+        const skipLanding=cfg.landingGate===false;
+        if(!scout&&(!garrisonBodyReady(creep,task.garrisonPortal.slot)
+            ||(!skipLanding&&(!garrisonFresh(cfg.landing,GARRISON_LANDING_MAX_AGE)
+                ||cfg.landing?.room!==route.landingRoom||!cfg.landing?.clear))))return false;
         if(!scout&&w31Garrison(cfg)){
             const release=state.portalCrew;
             if(!release||release.wave!==state.wave||release.names?.length!==4||!release.names.includes(creep.name))return false;
