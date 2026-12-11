@@ -179,7 +179,10 @@ let spawn_pro = {
         ManagerFlags.getFlagsByPrefix("f4team").forEach(flag=>{
             if(targets.length) flag._targets_select = targets
             // flag.remove();
-            if(flag.room&&flag.room.my&&ManageTeam.checkSquare(flag)&&Game.flags.targetRoom){
+            // 四人队减员到 2~3 只时 checkSquare 永远 false，旗子留在出兵房，
+            // 残队原地待命。两只以上到齐就允许搬旗，残队继续执行目标。
+            let ready = ManageTeam.checkSquare(flag) || (flag._creeps && flag._creeps.length >= 2);
+            if(flag.room&&flag.room.my&&ready&&Game.flags.targetRoom){
                 flag.setPosition(Game.flags.targetRoom.pos)
             }
             ManageTeam.execCalTarget(flag)
