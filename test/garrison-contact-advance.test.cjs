@@ -400,4 +400,40 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true} = {
         "the creep's own tile stays walkable so it can step out");
 }
 
+// ── ⑦ A landed member must clear the entry tile for the rest of its wave ───
+{
+    const defendSource = extractMethod(source, "defend(creep,task) {");
+    const moves = [];
+    const room = { name: "W31N51" };
+    const landed = {
+        name: "landed", room, spawning: false, hits: 5000, hitsMax: 5000,
+        pos: { x: 49, y: 18, roomName: "W31N51", isBorder: () => true },
+        moveTo(target, options) { moves.push([target.x, target.y, options.range]); return 0; },
+    };
+    const outside = { name: "outside", room: { name: "W30N51" }, spawning: false };
+    const ctx = {
+        Game: { shard: { name: "shard2" } },
+        RoomPosition: function (x, y, roomName) { this.x = x; this.y = y; this.roomName = roomName; },
+        garrisonKeeperConfig: () => undefined,
+        garrisonKeeperWave: () => false,
+        garrisonSoloCombat: () => false,
+        console: { log() {} },
+    };
+    ctx.global = ctx;
+    vm.runInNewContext("var pro = {" + defendSource + "};", ctx,
+        { filename: "team_raL1.defend-door.vm.js" });
+    ctx.pro.units = () => [landed, outside];
+    ctx.pro.spec = creep => ({ wave: 84797490, taskName: "crossShardGarrison", slot: 3 });
+    ctx.pro.config = () => ({ anchor: { x: 41, y: 35 } });
+    ctx.pro.combatFrame = () => null;
+    ctx.pro.defend(landed, { roomName: "W31N51", targetShard: "shard2", originShard: "shard3", wave: 84797490, slot: 3 });
+    assert.deepEqual(moves, [[47, 18, 0]],
+        "the landed member steps off the entry tile instead of blocking the door");
+
+    moves.length = 0;
+    ctx.pro.units = () => [landed];
+    ctx.pro.defend(landed, { roomName: "W31N51", targetShard: "shard2", originShard: "shard3", wave: 84797490, slot: 3 });
+    assert.deepEqual(moves, [], "a fully landed wave is not pushed off its tile");
+}
+
 console.log("garrison-contact-advance.test.cjs: ok");

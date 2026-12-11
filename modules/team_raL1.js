@@ -2138,6 +2138,15 @@ const garrisonPro = {
             if(!task.landingRoute)creep.moveTo(new RoomPosition(25,25,task.roomName));
             return;
         }
+        // A member that already landed stands on the entry tile and blocks the
+        // rest of its wave: clear the door while anyone is still outside.
+        if(!(creep.pos.x>0&&creep.pos.y>0&&creep.pos.x<49&&creep.pos.y<49)
+            &&this.units(task.roomName).some(c=>!c.spawning&&c.room.name!==creep.room.name
+                &&this.spec(c).wave===task.wave)){
+            const x=creep.pos.x===49?47:creep.pos.x===0?2:creep.pos.x;
+            const y=creep.pos.y===49?47:creep.pos.y===0?2:creep.pos.y;
+            return creep.moveTo(new RoomPosition(x,y,task.roomName),{range:0,maxRooms:1,reusePath:3});
+        }
         const keeper=garrisonKeeperConfig(this.config(task.roomName));
         if(garrisonKeeperWave(keeper,task.wave,task.cohort)&&!this.keeperIntercept(creep.room,keeper)
             &&this.keeperFrame(creep.room)?.byWave.has(task.wave))
