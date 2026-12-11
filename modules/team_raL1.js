@@ -1305,10 +1305,22 @@ function garrisonNavigateSquare(crew, pivot, goals, key, fallbackGoals, forKeepe
         // A room-wide square route needs far more than the old 2400 ops; the
         // small budget returned `incomplete` and the crew stood still.
         const maxOps=Game.shard.name==="shard2"?12000:2400;
-        const search=targets=>PathFinder.search(pivot,targets,{maxRooms:1,maxOps,
+        const search=(targets,safeContact=false)=>PathFinder.search(pivot,targets,{maxRooms:1,maxOps,
             roomCallback:name=>{
                 if(name!==room.name)return false;
                 const matrix=WarCache.getMoveAbleCostMatrix(name,crew,1000,undefined,0,true,true,false,5);
+                if(safeContact){
+                    // Closing in must not walk the square into a T3 volley:
+                    // every tile an armed hostile can hit is impassable.
+                    for(const h of garrisonHostiles(room).filter(garrisonArmed)){
+                        const range=h.getActiveBodyparts(RANGED_ATTACK)>0?3:1;
+                        for(let x=Math.max(0,h.pos.x-range);x<=Math.min(49,h.pos.x+range);x++)
+                            for(let y=Math.max(0,h.pos.y-range);y<=Math.min(49,h.pos.y+range);y++){
+                                if(crew.some(c=>c.pos.x===x&&c.pos.y===y))continue;
+                                matrix.set(x,y,255);
+                            }
+                    }
+                }
                 return inside?w31InteriorPath(room,matrix,true):matrix;
             }});
         let result=goals.length?search(goals):undefined, stage=0;
@@ -1318,7 +1330,7 @@ function garrisonNavigateSquare(crew, pivot, goals, key, fallbackGoals, forKeepe
         }
         if((!result||result.incomplete)&&contactGoals){
             const contact=contactGoals(room,crew,closed,terrain);
-            if(contact?.length){result=search(contact);stage=2;}
+            if(contact?.length){result=search(contact,true);stage=2;}
         }
         if(!result||result.incomplete)return;
         // Fallback routes are re-planned every tick: which post or hostile is

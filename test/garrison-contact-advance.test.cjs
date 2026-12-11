@@ -96,9 +96,10 @@ function position(x, y, roomName = "W31N51") {
 
 // ── ② Unreachable post falls back to contact, and a larger search budget ────
 function makeHarness({shard = "shard2", searchResults = []} = {}) {
-    const searches = [], moves = [];
-    const closed = new Set(), terrain = { id: "terrain" }, matrix = { id: "matrix" };
-    const room = { name: "W31N51" };
+    const searches = [], moves = [], blocked = [];
+    const closed = new Set(), terrain = { id: "terrain" };
+    const matrix = { id: "matrix", set(x, y, value) { blocked.push([x, y, value]); } };
+    const room = { name: "W31N51", hostiles: [] };
     const crew = [0, 1, 2, 3].map(i => ({
         name: `garrison${i}`,
         room,
@@ -112,7 +113,7 @@ function makeHarness({shard = "shard2", searchResults = []} = {}) {
             shard: { name: shard },
             map: { getRoomTerrain: () => terrain },
         },
-        MOVE: "move",
+        MOVE: "move", RANGED_ATTACK: "ranged_attack", ATTACK: "attack",
         PathFinder: {
             search(from, goals, options) {
                 searches.push({ goals, options });
@@ -125,6 +126,8 @@ function makeHarness({shard = "shard2", searchResults = []} = {}) {
             team4checkSquarePos: ({ _creeps }) => _creeps === crew,
             moveByDirection: ({ _direction }) => { moves.push(_direction); return 0; },
         } },
+        garrisonHostiles: selected => selected.hostiles,
+        garrisonArmed: hostile => hostile.armed,
         garrisonBlocks: () => closed,
         garrisonSquareLegal: () => true,
         garrisonRange: (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)),
@@ -139,7 +142,7 @@ function makeHarness({shard = "shard2", searchResults = []} = {}) {
         ${navigateSource}
         this.navigate = garrisonNavigateSquare;
     `, ctx, { filename: "team_raL1.contact-nav.vm.js" });
-    return { ctx, room, crew, closed, terrain, searches, moves };
+    return { ctx, room, crew, closed, terrain, searches, moves, blocked };
 }
 
 {
@@ -170,6 +173,20 @@ function makeHarness({shard = "shard2", searchResults = []} = {}) {
     const h = makeHarness({shard: "shard3", searchResults: [{ path: [], incomplete: true }]});
     h.ctx.navigate(h.crew, h.crew[0].pos, [{ pos: position(41, 35), range: 0 }], "post-transfer");
     assert.equal(h.searches[0].options.maxOps, 2400, "shard3 keeps the small budget for its 20 CPU");
+}
+
+// ── ②b The contact search must treat enemy fire as impassable ───────────────
+{
+    const next = position(45, 19);
+    const h = makeHarness({searchResults: [{ path: [next], incomplete: false }]});
+    h.room.hostiles = [{ name: "hydralisk", armed: true, pos: { x: 40, y: 30, roomName: "W31N51" },
+        getActiveBodyparts: type => type === "ranged_attack" ? 17 : 0 }];
+    h.ctx.navigate(h.crew, h.crew[0].pos, [], "contact", undefined, false,
+        () => [{ pos: position(41, 32), range: 3 }]);
+    assert.ok(h.blocked.some(([x, y, value]) => value === 255 && x === 40 && y === 30),
+        "a tile inside the hostile's ranged coverage is impassable for the contact route");
+    assert.ok(!h.blocked.some(([x, y]) => x === 46 && y === 18),
+        "the crew's own tile stays walkable so it can step out");
 }
 
 // ── ③ Negative control: without contact goals an unreachable post is a stall ─
