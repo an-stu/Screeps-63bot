@@ -702,6 +702,97 @@ function installCombatCrew(ctx, room, members) {
     ctx.Game.creeps = Object.fromEntries(members.map(c => [c.name, c]));
 }
 
+function installReplayPathing(ctx, room, members, {walls = [], unreachable = false} = {}) {
+    const wallCells = new Set(walls.map(([x, y]) => x + "," + y));
+    const terrain = {get(x, y) { return wallCells.has(x + "," + y) ? ctx.TERRAIN_MASK_WALL : 0; }};
+    ctx.Game.map.getRoomTerrain = () => terrain;
+    const calls = [];
+    const directions = [[0, 0], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
+
+    function makeMatrix() {
+        const values = new Map();
+        return {
+            clone() {
+                const clone = makeMatrix();
+                for (const [key, value] of values) clone.set(...key.split(",").map(Number), value);
+                return clone;
+            },
+            get(x, y) { return values.get(x + "," + y) || 0; },
+            set(x, y, value) { values.set(x + "," + y, value); },
+        };
+    }
+
+    for (const member of members) {
+        member.body.push({type: ctx.MOVE, hits: 100});
+        const old = member.pos;
+        const pos = new ctx.RoomPosition(old.x, old.y, room.name);
+        pos.isEqualTo = other => !!other && pos.x === other.x && pos.y === other.y
+            && pos.roomName === other.roomName;
+        pos.getDirectionTo = (x, y) => {
+            const targetX = typeof x === "object" ? x.x : x;
+            const targetY = typeof x === "object" ? x.y : y;
+            const dx = Math.sign(targetX - pos.x), dy = Math.sign(targetY - pos.y);
+            return directions.findIndex(([a, b]) => a === dx && b === dy);
+        };
+        pos.findPathTo = (target, options = {}) => {
+            calls.push({name: member.name, from: {x: pos.x, y: pos.y}, target: {x: target.x, y: target.y}});
+            if (unreachable) return [];
+            const matrix = makeMatrix();
+            const costs = options.costCallback?.(room.name, matrix) || matrix;
+            const range = options.range ?? 1;
+            const queue = [{x: pos.x, y: pos.y}];
+            const parent = new Map([[pos.x + "," + pos.y, null]]);
+            let goal;
+            for (let index = 0; index < queue.length; index++) {
+                const here = queue[index];
+                if (Math.max(Math.abs(here.x - target.x), Math.abs(here.y - target.y)) <= range) {
+                    goal = here;
+                    break;
+                }
+                for (const [dx, dy] of directions.slice(1)) {
+                    const x = here.x + dx, y = here.y + dy, key = x + "," + y;
+                    if (x < 0 || x > 49 || y < 0 || y > 49 || parent.has(key)
+                        || terrain.get(x, y) === ctx.TERRAIN_MASK_WALL || costs.get(x, y) === 255) continue;
+                    parent.set(key, here.x + "," + here.y);
+                    queue.push({x, y});
+                }
+            }
+            if (!goal) return [];
+            const route = [];
+            let key = goal.x + "," + goal.y;
+            while (parent.get(key) !== null) {
+                const [x, y] = key.split(",").map(Number);
+                route.push(new ctx.RoomPosition(x, y, room.name));
+                key = parent.get(key);
+            }
+            return route.reverse();
+        };
+        member.pos = pos;
+    }
+    return {calls, wallCells};
+}
+
+function makeReplayGarrison(ctx, hostiles, pathOptions = {}) {
+    cfg(ctx, {anchor: {x: 41, y: 35}});
+    const room = combatRoom(ctx, {hostiles});
+    const find = room.find.bind(room);
+    const ramps = [
+        {x: 35, y: 31, hits: 27_769_895},
+        {x: 36, y: 31, hits: 25_211_369},
+        {x: 37, y: 31, hits: 924_897},
+    ].map(({x, y, hits}) => ({structureType: "rampart", my: true, isPublic: false, hits,
+        pos: {x, y, roomName: room.name}}));
+    room.find = type => type === ctx.FIND_STRUCTURES ? ramps : find(type);
+    const positions = [[37, 32], [36, 31], [36, 32], [37, 28]];
+    const hitPoints = [3795, 4858, 3691, 1874];
+    const members = positions.map((pos, slot) => combatCreep(ctx, room, "replay" + slot, slot, pos, {
+        heal: slot % 2 === 1, hits: hitPoints[slot], hitsMax: 5000,
+    }));
+    installCombatCrew(ctx, room, members);
+    const pathing = installReplayPathing(ctx, room, members, pathOptions);
+    return {room, members, ramps, pathing};
+}
+
 // 9. A single cached combat frame gives all members the same in-range focus;
 // both healers concentrate on the most endangered patient, and members do not
 // chase a hostile outside the covered firing area.
@@ -1529,6 +1620,70 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
     installCombatCrew(ctx,room,members);
     assert.equal(ctx.CrossShardGarrison.towerAssist(room)?.patient,undefined);
     assert.ok(ctx.CrossShardGarrison.towerAssist(room),"squad takes responsibility for its own healing");
+}
+
+// W31N51 replay 78698361: the healer on (36,31) was left in cover at
+// the start of the tick, whereas the old fixed slot (37,33) pulled it off.
+{
+    const ctx=load({time:78698361,shard:"shard2"});
+    const enemy=hostile(ctx,"replay-ranged",40,29);
+    const {room,members}=makeReplayGarrison(ctx,[enemy]);
+    const f=ctx.CrossShardGarrison.combatFrame(room);
+    assert.equal(f.reform?.mode,"regroup","the split replay should regroup around its live rampart");
+    assert.equal(f.reform.steps.has(members[1].name),false,"do not leave the healthy (36,31) rampart to reform");
+    assert.ok(f.reform.steps.has(members[3].name),"the separated healer moves toward the covered square instead");
+    members.forEach(c=>ctx.CrossShardGarrison.defend(c,c.task));
+    assert.ok(members[1].actions.every(a=>a[0]!=="move"&&a[0]!=="moveTo"));
+    assert.ok(members[3].actions.some(a=>a[0]==="move"));
+}
+
+// If no safe common route exists, do not order arbitrary single escapes.
+{
+    const ctx=load({time:78698361,shard:"shard2"});
+    const {room,members}=makeReplayGarrison(ctx,[hostile(ctx,"blocking-enemy",40,29)],{unreachable:true});
+    const f=ctx.CrossShardGarrison.combatFrame(room);
+    assert.equal(f.reform?.mode,"hold");
+    for(const c of members)ctx.CrossShardGarrison.defend(c,c.task);
+    assert.ok(members.every(c=>c.actions.every(a=>a[0]!=="move"&&a[0]!=="moveTo")));
+}
+
+// A narrow covered lane has no 2x2 containing the anchor; if every member
+// can safely reach the same rear square, release the retreat together.
+{
+    const ctx=load({time:78698362,shard:"shard2"});
+    cfg(ctx,{anchor:{x:41,y:35}});
+    const room=combatRoom(ctx,{hostiles:[hostile(ctx,"lane-enemy",42,31)]});
+    const find=room.find.bind(room);
+    room.find=type=>type===ctx.FIND_STRUCTURES?[{structureType:"rampart",my:true,
+        hits:25_211_369,pos:{x:36,y:31,roomName:room.name}}]:find(type);
+    const members=[[40,31],[36,31],[45,34],[40,38]].map((p,i)=>combatCreep(ctx,room,"retreat"+i,i,p));
+    installCombatCrew(ctx,room,members);
+    installReplayPathing(ctx,room,members,{walls:[[35,31],[37,31]]});
+    const f=ctx.CrossShardGarrison.combatFrame(room);
+    assert.equal(f.reform?.mode,"retreat");
+    assert.equal(f.reform.steps.size,4,"all four share one safe fallback decision");
+    for(const c of members)ctx.CrossShardGarrison.defend(c,c.task);
+    assert.ok(members.every(c=>c.actions.filter(a=>a[0]==="move").length===1));
+}
+
+// A breakable wall absorbs the front of the volley before TOUGH;
+// the result is not unconditional immunity, or damage to the body first.
+{
+    const ctx=load({time:78698361,shard:"shard2"});
+    const enemy=hostile(ctx,"volley",37,30);
+    for(let i=1;i<10;i++)enemy.body.push({type:ctx.RANGED_ATTACK,hits:100});
+    const {room,members,ramps}=makeReplayGarrison(ctx,[enemy]);
+    const guard=members[1];
+    ctx.replayVolley={guard,room,enemy};
+    const projected=()=>vm.runInContext(
+        "garrisonIncomingOn(replayVolley.guard,replayVolley.guard.pos,[replayVolley.enemy],garrisonOwnedCover(replayVolley.room))",
+        ctx);
+    assert.equal(projected(),0,"healthy own rampart absorbs the whole volley");
+    ramps[1].hits=60;
+    delete room._garrisonOwnedCover;
+    assert.equal(projected(),40,"a wall with 60 hits absorbs that much of the 100-point volley");
+    guard.body.unshift({type:ctx.TOUGH,boost:"XGHO2",hits:100});
+    assert.equal(projected(),12,"TOUGH applies only to the 40 points that might reach the creep");
 }
 
 console.log("cross-shard garrison checks passed");

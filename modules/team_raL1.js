@@ -756,14 +756,29 @@ function garrisonBlocks(room,crew) {
 }
 
 function garrisonOwnedCover(room) {
-    return room._garrisonOwnedCover ??= new Set(room.find(FIND_STRUCTURES)
-        .filter(s=>s.structureType==="rampart"&&s.my&&!s.isPublic&&s.hits>=100000)
-        .map(s=>s.pos.x*50+s.pos.y));
+    return room._garrisonOwnedCover ??= new Map(room.find(FIND_STRUCTURES)
+        .filter(s=>s.structureType==="rampart"&&s.my&&s.hits>0)
+        .map(s=>[s.pos.x*50+s.pos.y,s]));
+}
+
+function garrisonHealthyCover(cover,cell) {
+    const ramp=cover?.get(cell);
+    return !!ramp&&!ramp.isPublic&&ramp.hits>=100000;
+}
+
+function garrisonRawAfterCover(pos, hostiles, cover) {
+    const ramp=cover?.get(pos.x*50+pos.y);
+    const raw=garrisonIncoming(pos,hostiles);
+    if(!ramp||!raw)return raw;
+    // The rampart receives the attack before the creep's TOUGH. Allow for
+    // later hits of the same volley if dismantling consumes the cover first.
+    const dismantle=hostiles.reduce((n,h)=>garrisonRange(h,pos)<=1?n+
+        Math.max(0,garrisonPower(h,WORK,"dismantle",50)-garrisonPower(h,ATTACK,"attack",30)):n,0);
+    return Math.max(0,raw-Math.max(0,ramp.hits-dismantle));
 }
 
 function garrisonIncomingOn(creep, pos, hostiles, cover) {
-    if(cover?.has(pos.x*50+pos.y))return 0;
-    return garrisonDamageAfterTough(creep,garrisonIncoming(pos,hostiles));
+    return garrisonDamageAfterTough(creep,garrisonRawAfterCover(pos,hostiles,cover));
 }
 
 function garrisonSquareLegal(room, x,y,closed,terrain) {
@@ -797,7 +812,8 @@ function garrisonW31FiringPosts(room,crew,hostiles,cover) {
     const pivot=garrisonPivot(crew);
     const offsets=pivot?crew.map(c=>[c.pos.x-pivot.x,c.pos.y-pivot.y]):GARRISON_OFFSETS.slice(0,4);
     const origins=new Set();
-    for(const cell of cover){
+    for(const cell of cover.keys()){
+        if(!garrisonHealthyCover(cover,cell))continue;
         const x=Math.floor(cell/50), y=cell%50;
         for(const [dx,dy] of GARRISON_OFFSETS.slice(0,4))
             if(x-dx>=1&&y-dy>=1)origins.add((x-dx)*50+y-dy);
@@ -811,7 +827,7 @@ function garrisonW31FiringPosts(room,crew,hostiles,cover) {
         const shots=posts.reduce((sum,p,i)=>sum+(hostiles.some(h=>garrisonRange(p,h)<=3)
             ? garrisonPower(crew[i],RANGED_ATTACK,"rangedAttack",10) : 0),0);
         if(!shots)continue;
-        const sheltered=posts.reduce((sum,p,i)=>sum+(cover.has(p.x*50+p.y)?(i%2===0?2:1):0),0);
+        const sheltered=posts.reduce((sum,p,i)=>sum+(garrisonHealthyCover(cover,p.x*50+p.y)?(i%2===0?2:1):0),0);
         const distance=Math.max(...posts.map((p,i)=>garrisonRange(p,crew[i].pos)));
         const value=sheltered*500+shots-distance*20;
         if(value>score){
@@ -822,6 +838,126 @@ function garrisonW31FiringPosts(room,crew,hostiles,cover) {
         }
     }
     return best?.map(p=>new RoomPosition(p.x,p.y,room.name))||[];
+}
+
+const garrisonReformRetreat = Object.create(null);
+const garrisonCell = p => p.x*50+p.y;
+
+function garrisonProtectedReform(room,slots,hostiles,cover,innerPosts,wave) {
+    const crew=slots.filter(Boolean);
+    const held=slots.map(c=>c&&garrisonHealthyCover(cover,garrisonCell(c.pos))?c.pos:null);
+    const first=held.find(Boolean);
+    const previous=garrisonReformRetreat[room.name];
+    const continuing=!!previous&&previous.wave===wave&&previous.until>=Game.time;
+    if(!first&&!continuing)return;
+    const occupied=new Set(crew.map(c=>garrisonCell(c.pos)));
+    const blocked=garrisonBlocks(room,crew),terrain=Game.map.getRoomTerrain(room.name);
+    const cache=slots.map(()=>new Map());
+    const damage=slots.map(()=>new Map());
+    const rawDamage=new Map();
+    const risk=(i,p)=>{
+        const k=garrisonCell(p), values=damage[i];
+        if(!rawDamage.has(k))rawDamage.set(k,garrisonRawAfterCover(p,hostiles,cover));
+        if(!values.has(k))values.set(k,garrisonDamageAfterTough(slots[i],rawDamage.get(k)));
+        return values.get(k);
+    };
+    const path=(i,post)=>{
+        const creep=slots[i], start=creep.pos, k=garrisonCell(post), paths=cache[i];
+        if(paths.has(k))return paths.get(k);
+        const result=()=>{
+            const ceiling=creep.hits*0.85;
+            if(garrisonCell(start)===k)return risk(i,post)<ceiling?[]:undefined;
+            if(creep.getActiveBodyparts(MOVE)<=0||!start.findPathTo||occupied.has(k)
+                ||garrisonRange(start,post)>12)return;
+            const route=start.findPathTo(new RoomPosition(post.x,post.y,room.name),{
+                range:0,maxRooms:1,maxOps:350,ignoreCreeps:false,
+                costCallback:(name,matrix)=>{
+                    if(name!==room.name)return false;
+                    if(w31Interior(room,start))matrix=w31InteriorPath(room,matrix);
+                    // Price danger in the local square around this short
+                    // route; reject the actual route below as a final guard.
+                    for(let x=Math.max(1,Math.min(start.x,post.x)-2);x<=Math.min(48,Math.max(start.x,post.x)+2);x++)
+                        for(let y=Math.max(1,Math.min(start.y,post.y)-2);y<=Math.min(48,Math.max(start.y,post.y)+2);y++){
+                            const p={x,y}, key=garrisonCell(p);
+                            if(key===garrisonCell(start))continue;
+                            const cost=matrix.get(x,y), incoming=risk(i,p);
+                            if(cost===255)continue;
+                            if(blocked.has(key)||occupied.has(key)||incoming>=ceiling)matrix.set(x,y,255);
+                            else if(incoming)matrix.set(x,y,Math.min(254,Math.max(cost,2)+Math.ceil(incoming/25)));
+                        }
+                    return matrix;
+                }
+            })||[];
+            if(!route.length||route.length>12||garrisonCell(route.at(-1))!==k)return;
+            let prior=start,loss=0;
+            for(const p of route) {
+                const cell=garrisonCell(p);
+                if(garrisonRange(prior,p)!==1||blocked.has(cell)||occupied.has(cell)
+                    ||terrain.get(p.x,p.y)===TERRAIN_MASK_WALL
+                    ||w31Interior(room,prior)&&!w31Interior(room,p))return;
+                loss+=risk(i,p);
+                if(loss>=ceiling)return;
+                prior=p;
+            }
+            return route;
+        };
+        const value=result();
+        paths.set(k,value);
+        return value;
+    };
+    const routePlan=(posts,mode)=>{
+        const steps=new Map(),reserved=new Set();
+        if(mode==="retreat"&&crew.some(c=>c.fatigue))return;
+        for(let i=0;i<slots.length;i++){
+            const c=slots[i],post=posts[i];
+            if(!c)continue;
+            if(!post)return;
+            const route=path(i,post), p=route?.[0];
+            if(!route||p&&reserved.has(garrisonCell(p)))return;
+            if(p){reserved.add(garrisonCell(p));if(!c.fatigue)steps.set(c.name,p);}
+        }
+        return {mode,steps};
+    };
+    if(continuing){
+        const plan=routePlan(previous.posts,"retreat");
+        if(plan)return plan;
+        // A new obstacle/enemy can invalidate all steps. Do not continue
+        // the retreat independently or leave a covered member behind.
+        return {mode:"hold",steps:new Map()};
+    }
+
+    const choices=[];
+    for(const [dx,dy] of GARRISON_OFFSETS.slice(0,4)){
+        const x=first.x-dx,y=first.y-dy;
+        if(!garrisonSquareLegal(room,x,y,blocked,terrain))continue;
+        const cells=GARRISON_OFFSETS.slice(0,4).map(([a,b])=>({x:x+a,y:y+b,roomName:room.name}));
+        if(cells.some(p=>!w31Interior(room,p))||held.some(p=>p&&!cells.some(q=>garrisonCell(p)===garrisonCell(q))))continue;
+        const taken=new Set(held.filter(Boolean).map(garrisonCell));
+        const options=Array.from(held);
+        const assign=(i,score)=>{
+            if(i===slots.length){choices.push({posts:options.slice(),score});return;}
+            if(!slots[i]||held[i]){assign(i+1,score);return;}
+            for(const p of cells){
+                const key=garrisonCell(p);
+                if(taken.has(key)||occupied.has(key)&&key!==garrisonCell(slots[i].pos))continue;
+                taken.add(key);options[i]=p;
+                assign(i+1,score+garrisonRange(slots[i].pos,p)*30+risk(i,p));
+                taken.delete(key);
+            }
+        };
+        assign(0,0);
+    }
+    choices.sort((a,b)=>a.score-b.score);
+    for(const {posts} of choices){
+        const plan=routePlan(posts,"regroup");
+        if(plan)return plan;
+    }
+    const retreat=routePlan(innerPosts,"retreat");
+    if(retreat&&retreat.steps.size){
+        garrisonReformRetreat[room.name]={wave,posts:innerPosts,until:Game.time+12};
+        return retreat;
+    }
+    return {mode:"hold",steps:new Map()};
 }
 /**
  * Walk one room forward when the wave is split across a travel route.
@@ -1021,7 +1157,7 @@ function garrisonManeuver(room,crew,posts,hostiles,focus,uncovered,towerRange=8,
         const d=garrisonRange(pos,home), targetDistance=target?garrisonRange(pos,target):0;
         const shots=target?crew.reduce((n,c,i)=>n+(garrisonRange({x:x+c.pos.x-pivot.x,y:y+c.pos.y-pivot.y},target)<=3?firepower[i]:0),0):0;
         const covered=cover&&hostiles.length?crew.filter(c=>
-            cover.has((x+c.pos.x-pivot.x)*50+y+c.pos.y-pivot.y)).length:0;
+            garrisonHealthyCover(cover,(x+c.pos.x-pivot.x)*50+y+c.pos.y-pivot.y)).length:0;
         const metric=(retreat?-damage-deathPressure(after)*1500-d*25
             :target?shots*0.4-targetDistance*28-d*4-damage*0.08:-d*100)+covered*250;
         if(metric>best){best=metric;next=(dx||dy)?new RoomPosition(x,y,room.name):null;}
@@ -1450,7 +1586,7 @@ const garrisonPro = {
         const fallbackPosts=cfg.entryFallback
             ? garrisonPositions(room,{anchor:cfg.entryFallback,towerRange:16},slots.length) : innerPosts;
         const armed=room.controller?.safeMode?[]:garrisonHostiles(room);
-        const cover=w31&&armed.length?garrisonOwnedCover(room):null;
+        const cover=w31||armed.length?garrisonOwnedCover(room):null;
         const incoming=new Map(crew.map(c=>[c.name,garrisonIncomingOn(c,c.pos,armed,cover)]));
         const projected=new Map(crew.map(c=>[c.name,c.hitsMax-c.hits+incoming.get(c.name)]));
         const heal=new Map();
@@ -1492,14 +1628,17 @@ const garrisonPro = {
             }
         }
         const pivot=garrisonPivot(crew),formed=!!pivot;
+        if(formed)delete garrisonReformRetreat[room.name];
+        const reform=cover&&!formed?garrisonProtectedReform(room,slots,armed,cover,innerPosts,ready[0].wave):undefined;
         const danger=armed.length&&crew.some(c=>c.hits<c.hitsMax*0.7||(projected.get(c.name)||0)>c.hits*0.22);
         if(danger&&entryPosts.every(Boolean)&&entryPosts.length===4)garrisonFallBackUntil[room.name]=Game.time+35;
         const fallBack=(garrisonFallBackUntil[room.name]||0)>Game.time;
         const hasEntry=entryPosts.length===4&&entryPosts.every(Boolean)&&
             (room.tower||[]).some(t=>(t.store?.[RESOURCE_ENERGY]||0)>=10);
         const outside=w31&&crew.every(c=>!w31Interior(room,c.pos));
-        const entryRally=!!cover&&outside&&!formed;
-        const firingPosts=cover&&crew.length===4&&!entryRally?garrisonW31FiringPosts(room,crew,armed,cover):[];
+        const entryRally=!!cover&&armed.length>0&&outside&&!formed;
+        const firingPosts=w31&&cover&&armed.length&&crew.length===4&&!entryRally&&!reform
+            ?garrisonW31FiringPosts(room,crew,armed,cover):[];
         const posts=entryRally?garrisonW31EntryMuster(room,slots,crew,armed):firingPosts.length?firingPosts:
             hasEntry?(fallBack&&fallbackPosts.every(Boolean)&&fallbackPosts.length===4?fallbackPosts:entryPosts):innerPosts;
         // If the approach/retreat is longer than a combat maneuver, route
@@ -1523,7 +1662,7 @@ const garrisonPro = {
             const shortfall=loss-c.hitsMax*0.55;
             if(shortfall>deficit){patient=c;deficit=shortfall;}
         }
-        return room._garrisonCombatFrame={slots,posts,focus,focusNet,heal,formed,direction,armed,entryRally,
+        return room._garrisonCombatFrame={slots,posts,focus,focusNet,heal,formed,direction,armed,entryRally,reform,
             towerAid:patient?{patient,deficit}:{},wave:ready[0].wave,transfer:transfer?{pivot,post:posts[0]}:null};
     },
     towerFocus(room) { return this.combatFrame(room)?.focus; },
@@ -1576,7 +1715,10 @@ const garrisonPro = {
         }
         if(f.transfer)garrisonNavigateSquare(f.slots,f.transfer.pivot,[{pos:f.transfer.post,range:0}],task.roomName+":post-transfer");
         else if(f.formed)garrisonMoveSquare(f.slots,f.direction,task.roomName+":combat");
-        else if(post&&garrisonRange(creep,post)>0) {
+        else if(f.reform) {
+            const step=f.reform.steps.get(creep.name);
+            if(step&&!creep.fatigue)creep.move(creep.pos.getDirectionTo(step.x,step.y));
+        } else if(post&&garrisonRange(creep,post)>0) {
             // Moving individually here only reforms a broken square. Combat
             // advance and retreat are issued through WarTeamCore together.
             garrisonStepToPost(creep,post,f.entryRally);
