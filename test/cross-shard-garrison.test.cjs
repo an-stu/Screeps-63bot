@@ -794,7 +794,7 @@ function makeReplayGarrison(ctx, hostiles, pathOptions = {}) {
 }
 
 // 9. A single cached combat frame gives all members the same in-range focus;
-// both healers concentrate on the most endangered patient, and members do not
+// healers re-rank the patients after each heal, and members do not
 // chase a hostile outside the covered firing area.
 {
     const ctx = load({shard: "shard2"});
@@ -817,7 +817,7 @@ function makeReplayGarrison(ctx, hostiles, pathOptions = {}) {
     assert.equal(frame.focus, enemy);
     assert.equal(ctx.CrossShardGarrison.towerFocus(room), enemy, "tower and member focus share the same frame");
     assert.equal(frame.heal.get("g0").patient.name, "g2");
-    assert.equal(frame.heal.get("g1").patient.name, "g2", "all healers focus the most endangered patient");
+    assert.equal(frame.heal.get("g1").patient.name, "g3", "the first heal has already brought g2 above g3");
     assert.equal(frame.heal.get("g0").direct, true);
     assert.equal(frame.heal.get("g1").direct, true);
 
@@ -828,7 +828,7 @@ function makeReplayGarrison(ctx, hostiles, pathOptions = {}) {
     assert.ok(members.flatMap(c => c.actions.filter(a => a[0] === "rangedAttack"))
         .every(a => a[1] === enemy.name), "2~3 range slots concentrate on the one shared focus");
     assert.ok(members[0].actions.some(a => a[0] === "heal" && a[1] === "g2"));
-    assert.ok(members[1].actions.some(a => a[0] === "heal" && a[1] === "g2"));
+    assert.ok(members[1].actions.some(a => a[0] === "heal" && a[1] === "g3"));
 
     const distant = hostile(ctx, "distant", 40, 40, {roomName: "W31N50"});
     const tower = {my: true, pos: {x: 25, y: 25, roomName: "W31N51"}, store: {energy: 1000}};
@@ -1684,6 +1684,43 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
     assert.equal(projected(),40,"a wall with 60 hits absorbs that much of the 100-point volley");
     guard.body.unshift({type:ctx.TOUGH,boost:"XGHO2",hits:100});
     assert.equal(projected(),12,"TOUGH applies only to the 40 points that might reach the creep");
+}
+
+// Replay 78700032: an exposed, split 2R2H must not issue four independent
+// moves to the old interior post while taking the enemy volley.
+{
+    const ctx=load({time:78700032,shard:"shard2"});
+    cfg(ctx,{anchor:{x:41,y:35}});
+    const room=combatRoom(ctx,{hostiles:[hostile(ctx,"hydralisk_5",42,37),hostile(ctx,"hydralisk_6",42,36)]});
+    const positions=[[41,36],[41,37],[43,37],[41,38]], hp=[4082,509,4059,1527];
+    const members=positions.map((p,i)=>combatCreep(ctx,room,"post-breach"+i,i,p,{hits:hp[i],hitsMax:5000}));
+    installCombatCrew(ctx,room,members);
+    installReplayPathing(ctx,room,members,{unreachable:true});
+    const frame=ctx.CrossShardGarrison.combatFrame(room);
+    assert.equal(frame.formed,false);
+    assert.equal(frame.reform?.mode,"hold","exposed split squads must use the shared reassembly/retreat decision");
+    members.forEach(c=>ctx.CrossShardGarrison.defend(c,c.task));
+    assert.ok(members.every(c=>c.actions.every(a=>a[0]!=="move"&&a[0]!=="moveTo")));
+}
+
+// With the replay's positions and HP, use two competing predicted volleys.
+// A reachable rescue must not be ignored just because another ally has a
+// larger projected deficit and was the first patient in the old model.
+{
+    const ctx=load({time:78700032,shard:"shard2"});
+    const room=combatRoom(ctx);
+    const positions=[[41,36],[41,37],[43,37],[41,38]], hp=[4082,509,4059,1527];
+    const members=positions.map((p,i)=>{
+        const c=combatCreep(ctx,room,"medic-priority"+i,i,p,{hits:hp[i],hitsMax:5000});
+        for(let j=0;j<(i%2?21:8);j++)c.body.push({type:ctx.HEAL,boost:"XLHO2",hits:100});
+        return c;
+    });
+    ctx.replayMedics=members;
+    ctx.replayEstimates=new Map(members.map((c,i)=>[c.name,[0,748,4900,952][i]]));
+    const plan=vm.runInContext("garrisonPlanHealing(replayMedics,replayEstimates)",ctx);
+    assert.equal(plan.heal.get(members[1].name).patient,members[1],"the 509 HP healer can save itself");
+    assert.ok(plan.projected.get(members[1].name)<members[1].hitsMax);
+    assert.ok([...plan.heal.values()].some(h=>h.patient===members[2]),"remaining heals still cover the other incoming volley");
 }
 
 console.log("cross-shard garrison checks passed");

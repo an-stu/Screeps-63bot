@@ -781,6 +781,41 @@ function garrisonIncomingOn(creep, pos, hostiles, cover) {
     return garrisonDamageAfterTough(creep,garrisonRawAfterCover(pos,hostiles,cover));
 }
 
+function garrisonPlanHealing(crew,incoming) {
+    const projected=new Map(crew.map(c=>[c.name,c.hitsMax-c.hits+incoming.get(c.name)]));
+    const heal=new Map();
+    const medics=crew.filter(c=>c.getActiveBodyparts(HEAL)>0).sort((a,b)=>
+        garrisonPower(b,HEAL,"heal",12)-garrisonPower(a,HEAL,"heal",12)
+        ||a.getActiveBodyparts(RANGED_ATTACK)-b.getActiveBodyparts(RANGED_ATTACK)
+        ||a.name.localeCompare(b.name));
+    for(const [i,medic] of medics.entries()){
+        let best;
+        for(const c of crew){
+            const distance=garrisonRange(medic,c),loss=projected.get(c.name);
+            if(distance>3||loss<=0)continue;
+            const direct=distance<=1,amount=garrisonPower(medic,HEAL,direct?"heal":"rangedHeal",direct?12:4);
+            const left=c.hitsMax-loss;
+            // Distinguish a rescue from a target beyond the remaining
+            // in-range healing budget. Keep stacking when this can save it.
+            const reserve=left<=0?medics.slice(i+1).reduce((total,other)=>{
+                const d=garrisonRange(other,c);
+                return total+(d<=3?garrisonPower(other,HEAL,d<=1?"heal":"rangedHeal",d<=1?12:4):0);
+            },0):0;
+            const tier=left<=0?(left+amount+reserve>0?3:0):left<c.hitsMax*0.45?2:1;
+            const score=Math.min(amount,loss)-Math.max(0,left)/4;
+            if(!best||tier>best.tier||tier===best.tier&&score>best.score)
+                best={patient:c,direct,amount,tier,score};
+        }
+        if(!best)continue;
+        const {patient,direct,amount}=best;
+        heal.set(medic.name,{patient,direct});
+        // Re-rank after every decision; a topped-up patient no longer claims
+        // another heal when someone else is dying.
+        projected.set(patient.name,projected.get(patient.name)-amount);
+    }
+    return {projected,heal};
+}
+
 function garrisonSquareLegal(room, x,y,closed,terrain) {
     return x>=1&&y>=1&&x<48&&y<48&&GARRISON_OFFSETS.slice(0,4).every(([dx,dy])=>
         terrain.get(x+dx,y+dy)!==TERRAIN_MASK_WALL&&!closed.has((x+dx)*50+y+dy));
@@ -843,13 +878,13 @@ function garrisonW31FiringPosts(room,crew,hostiles,cover) {
 const garrisonReformRetreat = Object.create(null);
 const garrisonCell = p => p.x*50+p.y;
 
-function garrisonProtectedReform(room,slots,hostiles,cover,innerPosts,wave) {
+function garrisonProtectedReform(room,slots,hostiles,cover,innerPosts,wave,underFire=false) {
     const crew=slots.filter(Boolean);
     const held=slots.map(c=>c&&garrisonHealthyCover(cover,garrisonCell(c.pos))?c.pos:null);
     const first=held.find(Boolean);
     const previous=garrisonReformRetreat[room.name];
     const continuing=!!previous&&previous.wave===wave&&previous.until>=Game.time;
-    if(!first&&!continuing)return;
+    if(!first&&!continuing&&!underFire)return;
     const occupied=new Set(crew.map(c=>garrisonCell(c.pos)));
     const blocked=garrisonBlocks(room,crew),terrain=Game.map.getRoomTerrain(room.name);
     const cache=slots.map(()=>new Map());
@@ -927,28 +962,42 @@ function garrisonProtectedReform(room,slots,hostiles,cover,innerPosts,wave) {
     }
 
     const choices=[];
-    for(const [dx,dy] of GARRISON_OFFSETS.slice(0,4)){
-        const x=first.x-dx,y=first.y-dy;
+    const local=first?GARRISON_OFFSETS.slice(0,4).map(([dx,dy])=>[first.x-dx,first.y-dy]):[];
+    if(!first){
+        const x=Math.round(crew.reduce((n,c)=>n+c.pos.x,0)/crew.length);
+        const y=Math.round(crew.reduce((n,c)=>n+c.pos.y,0)/crew.length);
+        for(let a=x-2;a<=x+1;a++)for(let b=y-2;b<=y+1;b++)local.push([a,b]);
+    }
+    const outside=crew.every(c=>!w31Interior(room,c.pos));
+    for(const [x,y] of local){
         if(!garrisonSquareLegal(room,x,y,blocked,terrain))continue;
         const cells=GARRISON_OFFSETS.slice(0,4).map(([a,b])=>({x:x+a,y:y+b,roomName:room.name}));
-        if(cells.some(p=>!w31Interior(room,p))||held.some(p=>p&&!cells.some(q=>garrisonCell(p)===garrisonCell(q))))continue;
+        if(cells.some(p=>w31Interior(room,p)===outside)||held.some(p=>p&&!cells.some(q=>garrisonCell(p)===garrisonCell(q))))continue;
         const taken=new Set(held.filter(Boolean).map(garrisonCell));
         const options=Array.from(held);
         const assign=(i,score)=>{
-            if(i===slots.length){choices.push({posts:options.slice(),score});return;}
+            if(i===slots.length){choices.push({posts:options.slice(),score,pivot:x*50+y});return;}
             if(!slots[i]||held[i]){assign(i+1,score);return;}
             for(const p of cells){
                 const key=garrisonCell(p);
                 if(taken.has(key)||occupied.has(key)&&key!==garrisonCell(slots[i].pos))continue;
                 taken.add(key);options[i]=p;
-                assign(i+1,score+garrisonRange(slots[i].pos,p)*30+risk(i,p));
+                assign(i+1,score+garrisonRange(slots[i].pos,p)*30+risk(i,p)-(garrisonHealthyCover(cover,key)?60:0));
                 taken.delete(key);
             }
         };
         assign(0,0);
     }
     choices.sort((a,b)=>a.score-b.score);
-    for(const {posts} of choices){
+    const tried=new Map();
+    let attempts=0;
+    for(const {posts,pivot} of choices){
+        if(!first){
+            const count=tried.get(pivot)||0;
+            if(count>=2)continue;
+            if(attempts++>=12)break;
+            tried.set(pivot,count+1);
+        }
         const plan=routePlan(posts,"regroup");
         if(plan)return plan;
     }
@@ -1588,24 +1637,7 @@ const garrisonPro = {
         const armed=room.controller?.safeMode?[]:garrisonHostiles(room);
         const cover=w31||armed.length?garrisonOwnedCover(room):null;
         const incoming=new Map(crew.map(c=>[c.name,garrisonIncomingOn(c,c.pos,armed,cover)]));
-        const projected=new Map(crew.map(c=>[c.name,c.hitsMax-c.hits+incoming.get(c.name)]));
-        const heal=new Map();
-        // 集中治疗：先选本 tick 最危险的伤员，所有能覆盖它的 healer 都奶同一只；
-        // 覆盖不到的 healer 再退而求其次。原来每只 healer 各自选“最危险”，
-        // 两个伤员时会被拆成两路，前线容易被各个击破。
-        const primaryPatient=crew.filter(c=>projected.get(c.name)>0)
-            .sort((a,b)=>(projected.get(b.name)-b.hits*0.15)-(projected.get(a.name)-a.hits*0.15)
-                ||a.name.localeCompare(b.name))[0];
-        for(const c of crew){
-            if(c.getActiveBodyparts(HEAL)<=0)continue;
-            const patients=crew.filter(e=>garrisonRange(c,e)<=3&&projected.get(e.name)>0)
-                .sort((a,b)=>(projected.get(b.name)-b.hits*0.15)-(projected.get(a.name)-a.hits*0.15)||a.name.localeCompare(b.name));
-            const patient=primaryPatient&&garrisonRange(c,primaryPatient)<=3?primaryPatient:patients[0];
-            if(!patient)continue;
-            const direct=garrisonRange(c,patient)<=1;
-            heal.set(c.name,{patient,direct});
-            projected.set(patient.name,projected.get(patient.name)-garrisonPower(c,HEAL,direct?"heal":"rangedHeal",direct?12:4));
-        }
+        const {projected,heal}=garrisonPlanHealing(crew,incoming);
         let focus, focusNet=0, bestTier=-1, best=-Infinity;
         for(const e of armed){
             // Defending movement stays fenced, but a teammate already under
@@ -1629,7 +1661,8 @@ const garrisonPro = {
         }
         const pivot=garrisonPivot(crew),formed=!!pivot;
         if(formed)delete garrisonReformRetreat[room.name];
-        const reform=cover&&!formed?garrisonProtectedReform(room,slots,armed,cover,innerPosts,ready[0].wave):undefined;
+        const underFire=w31&&crew.some(c=>incoming.get(c.name)>0);
+        const reform=cover&&!formed?garrisonProtectedReform(room,slots,armed,cover,innerPosts,ready[0].wave,underFire):undefined;
         const danger=armed.length&&crew.some(c=>c.hits<c.hitsMax*0.7||(projected.get(c.name)||0)>c.hits*0.22);
         if(danger&&entryPosts.every(Boolean)&&entryPosts.length===4)garrisonFallBackUntil[room.name]=Game.time+35;
         const fallBack=(garrisonFallBackUntil[room.name]||0)>Game.time;
