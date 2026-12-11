@@ -252,6 +252,7 @@ function extractMethod(text, header) {
 
 const defendKeeperSource = extractMethod(source, "defendKeeper(creep,task,room) {");
 const idleShooterSource = extractFunction(source, "garrisonIdleShooter");
+const fileContactSource = extractFunction(source, "garrisonFileToContact");
 
 function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true} = {}) {
     const calls = [];
@@ -331,6 +332,43 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true} = {
     const h = makeKeeperHarness({hostiles: []});
     const calls = h.run();
     assert.ok(!calls.some(c => c[0] === "navigate"), "a cleared room returns the crew to the gate post");
+}
+
+// ── ⑥ A square that cannot move files toward the same contact target ────────
+{
+    const ctx = {
+        global: null,
+        HEAL: "heal", RANGED_ATTACK: "ranged_attack", ATTACK: "attack", OK: 0,
+        WarCache: { getMoveAbleCostMatrix: () => ({ id: "matrix" }) },
+        garrisonArmed: c => c.armed,
+        garrisonRange: (a, b) => {
+            const p = a && a.pos ? a.pos : a, q = b && b.pos ? b.pos : b;
+            return Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y));
+        },
+    };
+    ctx.global = ctx;
+    vm.runInNewContext(`${fileContactSource}\nthis.fileToContact = garrisonFileToContact;`, ctx,
+        { filename: "team_raL1.file-contact.vm.js" });
+    const moves = [];
+    const make = (name, x, y) => ({
+        name, room: { name: "W31N51" }, fatigue: 0, spawning: false,
+        pos: { x, y, roomName: "W31N51" },
+        getActiveBodyparts: type => type === "heal" ? 0 : 0,
+        moveTo(target, options) { moves.push([name, target.x, target.y, options.range]); return 0; },
+    });
+    const crew = [make("a", 47, 20), make("b", 48, 20), make("c", 47, 21), make("d", 47, 15)];
+    const healer = { name: "transfuser", armed: false, pos: { x: 38, y: 34, roomName: "W31N51" },
+        getActiveBodyparts: type => type === "heal" ? 35 : 0 };
+    const covered = { name: "covered", armed: false, pos: { x: 37, y: 33, roomName: "W31N51" },
+        getActiveBodyparts: () => 0 };
+    const target = { name: "isolated", armed: false, pos: { x: 46, y: 29, roomName: "W31N51" },
+        getActiveBodyparts: () => 0 };
+    const hostiles = [healer, covered, target];
+
+    assert.equal(ctx.fileToContact(crew[2], crew, hostiles), true, "the closest member leads to the target");
+    assert.deepEqual(moves[0], ["c", 46, 29, 3], "the leader stops at ranged distance from the exposed target");
+    assert.equal(ctx.fileToContact(crew[3], crew, hostiles), true, "a detached follower also moves");
+    assert.deepEqual(moves[1], ["d", 48, 20, 1], "a detached follower re-attaches to the member ahead");
 }
 
 console.log("garrison-contact-advance.test.cjs: ok");

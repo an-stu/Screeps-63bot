@@ -1154,7 +1154,9 @@ function garrisonMoveSquare(crew,direction,key) {
     moves[key]=true;
     const war=global.WarTeamCore?.action;
     if(!war?.team4checkSquarePos({ _creeps:crew }))return false;
-    return war.moveByDirection({_creeps:crew,_direction:direction});
+    const moved=war.moveByDirection({_creeps:crew,_direction:direction});
+    if(moved)crew[0].room._garrisonSquareTick=Game.time;
+    return moved;
 }
 
 function garrisonIngressGoals(room,crew,closed,terrain) {
@@ -1228,6 +1230,28 @@ function garrisonKeeperCombat(room,crew) {
 
 // The squad is only engaged when its real firepower has something to hit.
 // Two healers plinking a transfuser while both 21-RA attackers idle is not.
+// A 2x2 that cannot move through the terrain must not freeze the defence:
+// file toward the same contact target, leader first, followers attached.
+function garrisonFileToContact(creep,crew,hostiles) {
+    if(creep.fatigue||!hostiles.length||!global.WarCache)return false;
+    const healers=hostiles.filter(c=>c.getActiveBodyparts(HEAL)>0);
+    const exposed=c=>!healers.some(h=>garrisonRange(h,c)<=3);
+    const harmless=hostiles.filter(c=>!garrisonArmed(c));
+    const pool=harmless.filter(exposed);
+    const chosen=pool.length?pool:harmless.length?harmless:hostiles;
+    const goal=chosen.slice().sort((a,b)=>garrisonRange(creep,a)-garrisonRange(creep,b))[0].pos;
+    const order=crew.filter(c=>!c.spawning)
+        .sort((a,b)=>garrisonRange(a,goal)-garrisonRange(b,goal)||a.name.localeCompare(b.name));
+    const index=order.indexOf(creep);
+    if(index<0)return false;
+    const costCallback=name=>name!==creep.room.name?false:
+        WarCache.getMoveAbleCostMatrix(name,[creep],1000,undefined,0,true,false,false,5);
+    const ahead=index>0?order[index-1]:null;
+    if(ahead&&garrisonRange(creep,ahead)>1)
+        return creep.moveTo(ahead.pos,{range:1,maxRooms:1,reusePath:2,costCallback})===OK;
+    return creep.moveTo(goal,{range:3,maxRooms:1,reusePath:2,costCallback})===OK;
+}
+
 function garrisonIdleShooter(crew,shots) {
     const power=c=>garrisonPower(c,RANGED_ATTACK,"rangedAttack",10)+garrisonPower(c,ATTACK,"attack",30);
     const best=Math.max(0,...crew.map(power));
@@ -1535,9 +1559,13 @@ const garrisonPro = {
         if(engaged)return;
         // A held gate with nothing in range is how the crew idled while the
         // base was dismantled: close in on a hostile instead of standing guard.
-        if(wave.pivot&&garrisonHostiles(room).some(c=>!c.spawning))
-            return garrisonNavigateSquare(wave.crew,wave.pivot,[],task.roomName+":keeper-contact:"+task.wave,
+        if(wave.pivot&&garrisonHostiles(room).some(c=>!c.spawning)){
+            garrisonNavigateSquare(wave.crew,wave.pivot,[],task.roomName+":keeper-contact:"+task.wave,
                 undefined,true,garrisonContactGoals);
+            if(room._garrisonSquareTick!==Game.time)
+                garrisonFileToContact(creep,wave.crew,garrisonHostiles(room).filter(c=>!c.spawning));
+            return;
+        }
         if(garrisonRange(wave.pivot,p)===0)return;
         const closed=garrisonBlocks(room,wave.crew),terrain=Game.map.getRoomTerrain(room.name);
         if(!garrisonSquareLegal(room,p.x,p.y,closed,terrain))return;
@@ -2119,6 +2147,8 @@ const garrisonPro = {
             // advance and retreat are issued through WarTeamCore together.
             garrisonStepToPost(creep,post,f.entryRally);
         }
+        if(!f.shots.size&&f.armed.length&&creep.room._garrisonSquareTick!==Game.time)
+            garrisonFileToContact(creep,f.slots.filter(Boolean),f.armed);
     },
     exec() {
         if(Game.time%GARRISON_EXEC_INTERVAL!==0)return;
