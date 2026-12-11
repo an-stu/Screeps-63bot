@@ -271,6 +271,7 @@ function extractMethod(text, header) {
 const defendKeeperSource = extractMethod(source, "defendKeeper(creep,task,room) {");
 const idleShooterSource = extractFunction(source, "garrisonIdleShooter");
 const fileContactSource = extractFunction(source, "garrisonFileToContact");
+const doorGoalsSource = extractFunction(source, "garrisonDoorGoals");
 
 function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, pivot} = {}) {
     const calls = [];
@@ -445,6 +446,32 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
     ctx.pro.units = () => [landed];
     ctx.pro.defend(landed, { roomName: "W31N51", targetShard: "shard2", originShard: "shard3", wave: 84797490, slot: 3 });
     assert.deepEqual(moves, [], "a fully landed wave is not pushed off its tile");
+}
+
+// ── ⑧ Door camp: edge tiles nearest the enemy, one seat per member ──────────
+{
+    const ctx = {
+        RoomPosition: function (x, y, roomName) { this.x = x; this.y = y; this.roomName = roomName; },
+        TERRAIN_MASK_WALL: 1,
+        garrisonHostiles: () => [{ pos: { x: 46, y: 20, roomName: "W31N51" } }],
+    };
+    ctx.global = ctx;
+    vm.runInNewContext(`${doorGoalsSource}\nthis.doorGoals = garrisonDoorGoals;`, ctx,
+        { filename: "team_raL1.door-goals.vm.js" });
+    const crew = [{ pos: { x: 40, y: 30 } }, { pos: { x: 41, y: 30 } }];
+    const terrain = { get: () => 0 };
+    const goals = ctx.doorGoals({ name: "W31N51" }, crew, new Set(), terrain);
+    assert.equal(goals.length, 2, "one door seat per member");
+    assert.ok(goals.every(g => g.range === 0), "a door seat is an exact tile, not a range");
+    assert.ok(goals.every(g => g.pos.x === 49 || g.pos.x === 0 || g.pos.y === 49 || g.pos.y === 0),
+        "every seat is on the room edge");
+    assert.ok(goals[0].pos.x === 49 && goals[0].pos.y === 20,
+        "the seat nearest the enemy is chosen first");
+    assert.notEqual(goals[0].pos.y, goals[1].pos.y, "two members never share a tile");
+
+    const walled = { get: (x, y) => (x === 49 && y === 20 ? 1 : 0) };
+    const blocked = ctx.doorGoals({ name: "W31N51" }, crew, new Set(), walled);
+    assert.notEqual(blocked[0].pos.y, 20, "a walled edge tile is skipped");
 }
 
 console.log("garrison-contact-advance.test.cjs: ok");

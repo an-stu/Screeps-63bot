@@ -1183,7 +1183,11 @@ function garrisonContactGoals(room,crew,closed,terrain) {
     const exposed=c=>!healers.some(h=>garrisonRange(h,c)<=3);
     const harmless=hostiles.filter(c=>!garrisonArmed(c));
     const pool=harmless.filter(exposed);
-    return (pool.length?pool:harmless.length?harmless:hostiles).map(c=>({pos:c.pos,range:3}));
+    // Cheapest kill first: a target that dies this tick is worth more than a
+    // nearer one that survives the volley.
+    const order=(a,b)=>a.hits-b.hits||String(a.id||a.name).localeCompare(String(b.id||b.name));
+    return (pool.length?pool.slice().sort(order):harmless.length?harmless:hostiles)
+        .map(c=>({pos:c.pos,range:3}));
 }
 
 function garrisonSoloCombat(creep,room) {
@@ -1201,6 +1205,33 @@ function garrisonSoloCombat(creep,room) {
         else if(range<=3)creep.rangedAttack(target);
     }
     return true;
+}
+
+// Nothing safe to walk to: stand on the exit tiles the enemy comes through so
+// reinforcements cannot land there, and burst whatever does get in.
+function garrisonDoorGoals(room,crew,closed,terrain) {
+    const hostiles=garrisonHostiles(room).filter(c=>!c.spawning);
+    if(!hostiles.length||!crew.length)return [];
+    const cx=hostiles.reduce((n,h)=>n+h.pos.x,0)/hostiles.length;
+    const cy=hostiles.reduce((n,h)=>n+h.pos.y,0)/hostiles.length;
+    const own=new Set(crew.map(c=>c.pos.x*50+c.pos.y));
+    const taken=new Set(),goals=[],edges=[];
+    for(let i=1;i<49;i++){
+        edges.push({x:49,y:i,d:Math.abs(49-cx)+Math.abs(i-cy)});
+        edges.push({x:0,y:i,d:Math.abs(0-cx)+Math.abs(i-cy)});
+        edges.push({x:i,y:49,d:Math.abs(i-cx)+Math.abs(49-cy)});
+        edges.push({x:i,y:0,d:Math.abs(i-cx)+Math.abs(0-cy)});
+    }
+    edges.sort((a,b)=>a.d-b.d||a.y-b.y||a.x-b.x);
+    for(const e of edges){
+        if(goals.length>=crew.length)break;
+        const key=e.x*50+e.y;
+        if(taken.has(key)||closed.has(key)||own.has(key))continue;
+        if(terrain.get(e.x,e.y)===TERRAIN_MASK_WALL)continue;
+        taken.add(key);
+        goals.push({pos:new RoomPosition(e.x,e.y,room.name),range:0});
+    }
+    return goals;
 }
 
 function garrisonKeeperCombat(room,crew) {
@@ -1238,10 +1269,26 @@ function garrisonFileToContact(creep,crew,hostiles) {
     const exposed=c=>!healers.some(h=>garrisonRange(h,c)<=3);
     const harmless=hostiles.filter(c=>!garrisonArmed(c));
     const pool=harmless.filter(exposed);
-    const chosen=pool.length?pool:harmless.length?harmless:hostiles;
-    const goal=chosen.slice().sort((a,b)=>garrisonRange(creep,a)-garrisonRange(creep,b))[0].pos;
-    const order=crew.filter(c=>!c.spawning)
-        .sort((a,b)=>garrisonRange(a,goal)-garrisonRange(b,goal)||a.name.localeCompare(b.name));
+    const order0=crew.filter(c=>!c.spawning).sort((a,b)=>a.name.localeCompare(b.name));
+    const seat=order0.indexOf(creep);
+    if(seat<0)return false;
+    let goal,range=3;
+    if(!pool.length){
+        // Every remaining target sits inside the enemy heal bubble: feeding it
+        // more volleys is pointless, so block the door and burst what enters.
+        const doors=garrisonDoorGoals(creep.room,crew,garrisonBlocks(creep.room,crew),
+            Game.map.getRoomTerrain(creep.room.name));
+        if(!doors[seat])return false;
+        goal=doors[seat].pos;range=0;
+    }else{
+        const chosen=pool.length?pool:harmless.length?harmless:hostiles;
+        // Lowest hits first: the squad bursts a killable target instead of
+        // spreading the volley over something that survives it.
+        goal=chosen.slice().sort((a,b)=>a.hits-b.hits||garrisonRange(creep,a)-garrisonRange(creep,b))[0].pos;
+    }
+    const order=pool.length
+        ?crew.filter(c=>!c.spawning).sort((a,b)=>garrisonRange(a,goal)-garrisonRange(b,goal)||a.name.localeCompare(b.name))
+        :order0;
     const index=order.indexOf(creep);
     if(index<0)return false;
     // Never walk into a tile an armed hostile can hit: the file exists to get
@@ -1260,10 +1307,10 @@ function garrisonFileToContact(creep,crew,hostiles) {
         }
         return matrix;
     };
-    const ahead=index>0?order[index-1]:null;
+    const ahead=index>0&&pool.length?order[index-1]:null;
     if(ahead&&garrisonRange(creep,ahead)>1)
         return creep.moveTo(ahead.pos,{range:1,maxRooms:1,reusePath:2,costCallback})===OK;
-    return creep.moveTo(goal,{range:3,maxRooms:1,reusePath:2,costCallback})===OK;
+    return creep.moveTo(goal,{range,maxRooms:1,reusePath:2,costCallback})===OK;
 }
 
 function garrisonIdleShooter(crew,shots) {
