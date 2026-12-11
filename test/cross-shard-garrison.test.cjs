@@ -1808,4 +1808,21 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
     assert.ok(pursuit.posts.every(p=>Math.max(Math.abs(p.x-40),Math.abs(p.y-36))<=3));
 }
 
+// Explicit corridor defense is wave-specific, not an unsafe global change.
+{
+    const ctx=load({shard:"shard2"});
+    cfg(ctx,{corridorDefense:{roomName:"W30N51",wave:84796640}});
+    ctx.Game.rooms.W30N51=combatRoom(ctx,{name:"W30N51",hostiles:[hostile(ctx,"corridor-ra",27,22,{roomName:"W30N51"})]});
+    ctx.Game.rooms.W30N51.controller={};
+    ctx.orderTask={roomName:"W31N51",targetShard:"shard2",wave:84796640};
+    const advance=()=>vm.runInContext('garrisonCanAdvance("W30N51",orderTask,true)',ctx);
+    assert.equal(advance(),true,"named keeper wave can enter the armed neutral corridor");
+    ctx.orderTask.cohort="defense";
+    assert.equal(advance(),false,"the A2H2 guard is not allowed into the armed lane by this order");
+    delete ctx.orderTask.cohort;ctx.orderTask.wave--;
+    assert.equal(advance(),false,"unrelated waves remain fail-closed");
+    ctx.orderTask.wave++;ctx.Game.rooms.W30N51.controller.owner={username:"foreign"};
+    assert.equal(advance(),false,"the named corridor order does not authorize entering a foreign owned room");
+}
+
 console.log("cross-shard garrison checks passed");

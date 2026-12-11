@@ -9,7 +9,7 @@ const TYPES = {
     TOUGH: "tough", ATTACK: "attack", RANGED_ATTACK: "ranged_attack", MOVE: "move",
     HEAL: "heal", WORK: "work", CARRY: "carry", CLAIM: "claim",
 };
-const BOOSTS = {tough: "XGHO2", ranged_attack: "XKHO2", move: "XZHO2", heal: "XLHO2"};
+const BOOSTS = {tough: "XGHO2", ranged_attack: "XKHO2", move: "XZHO2", heal: "XLHO2", attack:"XUH2O"};
 
 function bodyForSlot(slot) {
     const healer = slot % 2 === 1;
@@ -68,7 +68,9 @@ function load() {
         STRUCTURE_TOWER: "tower", OBSTACLE_OBJECT_TYPES: [], TERRAIN_MASK_WALL: 1,
         MOVE: TYPES.MOVE, ...TYPES, global: null,
     };
-    ctx.teamL2 = {getR2H2ra() { return bodyForSlot(0); }, getR2H2heal() { return bodyForSlot(1); }};
+    ctx.teamL2 = {getR2H2ra() { return bodyForSlot(0); }, getR2H2heal() { return bodyForSlot(1); },
+        getBoostAttack(){return [...Array(15).fill(TYPES.TOUGH),...Array(25).fill(TYPES.ATTACK),...Array(10).fill(TYPES.MOVE)];},
+        getBoostHeal(){return [...Array(11).fill(TYPES.TOUGH),...Array(29).fill(TYPES.HEAL),...Array(10).fill(TYPES.MOVE)];}};
     ctx.global = ctx;
     vm.runInNewContext(source, ctx, {filename: "team_raL1.js"});
     return {ctx, spawnCalls};
@@ -148,6 +150,32 @@ function configure(ctx, overrides = {}) {
     assert.ok(spawnCalls.every(c => c.room === "W32N56" && c.tasks[0].cohort === "defense"));
     assert.ok(ctx.StationLab.boostChecks.some(c => c.room === "W31N55"), "primary stock is checked");
     assert.ok(ctx.StationLab.boostChecks.some(c => c.room === "W32N56"), "alternate stock is checked");
+}
+
+// This is a single named-donor A2H2 request, not a global formation override.
+{
+    const {ctx,spawnCalls}=load();
+    const cfg=configure(ctx);
+    ctx.Game.rooms.W31N55=makeRoom("W31N55");
+    ctx.Game.rooms.W32N56=makeRoom("W32N56");
+    ctx.Game.rooms.W33N55=makeRoom("W33N55");
+    cfg.guard.donors.push({spawnRoom:"W33N55",originRoute:["W33N55","W33N56",...alternateRoute]});
+    cfg.guard.nextA2H2SpawnRoom="W33N55";
+    ctx.CrossShardGarrison.ensure(cfg,"defense");
+    assert.equal(spawnCalls.length,4);
+    assert.ok(spawnCalls.every(c=>c.room==="W33N55"&&c.tasks[0].formation==="A2H2"));
+    assert.deepEqual(spawnCalls.map(c=>c.body.filter(p=>p===TYPES.ATTACK).length),[25,0,25,0]);
+    assert.deepEqual(spawnCalls.map(c=>c.body.filter(p=>p===TYPES.HEAL).length),[0,29,0,29]);
+    assert.equal(spawnCalls[0].tasks[1].data.XUH2O,750);
+    assert.equal(spawnCalls[1].tasks[1].data.XLHO2,870);
+    assert.equal(cfg.guard.nextA2H2SpawnRoom,undefined,"consume the request on first accepted spawn");
+    assert.equal(cfg.guard.formation,"A2H2","keep the formation fixed across that quartet");
+    const actor={name:"melee",pos:{x:12,y:12,roomName:"W31N51"},getActiveBodyparts:p=>p===TYPES.ATTACK?25:0,
+        attack(e){this.fired=e;}};
+    const target={pos:{x:13,y:12,roomName:"W31N51"}};
+    ctx.meleeProbe={actor,target,frame:{heal:new Map(),shots:new Map([[actor.name,target]])}};
+    vm.runInContext("garrisonIssueCombat(meleeProbe.actor,meleeProbe.frame)",ctx);
+    assert.equal(actor.fired,target,"an A2H2 attacker issues an actual melee intent from range one");
 }
 
 console.log("w31-dual-cohort.test.cjs: ok");

@@ -555,22 +555,25 @@ function garrisonRange(a,b) {
 }
 
 const garrisonBodySpecs = Object.create(null);
-function garrisonBodySpec(slot) {
+function garrisonBodySpec(slot,formation) {
     const healer=Number.isInteger(slot)&&slot%2===1;
-    const key=healer?"heal":"ranged";
+    const melee=formation==="A2H2";
+    const key=melee?(healer?"a2h2-heal":"a2h2-attack"):(healer?"heal":"ranged");
     if(garrisonBodySpecs[key])return garrisonBodySpecs[key];
-    const preset=healer?global.teamL2?.getR2H2heal?.():global.teamL2?.getR2H2ra?.();
+    const preset=melee?(healer?global.teamL2?.getBoostHeal?.():global.teamL2?.getBoostAttack?.())
+        :(healer?global.teamL2?.getR2H2heal?.():global.teamL2?.getR2H2ra?.());
     if(!Array.isArray(preset)||preset.length!==50)return;
     // Keep the TeamL2 R2H2 part counts, with armor first to protect active
     // ranged/heal parts while the hostile four-RA volley is being absorbed.
     const body=preset.filter(p=>p===TOUGH).concat(preset.filter(p=>p!==TOUGH));
-    const parts=[[TOUGH,"XGHO2"],[RANGED_ATTACK,"XKHO2"],[MOVE,"XZHO2"],[HEAL,"XLHO2"]]
-        .map(([type,boost])=>[type,boost,body.filter(p=>p===type).length]);
+    const parts=[[TOUGH,"XGHO2"],[RANGED_ATTACK,"XKHO2"],[ATTACK,"XUH2O"],[MOVE,"XZHO2"],[HEAL,"XLHO2"]]
+        .map(([type,boost])=>[type,boost,body.filter(p=>p===type).length]).filter(a=>a[2]>0);
     const boosts=Object.fromEntries(parts.map(([,boost,n])=>[boost,n*30]));
     return garrisonBodySpecs[key]={body,parts,boosts};
 }
 function garrisonBodyReady(creep,slot) {
-    const design=garrisonBodySpec(slot);
+    const formation=creep.memory?.tasks?.find(t=>t?.taskName==="crossShardGarrison")?.formation;
+    const design=garrisonBodySpec(slot,formation);
     return !!design&&design.parts.every(([type,boost,n])=>creep.body?.filter(p=>
         p.type===type&&p.boost===boost&&p.hits>0).length>=n);
 }
@@ -583,6 +586,14 @@ function garrisonFresh(frame,maxAge) {
 function garrisonPower(creep,type,ability,base) {
     return (creep.body || []).reduce((n,p) => n + (p.type===type&&p.hits>0
         ? base * (global.BOOSTS?.[type]?.[p.boost]?.[ability] || 1) : 0), 0);
+}
+
+function garrisonWeapon(creep) {
+    return [garrisonPower(creep,RANGED_ATTACK,"rangedAttack",10),garrisonPower(creep,ATTACK,"attack",30)];
+}
+
+function garrisonFirepower([ranged,melee],distance) {
+    return (distance<=3?ranged:0)+(distance<=1?melee:0);
 }
 
 function garrisonIncoming(creep, hostiles) {
@@ -720,9 +731,16 @@ function garrisonLandingClear(room) {
         && !room.find(FIND_HOSTILE_STRUCTURES,{filter:s=>s.structureType===STRUCTURE_TOWER}).length;
 }
 
+function garrisonCorridorAuthorized(roomName,task) {
+    const order=Memory[GARRISON_MEMORY_KEY]?.[task.roomName]?.corridorDefense;
+    return Game.shard.name===task.targetShard&&order?.roomName===roomName
+        &&Number.isInteger(order.wave)&&order.wave===task.wave&&task.cohort!=="defense";
+}
+
 function garrisonCanAdvance(next, task, arrived) {
     if(next===task.roomName)return true; // The owned room may need active defense.
     const room=Game.rooms[next];
+    if(arrived&&garrisonCorridorAuthorized(next,task))return !room?.controller?.owner;
     if(arrived)return !!room&&(room._garrisonRouteClear??=garrisonLandingClear(room));
     return !room||(!room.controller?.owner||room.controller.my)&&!garrisonHostiles(room).some(garrisonArmed);
 }
@@ -863,6 +881,7 @@ function garrisonW31FiringPosts(room,crew,hostiles,cover,pressInside=false,threa
     if(!pressInside&&!cover.size)return [];
     const terrain=Game.map.getRoomTerrain(room.name),closed=garrisonBlocks(room,crew);
     const pivot=garrisonPivot(crew);
+    const weapons=crew.map(garrisonWeapon);
     const offsets=pivot?crew.map(c=>[c.pos.x-pivot.x,c.pos.y-pivot.y]):GARRISON_OFFSETS.slice(0,4);
     const origins=new Set();
     if(pressInside){
@@ -882,8 +901,8 @@ function garrisonW31FiringPosts(room,crew,hostiles,cover,pressInside=false,threa
         if(!garrisonSquareLegal(room,x,y,closed,terrain))continue;
         const posts=offsets.map(([dx,dy])=>({x:x+dx,y:y+dy,roomName:room.name}));
         if(posts.some(p=>!w31Interior(room,p)||garrisonRange(p,room.controller)<=2))continue;
-        const shots=posts.reduce((sum,p,i)=>sum+(hostiles.some(h=>garrisonRange(p,h)<=3)
-            ? garrisonPower(crew[i],RANGED_ATTACK,"rangedAttack",10) : 0),0);
+        const shots=posts.reduce((sum,p,i)=>sum+Math.max(0,...hostiles.map(h=>
+            garrisonFirepower(weapons[i],garrisonRange(p,h)))),0);
         if(!shots)continue;
         const sheltered=posts.reduce((sum,p,i)=>sum+(garrisonHealthyCover(cover,p.x*50+p.y)?(i%2===0?2:1):0),0);
         const distance=Math.max(...posts.map((p,i)=>garrisonRange(p,crew[i].pos)));
@@ -1150,8 +1169,11 @@ function garrisonIssueCombat(creep,frame) {
     const target=frame.shots.get(creep.name);
     if(!target)return;
     const range=garrisonRange(creep,target);
-    if(range<=1)creep.rangedMassAttack();
-    else if(range<=3)creep.rangedAttack(target);
+    if(range<=1&&!heal&&creep.getActiveBodyparts(ATTACK)>0)creep.attack(target);
+    if(creep.getActiveBodyparts(RANGED_ATTACK)>0&&heal?.direct!==false){
+        if(range<=1)creep.rangedMassAttack();
+        else if(range<=3)creep.rangedAttack(target);
+    }
 }
 
 function garrisonNavigateSquare(crew, pivot, goals, key, fallbackGoals, forKeeper=false) {
@@ -1264,7 +1286,7 @@ function garrisonManeuver(room,crew,posts,hostiles,focus,uncovered,towerRange=8,
     const closed=garrisonBlocks(room,crew),terrain=Game.map.getRoomTerrain(room.name);
     const towers=(room.tower||[]).filter(t=>t.my!==false&&(t.store?.[RESOURCE_ENERGY]||0)>=10);
     const healBudget=crew.reduce((n,c)=>n+garrisonPower(c,HEAL,"heal",12),0);
-    const firepower=crew.map(c=>garrisonPower(c,RANGED_ATTACK,"rangedAttack",10));
+    const firepower=crew.map(garrisonWeapon);
     const pressure=(x,y)=>crew.map(c=>{
         const a={x:x+c.pos.x-pivot.x,y:y+c.pos.y-pivot.y,roomName:room.name};
         return garrisonIncomingOn(c,a,hostiles,cover);
@@ -1282,7 +1304,8 @@ function garrisonManeuver(room,crew,posts,hostiles,focus,uncovered,towerRange=8,
         const after=pressure(x,y), damage=after.reduce((n,v)=>n+v,0), prevDamage=before.reduce((n,v)=>n+v,0);
         if((dx||dy)&&!retreat&&((damage>healBudget*0.95&&damage>prevDamage)||deathPressure(after)>0.5))continue;
         const d=garrisonRange(pos,home), targetDistance=target?garrisonRange(pos,target):0;
-        const shots=target?crew.reduce((n,c,i)=>n+(garrisonRange({x:x+c.pos.x-pivot.x,y:y+c.pos.y-pivot.y},target)<=3?firepower[i]:0),0):0;
+        const shots=target?crew.reduce((n,c,i)=>n+garrisonFirepower(firepower[i],
+            garrisonRange({x:x+c.pos.x-pivot.x,y:y+c.pos.y-pivot.y},target)),0):0;
         const covered=cover&&hostiles.length?crew.filter(c=>
             garrisonHealthyCover(cover,(x+c.pos.x-pivot.x)*50+y+c.pos.y-pivot.y)).length:0;
         const metric=(retreat?-damage-deathPressure(after)*1500-d*25
@@ -1599,7 +1622,7 @@ const garrisonPro = {
         const replace=()=>{
             const other=cohort==="defense"?cfg.wave:cfg.guard?.wave;
             state.wave=Math.max(Game.time,(state.wave||0)+1,(other||0)+1);
-            state.waveDeployed=false;state.roster={};delete state.portalCrew;
+            state.waveDeployed=false;state.roster={};delete state.portalCrew;delete state.formation;
         };
         if(!state.wave||(state.waveDeployed&&(!stillComplete||atTarget.some(x=>x[2]<=replacementLead)))){
             replace();
@@ -1615,15 +1638,20 @@ const garrisonPro = {
             missing=[0,1,2,3];
         }
         if(cohort==="defense"&&missing.length===4&&!Object.keys(state.roster).length){
-            const spec=garrisonBodySpec(0);
+            const requested=state.nextA2H2SpawnRoom;
+            const formation=requested?"A2H2":undefined;
+            const spec=garrisonBodySpec(0,formation);
             if(!spec){state.dispatchError="missing TeamL2 R2H2 bodies";return;}
             const recipe={};
-            for(const slot of missing)for(const [type,amount] of Object.entries(garrisonBodySpec(slot)?.boosts||{}))
-                recipe[type]=(recipe[type]||0)+amount;
+            for(const slot of missing){
+                const design=garrisonBodySpec(slot,formation);
+                if(!design){state.dispatchError="missing requested team body";return;}
+                for(const [type,amount] of Object.entries(design.boosts))recipe[type]=(recipe[type]||0)+amount;
+            }
             const cost=Utils.getBodyEnergyNeed(spec.body);
             const options=Array.isArray(state.donors)?state.donors:[];
             const donor=options.find(d=>{
-                if(!Array.isArray(d?.originRoute)||d.originRoute[0]!==d.spawnRoom)return false;
+                if(!Array.isArray(d?.originRoute)||d.originRoute[0]!==d.spawnRoom||(requested&&d.spawnRoom!==requested))return false;
                 const r=Game.rooms[d.spawnRoom];
                 return r?.my&&r.spawn.some(s=>!s.spawning&&s.isActive())
                     &&(r.currentEnergyAvailable??r.energyAvailable)>=cost
@@ -1632,6 +1660,7 @@ const garrisonPro = {
             });
             if(!donor){state.dispatchError="waiting eligible guard donor";return;}
             state.spawnRoom=donor.spawnRoom;state.originRoute=donor.originRoute;
+            state.formation=formation;
         }
         const room=Game.rooms[state.spawnRoom], land=garrisonLandmarks(cohort==="defense"
             ?{...cfg,spawnRoom:state.spawnRoom,originRoute:state.originRoute}:cfg);
@@ -1643,7 +1672,8 @@ const garrisonPro = {
                 "registerCrossShardGarrison",{roomName:cfg.roomName,garrisonRoom:cfg.roomName,slot,
                 originShard:cfg.originShard,targetShard:cfg.targetShard,homeRoom:state.spawnRoom,
                 landingRoom:land.landingRoom,landingRoute:land.route,originRoute:land.originRoute,
-                portalPath:land.path,wave:state.wave,...(cohort==="defense"?{cohort}:{})});
+                portalPath:land.path,wave:state.wave,...(cohort==="defense"?{cohort}:{}) ,
+                ...(state.formation?{formation:state.formation}:{})});
             return [task];
         };
         // A filled roster can still be entirely on the source shard. It
@@ -1654,8 +1684,8 @@ const garrisonPro = {
             if(scout)cfg.scoutSentAt=Game.time;
         }
         for(const slot of missing){
-            const spec=garrisonBodySpec(slot);
-            if(!spec){state.dispatchError="missing TeamL2 R2H2 bodies";return;}
+            const spec=garrisonBodySpec(slot,state.formation);
+            if(!spec){state.dispatchError="missing requested team body";return;}
             const {body,boosts}=spec,cost=Utils.getBodyEnergyNeed(body);
             if(!free()||available()<cost) {state.dispatchError="waiting spawn capacity";return;}
             if(!StationLab.boostAble(room,boosts)) {state.dispatchError="boostAble=false";return;}
@@ -1667,6 +1697,7 @@ const garrisonPro = {
             if(!name){state.dispatchError="spawn rejected";return;}
             state.roster[slot]={name,tick:Game.time};
             state.lastDispatch={tick:Game.time,name,slot};
+            if(state.formation==="A2H2"&&state.nextA2H2SpawnRoom===state.spawnRoom)delete state.nextA2H2SpawnRoom;
         }
         delete state.dispatchError;
     },
@@ -1741,6 +1772,12 @@ const garrisonPro = {
                 && c.lastTask()?.taskName==="crossShardGarrison"&&(arrived||garrisonBodyReady(c,s.slot));
         });
         const crew=garrisonBestSlots(available,c=>this.spec(c)).filter(Boolean);
+        const corridor=arrived&&garrisonCorridorAuthorized(creep.room.name,task);
+        if(corridor){
+            const frames=creep.room._garrisonCorridorFrames ||= new Map();
+            if(!frames.has(task.wave))frames.set(task.wave,garrisonKeeperCombat(creep.room,crew.filter(c=>c.room===creep.room)));
+            garrisonIssueCombat(creep,frames.get(task.wave));
+        }
         const s=task.roomExit;
         if(s){
             if(creep.room.name===s.from){
@@ -1768,7 +1805,7 @@ const garrisonPro = {
         const pivot=garrisonPivot(crew);
         if(!pivot)return garrisonMuster(creep,task,crew);
         const room=creep.room, seen=garrisonHostiles(room);
-        if(seen.some(garrisonArmed))return;
+        if(!corridor&&seen.some(garrisonArmed))return;
         const route=arrived?task.landingRoute:task.originRoute;
         const index=route?.indexOf(room.name)??-1;
         if(index<0)return;
@@ -1834,8 +1871,8 @@ const garrisonPro = {
         const incoming=new Map(crew.map(c=>[c.name,garrisonIncomingOn(c,c.pos,armed,cover)]));
         // Damage prediction distinguishes actual attack parts; target
         // selection does not. Dismantlers, medics and scouts are fair shots.
-        const ranged=crew.filter(c=>c.getActiveBodyparts(RANGED_ATTACK)>0);
-        const inRange=new Map(armed.map(enemy=>[enemy,ranged.filter(c=>garrisonRange(c,enemy)<=3)]));
+        const weapons=new Map(crew.map(c=>[c,garrisonWeapon(c)]));
+        const inRange=new Map(armed.map(enemy=>[enemy,crew.filter(c=>garrisonFirepower(weapons.get(c),garrisonRange(c,enemy))>0)]));
         const canShoot=new Set([...inRange.values()].flat().map(c=>c.name));
         const {projected,heal}=garrisonPlanHealing(crew,incoming,canShoot);
         const shotChoices=[];
@@ -1843,9 +1880,13 @@ const garrisonPro = {
         for(const e of armed){
             // Defending movement stays fenced, but a teammate already under
             // fire on ingress is allowed to shoot without advancing.
-            const shooters=inRange.get(e).filter(c=>heal.get(c.name)?.direct!==false);
+            const shots=c=>{
+                const h=heal.get(c.name),[ranged,melee]=weapons.get(c);
+                return garrisonFirepower([h?.direct===false?0:ranged,h?0:melee],garrisonRange(c,e));
+            };
+            const shooters=inRange.get(e).filter(c=>shots(c)>0);
             if(!shooters.length)continue;
-            const damage=shooters.reduce((n,c)=>n+garrisonPower(c,RANGED_ATTACK,"rangedAttack",10),0)
+            const damage=shooters.reduce((n,c)=>n+shots(c),0)
                 +(room.tower||[]).filter(t=>!t._used&&(t.store[RESOURCE_ENERGY]||0)>=10).reduce((n,t)=>n+(t.getDamageTo?.(e)||0),0);
             const repair=armed.reduce((n,h)=>{
                 const d=garrisonRange(h,e);
