@@ -282,7 +282,12 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
     // Slots 0/2 carry the squad's firepower, 1/3 are the healers' side arms.
     const crew = [0, 1, 2, 3].map(i => ({
         name: "k" + i,
-        pos: position(46 + (i % 2), 18 + Math.floor(i / 2)),
+        pos: Object.assign(position(46 + (i % 2), 18 + Math.floor(i / 2)), {
+            findPathTo(target, options) {
+                calls.push(["findPathTo", target.x, target.y, options.maxRooms]);
+                return [position(target.x, target.y)];
+            },
+        }),
         body: Array.from({length: i % 2 === 0 ? 21 : 8}, () => ({type: "ranged_attack", hits: 100})),
         getActiveBodyparts: type => crew[i].body.filter(p => p.type === type && p.hits > 0).length,
         moveTo(target, options) { calls.push(["moveTo", target.x, target.y, options.range]); return 0; },
@@ -379,11 +384,15 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
     const h = makeKeeperHarness({hostiles: [{name: "zergling", pos: position(46, 20)}]});
     h.ctx.Memory.rooms.W31N51 = {};
     const calls = h.run({roomName: "W31N51", wave: 1, slot: 0}, {doorGuard: true});
-    const move = calls.find(c => c[0] === "moveTo");
-    assert.ok(move, "the door guard walks to its seat");
-    assert.equal(move[1], 49, "the seat is on the room edge nearest the hostile");
+    const path = calls.find(c => c[0] === "findPathTo");
+    assert.ok(path, "the door guard paths to its seat");
+    assert.equal(path[1], 49, "the seat is on the room edge nearest the hostile");
+    assert.equal(path[3], 1, "the seat path stays inside the room");
+    assert.ok(calls.some(c => c[0] === "move"), "the guard steps along that path");
     assert.ok(!calls.some(c => c[0] === "navigate"),
         "the door guard does not join the squad's advance");
+    assert.ok(!calls.some(c => c[0] === "moveTo"),
+        "the door guard never uses moveTo, which routed through the next room");
 
     const other = makeKeeperHarness({hostiles: [{name: "zergling", pos: position(46, 20)}]});
     other.ctx.Memory.rooms.W31N51 = {};
@@ -395,10 +404,17 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
     // carry the guard past the room edge.
     const near = makeKeeperHarness({hostiles: []});
     near.ctx.Memory.rooms.W31N51 = {garrisonDoorSeat: {x: 49, y: 18, tick: 1}};
-    near.creep.pos = position(48, 18);
+    near.creep.pos.x = 48; near.creep.pos.y = 18;
     const nearCalls = near.run({roomName: "W31N51", wave: 1, slot: 0}, {doorGuard: true});
     assert.ok(nearCalls.some(c => c[0] === "move"), "an adjacent guard steps explicitly");
     assert.ok(!nearCalls.some(c => c[0] === "moveTo"), "no cached path near the room edge");
+
+    const seated = makeKeeperHarness({hostiles: []});
+    seated.ctx.Memory.rooms.W31N51 = {garrisonDoorSeat: {x: 49, y: 18, tick: 1}};
+    seated.creep.pos.x = 49; seated.creep.pos.y = 18;
+    const seatedCalls = seated.run({roomName: "W31N51", wave: 1, slot: 0}, {doorGuard: true});
+    assert.ok(!seatedCalls.some(c => c[0] === "move" || c[0] === "moveTo"),
+        "a guard already on its seat does not move at all");
 }
 
 // ── ⑥ A square that cannot move files toward the same contact target ────────

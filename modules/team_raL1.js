@@ -1678,11 +1678,13 @@ const garrisonPro = {
             const seat=garrisonDoorSeat(room,creep,hostiles,garrisonBlocks(room,wave.crew),
                 Game.map.getRoomTerrain(room.name),garrisonEntryTile(cfg.entryGate));
             if(seat){
-                const distance=garrisonRange(creep,seat);
-                // The last step is an explicit direction: a cached moveTo path
-                // pushed the guard one tile past the edge into the next room.
-                if(distance===1)creep.move(creep.pos.getDirectionTo(seat));
-                else if(distance>1)creep.moveTo(seat,{range:0,maxRooms:1,reusePath:0});
+                // Walk the seat with an in-room path and one explicit step per
+                // tick: moveTo routed through the neighbouring room whenever the
+                // edge column was blocked, and the guard bounced between rooms.
+                if(garrisonRange(creep,seat)>0){
+                    const next=creep.pos.findPathTo(seat,{range:0,maxRooms:1,maxOps:600})[0];
+                    if(next)creep.move(creep.pos.getDirectionTo(next));
+                }
                 return;
             }
         }
