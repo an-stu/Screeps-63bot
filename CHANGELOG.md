@@ -1,3 +1,18 @@
+## v0.78.649 — 强化缺料立即跳过 + 私服市场历史兼容
+
+- 私服训练服（2026-12-12）：work 单位要 `XZH2O`（dismantle T3），房间
+  lab/storage/terminal/在途全都没有，`boostCreepBodyPart` 会原地罚站到
+  200 tick 超时才出发；healer/attacker 缺料同理，整队被拖住。
+- `boostCreepBodyPart` 先查 `getBoostSupply(room,resType)`（已登记 lab +
+  storage + terminal + 在途 carrier）：总补给为 0 ⇒ 该化合物永远不会到货，
+  非 `requireFullT3` 任务立即删掉这一项（删空则结束强化直接执行后续任务）。
+  有补给但尚未填进 lab 时仍等待，不改变正常物流节奏；`requireFullT3`
+  任务保持原语义（到期限仍未满 T3 就回收），不提前放行半强化单位。
+- `StrategyMarketPrice.getHistory`：私服（无市场成交）返回 `{}` 而非数组，
+  `station_minetral.getMiningPolicy` 的 `hist.forEach` 每 tick 抛
+  `TypeError`。现在对象结果取 `Object.values`，其余非数组退化为 `[]`。
+- 新增 `test/boost-supply-skip.test.cjs`、`test/market-history-shape.test.cjs`；
+  upgrader 源码断言适配新增的提前结束路径。
 ## v0.78.648 — boostAble 的能量底线把 lab 自身能量也算上
 
 - W31N51 现场（84801430）：新波次 84801410 又卡在 `boostAble=false`——storage 0、终端被搬空到 1,542，但实验室自己有 4,860 能量、spawn/extension 有 12,900。强化消耗的是 lab 里的能量，房间其实够用。

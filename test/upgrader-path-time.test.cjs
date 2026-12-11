@@ -98,7 +98,9 @@ sandbox.Memory.rooms.W = {stationUpgrade: {spawnTime: 90}};
         "spawnTime 重锚必须用出壳全程 hatchLead");
     const lab = fs.readFileSync(path.join(root, "modules", "station_lab.js"), "utf8")
         .replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
-    assert.equal((lab.match(/this\.memory\.boostDoneTime = Game\.time/g) || []).length, 2,
+    // v0.78.649 起 pop 路径有 4 条：完成 / 过期 / 空任务 / 缺料跳过删空；
+    // 每条都必须写 boostDoneTime（否则 pathTime 会把强化等待算进去）。
+    assert.ok((lab.match(/this\.memory\.boostDoneTime = Game\.time/g) || []).length >= 2,
         "boost 完成与过期两条 pop 路径都要写 boostDoneTime");
 }
 

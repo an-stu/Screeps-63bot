@@ -161,6 +161,18 @@ Creep.prototype.boostCreepBodyPart = function () {
         return;
     }
     let data = task.data;
+    // 用户 2026-12-12：lab/仓库/终端/在途都没有这种化合物 ⇒ 等到过期也不会有，
+    // 非强制满 T3 的任务直接跳过这一项，别让整队原地罚站到超时；
+    // requireFullT3 的任务仍交给过期检查（不满足就回收），语义不变。
+    if (!pro.getBoostSupply(this.room, resType)) {
+        delete data[resType];
+        if (!task.requireFullT3 && !nextBoostCompound(data)) {
+            this.memory.isBoost = false;
+            this.memory.boostDoneTime = Game.time;
+            this.popTask().execLastTask();
+        }
+        return;
+    }
     this.say(resType);
     let lab = pro.getBoostLab(this.room,resType);
     if(!lab)return;
@@ -365,6 +377,24 @@ let pro={
         let labs = (boostLabMap[resType]||[]).map(id=>Game.getObjectById(id)).filter(Boolean)
             .sort((a,b)=>b.getLabReactionCnt()-a.getLabReactionCnt())
         return labs.head();
+    },
+    /**
+     * 房间内这种化合物的总补给：已登记 lab + storage + terminal + 在途 carrier。
+     * 为 0 表示 boost 永远等不到，调用方应跳过而不是耗到超时（训练服缺 XZH2O 实测）。
+     */
+    getBoostSupply(room,resType){
+        if(!room)return 0;
+        let cnt = 0;
+        let obj = room.memory && room.memory[pro.stationName];
+        let ids = (obj && obj.boostLabMap && obj.boostLabMap[resType]) || [];
+        for(let id of ids){
+            let lab = Game.getObjectById(id);
+            if(lab) cnt += lab.store[resType] || 0;
+        }
+        if(room.storage) cnt += room.storage.store[resType] || 0;
+        if(room.terminal) cnt += room.terminal.store[resType] || 0;
+        if(room._boost_res_carry) cnt += room._boost_res_carry[resType] || 0;
+        return cnt;
     },
     getNoBoostLab(room){
         let obj =  room.memory[pro.stationName] || (room.memory[pro.stationName] = {})
