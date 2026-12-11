@@ -266,7 +266,12 @@ let pro={
      * @param boostResMap { "GH2O":3, "KH":3 }
      */
     boostAble(room,boostResMap){
-        if(room&&room.storage&&room.storage.store[RESOURCE_ENERGY]<10000)return false;
+        // The energy floor exists so the boost run has fuel; the terminal is
+        // just as usable as storage, and a room whose terminal is full while
+        // storage sits at 0 used to fail every dispatch (W31N55, 2026-12-11).
+        const boostEnergy=(room&&room.storage?room.storage.store[RESOURCE_ENERGY]||0:0)
+            +(room&&room.terminal?room.terminal.store[RESOURCE_ENERGY]||0:0);
+        if(room&&room.storage&&boostEnergy<10000)return false;
         if(room.controller.progress>room.controller.progressTotal)return false;
         let obj =  room.memory[pro.stationName] || (room.memory[pro.stationName] = {})
         if(!obj["centerLabs"]||!obj["centerLabs"].length)return false;

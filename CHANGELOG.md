@@ -1,3 +1,8 @@
+## v0.78.647 — boostAble 的能量底线把终端能量也算上
+
+- W31N51 现场（84800623）：shard3 出兵房 W31N55 的 `dispatchError` 一直是 `boostAble=false`，新驻防波次一只都派不出来。根因是 `StationLab.boostAble()` 第一行只看 storage 能量（该房 storage 为 0），而终端里有 21,601 能量、强化剂堆满仓库。
+- 能量底线改为 storage + terminal 合计，房间缓冲够用就不再拦派兵；化合物可用量的判定不变。
+
 ## v0.78.646 — 守门员自己算方向，不再依赖 getDirectionTo
 
 - W31N51 现场（78705903）：`pos.findPathTo` 返回的是普通坐标对象，`RoomPosition.getDirectionTo` 解析不了，`creep.move(undefined)` 直接失败——守门员因此一步没走（之前诊断里的「step」是假象）。
