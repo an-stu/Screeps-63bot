@@ -1485,6 +1485,35 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
         "a partial crossing release expires after its short window");
 }
 
+// The two waves can't use one another's release or reserve the same portal
+// step, even when both fully boosted quartets reach the portal together.
+{
+    const ctx=load({shard:"shard3"});
+    const c=cfg(ctx,{wave:8,guard:{enabled:true,wave:9},remote:freshRemote(),
+        landing:{observedAt:Date.now(),room:"W30N50",clear:true}});
+    const portal={id:"shared-portal",pos:{roomName:"W30N50",x:30,y:8},
+        destination:{shard:"shard2",room:"W30N50"}};
+    const make=(wave,cohort)=>Array.from({length:4},(_,slot)=>{
+        const m=fullMember(ctx,`w${wave}-s${slot}`,slot);
+        Object.assign(m.memory.tasks[0],{wave,cohort});
+        m.pos={x:28+slot%2,y:8+Math.floor(slot/2),roomName:"W30N50"};
+        return m;
+    });
+    const keeper=make(8), guard=make(9,"defense");
+    ctx.Game.creeps=Object.fromEntries([...keeper,...guard].map(c=>[c.name,c]));
+    c.portalCrew={wave:8,names:keeper.map(c=>c.name)};
+    const gt=portalTask("W31N51","member",0,9);
+    gt.garrisonPortal.cohort="defense";
+    assert.equal(ctx.CrossShardGarrison.canEnterPortal(guard[0],gt,portal),false,"keeper release cannot open guard transit");
+    c.guard.portalCrew={wave:9,names:guard.map(c=>c.name)};
+    assert.equal(ctx.CrossShardGarrison.canEnterPortal(guard[0],gt,portal),true);
+    assert.equal(c.portalCrew.startedAt,undefined,"guard crossing doesn't start the keeper's clock");
+    const kt=portalTask("W31N51","member",0,8);
+    assert.equal(ctx.CrossShardGarrison.canEnterPortal(keeper[0],kt,portal),false,"one actual hop per portal per tick");
+    ctx.Game.time++;ctx.Game._garrisonPortalUsed={};
+    assert.equal(ctx.CrossShardGarrison.canEnterPortal(keeper[0],kt,portal),true);
+}
+
 // 25. W31 stationing and square steps remain inside x31..45/y28..39. The
 // old external entry anchor cannot pull a post outward; paths and 2x2 steps
 // are both checked at the boundary.

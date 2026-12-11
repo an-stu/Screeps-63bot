@@ -250,4 +250,18 @@ function refresh(ctx, room) {
         "the released incumbent remains available to the ordinary base-defense frame");
 }
 
+// A fresh interior quartet may use newer numeric wave IDs than the Keeper.
+// Neither touching the mouth nor the ID alone should claim its post.
+{
+    const {ctx,room}=load();
+    const main=addQuartet(ctx,room,2000,{x:46,y:18});
+    const guard=addQuartet(ctx,room,2001,{x:46,y:16});
+    for(const c of guard)c.lastTask().cohort="defense";
+    const k=ctx.CrossShardGarrison.keeperFrame(room);
+    assert.equal(k.status.wave,2000);
+    assert.deepEqual(Array.from(k.status.members),main.map(c=>c.name));
+    assert.equal(k.byWave.has(2001),false,"the interior wave cannot replace the entrance cohort");
+    assert.equal(ctx.CrossShardGarrison.combatFrame(room)?.wave,2001);
+}
+
 console.log("w31 keeper post checks passed");
