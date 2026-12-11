@@ -1304,7 +1304,7 @@ function garrisonNavigateSquare(crew, pivot, goals, key, fallbackGoals, forKeepe
         if(!global.WarCache)return;
         // A room-wide square route needs far more than the old 2400 ops; the
         // small budget returned `incomplete` and the crew stood still.
-        const maxOps=Game.shard.name==="shard2"?12000:2400;
+        const maxOps=Game.shard.name==="shard2"?12000:6000;
         const search=(targets,safeContact=false)=>PathFinder.search(pivot,targets,{maxRooms:1,maxOps,
             roomCallback:name=>{
                 if(name!==room.name)return false;

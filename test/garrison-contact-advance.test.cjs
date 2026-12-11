@@ -172,7 +172,8 @@ function makeHarness({shard = "shard2", searchResults = []} = {}) {
 {
     const h = makeHarness({shard: "shard3", searchResults: [{ path: [], incomplete: true }]});
     h.ctx.navigate(h.crew, h.crew[0].pos, [{ pos: position(41, 35), range: 0 }], "post-transfer");
-    assert.equal(h.searches[0].options.maxOps, 2400, "shard3 keeps the small budget for its 20 CPU");
+    assert.equal(h.searches[0].options.maxOps, 6000,
+        "shard3 needs enough budget to cross a room as a square; 2400 left waves stuck at spawn");
 }
 
 // ── ②b The contact search must treat enemy fire as impassable ───────────────
