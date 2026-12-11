@@ -1117,9 +1117,32 @@ function garrisonMuster(creep,task,crew,baseOverride) {
         if(p)garrisonMusterCache[key]=p;
     }
     const slot=GARRISON_OFFSETS[task.slot];
-    if(!p||!slot)return;
+    if(!p||!slot)return false;
     const post=new RoomPosition(p.x+slot[0],p.y+slot[1],room.name);
-    if(!creep.pos.isEqualTo(post))garrisonStepToPost(creep,post);
+    if(creep.pos.isEqualTo(post))return true;
+    const rc=garrisonStepToPost(creep,post);
+    return typeof ERR_NO_PATH==="undefined"||rc!==ERR_NO_PATH;
+}
+
+function garrisonCorridorColumn(creep,task,crew,next,gate) {
+    if(!next||!garrisonCanAdvance(next,task,true)||crew.some(c=>c.fatigue))return;
+    const room=creep.room, dir=Game.map.findExit(room.name,next);
+    if(dir<0)return;
+    const exit=gate?room.find(dir).find(p=>p.x===gate.x&&p.y===gate.y):crew[0].pos.findClosestByRange(dir);
+    if(!exit)return;
+    const order=crew.slice().sort((a,b)=>garrisonRange(a,exit)-garrisonRange(b,exit)||a.name.localeCompare(b.name));
+    const connected=order.every((c,i)=>i===0||garrisonRange(c,order[i-1])<=1), index=order.indexOf(creep);
+    if(connected&&garrisonRange(order[0],exit)===0){
+        const landing={x:exit.x,y:exit.y};
+        if(dir===LEFT)landing.x=49;else if(dir===RIGHT)landing.x=0;
+        else if(dir===TOP)landing.y=49;else landing.y=0;
+        const crossing={from:room.name,to:next,exit:{x:exit.x,y:exit.y},landing};
+        for(const c of crew)global.CrossShardGarrison.spec(c).roomExit=crossing;
+        return garrisonTravel(creep,next,exit);
+    }
+    if(index===0){if(connected)creep.moveTo(exit,{maxRooms:1,range:0,reusePath:3});return;}
+    const prev=order[index-1];
+    if(connected||garrisonRange(creep,prev)>1)creep.moveTo(prev.pos,{maxRooms:1,range:connected?0:1,reusePath:2});
 }
 
 function garrisonMoveSquare(crew,direction,key) {
@@ -1153,14 +1176,14 @@ function garrisonKeeperCombat(room,crew) {
     const ranged=crew.filter(c=>c.getActiveBodyparts(RANGED_ATTACK)>0);
     const inRange=new Map(ranged.map(c=>[c.name,enemies.filter(e=>garrisonRange(c,e)<=3)]));
     for(const c of crew)incoming.set(c.name,garrisonIncomingOn(c,c.pos,enemies,cover));
-    const {heal}=garrisonPlanHealing(crew,incoming,new Set([...inRange].filter(([,a])=>a.length).map(([n])=>n)));
+    const {heal,projected}=garrisonPlanHealing(crew,incoming,new Set([...inRange].filter(([,a])=>a.length).map(([n])=>n)));
     const output=ranged.filter(c=>heal.get(c.name)?.direct!==false);
     const choices=enemies.map(e=>({e,power:output.reduce((n,c)=>n+(inRange.get(c.name).includes(e)
         ?garrisonPower(c,RANGED_ATTACK,"rangedAttack",10):0),0)})).filter(o=>o.power>0);
     choices.sort((a,b)=>Number(b.power>=b.e.hits)-Number(a.power>=a.e.hits)
         ||b.power-a.power||a.e.hits-b.e.hits||String(a.e.name).localeCompare(String(b.e.name)));
     const shots=new Map(output.map(c=>[c.name,choices.find(o=>inRange.get(c.name).includes(o.e))?.e]));
-    return {heal,shots};
+    return {heal,shots,projected};
 }
 
 function garrisonIssueCombat(creep,frame) {
@@ -1773,10 +1796,12 @@ const garrisonPro = {
         });
         const crew=garrisonBestSlots(available,c=>this.spec(c)).filter(Boolean);
         const corridor=arrived&&garrisonCorridorAuthorized(creep.room.name,task);
+        let corridorFrame;
         if(corridor){
             const frames=creep.room._garrisonCorridorFrames ||= new Map();
             if(!frames.has(task.wave))frames.set(task.wave,garrisonKeeperCombat(creep.room,crew.filter(c=>c.room===creep.room)));
-            garrisonIssueCombat(creep,frames.get(task.wave));
+            corridorFrame=frames.get(task.wave);
+            garrisonIssueCombat(creep,corridorFrame);
         }
         const s=task.roomExit;
         if(s){
@@ -1802,14 +1827,24 @@ const garrisonPro = {
             }
             return this.startPortal(creep,task,"member");
         }
-        const pivot=garrisonPivot(crew);
-        if(!pivot)return garrisonMuster(creep,task,crew);
         const room=creep.room, seen=garrisonHostiles(room);
-        if(!corridor&&seen.some(garrisonArmed))return;
         const route=arrived?task.landingRoute:task.originRoute;
         const index=route?.indexOf(room.name)??-1;
+        const next=route?.[index+1];
+        const pivot=garrisonPivot(crew);
+        if(!pivot){
+            const hasSquare=garrisonMuster(creep,task,crew);
+            if(!hasSquare&&corridor&&index>=0)return garrisonCorridorColumn(creep,task,crew,next,
+                next===task.roomName?this.config(task.roomName)?.entryGate:undefined);
+            return;
+        }
+        if(!corridor&&seen.some(garrisonArmed))return;
         if(index<0)return;
-        const next=route[index+1];
+        const focus=corridorFrame&&[...corridorFrame.shots.values()].find(e=>e&&garrisonArmed(e));
+        if(focus){
+            const direction=garrisonManeuver(room,crew,[pivot],seen,focus,corridorFrame.projected,50,garrisonOwnedCover(room));
+            return garrisonMoveSquare(crew,direction,key+":engage");
+        }
         if(!next){
             if(arrived)return;
             const p=task.portalPath[0];

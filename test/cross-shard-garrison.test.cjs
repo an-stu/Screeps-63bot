@@ -1825,4 +1825,25 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
     assert.equal(advance(),false,"the named corridor order does not authorize entering a foreign owned room");
 }
 
+// In a one-tile lane the head holds when a link breaks. Connected columns
+// issue one ordered step instead of allowing the leading creep to run off.
+{
+    const ctx=load({shard:"shard2"});
+    const room=combatRoom(ctx,{name:"W30N51"});
+    const exit={x:0,y:18,roomName:room.name};
+    ctx.Game.map.findExit=()=>ctx.LEFT;
+    room.find=()=>[exit];
+    const crew=[3,5,6,7].map((x,i)=>combatCreep(ctx,room,"column"+i,i,[x,18]));
+    const task={roomName:"W31N51",targetShard:"shard2",wave:8};
+    ctx.columnProbe={crew,task};
+    const run=i=>vm.runInContext(`garrisonCorridorColumn(columnProbe.crew[${i}],columnProbe.task,columnProbe.crew,"W31N51",{x:0,y:18})`,ctx);
+    run(0);run(1);
+    assert.equal(crew[0].actions.length,0);
+    assert.equal(crew[1].actions[0][1],3);
+    crew.forEach((c,i)=>{c.pos.x=3+i;c.actions.length=0;});
+    run(0);run(1);
+    assert.equal(crew[0].actions[0][1],0);
+    assert.equal(crew[1].actions[0][3].range,0);
+}
+
 console.log("cross-shard garrison checks passed");
