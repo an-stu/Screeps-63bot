@@ -1672,12 +1672,11 @@ const garrisonPro = {
     keeperStatus(room) { return this.keeperFrame(room)?.status; },
     defendKeeper(creep,task,room) {
         const wave=this.keeperFrame(room)?.byWave.get(task.wave);
-        const dbg=Memory.rooms[room.name]||(Memory.rooms[room.name]={});
-        if(!wave){dbg.garrisonDoorDebug="no wave";return;}
+        if(!wave)return;
         const combat=wave.combat ||= garrisonKeeperCombat(room,wave.crew);
         garrisonIssueCombat(creep,combat);
         const hostiles=garrisonHostiles(room).filter(c=>!c.spawning);
-        if(garrisonKiteStep(creep,hostiles)){dbg.garrisonDoorDebug="kite";return;}
+        if(garrisonKiteStep(creep,hostiles))return;
         // Rebuilding room: one member stays on the door and shoots whatever
         // enters, so the aid builders are not interrupted.
         const cfg=this.config(task.roomName);
@@ -1690,14 +1689,13 @@ const garrisonPro = {
                 // edge column was blocked, and the guard bounced between rooms.
                 if(garrisonRange(creep,seat)>0){
                     const next=creep.pos.findPathTo(seat,{range:0,maxRooms:1,maxOps:1500})[0];
-                    if(next){dbg.garrisonDoorDebug="step "+next.x+","+next.y;creep.move(creep.pos.getDirectionTo(next));}
+                    if(next)creep.move(creep.pos.getDirectionTo(next));
                     // An unreachable remembered seat would pin the guard for
                     // good; drop it so the next tick picks a reachable one.
-                    else{dbg.garrisonDoorDebug="no path";delete Memory.rooms[room.name].garrisonDoorSeat;}
-                }else dbg.garrisonDoorDebug="seated";
+                    else if(Memory.rooms[room.name])delete Memory.rooms[room.name].garrisonDoorSeat;
+                }
                 return;
             }
-            dbg.garrisonDoorDebug="no seat";
         }
         const engaged=!garrisonIdleShooter(wave.crew,combat.shots);
         if(engaged)return;
