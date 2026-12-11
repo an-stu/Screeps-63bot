@@ -14,8 +14,9 @@ vm.runInNewContext(`
 
 const calls = [];
 function point(x, y) {
-    return {x, y, isCrossRoomNearTo(other) { return this.crossRoomGetRangeTo(other) <= 1; },
-        crossRoomGetRangeTo(other) { const p = other.pos || other; return Math.max(Math.abs(x-p.x),Math.abs(y-p.y)); }};
+    return {x, y, roomName:'W1N1', isCrossRoomNearTo(other) { return this.crossRoomGetRangeTo(other) <= 1; },
+        crossRoomGetRangeTo(other) { const p = other.pos || other; return Math.max(Math.abs(x-p.x),Math.abs(y-p.y)); },
+        getRangeTo(other) { const p = other.pos || other; return Math.max(Math.abs(x-p.x),Math.abs(y-p.y)); }};
 }
 const members = [[16,23], [16,22], [17,20], [18,19]].map(([x,y],i) => ({
     id: i, pos: point(x,y), memory: {}, ticksToLive: 900,
@@ -57,4 +58,29 @@ context.Creep.prototype.registerFlag1t.call(late);
 assert.equal(strict._creeps.length,1,'an unboosted member cannot complete a strict squad');
 assert.equal(strict.memory.boostFailedAt,1001);
 assert.equal(late.next.taskName,'recycleCreep');
+
+// 整房基地 200+ 建筑时，4 人小队把每个目标展开 4 个落点会撑爆 PathFinder；
+// targetFilter 只保留离旗最近的 12 个建筑，敌对爬必须全部保留。
+{
+    context.FIND_STRUCTURES = 'structures';
+    context.FIND_HOSTILE_CREEPS = 'hostiles';
+    context.FIND_HOSTILE_POWER_CREEPS = 'powerHostiles';
+    context.STRUCTURE_SPAWN = 'spawn';
+    context.WORK = 'work';
+    const structs = [];
+    for (let x = 0; x < 50; x++) {
+        structs.push({id:'s'+x, structureType:'extension', hits:1000, pos:point(x,25)});
+    }
+    const hostiles = [{id:'h1', pos:point(25,26)}, {id:'h2', pos:point(26,26)}];
+    context.Game.rooms = {W1N1:{my:false, find:t => t === 'structures' ? structs : t === 'hostiles' ? hostiles : []}};
+    const tf = {id:'f', pos:point(25,25), memory:{}, _creeps:[]};
+    context.WarTeamCore.action.targetFilter(tf);
+    assert.equal(tf._targets.length, 14, '12 个最近建筑 + 2 个敌对爬');
+    assert.ok(tf._targets.includes(hostiles[0]) && tf._targets.includes(hostiles[1]),
+        '敌对爬不能被建筑挤出目标列表');
+    assert.ok(tf._targets.includes(structs[25]) && tf._targets.includes(structs[19]),
+        '离旗最近的建筑要保留');
+    assert.ok(!tf._targets.includes(structs[0]) && !tf._targets.includes(structs[49]),
+        '远处建筑留给下一批，避免目标爆炸');
+}
 console.log('WarTeam movement: passed');

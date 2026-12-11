@@ -995,7 +995,17 @@ let action = {
             let forceStructs = flag._creeps && flag._creeps.find(e=>e.getActiveBodyparts(WORK)) // 工兵不打人
 
             if(room){
-                if(!room.my)out.push(...room.find(FIND_STRUCTURES).filter(e=>e.hits&&(forceSpawn?e.structureType==STRUCTURE_SPAWN:true)))
+                if(!room.my){
+                    let structs = room.find(FIND_STRUCTURES).filter(e=>e.hits&&(forceSpawn?e.structureType==STRUCTURE_SPAWN:true))
+                    // 整房 RCL8 基地有 200+ 建筑；4 人小队每个目标再展开 4 个落点，
+                    // PathFinder 6000 ops 直接找不到路，整队原地不动（私服 W9N5 实测）。
+                    // 只保留离旗最近的 12 个建筑，打完会自动刷新到下一批。
+                    if(structs.length>12){
+                        structs = structs.map(e=>[e,flag.pos.getRangeTo(e.pos)])
+                            .sort((a,b)=>a[1]-b[1]).slice(0,12).map(e=>e[0])
+                    }
+                    out.push(...structs)
+                }
                 if(!forceStructs&&!flag.memory.forceStructs){//&&!out.length
                     out.push(...room.find(FIND_HOSTILE_POWER_CREEPS))
                     out.push(...room.find(FIND_HOSTILE_CREEPS))

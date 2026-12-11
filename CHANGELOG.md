@@ -1,3 +1,14 @@
+## v0.78.650 — 旗队目标列表限流：整房基地不再把 PathFinder 撑爆
+
+- 私服训练服现场（W9N5/A4 旗队）：目标房 W8N5 没有敌对爬，`targetFilter`
+  把 200+ 建筑/道路全部塞进 `_targets`；4 人小队每个目标再展开 4 个落点，
+  PathFinder 6000 ops 内找不到路，`_direction` 恒 undefined，整队原地不动
+  （实测 17 tick 位置不变、疲劳归零、lastCal=0 仍在重算）。
+- `targetFilter` 对建筑目标按离旗距离排序后只保留最近 12 个；敌对爬/敌对
+  power creep 全部保留（先截建筑再追加，不会被建筑挤出）。目标被打掉后
+  下一 tick 自动刷新到下一批。
+- `test/war-team-movement.test.cjs` 增加 50 建筑 + 2 敌对爬用例：目标数
+  12+2、最近建筑保留、远处建筑剔除、敌对爬不丢。
 ## v0.78.649 — 强化缺料立即跳过 + 私服市场历史兼容
 
 - 私服训练服（2026-12-12）：work 单位要 `XZH2O`（dismantle T3），房间
