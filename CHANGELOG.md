@@ -1,3 +1,11 @@
+## v0.78.654 — 旗队补上 execCalDamage：会走不会打
+
+- 根因（训练服）：`WarTeamFlag` 的 f4team/f2team 循环只调
+  `ManageTeam.execCalTarget`（选目标/移动），**从未调用 `execCalDamage`**
+  （autoHeal/avoid/autoAttack）。a4 能走到塔旁、打伤道路/container，
+  但对塔 0 伤害，二人队同样只走不打。
+- 两个分支在 execCalTarget 后补 `ManageTeam.execCalDamage(flag)`；
+  生产训练全部旗队生效。训练中 a4 贴塔后 34W 1–2 tick 拆 3000 血塔。
 ## v0.78.653 — 训练房不再被 5-carrier 门槛饿死战队列
 
 - 私服实测：`spawnTeam` 队列 9 分钟无一只出生，spawn 全在补 carrier；

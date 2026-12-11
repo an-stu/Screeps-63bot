@@ -186,6 +186,8 @@ let spawn_pro = {
                 flag.setPosition(Game.flags.targetRoom.pos)
             }
             ManageTeam.execCalTarget(flag)
+            // 只有移动/选目标，没有伤害计算 ⇒ 旗队走到目标旁也不会开火/治疗。
+            if (ManageTeam.execCalDamage) ManageTeam.execCalDamage(flag)
             if (flag.memory.creeps) {
                 if (flag.memory.creeps.length == 4 && !flag.memory.creeps.find(id => Game.getObjectById(id))) {
                     flag.remove();
@@ -203,6 +205,7 @@ let spawn_pro = {
                 flag.setPosition(Game.flags.targetRoom.pos)
             }
             ManageTeam.execCalTarget(flag)
+            if (ManageTeam.execCalDamage) ManageTeam.execCalDamage(flag)
             if (flag.memory.creeps) {
                 if (flag.memory.creeps.length == 2 && !flag.memory.creeps.find(id => Game.getObjectById(id))) {
                     flag.remove();

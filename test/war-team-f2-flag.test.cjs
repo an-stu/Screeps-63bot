@@ -27,7 +27,7 @@ function load() {
             hasPrefix: () => false,
             hasAnyPrefix: () => false,
         },
-        ManageTeam: {checkSquare: () => false, execCalTarget() {}},
+        ManageTeam: {checkSquare: () => false, execCalTarget() {}, execCalDamage() {}},
         Creep: function () {},
         UtilsTask: {taskData: () => ({})},
         ManagerCreeps: {calcBodyPart: x => x},
