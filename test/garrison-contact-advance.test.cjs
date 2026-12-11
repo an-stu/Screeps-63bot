@@ -1,0 +1,214 @@
+/**
+ * Garrison "never idle" regressions (2026-12-11, shard2/W31N51 live stall).
+ *
+ * The crew parked at the north-east entrance while 26 hostiles dismantled the
+ * base: the interior firing post was unreachable, the path budget was too
+ * small, and a wave outside the frame's squad never fired at all.
+ */
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const root = path.resolve(__dirname, "..");
+const source = fs.readFileSync(path.join(root, "modules", "team_raL1.js"), "utf8");
+
+function extractFunction(text, name) {
+    const match = text.match(new RegExp("\\nfunction " + name + "\\([\\s\\S]*?\\n\\}"));
+    assert.ok(match, `${name} must remain an extractable top-level function`);
+    return match[0].trim();
+}
+
+const navigateSource = extractFunction(source, "garrisonNavigateSquare");
+const moveSource = extractFunction(source, "garrisonMoveSquare");
+const contactGoalsSource = extractFunction(source, "garrisonContactGoals");
+const soloSource = extractFunction(source, "garrisonSoloCombat");
+const weaponSource = extractFunction(source, "garrisonWeapon");
+const firepowerSource = extractFunction(source, "garrisonFirepower");
+const powerSource = extractFunction(source, "garrisonPower");
+
+function position(x, y, roomName = "W31N51") {
+    return {
+        x, y, roomName,
+        isEqualTo(other) {
+            return !!other && this.x === other.x && this.y === other.y && this.roomName === other.roomName;
+        },
+        getDirectionTo(other) {
+            const dx = Math.sign(other.x - this.x), dy = Math.sign(other.y - this.y);
+            return ({ "0,-1": 1, "1,-1": 2, "1,0": 3, "1,1": 4,
+                "0,1": 5, "-1,1": 6, "-1,0": 7, "-1,-1": 8 })[`${dx},${dy}`] || 0;
+        },
+    };
+}
+
+// ── ① Contact goals prefer a hostile that cannot shoot back ─────────────────
+{
+    const room = { name: "W31N51", hostiles: [] };
+    const ctx = {
+        RoomPosition: function (x, y, roomName) { this.x = x; this.y = y; this.roomName = roomName; },
+        garrisonHostiles: selected => selected.hostiles,
+        garrisonArmed: hostile => hostile.armed,
+    };
+    vm.runInNewContext(`${contactGoalsSource}\nthis.contactGoals = garrisonContactGoals;`, ctx,
+        { filename: "team_raL1.contact-goals.vm.js" });
+    const armed = { name: "hydralisk", armed: true, pos: { x: 44, y: 38, roomName: room.name } };
+    const dismantler = { name: "ravager", armed: false, pos: { x: 34, y: 35, roomName: room.name } };
+    const spawning = { name: "spawning", armed: false, spawning: true, pos: { x: 30, y: 30, roomName: room.name } };
+    room.hostiles.push(armed, dismantler, spawning);
+
+    const goals = ctx.contactGoals(room, [], new Set(), {});
+    assert.equal(goals.length, 1, "an unarmed hostile is the only contact goal while one exists");
+    assert.equal(goals[0].pos, dismantler.pos);
+    assert.equal(goals[0].range, 3, "contact stops at ranged distance instead of walking into melee");
+
+    room.hostiles = [armed, spawning];
+    const forced = ctx.contactGoals(room, [], new Set(), {});
+    assert.equal(forced.length, 1, "with only armed hostiles left the crew still closes to contact");
+    assert.equal(forced[0].pos, armed.pos);
+    assert.ok(!forced.some(g => g.pos === spawning.pos), "a spawning hostile is never a contact goal");
+}
+
+// ── ② Unreachable post falls back to contact, and a larger search budget ────
+function makeHarness({shard = "shard2", searchResults = []} = {}) {
+    const searches = [], moves = [];
+    const closed = new Set(), terrain = { id: "terrain" }, matrix = { id: "matrix" };
+    const room = { name: "W31N51" };
+    const crew = [0, 1, 2, 3].map(i => ({
+        name: `garrison${i}`,
+        room,
+        pos: position(46 + (i % 2), 18 + Math.floor(i / 2)),
+        fatigue: 0,
+        getActiveBodyparts: type => type === "move" ? 1 : 0,
+    }));
+    const ctx = {
+        Game: {
+            time: 78702000,
+            shard: { name: shard },
+            map: { getRoomTerrain: () => terrain },
+        },
+        MOVE: "move",
+        PathFinder: {
+            search(from, goals, options) {
+                searches.push({ goals, options });
+                if (options.roomCallback) options.roomCallback(room.name);
+                return searchResults.shift() || { path: [], incomplete: true };
+            },
+        },
+        WarCache: { getMoveAbleCostMatrix: () => matrix },
+        WarTeamCore: { action: {
+            team4checkSquarePos: ({ _creeps }) => _creeps === crew,
+            moveByDirection: ({ _direction }) => { moves.push(_direction); return 0; },
+        } },
+        garrisonBlocks: () => closed,
+        garrisonSquareLegal: () => true,
+        garrisonRange: (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)),
+        w31Interior: () => false,
+        global: null,
+        console: { log() {} },
+    };
+    ctx.global = ctx;
+    vm.runInNewContext(`
+        var garrisonTravelPaths = Object.create(null);
+        ${moveSource}
+        ${navigateSource}
+        this.navigate = garrisonNavigateSquare;
+    `, ctx, { filename: "team_raL1.contact-nav.vm.js" });
+    return { ctx, room, crew, closed, terrain, searches, moves };
+}
+
+{
+    const next = position(45, 19);
+    const h = makeHarness({searchResults: [
+        { path: [], incomplete: true },   // interior firing post
+        { path: [], incomplete: true },   // safe ingress squares
+        { path: [next], incomplete: false }, // contact with a hostile
+    ]});
+    const post = [{ pos: position(41, 35), range: 0 }];
+    const contact = [{ pos: position(45, 40), range: 3 }];
+    let ingressCalls = 0, contactCalls = 0;
+    h.ctx.navigate(h.crew, h.crew[0].pos, post, "post-transfer",
+        () => { ingressCalls++; return [{ pos: position(40, 34), range: 0 }]; },
+        false,
+        () => { contactCalls++; return contact; });
+
+    assert.equal(ingressCalls, 1, "the safe-ingress fallback is still tried before contact");
+    assert.equal(contactCalls, 1, "an unreachable post and ingress must fall through to contact");
+    assert.equal(h.searches.length, 3, "post, ingress and contact are searched in that order");
+    assert.equal(h.searches[2].goals, contact, "the last search uses the contact goals");
+    assert.deepEqual(h.moves, [6], "the crew walks toward the hostile instead of standing still");
+    assert.equal(h.searches[0].options.maxOps, 12000,
+        "shard2 must not plan a room-wide square route with the old 2400 op budget");
+}
+
+{
+    const h = makeHarness({shard: "shard3", searchResults: [{ path: [], incomplete: true }]});
+    h.ctx.navigate(h.crew, h.crew[0].pos, [{ pos: position(41, 35), range: 0 }], "post-transfer");
+    assert.equal(h.searches[0].options.maxOps, 2400, "shard3 keeps the small budget for its 20 CPU");
+}
+
+// ── ③ Negative control: without contact goals an unreachable post is a stall ─
+{
+    const h = makeHarness({searchResults: [{ path: [], incomplete: true }]});
+    h.ctx.navigate(h.crew, h.crew[0].pos, [{ pos: position(41, 35), range: 0 }], "post-transfer",
+        () => [{ pos: position(40, 34), range: 0 }]);
+    assert.deepEqual(h.moves, [], "old behaviour: no contact fallback, no movement");
+}
+
+// ── ④ A defender outside the frame's squad still shoots what is in range ────
+function makeSoloHarness(hostiles) {
+    const room = { name: "W31N51", hostiles };
+    const actions = [];
+    const creep = {
+        name: "spare", room, hits: 5000, hitsMax: 5000, spawning: false,
+        body: [{ type: "ranged_attack", hits: 100 }, { type: "heal", hits: 100 }],
+        pos: position(35, 35),
+        getActiveBodyparts: type => creep.body.filter(p => p.type === type && p.hits > 0).length,
+        heal(target) { actions.push(["heal", target.name]); return 0; },
+        rangedHeal(target) { actions.push(["rangedHeal", target.name]); return 0; },
+        rangedAttack(target) { actions.push(["rangedAttack", target.name]); return 0; },
+        rangedMassAttack() { actions.push(["rangedMassAttack"]); return 0; },
+        attack(target) { actions.push(["attack", target.name]); return 0; },
+    };
+    const ctx = {
+        global: null,
+        RANGED_ATTACK: "ranged_attack", ATTACK: "attack", HEAL: "heal",
+        BOOTSTS: undefined,
+        garrisonHostiles: selected => selected.hostiles,
+        garrisonRange: (a, b) => {
+            const p = a && a.pos ? a.pos : a, q = b && b.pos ? b.pos : b;
+            return Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y));
+        },
+    };
+    ctx.global = ctx;
+    vm.runInNewContext(`
+        ${powerSource}
+        ${weaponSource}
+        ${firepowerSource}
+        ${soloSource}
+        this.solo = garrisonSoloCombat;
+    `, ctx, { filename: "team_raL1.solo-combat.vm.js" });
+    return { ctx, room, creep, actions };
+}
+
+{
+    const near = { name: "ravager", id: "ravager", hits: 5000, pos: position(35, 38) };
+    const far = { name: "far", id: "far", hits: 100, pos: position(10, 10) };
+    const { ctx, room, creep, actions } = makeSoloHarness([far, near]);
+    assert.equal(ctx.solo(creep, room), true, "a hostile in range is always engaged");
+    assert.deepEqual(actions, [["rangedAttack", "ravager"]],
+        "the in-range hostile is shot; an out-of-range one is not chased blind");
+}
+
+{
+    const { ctx, room, creep, actions } = makeSoloHarness([{ name: "far", id: "far", hits: 100, pos: position(10, 10) }]);
+    assert.equal(ctx.solo(creep, room), false, "nothing in range reports no engagement");
+    assert.deepEqual(actions, [], "no intent is wasted on an out-of-range hostile");
+}
+
+{
+    const { ctx, room, creep, actions } = makeSoloHarness([]);
+    assert.equal(ctx.solo(creep, room), false, "an empty room is not a combat tick");
+    assert.deepEqual(actions, []);
+}
+
+console.log("garrison-contact-advance.test.cjs: ok");

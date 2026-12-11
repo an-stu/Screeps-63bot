@@ -1170,6 +1170,32 @@ function garrisonIngressGoals(room,crew,closed,terrain) {
     return goals;
 }
 
+function garrisonContactGoals(room,crew,closed,terrain) {
+    // Last resort when no post is reachable: walk into range of a hostile and
+    // shoot it. A creep standing in the way is a target, not a wall. Targets
+    // that cannot shoot back are preferred so the square keeps its health.
+    const hostiles=garrisonHostiles(room).filter(c=>!c.spawning);
+    const harmless=hostiles.filter(c=>!garrisonArmed(c));
+    return (harmless.length?harmless:hostiles).map(c=>({pos:c.pos,range:3}));
+}
+
+function garrisonSoloCombat(creep,room) {
+    const hostiles=garrisonHostiles(room).filter(c=>!c.spawning);
+    if(!hostiles.length)return false;
+    if(creep.hits<creep.hitsMax*0.6&&creep.getActiveBodyparts(HEAL)>0)creep.heal(creep);
+    const inRange=hostiles.filter(e=>garrisonFirepower(garrisonWeapon(creep),garrisonRange(creep,e))>0);
+    if(!inRange.length)return false;
+    const target=inRange.slice().sort((a,b)=>a.hits-b.hits
+        ||String(a.id||a.name).localeCompare(String(b.id||b.name)))[0];
+    const range=garrisonRange(creep,target);
+    if(range<=1&&creep.getActiveBodyparts(ATTACK)>0)creep.attack(target);
+    if(creep.getActiveBodyparts(RANGED_ATTACK)>0){
+        if(range<=1)creep.rangedMassAttack();
+        else if(range<=3)creep.rangedAttack(target);
+    }
+    return true;
+}
+
 function garrisonKeeperCombat(room,crew) {
     const enemies=room.controller?.safeMode?[]:garrisonHostiles(room);
     const cover=garrisonOwnedCover(room), incoming=new Map();
@@ -1199,13 +1225,13 @@ function garrisonIssueCombat(creep,frame) {
     }
 }
 
-function garrisonNavigateSquare(crew, pivot, goals, key, fallbackGoals, forKeeper=false) {
-    if((!goals.length&&!fallbackGoals)||crew.some(c=>c.fatigue))return;
+function garrisonNavigateSquare(crew, pivot, goals, key, fallbackGoals, forKeeper=false, contactGoals) {
+    if((!goals.length&&!fallbackGoals&&!contactGoals)||crew.some(c=>c.fatigue))return;
     const {room}=crew[0], goalKey=goals.map(g=>g.pos.x+":"+g.pos.y+":"+g.range).join(";");
     const terrain=Game.map.getRoomTerrain(room.name),closed=garrisonBlocks(room,crew);
     const inside=!forKeeper&&room.name==="W31N51"&&Game.shard.name==="shard2"&&crew.every(c=>w31Interior(room,c.pos));
     if(inside)key+=":interior";
-    if(fallbackGoals){
+    if(fallbackGoals||contactGoals){
         // Each member executes the same frame; failed pathfinding is still
         // a shared decision, not four independent searches per tick.
         const runs=room._garrisonIngressRuns ||= new Map();
@@ -1217,25 +1243,34 @@ function garrisonNavigateSquare(crew, pivot, goals, key, fallbackGoals, forKeepe
     let next=data?.goalKey===goalKey&&data.path[0];
     if(!next||garrisonRange(next,pivot)!==1||!garrisonSquareLegal(room,next.x,next.y,closed,terrain)){
         if(!global.WarCache)return;
-        const search=targets=>PathFinder.search(pivot,targets,{maxRooms:1,maxOps:2400,
+        // A room-wide square route needs far more than the old 2400 ops; the
+        // small budget returned `incomplete` and the crew stood still.
+        const maxOps=Game.shard.name==="shard2"?12000:2400;
+        const search=targets=>PathFinder.search(pivot,targets,{maxRooms:1,maxOps,
             roomCallback:name=>{
                 if(name!==room.name)return false;
                 const matrix=WarCache.getMoveAbleCostMatrix(name,crew,1000,undefined,0,true,true,false,5);
                 return inside?w31InteriorPath(room,matrix,true):matrix;
             }});
-        let result=goals.length?search(goals):undefined;
+        let result=goals.length?search(goals):undefined, stage=0;
         if(!result||result.incomplete){
             const alternatives=fallbackGoals?.(room,crew,closed,terrain);
-            if(!alternatives?.length)return;
-            result=search(alternatives);
+            if(alternatives?.length){result=search(alternatives);stage=1;}
         }
-        if(result.incomplete)return;
-        garrisonTravelPaths[key]={goalKey,path:result.path,tick:Game.time};
+        if((!result||result.incomplete)&&contactGoals){
+            const contact=contactGoals(room,crew,closed,terrain);
+            if(contact?.length){result=search(contact);stage=2;}
+        }
+        if(!result||result.incomplete)return;
+        // Fallback routes are re-planned every tick: which post or hostile is
+        // reachable changes as the enemy moves and dies.
+        if(stage===0)garrisonTravelPaths[key]={goalKey,path:result.path,tick:Game.time};
+        else delete garrisonTravelPaths[key];
         next=result.path[0];
     }
     if(garrisonTravelPaths[key])garrisonTravelPaths[key].tick=Game.time;
-    if(next&&garrisonSquareLegal(room,next.x,next.y,closed,terrain))
-        garrisonMoveSquare(crew,pivot.getDirectionTo(next),key);
+    if(!next||!garrisonSquareLegal(room,next.x,next.y,closed,terrain))return false;
+    return garrisonMoveSquare(crew,pivot.getDirectionTo(next),key);
 }
 
 function garrisonExitPlan(room,next,pivot,crew,pin) {
@@ -1987,7 +2022,10 @@ const garrisonPro = {
             if(shortfall>deficit){patient=c;deficit=shortfall;}
         }
         return room._garrisonCombatFrame={slots,posts,focus,focusNet,heal,shots,formed,direction,armed,entryRally,reform,
-            towerAid:patient?{patient,deficit}:{},wave:ready[0].wave,
+            towerAid:patient?{patient,deficit}:{},wave:ready[0].wave,pivot,
+            // Nothing to shoot and nowhere to walk: close in on a hostile
+            // instead of standing still in front of the base.
+            stalled:formed&&!shots.size&&!transfer&&!reform&&!direction,
             transfer:transfer||ingress?{pivot,post:posts[0],ingress}:null};
     },
     towerFocus(room) { return this.combatFrame(room)?.focus; },
@@ -2020,9 +2058,12 @@ const garrisonPro = {
             &&this.keeperFrame(creep.room)?.byWave.has(task.wave))
             return this.defendKeeper(creep,task,creep.room);
         const f=this.combatFrame(creep.room);
-        if(!f)return;
+        if(!f){garrisonSoloCombat(creep,creep.room);return;}
         const i=task.slot,other=f.slots[i],post=f.posts[i];
         if(other!==creep){
+            // A wave that is not the frame's squad still fights: an idle
+            // defender next to the enemy is the failure this guards against.
+            garrisonSoloCombat(creep,creep.room);
             if((task.wave||0)>(f.wave||0)){
                 const batch=this.units(task.roomName).filter(c=>c.room.name===creep.room.name&&this.spec(c).wave===task.wave);
                 return garrisonMuster(creep,task,batch,this.config(task.roomName)?.anchor||{x:41,y:35});
@@ -2035,7 +2076,9 @@ const garrisonPro = {
         garrisonIssueCombat(creep,f);
         if(f.transfer)garrisonNavigateSquare(f.slots,f.transfer.pivot,
             f.transfer.post?[{pos:f.transfer.post,range:0}]:[],task.roomName+":post-transfer",
-            f.transfer.ingress?garrisonIngressGoals:undefined);
+            f.transfer.ingress?garrisonIngressGoals:undefined,false,garrisonContactGoals);
+        else if(f.stalled)garrisonNavigateSquare(f.slots,f.pivot,[],task.roomName+":contact",
+            undefined,false,garrisonContactGoals);
         else if(f.formed)garrisonMoveSquare(f.slots,f.direction,task.roomName+":combat");
         else if(f.reform) {
             const step=f.reform.steps.get(creep.name);
