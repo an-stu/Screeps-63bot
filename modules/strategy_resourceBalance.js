@@ -9,6 +9,16 @@ storageEmpty_random 传送随机房间
 storageEmpty 不填   传送最近的房间
 
  */
+// 终端护墙低于这个血量且房里有敌爬时，把贵重资源转去安全房间。
+const TERMINAL_EVAC_RAMPART_HITS = 5000000
+const TERMINAL_EVAC_ENERGY_KEEP = 20000
+// T3 强化剂最值钱，其次 bar/商品，最后基础矿物。
+function evacRank(res) {
+    if (res === RESOURCE_POWER || res === RESOURCE_OPS) return 4;
+    if (/^X[A-Z]*H2O$|^X[A-Z]*O2$/.test(res)) return 5;
+    if (/_bar$/.test(res)) return 3;
+    return 1;
+}
 let STORAGE_MIN_CAP_CNT = 10000
 let NOT_FULL_SEND_RES_SET = [RESOURCE_ENERGY, "U", "L", "K", "Z", "X", "O", "H", "G"].toSet()
 // 运费预算：发送端 terminal 至少保留这么多能量（运费 + 留给市场 deal 的底火）
@@ -502,8 +512,45 @@ let pro = {
             } else throw new Error("targetRoom not found")
         }
     },
+    // 终端护墙快没了：贵重资源先转走，别等终端被拆掉一起没了。
+    terminalEvacuate(room) {
+        const terminal = room.terminal;
+        if (!terminal || !terminal.my || terminal.cooldown > 0) return;
+        if (!room.find(FIND_HOSTILE_CREEPS).length) return;
+        const rampart = room.lookForAt(LOOK_STRUCTURES, terminal.pos.x, terminal.pos.y)
+            .find(s => s.structureType === STRUCTURE_RAMPART && s.my);
+        if (rampart && rampart.hits >= TERMINAL_EVAC_RAMPART_HITS) return;
+        const target = pro.evacTarget(room);
+        if (!target) return;
+        const distance = Game.map.getRoomLinearDistance(room.name, target.name);
+        const energy = terminal.store[RESOURCE_ENERGY] || 0;
+        const valuables = Object.keys(terminal.store)
+            .filter(r => r !== RESOURCE_ENERGY && terminal.store[r] > 0)
+            .sort((a, b) => evacRank(b) - evacRank(a) || terminal.store[b] - terminal.store[a]);
+        const type = valuables[0] || (energy > TERMINAL_EVAC_ENERGY_KEEP ? RESOURCE_ENERGY : null);
+        if (!type) return;
+        const amount = type === RESOURCE_ENERGY ? energy - TERMINAL_EVAC_ENERGY_KEEP : terminal.store[type];
+        const cost = Game.market.calcTransactionCost(amount, distance);
+        if (energy - cost < (type === RESOURCE_ENERGY ? 0 : TERMINAL_EVAC_ENERGY_KEEP / 2)) return;
+        const code = terminal.send(type, amount, target.name);
+        if (code === OK) Logger.log("Resource", "terminal evac", room.name, "->", target.name, type, amount);
+    },
+    evacTarget(room) {
+        let best, bestDistance = Infinity;
+        for (const name in Game.rooms) {
+            const other = Game.rooms[name];
+            if (name === room.name || !other.controller || !other.controller.my) continue;
+            if (!other.terminal || !other.terminal.my) continue;
+            if (other.find(FIND_HOSTILE_CREEPS).length) continue;
+            if (other.terminal.store.getFreeCapacity() < 5000) continue;
+            const distance = Game.map.getRoomLinearDistance(room.name, name);
+            if (distance < bestDistance) { bestDistance = distance; best = other; }
+        }
+        return best;
+    },
     exec(room) {
         if ((Game.time + room.hashCode()) % 10 != 0) return;
+        pro.terminalEvacuate(room);
         // ManagerFlags.init 每 tick 已按可见房间缓存 flag 列表，直接复用，
         // 省掉两次 room.find(FIND_FLAGS) 扫描。
         let roomFlags = room.flags();
