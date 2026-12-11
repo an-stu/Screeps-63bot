@@ -1537,7 +1537,7 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
     const healer = combatCreep(ctx, room, "ranged-healer", 0, [41, 35], {heal: true});
     const members = [
         healer,
-        combatCreep(ctx, room, "patient", 1, [43, 35], {hits: 700}),
+        combatCreep(ctx, room, "patient", 1, [43, 35], {hits: 400}),
         combatCreep(ctx, room, "mate2", 2, [42, 36]),
         combatCreep(ctx, room, "mate3", 3, [43, 36]),
     ];
@@ -1554,6 +1554,29 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
     assert.ok(healer.actions.some(action => action[0] === "rangedHeal"), "healer uses rangedHeal");
     assert.ok(!healer.actions.some(action => action[0] === "rangedAttack" || action[0] === "rangedMassAttack"),
         "no ranged-attack intent is issued when this creep used rangedHeal");
+}
+
+// In a temporarily split formation, an out-of-range team focus and a mild
+// injury must not consume a defender's shot at a nearby WORK-only creeper.
+{
+    const ctx=load({shard:"shard2"});
+    cfg(ctx,{anchor:{x:41,y:35}});
+    const weak=hostile(ctx,"focus",31,32,{hits:1});
+    const work=hostile(ctx,"dismantler",43,32);
+    work.body[0].type=ctx.WORK;
+    const room=combatRoom(ctx,{hostiles:[weak,work]});
+    const members=[combatCreep(ctx,room,"focus-shooter",0,[34,32]),
+        combatCreep(ctx,room,"local-shooter",1,[40,32],{heal:true}),
+        combatCreep(ctx,room,"mild-patient",2,[38,32],{hits:900}),
+        combatCreep(ctx,room,"nearby-mate",3,[37,33])];
+    installCombatCrew(ctx,room,members);
+    installReplayPathing(ctx,room,members);
+    const frame=ctx.CrossShardGarrison.combatFrame(room);
+    assert.equal(frame.focus,weak,"the team still favors a killable shared target");
+    assert.equal(frame.shots.get("local-shooter"),work,"shoot a reachable dismantler instead of idling");
+    assert.ok(!frame.heal.has("local-shooter"),"do not trade a shot for minor ranged healing");
+    ctx.CrossShardGarrison.defend(members[1],members[1].task);
+    assert.ok(members[1].actions.some(a=>a[0]==="rangedAttack"&&a[1]===work.name));
 }
 
 // The 78698335 ingress was four entrants in a line. Neither a partial
