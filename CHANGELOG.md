@@ -1,3 +1,11 @@
+## v0.78.653 — 训练房不再被 5-carrier 门槛饿死战队列
+
+- 私服实测：`spawnTeam` 队列 9 分钟无一只出生，spawn 全在补 carrier；
+  `SpawnTeam.exec` 的 `list.length+1`（四人队=5）carrier 门槛在训练环境
+  把战队列直接饿死。
+- 仅当 `Memory.trainingHome` 存在（训练房标记）时把门槛降到 1；生产
+  不带该标记，行为不变。
+- 训练服热更后，Delta 的 a4 队列可正常出兵执行拆塔。
 ## v0.78.652 — 四人队残队（2~3 只）也能搬旗
 
 - 与 v0.78.651 同源：`f4team` 搬旗只认 4 人 `checkSquare`，小队被打残

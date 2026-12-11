@@ -113,9 +113,12 @@ global.SpawnTeam = {
         }
 
         let list = memory.spawnList;
-        if(room.creeps("carrier",false).filter(e=>(e.ticksToLive||1500)>150).length<list.length+1)
+        // 训练房（Memory.trainingHome）不做 5-carrier 补车门槛：否则 spawn
+        // 会一直补车、战队列饿死（私服实测 9 分钟无队员出生）。
+        const needCarry = Memory.trainingHome ? 1 : list.length + 1;
+        if(room.creeps("carrier",false).filter(e=>(e.ticksToLive||1500)>150).length<needCarry)
             if(room.creeps("carrier").filter(e=>(e.ticksToLive||1500)>150).length>=1)StationHive.trySpawn(room,room.name,StationCarry.getCarrierBodyConfig(room),"carrier",[])
-        if(room.creeps("carrier",false).filter(e=>(e.ticksToLive||1500)>150).length<list.length+1)
+        if(room.creeps("carrier",false).filter(e=>(e.ticksToLive||1500)>150).length<needCarry)
             return;
 
         let head = list.head();
