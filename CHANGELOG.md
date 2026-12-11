@@ -1,3 +1,11 @@
+## v0.78.651 — 二人小队（f2team）搬旗下发
+
+- 训练服现场：a2 出兵后两只爬一直停在出兵房。搬旗条件只有
+  `ManageTeam.checkSquare`（要求 4 只），f2team 永远 false，目标房旗不动，
+  小队拿不到目标，二人队命令等于没执行。
+- `WarTeamFlag.exec` 的 f2team 分支：两只爬到齐（`_creeps.length >= 2`）
+  也搬旗到 `targetRoom`；四人队逻辑不变。
+- 新增 `test/war-team-f2-flag.test.cjs`：两只到齐搬旗、缺员不搬。
 ## v0.78.650 — 旗队目标列表限流：整房基地不再把 PathFinder 撑爆
 
 - 私服训练服现场（W9N5/A4 旗队）：目标房 W8N5 没有敌对爬，`targetFilter`

@@ -193,7 +193,10 @@ let spawn_pro = {
         ManagerFlags.getFlagsByPrefix("f2team").forEach(flag=>{
             if(targets.length) flag._targets_select = targets
             // flag.remove();
-            if(flag.room&&flag.room.my&&ManageTeam.checkSquare(flag)&&Game.flags.targetRoom){
+            // f2team 只有两只爬：checkSquare 永远 false，旧逻辑会把旗子
+            // 永远留在出兵房，二人小队一步不出。两只到齐就搬旗去目标房。
+            let ready = ManageTeam.checkSquare(flag) || (flag._creeps && flag._creeps.length >= 2);
+            if(flag.room&&flag.room.my&&ready&&Game.flags.targetRoom){
                 flag.setPosition(Game.flags.targetRoom.pos)
             }
             ManageTeam.execCalTarget(flag)
