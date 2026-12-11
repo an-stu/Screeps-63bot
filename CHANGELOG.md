@@ -1,3 +1,8 @@
+## v0.78.648 — boostAble 的能量底线把 lab 自身能量也算上
+
+- W31N51 现场（84801430）：新波次 84801410 又卡在 `boostAble=false`——storage 0、终端被搬空到 1,542，但实验室自己有 4,860 能量、spawn/extension 有 12,900。强化消耗的是 lab 里的能量，房间其实够用。
+- 能量底线改为 storage + terminal + 各 lab 能量合计。
+
 ## v0.78.647 — boostAble 的能量底线把终端能量也算上
 
 - W31N51 现场（84800623）：shard3 出兵房 W31N55 的 `dispatchError` 一直是 `boostAble=false`，新驻防波次一只都派不出来。根因是 `StationLab.boostAble()` 第一行只看 storage 能量（该房 storage 为 0），而终端里有 21,601 能量、强化剂堆满仓库。

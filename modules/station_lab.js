@@ -269,8 +269,11 @@ let pro={
         // The energy floor exists so the boost run has fuel; the terminal is
         // just as usable as storage, and a room whose terminal is full while
         // storage sits at 0 used to fail every dispatch (W31N55, 2026-12-11).
+        // Lab energy counts too: boosting spends the lab's own energy, and a
+        // room that moved its buffer into the hive still boosts fine.
         const boostEnergy=(room&&room.storage?room.storage.store[RESOURCE_ENERGY]||0:0)
-            +(room&&room.terminal?room.terminal.store[RESOURCE_ENERGY]||0:0);
+            +(room&&room.terminal?room.terminal.store[RESOURCE_ENERGY]||0:0)
+            +(room&&room.lab?room.lab.reduce((n,l)=>n+(l.store[RESOURCE_ENERGY]||0),0):0);
         if(room&&room.storage&&boostEnergy<10000)return false;
         if(room.controller.progress>room.controller.progressTotal)return false;
         let obj =  room.memory[pro.stationName] || (room.memory[pro.stationName] = {})
