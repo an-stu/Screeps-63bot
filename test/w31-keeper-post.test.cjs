@@ -44,6 +44,7 @@ function load() {
     function Creep() {}
 
     const ctx = {
+        Memory: {rooms: {}},
         console: {log() {}},
         Creep,
         RoomPosition,
@@ -63,7 +64,7 @@ function load() {
             rooms: {},
             map: {getRoomTerrain() { return {get() { return 0; }}; }},
         },
-        Memory: {pathData: {}, crossShardGarrisons: {}},
+        Memory: {pathData: {}, crossShardGarrisons: {}, rooms: {}},
         PathFinder: {search() { return {incomplete: false, path: []}; }},
         global: null,
         ...TYPES,

@@ -273,6 +273,8 @@ const idleShooterSource = extractFunction(source, "garrisonIdleShooter");
 const fileContactSource = extractFunction(source, "garrisonFileToContact");
 const doorGoalsSource = extractFunction(source, "garrisonDoorGoals");
 const kiteSource = extractFunction(source, "garrisonKiteStep");
+const seatSource = extractFunction(source, "garrisonDoorSeat");
+const entryTileSource = extractFunction(source, "garrisonEntryTile");
 
 function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, pivot} = {}) {
     const calls = [];
@@ -283,12 +285,15 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
         pos: position(46 + (i % 2), 18 + Math.floor(i / 2)),
         body: Array.from({length: i % 2 === 0 ? 21 : 8}, () => ({type: "ranged_attack", hits: 100})),
         getActiveBodyparts: type => crew[i].body.filter(p => p.type === type && p.hits > 0).length,
+        moveTo(target, options) { calls.push(["moveTo", target.x, target.y, options.range]); return 0; },
     }));
     const ctx = {
         RoomPosition: function (x, y, roomName) { this.x = x; this.y = y; this.roomName = roomName; },
         RANGED_ATTACK: "ranged_attack", ATTACK: "attack", HEAL: "heal", MOVE: "move",
         GARRISON_OFFSETS: [[0, 0], [0, 1], [1, 0], [1, 1]],
-        Game: { time: 100, map: { getRoomTerrain: () => ({ id: "terrain" }) } },
+        Memory: { rooms: {} },
+        TERRAIN_MASK_WALL: 1,
+        Game: { time: 100, map: { getRoomTerrain: () => ({ id: "terrain", get: () => 0 }) } },
         garrisonHostiles: () => hostiles,
         garrisonKeeperCombat: () => ({ heal: new Map(), shots: new Map(targets.map(t => [t.who, t.target])) }),
         garrisonIssueCombat: () => calls.push(["combat"]),
@@ -307,6 +312,9 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
     vm.runInNewContext(`
         ${powerSource}
         ${idleShooterSource}
+        ${doorGoalsSource}
+        ${seatSource}
+        ${entryTileSource}
         var pro = {${defendKeeperSource}};
     `, ctx, { filename: "team_raL1.defend-keeper.vm.js" });
     const creep = crew[0];
@@ -317,9 +325,10 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
     };
     return {
         ctx, creep, wave, calls,
-        run(task = {roomName: "W31N51", wave: 1, slot: 0}) {
+        run(task = {roomName: "W31N51", wave: 1, slot: 0}, config = {}) {
+            ctx.pro.config = () => config;
             ctx.pro.keeperFrame = () => ({ byWave: new Map([[task.wave, wave]]) });
-            ctx.pro.defendKeeper(creep, task, { name: "W31N51" });
+            ctx.pro.defendKeeper(creep, task, { name: "W31N51", spawn: [{}] });
             return calls;
         },
     };
@@ -362,6 +371,24 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
     const calls = h.run();
     assert.ok(calls.some(c => c[0] === "file"),
         "an unformed wave with nothing in range files in instead of squaring up at the gate");
+}
+
+// ── ⑤b Door guard: one member holds the entry tile while the room rebuilds ──
+{
+    const h = makeKeeperHarness({hostiles: [{name: "zergling", pos: position(46, 20)}]});
+    h.ctx.Memory.rooms.W31N51 = {};
+    const calls = h.run({roomName: "W31N51", wave: 1, slot: 0}, {doorGuard: true});
+    const move = calls.find(c => c[0] === "moveTo");
+    assert.ok(move, "the door guard walks to its seat");
+    assert.equal(move[1], 49, "the seat is on the room edge nearest the hostile");
+    assert.ok(!calls.some(c => c[0] === "navigate"),
+        "the door guard does not join the squad's advance");
+
+    const other = makeKeeperHarness({hostiles: [{name: "zergling", pos: position(46, 20)}]});
+    other.ctx.Memory.rooms.W31N51 = {};
+    const otherCalls = other.run({roomName: "W31N51", wave: 1, slot: 2}, {doorGuard: true});
+    assert.ok(!otherCalls.some(c => c[0] === "moveTo"),
+        "only the designated member takes the door seat");
 }
 
 // ── ⑥ A square that cannot move files toward the same contact target ────────
@@ -514,6 +541,52 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
     assert.equal(ctx.kite(creep, [melee]), true, "a melee hostile in reach triggers a retreat");
     assert.deepEqual(moves, [7], "the creep steps away from the threat");
     assert.equal(ctx.kite(creep, []), false, "an empty room never retreats");
+}
+
+// ── ⑩ Door seat: remembered after the last hostile dies ─────────────────────
+{
+    const ctx = {
+        RoomPosition: function (x, y, roomName) { this.x = x; this.y = y; this.roomName = roomName; },
+        TERRAIN_MASK_WALL: 1,
+        Memory: { rooms: {} },
+        Game: { time: 500 },
+        garrisonHostiles: () => ctx.hostiles,
+        garrisonArmed: c => c.armed,
+        garrisonRange: (a, b) => {
+            const p = a && a.pos ? a.pos : a, q = b && b.pos ? b.pos : b;
+            return Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y));
+        },
+    };
+    ctx.global = ctx;
+    ctx.hostiles = [];
+    vm.runInNewContext(`${doorGoalsSource}\n${seatSource}\nthis.seat = garrisonDoorSeat;`, ctx,
+        { filename: "team_raL1.door-seat.vm.js" });
+    const room = { name: "W31N51" };
+    const creep = { pos: { x: 40, y: 30, roomName: "W31N51" } };
+    const terrain = { get: () => 0 };
+
+    assert.equal(ctx.seat(room, creep, [], new Set(), terrain), null,
+        "no hostiles and no remembered seat means no seat yet");
+
+    ctx.hostiles = [{ name: "zergling", armed: true, pos: { x: 46, y: 20, roomName: "W31N51" },
+        getActiveBodyparts: () => 0 }];
+    const first = ctx.seat(room, creep, ctx.hostiles, new Set(), terrain);
+    assert.ok(first, "a hostile in the room picks a seat");
+    assert.equal(first.x, 49, "the seat is the edge tile nearest the hostile");
+
+    ctx.hostiles = [];
+    const remembered = ctx.seat(room, creep, [], new Set(), terrain);
+    assert.ok(remembered && remembered.x === first.x && remembered.y === first.y,
+        "the seat is remembered after the room is cleared");
+
+    const blocked = ctx.seat(room, creep, [], new Set([first.x * 50 + first.y]), terrain);
+    assert.equal(blocked, null, "a seat that became blocked is dropped");
+
+    ctx.Memory.rooms.W31N51 = {};
+    const fallback = ctx.seat(room, creep, [], new Set(), terrain, { x: 49, y: 18 });
+    assert.ok(fallback && fallback.x === 49 && fallback.y === 18,
+        "with no hostiles and no memory the configured entry gate is the seat");
+    assert.equal(ctx.Memory.rooms.W31N51.garrisonDoorSeat.x, 49, "the fallback seat is remembered");
 }
 
 console.log("garrison-contact-advance.test.cjs: ok");

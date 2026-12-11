@@ -1255,6 +1255,28 @@ function garrisonKiteStep(creep,hostiles) {
     return creep.move(direction)===OK;
 }
 
+// While the room is rebuilding, one member holds the entry tile: anything that
+// walks in is shot before it reaches the builders. The seat is remembered so it
+// stays put after the last hostile is dead.
+function garrisonDoorSeat(room,creep,hostiles,closed,terrain,fallback) {
+    const mem=Memory.rooms[room.name]||(Memory.rooms[room.name]={});
+    if(hostiles.length){
+        const seats=garrisonDoorGoals(room,[creep],closed,terrain);
+        if(seats.length){
+            mem.garrisonDoorSeat={x:seats[0].pos.x,y:seats[0].pos.y,tick:Game.time};
+            return seats[0].pos;
+        }
+    }
+    const last=mem.garrisonDoorSeat;
+    if(last&&terrain.get(last.x,last.y)!==TERRAIN_MASK_WALL&&!closed.has(last.x*50+last.y))
+        return new RoomPosition(last.x,last.y,room.name);
+    if(fallback&&terrain.get(fallback.x,fallback.y)!==TERRAIN_MASK_WALL&&!closed.has(fallback.x*50+fallback.y)){
+        mem.garrisonDoorSeat={x:fallback.x,y:fallback.y,tick:Game.time};
+        return new RoomPosition(fallback.x,fallback.y,room.name);
+    }
+    return null;
+}
+
 function garrisonKeeperCombat(room,crew) {
     const enemies=room.controller?.safeMode?[]:garrisonHostiles(room);
     const cover=garrisonOwnedCover(room), incoming=new Map();
@@ -1649,6 +1671,17 @@ const garrisonPro = {
         garrisonIssueCombat(creep,combat);
         const hostiles=garrisonHostiles(room).filter(c=>!c.spawning);
         if(garrisonKiteStep(creep,hostiles))return;
+        // Rebuilding room: one member stays on the door and shoots whatever
+        // enters, so the aid builders are not interrupted.
+        const cfg=this.config(task.roomName);
+        if((cfg.doorGuard===true||!(room.spawn&&room.spawn.length))&&task.slot===0){
+            const seat=garrisonDoorSeat(room,creep,hostiles,garrisonBlocks(room,wave.crew),
+                Game.map.getRoomTerrain(room.name),garrisonEntryTile(cfg.entryGate));
+            if(seat){
+                if(garrisonRange(creep,seat)>0)creep.moveTo(seat,{range:0,maxRooms:1,reusePath:3});
+                return;
+            }
+        }
         const engaged=!garrisonIdleShooter(wave.crew,combat.shots);
         if(engaged)return;
         // A held gate with nothing in range is how the crew idled while the
