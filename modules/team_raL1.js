@@ -1228,6 +1228,10 @@ function garrisonDoorGoals(room,crew,closed,terrain) {
         const key=e.x*50+e.y;
         if(taken.has(key)||closed.has(key)||own.has(key))continue;
         if(terrain.get(e.x,e.y)===TERRAIN_MASK_WALL)continue;
+        // The edge column is partly walled; a seat nobody can walk to is
+        // worse than no seat at all.
+        const inside={x:e.x===49?48:e.x===0?1:e.x,y:e.y===49?48:e.y===0?1:e.y};
+        if(terrain.get(inside.x,inside.y)===TERRAIN_MASK_WALL||closed.has(inside.x*50+inside.y))continue;
         taken.add(key);
         goals.push({pos:new RoomPosition(e.x,e.y,room.name),range:0});
     }
@@ -1260,6 +1264,11 @@ function garrisonKiteStep(creep,hostiles) {
 // stays put after the last hostile is dead.
 function garrisonDoorSeat(room,creep,hostiles,closed,terrain,fallback) {
     const mem=Memory.rooms[room.name]||(Memory.rooms[room.name]={});
+    // A held seat stays put: re-picking it every time a hostile appears made
+    // the guard chase the enemy instead of standing on the door.
+    const last=mem.garrisonDoorSeat;
+    if(last&&terrain.get(last.x,last.y)!==TERRAIN_MASK_WALL&&!closed.has(last.x*50+last.y))
+        return new RoomPosition(last.x,last.y,room.name);
     if(hostiles.length){
         const seats=garrisonDoorGoals(room,[creep],closed,terrain);
         if(seats.length){
@@ -1267,9 +1276,6 @@ function garrisonDoorSeat(room,creep,hostiles,closed,terrain,fallback) {
             return seats[0].pos;
         }
     }
-    const last=mem.garrisonDoorSeat;
-    if(last&&terrain.get(last.x,last.y)!==TERRAIN_MASK_WALL&&!closed.has(last.x*50+last.y))
-        return new RoomPosition(last.x,last.y,room.name);
     if(fallback&&terrain.get(fallback.x,fallback.y)!==TERRAIN_MASK_WALL&&!closed.has(fallback.x*50+fallback.y)){
         mem.garrisonDoorSeat={x:fallback.x,y:fallback.y,tick:Game.time};
         return new RoomPosition(fallback.x,fallback.y,room.name);
@@ -1682,8 +1688,11 @@ const garrisonPro = {
                 // tick: moveTo routed through the neighbouring room whenever the
                 // edge column was blocked, and the guard bounced between rooms.
                 if(garrisonRange(creep,seat)>0){
-                    const next=creep.pos.findPathTo(seat,{range:0,maxRooms:1,maxOps:600})[0];
+                    const next=creep.pos.findPathTo(seat,{range:0,maxRooms:1,maxOps:1500})[0];
                     if(next)creep.move(creep.pos.getDirectionTo(next));
+                    // An unreachable remembered seat would pin the guard for
+                    // good; drop it so the next tick picks a reachable one.
+                    else if(Memory.rooms[room.name])delete Memory.rooms[room.name].garrisonDoorSeat;
                 }
                 return;
             }

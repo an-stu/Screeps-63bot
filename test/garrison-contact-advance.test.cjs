@@ -599,6 +599,10 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
     const first = ctx.seat(room, creep, ctx.hostiles, new Set(), terrain);
     assert.ok(first, "a hostile in the room picks a seat");
     assert.equal(first.x, 49, "the seat is the edge tile nearest the hostile");
+    const second = ctx.seat(room, creep, [{ name: "other", armed: true, pos: { x: 10, y: 40, roomName: "W31N51" },
+        getActiveBodyparts: () => 0 }], new Set(), terrain);
+    assert.ok(second && second.x === first.x && second.y === first.y,
+        "a held seat is not re-picked just because another hostile appeared");
 
     ctx.hostiles = [];
     const remembered = ctx.seat(room, creep, [], new Set(), terrain);
@@ -607,6 +611,11 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
 
     const blocked = ctx.seat(room, creep, [], new Set([first.x * 50 + first.y]), terrain);
     assert.equal(blocked, null, "a seat that became blocked is dropped");
+
+    const walled = { get: (x, y) => ((x === 48 && y === 20) || (x === 49 && y === 20) ? 1 : 0) };
+    ctx.Memory.rooms.W31N51 = {};
+    const unreachable = ctx.seat(room, creep, ctx.hostiles, new Set(), walled);
+    assert.ok(!unreachable || unreachable.y !== 20, "a seat walled off from the room is skipped");
 
     ctx.Memory.rooms.W31N51 = {};
     const fallback = ctx.seat(room, creep, [], new Set(), terrain, { x: 49, y: 18 });
