@@ -1244,8 +1244,22 @@ function garrisonFileToContact(creep,crew,hostiles) {
         .sort((a,b)=>garrisonRange(a,goal)-garrisonRange(b,goal)||a.name.localeCompare(b.name));
     const index=order.indexOf(creep);
     if(index<0)return false;
-    const costCallback=name=>name!==creep.room.name?false:
-        WarCache.getMoveAbleCostMatrix(name,[creep],1000,undefined,0,true,false,false,5);
+    // Never walk into a tile an armed hostile can hit: the file exists to get
+    // around terrain, not to feed creeps to the enemy quad.
+    const threats=hostiles.filter(garrisonArmed);
+    const costCallback=name=>{
+        if(name!==creep.room.name)return false;
+        const matrix=WarCache.getMoveAbleCostMatrix(name,[creep],1000,undefined,0,true,false,false,5);
+        for(const h of threats){
+            const range=h.getActiveBodyparts(RANGED_ATTACK)>0?3:1;
+            for(let x=Math.max(0,h.pos.x-range);x<=Math.min(49,h.pos.x+range);x++)
+                for(let y=Math.max(0,h.pos.y-range);y<=Math.min(49,h.pos.y+range);y++){
+                    if(x===creep.pos.x&&y===creep.pos.y)continue;
+                    matrix.set(x,y,255);
+                }
+        }
+        return matrix;
+    };
     const ahead=index>0?order[index-1]:null;
     if(ahead&&garrisonRange(creep,ahead)>1)
         return creep.moveTo(ahead.pos,{range:1,maxRooms:1,reusePath:2,costCallback})===OK;

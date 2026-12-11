@@ -336,10 +336,12 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true} = {
 
 // ── ⑥ A square that cannot move files toward the same contact target ────────
 {
+    const blocked = [];
+    const matrix = { set(x, y, value) { blocked.push([x, y, value]); } };
     const ctx = {
         global: null,
         HEAL: "heal", RANGED_ATTACK: "ranged_attack", ATTACK: "attack", OK: 0,
-        WarCache: { getMoveAbleCostMatrix: () => ({ id: "matrix" }) },
+        WarCache: { getMoveAbleCostMatrix: () => matrix },
         garrisonArmed: c => c.armed,
         garrisonRange: (a, b) => {
             const p = a && a.pos ? a.pos : a, q = b && b.pos ? b.pos : b;
@@ -354,7 +356,11 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true} = {
         name, room: { name: "W31N51" }, fatigue: 0, spawning: false,
         pos: { x, y, roomName: "W31N51" },
         getActiveBodyparts: type => type === "heal" ? 0 : 0,
-        moveTo(target, options) { moves.push([name, target.x, target.y, options.range]); return 0; },
+        moveTo(target, options) {
+            options.costCallback && options.costCallback("W31N51");
+            moves.push([name, target.x, target.y, options.range]);
+            return 0;
+        },
     });
     const crew = [make("a", 47, 20), make("b", 48, 20), make("c", 47, 21), make("d", 47, 15)];
     const healer = { name: "transfuser", armed: false, pos: { x: 38, y: 34, roomName: "W31N51" },
@@ -363,12 +369,18 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true} = {
         getActiveBodyparts: () => 0 };
     const target = { name: "isolated", armed: false, pos: { x: 46, y: 29, roomName: "W31N51" },
         getActiveBodyparts: () => 0 };
-    const hostiles = [healer, covered, target];
+    const hydra = { name: "hydralisk", armed: true, pos: { x: 40, y: 30, roomName: "W31N51" },
+        getActiveBodyparts: type => type === "ranged_attack" ? 17 : 0 };
+    const hostiles = [healer, covered, target, hydra];
 
     assert.equal(ctx.fileToContact(crew[2], crew, hostiles), true, "the closest member leads to the target");
     assert.deepEqual(moves[0], ["c", 46, 29, 3], "the leader stops at ranged distance from the exposed target");
     assert.equal(ctx.fileToContact(crew[3], crew, hostiles), true, "a detached follower also moves");
     assert.deepEqual(moves[1], ["d", 48, 20, 1], "a detached follower re-attaches to the member ahead");
+    assert.ok(blocked.some(([x, y, value]) => value === 255 && x >= 37 && x <= 43 && y >= 27 && y <= 33),
+        "tiles inside the armed hostile's range are impassable for the file");
+    assert.ok(!blocked.some(([x, y]) => x === 47 && y === 21),
+        "the creep's own tile stays walkable so it can step out");
 }
 
 console.log("garrison-contact-advance.test.cjs: ok");
