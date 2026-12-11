@@ -103,6 +103,7 @@ global.teamL2Path = { path:
 
 const TEAM_TEMPLATE_INTERVAL = 600;
 const TEAM_FLAG_PENDING_TTL = 10;
+const FULL_T3_TEAM_BOOST = {requireFullT3:true};
 const TEAM_TEMPLATE_NAME = /^teamL([124])_([^_]+)_([^_]+)(?:_crossShard&([^_]+))?_([0-9]+)$/;
 const TEAM_TEMPLATE_FACTORIES = new Set([
     "W2H2Team", "cleanBoostW1Team", "cleanW1Team", "cleanWR1Team",
@@ -335,7 +336,7 @@ let pro = {
     R2H2Team (flag,spawnRoomName,crossShard) {
         let spawnList = [pro.getR2H2ra(),pro.getR2H2heal (),pro.getR2H2ra (),pro.getR2H2heal ()].map(e=>
             WarTeamFlag.getCreepSpawnUnit(flag.name ,e ,
-                (crossShard)?[UtilsTask.taskData("moveCrossShardByPath",undefined,teamL2Path)]:[], 2))
+                (crossShard)?[UtilsTask.taskData("moveCrossShardByPath",undefined,teamL2Path)]:[], 2,FULL_T3_TEAM_BOOST))
         let memory = {
             roomName:spawnRoomName,
             spawnList:spawnList
@@ -405,7 +406,7 @@ let pro = {
         // let range = ManagerCreeps.calcBodyPart([ [TOUGH,11],[RANGED_ATTACK,29],[MOVE,10]])
         let spawnList = [heal2,heal,work,heal].map(e=>
             WarTeamFlag.getCreepSpawnUnit(flag.name ,e ,
-                (crossShard)?[UtilsTask.taskData("moveCrossShardByPath",undefined,teamL2Path)]:[], 2))
+                (crossShard)?[UtilsTask.taskData("moveCrossShardByPath",undefined,teamL2Path)]:[], 2,FULL_T3_TEAM_BOOST))
         let memory = {
             roomName:spawnRoomName,
             spawnList:spawnList
@@ -497,7 +498,7 @@ let pro = {
         }
 
         deferTeamFlagPosition(flagName, flag.pos);
-        if (template.teamType === "W1H3$3600") {
+        if (template.teamType === "W1H3$3600" || template.teamType === "R2H2Team") {
             Memory.flags[flagName].requireFullT3 = true;
             spawnMemory.requiredT3Flag = flagName;
         }

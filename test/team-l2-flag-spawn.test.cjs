@@ -49,8 +49,8 @@ function load({createMode = "immediate", dispatchResult, homeName = "HOME"} = {}
             },
         },
         StationLab:{
-            generatorBoostFightBodyTask(body, level) {
-                return {head:() => ({taskName:"boostCreepBodyPart", level, body:body.slice()})};
+            generatorBoostFightBodyTask(body, level, room, options) {
+                return {head:() => ({taskName:"boostCreepBodyPart", level, body:body.slice(), ...options})};
             },
         },
         UtilsTask:{
@@ -59,10 +59,10 @@ function load({createMode = "immediate", dispatchResult, homeName = "HOME"} = {}
             },
         },
         WarTeamFlag:{
-            getCreepSpawnUnit(flagName, body, backTasks = [], boost = false) {
+            getCreepSpawnUnit(flagName, body, backTasks = [], boost = false, boostOptions) {
                 const tasks = [ctx.UtilsTask.taskData("doNothing", "registerFlag1t", {id:flagName})]
                     .concat(backTasks);
-                if (boost !== false) tasks.push(ctx.StationLab.generatorBoostFightBodyTask(body, boost).head());
+                if (boost !== false) tasks.push(ctx.StationLab.generatorBoostFightBodyTask(body, boost, undefined, boostOptions).head());
                 return {body, tasks};
             },
         },
@@ -135,7 +135,8 @@ function tick(world, amount = 3) {
     assert.ok(memory.spawnList.every(unit => unit.tasks[0].id === world.createdNames[0]),
         "all four creeps register under the control-flag name");
     assert.ok(memory.spawnList.every(unit => unit.tasks.at(-1).taskName === "boostCreepBodyPart"
-        && unit.tasks.at(-1).level === 2), "each W1H3 unit keeps its level-2 lab task");
+        && unit.tasks.at(-1).level === 2 && unit.tasks.at(-1).requireFullT3),
+        "each W1H3 unit must complete its T3 lab task before deploying");
 }
 
 {
@@ -244,6 +245,11 @@ function tick(world, amount = 3) {
     assert.ok(dispatch.mission.data.spawnList.every(unit =>
         unit.tasks.some(task => task.taskName === "moveCrossShardByPath"
             && task.path === world.ctx.teamL2Path.path)));
+    assert.equal(dispatch.mission.data.requiredT3Flag, world.createdNames[0]);
+    assert.equal(world.ctx.Memory.flags[world.createdNames[0]].requireFullT3, true);
+    assert.ok(dispatch.mission.data.spawnList.every(unit =>
+        unit.tasks.at(-1).taskName === "boostCreepBodyPart" && unit.tasks.at(-1).requireFullT3),
+        "R2H2 checks full T3 at the source, before reaching its portal task");
 }
 
 console.log("team-l2-flag-spawn.test.cjs: all assertions passed");

@@ -539,16 +539,29 @@ let pro = {
         }
         freeCarries.push(carrier);   // 没有脏容器 ⇒ 把 carrier 还回去
     },
+    dispatchBoostCarrier(room, freeCarries) {
+        if (!global.StationLab || room.carryLabs || !room._boost_need?.length) return;
+        for (let i = freeCarries.length - 1; i >= 0; i--) {
+            const carrier = freeCarries[i];
+            if (!(carrier.ticksToLive > 50)) continue;
+            const tasks = StationLab.generatorOperatorBoostTask(room, carrier.store.getFreeCapacity());
+            if (tasks.length) {
+                carrier.addTask(tasks);
+                freeCarries.splice(i,1);
+                room.carryLabs = true;
+            }
+            return;
+        }
+    },
     carrierOperatorBoost(room) {
         if (!global.StationLab) return;
         //boost lab 操作
         let freeCarries = room.creeps("carrier").filter(e => e.isFree() && e.ticksToLive > 50 && e.store.getUsedCapacity() == 0);
-        let task = StationLab.generatorOperatorBoostTask(room);
-        if (task.length && freeCarries.length) freeCarries.pop().addTask(task);
+        pro.dispatchBoostCarrier(room, freeCarries);
         if (!freeCarries.length) return;
 
         // 填充lab能量
-        task = StationLab.generatorFillEnergyTask(room)
+        let task = StationLab.generatorFillEnergyTask(room)
         if (task.length && freeCarries.length) freeCarries.pop().addTask(task);
         if (!freeCarries.length) return;
 
@@ -648,6 +661,10 @@ let pro = {
                 creep.addTask(fillTowerTasks.shift());
                 pro.attachPickupForEmptyFill(creep, StorageCarryEnergyTasks);
             }
+            // Boost logistics get one spare carrier even while spawn energy
+            // is being refilled. Keep one for the hive and preserve the tower
+            // reserve; never divert the room's sole free carrier.
+            if (freeCarries.length > (fillTowerTasks.length ? 2 : 1)) pro.dispatchBoostCarrier(room, freeCarries);
             // 空手 carrier：只派够填 hive 缺口的数量；但至少留一只给塔
             let hiveFree = room.energyCapacityAvailable - room.getEnergyAvailable();
             // 只有至少 2 只空闲 carrier 时才预留 1 只给塔；只剩 1 只时

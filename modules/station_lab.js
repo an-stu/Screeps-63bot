@@ -104,48 +104,77 @@ Creep.prototype.registerBoostCreep=function () {
     this.checkBoosted = true;
     this.memory.isBoost = true; // 如果需要boost 这里会标记true来表示这个 creep 有 boost 行为
     this.room._boost_need = this.room._boost_need || [];
+    const active = !this.spawning && this.lastTask();
     for(let task of this.memory.tasks){
         if(task.taskName == "boostCreepBodyPart"){
             this.room._boost_need.unshift(task.data);
+            if (task === active) {
+                const next = nextBoostCompound(task.data);
+                if (next) (this.room._boost_waiting ||= new Set()).add(next);
+            }
         }
     }
     // let task = this.headTask();
     // if(!task.data) return;
 };
 
+const DEFAULT_BOOST_WAIT = 200;
+const REQUIRED_T3_BOOST_WAIT = 350;
+
+function nextBoostCompound(data) {
+    let next;
+    for (const compound in data) {
+        if (data[compound] > 0 && (!next || compound < next)) next = compound;
+    }
+    return next;
+}
+
 Creep.prototype.boostCreepBodyPart = function () {
+    if (this.spawning) return;
     let task = this.lastTask();
     // 期限锚定在**首次执行**：任务创建时写入的 boostExpire 会被排队等待吃掉
     // ——单 spawn 房 PB 团队的第二只（healer）要等第一只出生完才开始造，
     // 200 tick 窗口经常在执行前就耗尽，一进场就被判过期、裸奔出门送死。
-    // 首次执行时重锚到完整 200 tick（防卡死的兜底语义不变）；旧任务没有
-    // boostStart 字段，同样走这里补锚，历史卡死仍能自愈。
-    if (!task.boostStart) {
+    // 首次执行才给完整窗口：普通强化 200 tick，必须满 T3 的小队 350 tick。
+    if (task.boostStart == null) {
         task.boostStart = Game.time;
-        task.boostExpire = Game.time + 200;
+        task.boostExpire = Game.time + (task.requireFullT3 ? REQUIRED_T3_BOOST_WAIT : DEFAULT_BOOST_WAIT);
     }
-    if (Game.time > task.boostExpire) {
-        this.memory.isBoost = false;
+    const resType = nextBoostCompound(task.data);
+    if (Game.time > task.boostExpire || !resType) {
+        if (task.requireFullT3 && (resType || this.body?.length !== 50
+            || !this.body.every(p => p.hits > 0 && p.boost?.startsWith("X")))) {
+            this.memory.isBoost = false;
+            const mem = this.room.memory[pro.stationName] ||= {};
+            mem.lastRequiredBoostFailure = { tick: Game.time, creep: this.name, compound: resType || null };
+            // Drop the entire mission so a partially boosted member cannot
+            // register with its squad or start a portal journey after expiry.
+            this.memory.roomName = this.room.name;
+            this.memory.tasks = [];
+            this.addTask(UtilsTask.taskData("recycleCreep"));
+            return;
+        }
+        if (!task.requireFullT3) this.memory.isBoost = false;
         // 用户 2026-12-02：pathTime 从 boost 完成起算，首程来 lab 的路/等待不算。
         this.memory.boostDoneTime = Game.time;
         this.popTask().execLastTask();
         return;
     }
     let data = task.data;
-    let resType = _.keys(data).sort((a,b)=> a.localeCompare(b)).head();
     this.say(resType);
     let lab = pro.getBoostLab(this.room,resType);
     if(!lab)return;
-    let currentCnt = parseInt(lab.store[resType]/30)*30;
-    if(data[resType]/30>lab.store[RESOURCE_ENERGY]/20||currentCnt==0)return;
-    let boostCnt = Math.min(currentCnt/30, data[resType]/30)
+    let boostCnt = Math.min(Math.floor((lab.store[resType] || 0) / 30),
+        Math.floor((lab.store[RESOURCE_ENERGY] || 0) / 20), Math.floor(data[resType] / 30));
+    if (!boostCnt) return;
     let code = lab._used ?ERR_TIRED : lab.boostCreep(this,boostCnt)
     if(code == OK){
         lab._used = true
         if(boostCnt*30==data[resType]) {
             delete data[resType];
             // this.memory.dontPullMe = false;
-            if(_.keys(data).length==0) {
+            // The successful Lab intent updates body boosts on the next tick.
+            if(!task.requireFullT3 && !nextBoostCompound(data)) {
                 // 用户 2026-12-02：boost 完成后才开始计 pathTime。
                 this.memory.boostDoneTime = Game.time;
                 this.popTask().execLastTask();
@@ -296,15 +325,19 @@ let pro={
         let data = {[BOOST_RES[action][level]]:partCnt*30}
         return pro.generatorBoostResTask(data,room);
     },
-    generatorBoostFightBodyTask(bodys,level,room){
-        return pro.generatorBoostResTask(pro.getFightBodyResMap(bodys,level),room);
+    generatorBoostFightBodyTask(bodys,level,room,options){
+        return pro.generatorBoostResTask(pro.getFightBodyResMap(bodys,level),room,options);
     },
-    generatorBoostResTask(data,room){
+    generatorBoostResTask(data,room,options){
         if(room){
             if(!room._boost_need)room._boost_need = []
             room._boost_need.unshift(data)
         }
-        return [UtilsTask.taskData("boostCreepBodyPart","registerBoostCreep",{data:data,boostExpire:Game.time + 200})];
+        const required = options?.requireFullT3 === true;
+        return [UtilsTask.taskData("boostCreepBodyPart","registerBoostCreep",{
+            data, boostExpire:Game.time + (required ? REQUIRED_T3_BOOST_WAIT : DEFAULT_BOOST_WAIT),
+            ...(required ? {requireFullT3:true} : {})
+        })];
     },
     getRegBoostMap(room){ // 从 register 中拿到的，进行计算
         let boostMap = {}
@@ -338,8 +371,8 @@ let pro={
         }
         return out;
     },
-    checkBoostLabsNeed(room){ //计算lab还需要填充哪些东西
-        if(Game.shard?.name === "shard3" && (Game.time+room.hashCode())%3!=0)return;
+    checkBoostLabsNeed(room, force = false){ //计算lab还需要填充哪些东西
+        if(!force && Game.shard?.name === "shard3" && (Game.time+room.hashCode())%3!=0)return;
         let obj =  room.memory[pro.stationName]
         let boostLabMap = obj.boostLabMap; // 使用中的lab
         let regBoostMap = pro.getRegBoostMap(room) ;//需要的数量
@@ -540,44 +573,50 @@ let pro={
         obj._labCheckedTick = Game.time;
         return ok
     },
-    generatorOperatorBoostTask (room){
+    generatorOperatorBoostTask (room, capacity = Infinity){
         let stationMemory = room.memory[pro.stationName];
         let boostLabMap = stationMemory && stationMemory.boostLabMap; // 使用中的lab
-        // if(room.name =="W5N3")log(room.carryLabs)
-        let tasks = [];
-        if(!room._boost_requires||!boostLabMap||room.carryLabs)return tasks;
-        for(let resType in room._boost_requires){
-            for(let v of (boostLabMap[resType]||[])){
-                let lab = Game.getObjectById(v)
+        if(!boostLabMap || room.carryLabs || !room.storage || !(capacity > 0)) return [];
+        // Room scratch state is rebuilt each tick. Under shard3's %3 Lab
+        // and %7/%14 economy cadence, demand and a free carrier rarely align.
+        // Reuse this tick's calculation if present; only recalculate when a
+        // carrier can actually do work and a registered boost needs supplies.
+        if (!room._boost_requires && room._boost_need?.length) pro.checkBoostLabsNeed(room, true);
+        const needs = room._boost_requires;
+        if (!needs) return [];
+
+        const types = Object.keys(needs);
+        const waiting = room._boost_waiting;
+        if (waiting?.size) types.sort((a,b) => Number(waiting.has(b)) - Number(waiting.has(a)));
+        for (const resType of types) {
+            const storageStock = room.storage.store[resType] || 0;
+            const terminalStock = room.terminal?.store[resType] || 0;
+            const from = storageStock >= terminalStock ? room.storage : room.terminal;
+            const stock = Math.max(storageStock, terminalStock);
+            if (!stock || needs[resType] <= 0) continue;
+            for (const id of (boostLabMap[resType] || [])) {
+                const lab = Game.getObjectById(id);
                 if (!lab) continue;
-                let currentResType = lab.store.getLabReactionResType()
-                if(currentResType&&currentResType!=resType) { // 清理垃圾
-                    tasks.unshift(UtilsTask.task(room.storage, "fillRes", undefined,
-                        {resType: currentResType, fromStorage:false, labLogistics:true}));
-                    tasks.push(UtilsTask.task(lab, "carryRes", "registerCarryBoostRes", {resType:currentResType}));
+                const existing = lab.store.getLabReactionResType();
+                if (existing && existing !== resType) {
+                    const resCount = Math.min(capacity, lab.store[existing] || 0);
+                    if (!resCount) continue;
+                    return [UtilsTask.task(room.storage, "fillRes", undefined,
+                        {resType:existing, resCount, fromStorage:false, labLogistics:true}),
+                        UtilsTask.task(lab, "carryRes", "registerCarryBoostRes", {resType:existing, resCount})];
                 }
+                const resCount = Math.min(capacity, 3000 - (lab.store[resType] || 0), needs[resType], stock);
+                if (!resCount) continue;
+                // Task stacks run last first. Pair one withdrawal with its
+                // delivery; multiple withdrawals can fill the carrier and
+                // silently skip the resources the waiting creeps need first.
+                needs[resType] -= resCount;
+                if (!needs[resType]) delete needs[resType];
+                return [UtilsTask.task(lab, "fillRes", "registerCarryBoostRes", {resType, resCount, fromStorage:false}),
+                    UtilsTask.task(from, "carryRes", "registerCarryBoostRes", {resType, resCount})];
             }
         }
-        if(tasks.length)return tasks;
-        for(let resType in room._boost_requires){
-            for(let v of (boostLabMap[resType]||[])){
-                let lab = Game.getObjectById(v)
-                if (!lab) continue;
-                let from = (room.storage.store[resType]||0)>=(room.terminal&&room.terminal.store[resType]||0)?room.storage:room.terminal;
-                const available = from?.store[resType] || 0;
-                if (!available) continue;
-                let fillAbleCnt = 3000 - lab.store.getUsedCapacity(resType)
-                if(fillAbleCnt){
-                    let carryCnt = Math.min(fillAbleCnt, room._boost_requires[resType], available);
-                    room._boost_requires[resType]-=carryCnt;
-                    if(room._boost_requires[resType] == 0 )delete room._boost_requires[resType]
-                    tasks.unshift(UtilsTask.task(lab, "fillRes", "registerCarryBoostRes",
-                        {resType, resCount:carryCnt, fromStorage:false}));
-                    tasks.push(UtilsTask.task(from, "carryRes", "registerCarryBoostRes", {resType, resCount:carryCnt}));
-                }
-            }
-        }
-        return tasks;
+        return [];
     },
     needReaction (room){
         let obj =  room.memory[pro.stationName];

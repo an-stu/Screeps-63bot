@@ -249,14 +249,14 @@ let pro = {
      * @param boost {false, 0,1,2}
      * @return {{body: *, tasks: [*]}}
      */
-    getCreepSpawnUnit(flagName, body , backTasks = [] , boost= false){
+    getCreepSpawnUnit(flagName, body , backTasks = [] , boost= false, boostOptions){
         let out = {
             body:body,
             tasks:[UtilsTask.taskData("doNothing","registerFlag1t",{id:flagName})].concat(backTasks)
         }
         // Logger.log("WarFlag", boost)
         if(boost!==false){
-            out.tasks.push(StationLab.generatorBoostFightBodyTask(body,boost).head())
+            out.tasks.push(StationLab.generatorBoostFightBodyTask(body,boost,undefined,boostOptions).head())
         }
         return out
     },

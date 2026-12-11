@@ -126,8 +126,8 @@ function load({time = 100000, shard = "shard3", spawnCount = 4} = {}) {
                 this.calls.push({room, boost});
                 return true;
             },
-            generatorBoostResTask(boost) {
-                return [{taskName: "boostCreepBodyPart", regFun: "registerBoostCreep", data: boost}];
+            generatorBoostResTask(boost, room, options) {
+                return [{taskName: "boostCreepBodyPart", regFun: "registerBoostCreep", data: boost, ...options}];
             },
         },
         StationHive: {
@@ -418,6 +418,7 @@ function memberRecords(names, ttls, wave = 0) {
     for (const call of members) {
         const slot = call.tasks[0].slot;
         assert.equal(call.tasks[0].taskName, "crossShardGarrison");
+        assert.equal(call.tasks[1].requireFullT3, true, "stationed members request the extended strict T3 window");
         assertRoleBody(ctx, Array.from(call.body), slot, "spawn slot " + slot);
         assert.deepEqual({...call.tasks[1].data}, boostMapForSlot(ctx, slot),
             "boost request must match the RA/healer role assigned to this slot");

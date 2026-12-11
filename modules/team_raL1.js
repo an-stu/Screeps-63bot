@@ -1470,7 +1470,7 @@ const garrisonPro = {
             if(!StationLab.boostAble(room,boosts)) {cfg.dispatchError="boostAble=false";return;}
             // StationLab consumes task.data in place. Do not hand it the
             // role's cached recipe, or two same-role spawns share one order.
-            const tasks=tasksFor("member",slot).concat(StationLab.generatorBoostResTask({...boosts},room));
+            const tasks=tasksFor("member",slot).concat(StationLab.generatorBoostResTask({...boosts},room,{requireFullT3:true}));
             if(tasks.length<2) {cfg.dispatchError="no boost task";return;}
             const name=StationHive.trySpawn(room,cfg.roomName,body,"raL1",tasks);
             if(!name){cfg.dispatchError="spawn rejected";return;}

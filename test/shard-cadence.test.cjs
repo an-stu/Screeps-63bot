@@ -29,7 +29,7 @@ const sandbox = {
 };
 vm.runInNewContext(`this.pro = {stationName: "stationLab", getRegBoostMap() { calls++; return {}; },
 ${method(high, "economyInterval() {")},
-${method(lab, "checkBoostLabsNeed(room){")},
+${method(lab, "checkBoostLabsNeed(room, force = false){")},
 ${method(market, "shouldRunMarketRoom() {")}
 };`, sandbox);
 const room = {hashCode: () => 0, memory: {stationLab: {boostLabMap:{}}}};
