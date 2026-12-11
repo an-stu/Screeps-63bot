@@ -282,6 +282,7 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
     // Slots 0/2 carry the squad's firepower, 1/3 are the healers' side arms.
     const crew = [0, 1, 2, 3].map(i => ({
         name: "k" + i,
+        memory: { tasks: [{ taskName: "crossShardGarrison", slot: i, wave: 1 }] },
         pos: Object.assign(position(46 + (i % 2), 18 + Math.floor(i / 2)), {
             findPathTo(target, options) {
                 calls.push(["findPathTo", target.x, target.y, options.maxRooms]);
@@ -333,6 +334,7 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
         ctx, creep, wave, calls,
         run(task = {roomName: "W31N51", wave: 1, slot: 0}, config = {}) {
             ctx.pro.config = () => config;
+            ctx.pro.spec = member => member.memory.tasks[0];
             ctx.pro.keeperFrame = () => ({ byWave: new Map([[task.wave, wave]]) });
             ctx.pro.defendKeeper(creep, task, { name: "W31N51", spawn: [{}] });
             return calls;
@@ -399,6 +401,16 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
     const otherCalls = other.run({roomName: "W31N51", wave: 1, slot: 2}, {doorGuard: true});
     assert.ok(!otherCalls.some(c => c[0] === "moveTo"),
         "only the designated member takes the door seat");
+
+    // Slot 0 is gone: the lowest surviving slot takes over the door.
+    const survivor = makeKeeperHarness({hostiles: [{name: "zergling", pos: position(46, 20)}]});
+    survivor.ctx.Memory.rooms.W31N51 = {};
+    survivor.wave.crew = survivor.wave.crew.slice(2);
+    survivor.wave.slots = survivor.wave.slots.slice(2);
+    survivor.creep = survivor.wave.crew[0];
+    const survivorCalls = survivor.run({roomName: "W31N51", wave: 1, slot: 2}, {doorGuard: true});
+    assert.ok(survivorCalls.some(c => c[0] === "findPathTo"),
+        "the lowest surviving slot guards the door after slot 0 is lost");
 
     // Already adjacent: one explicit step, never a cached moveTo that could
     // carry the guard past the room edge.

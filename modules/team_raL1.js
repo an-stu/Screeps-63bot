@@ -1680,7 +1680,10 @@ const garrisonPro = {
         // Rebuilding room: one member stays on the door and shoots whatever
         // enters, so the aid builders are not interrupted.
         const cfg=this.config(task.roomName);
-        if((cfg.doorGuard===true||!(room.spawn&&room.spawn.length))&&task.slot===0){
+        // Whoever holds the lowest surviving slot guards the door, so the post
+        // stays manned after the original slot 0 is lost.
+        const doorSlot=wave.crew.length?Math.min(...wave.crew.map(c=>this.spec(c).slot)):task.slot;
+        if((cfg.doorGuard===true||!(room.spawn&&room.spawn.length))&&task.slot===doorSlot){
             const seat=garrisonDoorSeat(room,creep,hostiles,garrisonBlocks(room,wave.crew),
                 Game.map.getRoomTerrain(room.name),garrisonEntryTile(cfg.entryGate));
             if(seat){
