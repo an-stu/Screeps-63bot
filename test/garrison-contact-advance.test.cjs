@@ -414,6 +414,7 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true} = {
     const ctx = {
         Game: { shard: { name: "shard2" } },
         RoomPosition: function (x, y, roomName) { this.x = x; this.y = y; this.roomName = roomName; },
+        GARRISON_OFFSETS: [[0, 0], [0, 1], [1, 0], [1, 1]],
         garrisonKeeperConfig: () => undefined,
         garrisonKeeperWave: () => false,
         garrisonSoloCombat: () => false,
@@ -427,8 +428,8 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true} = {
     ctx.pro.config = () => ({ anchor: { x: 41, y: 35 } });
     ctx.pro.combatFrame = () => null;
     ctx.pro.defend(landed, { roomName: "W31N51", targetShard: "shard2", originShard: "shard3", wave: 84797490, slot: 3 });
-    assert.deepEqual(moves, [[47, 18, 0]],
-        "the landed member steps off the entry tile instead of blocking the door");
+    assert.deepEqual(moves, [[48, 19, 0]],
+        "the landed member steps off the entry tile onto its own slot instead of blocking the door");
 
     moves.length = 0;
     ctx.pro.units = () => [landed];

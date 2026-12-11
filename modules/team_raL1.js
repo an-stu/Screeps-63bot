@@ -2143,8 +2143,11 @@ const garrisonPro = {
         if(!(creep.pos.x>0&&creep.pos.y>0&&creep.pos.x<49&&creep.pos.y<49)
             &&this.units(task.roomName).some(c=>!c.spawning&&c.room.name!==creep.room.name
                 &&this.spec(c).wave===task.wave)){
-            const x=creep.pos.x===49?47:creep.pos.x===0?2:creep.pos.x;
-            const y=creep.pos.y===49?47:creep.pos.y===0?2:creep.pos.y;
+            // Fan the four out by slot: a single shared tile would make the
+            // second arrival block the door again.
+            const [dx,dy]=GARRISON_OFFSETS[task.slot]||[0,0];
+            const x=(creep.pos.x===49?47:creep.pos.x===0?2:creep.pos.x)+dx;
+            const y=(creep.pos.y===49?47:creep.pos.y===0?2:creep.pos.y)+dy;
             return creep.moveTo(new RoomPosition(x,y,task.roomName),{range:0,maxRooms:1,reusePath:3});
         }
         const keeper=garrisonKeeperConfig(this.config(task.roomName));
