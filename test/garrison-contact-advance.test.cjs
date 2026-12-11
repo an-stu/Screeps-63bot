@@ -46,14 +46,24 @@ function position(x, y, roomName = "W31N51") {
     const room = { name: "W31N51", hostiles: [] };
     const ctx = {
         RoomPosition: function (x, y, roomName) { this.x = x; this.y = y; this.roomName = roomName; },
+        HEAL: "heal",
         garrisonHostiles: selected => selected.hostiles,
         garrisonArmed: hostile => hostile.armed,
+        garrisonRange: (a, b) => {
+            const p = a && a.pos ? a.pos : a, q = b && b.pos ? b.pos : b;
+            return Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y));
+        },
     };
     vm.runInNewContext(`${contactGoalsSource}\nthis.contactGoals = garrisonContactGoals;`, ctx,
         { filename: "team_raL1.contact-goals.vm.js" });
-    const armed = { name: "hydralisk", armed: true, pos: { x: 44, y: 38, roomName: room.name } };
-    const dismantler = { name: "ravager", armed: false, pos: { x: 34, y: 35, roomName: room.name } };
-    const spawning = { name: "spawning", armed: false, spawning: true, pos: { x: 30, y: 30, roomName: room.name } };
+    const make = (name, x, y, extra = {}) => ({
+        name, pos: { x, y, roomName: room.name },
+        getActiveBodyparts: type => (extra.heal && type === "heal" ? extra.heal : 0),
+        ...extra,
+    });
+    const armed = make("hydralisk", 44, 38, { armed: true });
+    const dismantler = make("ravager", 34, 35, { armed: false });
+    const spawning = make("spawning", 30, 30, { armed: false, spawning: true });
     room.hostiles.push(armed, dismantler, spawning);
 
     const goals = ctx.contactGoals(room, [], new Set(), {});
@@ -66,6 +76,22 @@ function position(x, y, roomName = "W31N51") {
     assert.equal(forced.length, 1, "with only armed hostiles left the crew still closes to contact");
     assert.equal(forced[0].pos, armed.pos);
     assert.ok(!forced.some(g => g.pos === spawning.pos), "a spawning hostile is never a contact goal");
+
+    // A dismantler the enemy transfusers can reach is a wasted volley; an
+    // exposed one is a kill.
+    const healer = make("transfuser", 36, 33, { armed: false, heal: 35 });
+    const covered = make("ravager_covered", 36, 30, { armed: false });
+    const isolated = make("ravager_isolated", 20, 20, { armed: false });
+    room.hostiles = [healer, covered, isolated];
+    const picked = ctx.contactGoals(room, [], new Set(), {});
+    assert.equal(picked.length, 1, "only the exposed dismantler is worth walking to");
+    assert.equal(picked[0].pos, isolated.pos);
+
+    room.hostiles = [healer, covered];
+    const fallbackGoals = ctx.contactGoals(room, [], new Set(), {});
+    assert.ok(fallbackGoals.length > 0,
+        "with every harmless target covered the squad still engages instead of idling");
+    assert.ok(fallbackGoals.every(g => g.range === 3), "contact always stops at ranged distance");
 }
 
 // ── ② Unreachable post falls back to contact, and a larger search budget ────

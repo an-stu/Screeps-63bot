@@ -1172,11 +1172,16 @@ function garrisonIngressGoals(room,crew,closed,terrain) {
 
 function garrisonContactGoals(room,crew,closed,terrain) {
     // Last resort when no post is reachable: walk into range of a hostile and
-    // shoot it. A creep standing in the way is a target, not a wall. Targets
-    // that cannot shoot back are preferred so the square keeps its health.
+    // shoot it. A creep standing in the way is a target, not a wall. Prefer a
+    // target no enemy healer can reach, then any harmless one, so the volley
+    // actually kills something instead of feeding the enemy transfusers.
     const hostiles=garrisonHostiles(room).filter(c=>!c.spawning);
+    if(!hostiles.length)return [];
+    const healers=hostiles.filter(c=>c.getActiveBodyparts(HEAL)>0);
+    const exposed=c=>!healers.some(h=>garrisonRange(h,c)<=3);
     const harmless=hostiles.filter(c=>!garrisonArmed(c));
-    return (harmless.length?harmless:hostiles).map(c=>({pos:c.pos,range:3}));
+    const pool=harmless.filter(exposed);
+    return (pool.length?pool:harmless.length?harmless:hostiles).map(c=>({pos:c.pos,range:3}));
 }
 
 function garrisonSoloCombat(creep,room) {
@@ -1989,14 +1994,16 @@ const garrisonPro = {
             const net=garrisonDamageAfterTough(e,damage)-repair;
             const tier=net>=e.hits?2:net>0?1:0;
             const value=net+garrisonPower(e,HEAL,"heal",12)*0.3-e.hits*0.08;
-            shotChoices.push({target:e,shooters,tier,value});
+            shotChoices.push({target:e,shooters,tier,value,net});
             if(tier>bestTier||tier===bestTier&&(value>best
                 ||value===best&&String(e.id||e.name)<String(focus?.id||focus?.name))){
                 bestTier=tier;best=value;focus=e;focusNet=net;
             }
         }
         const shots=new Map();
-        shotChoices.sort((a,b)=>b.tier-a.tier||b.value-a.value
+        // Within a tier the net damage decides: a healer that out-heals the
+        // volley must not outrank a dismantler the squad can actually kill.
+        shotChoices.sort((a,b)=>b.tier-a.tier||b.net-a.net||a.target.hits-b.target.hits
             ||String(a.target.id||a.target.name).localeCompare(String(b.target.id||b.target.name)));
         // Everyone who can reach the squad focus shoots it. A member with a
         // different field of fire picks the best reachable hostile instead
