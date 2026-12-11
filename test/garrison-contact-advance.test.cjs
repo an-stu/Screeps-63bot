@@ -211,4 +211,78 @@ function makeSoloHarness(hostiles) {
     assert.deepEqual(actions, []);
 }
 
+// ── ⑤ The entrance keeper must not hold an empty gate while hostiles work ───
+function extractMethod(text, header) {
+    const start = text.indexOf(header);
+    assert.ok(start >= 0, "missing " + header);
+    const open = text.indexOf("{", start);
+    let depth = 0;
+    for (let i = open; i < text.length; i++) {
+        if (text[i] === "{") depth++;
+        else if (text[i] === "}" && --depth === 0) return text.slice(start, i + 1);
+    }
+    throw new Error("unterminated " + header);
+}
+
+const defendKeeperSource = extractMethod(source, "defendKeeper(creep,task,room) {");
+
+function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true} = {}) {
+    const calls = [];
+    const post = position(46, 18);
+    const crew = [0, 1, 2, 3].map(i => ({name: "k" + i, pos: position(46 + (i % 2), 18 + Math.floor(i / 2))}));
+    const ctx = {
+        RoomPosition: function (x, y, roomName) { this.x = x; this.y = y; this.roomName = roomName; },
+        GARRISON_OFFSETS: [[0, 0], [0, 1], [1, 0], [1, 1]],
+        Game: { map: { getRoomTerrain: () => ({ id: "terrain" }) } },
+        garrisonHostiles: () => hostiles,
+        garrisonKeeperCombat: () => ({ heal: new Map(), shots: new Map(targets.map((t, i) => ["k" + i, t])) }),
+        garrisonIssueCombat: () => calls.push(["combat"]),
+        garrisonContactGoals: () => [{ pos: position(34, 35), range: 3 }],
+        garrisonNavigateSquare: (...args) => { calls.push(["navigate", args[3], args[6] === ctx.garrisonContactGoals]); return true; },
+        garrisonBlocks: () => new Set(),
+        garrisonSquareLegal: () => true,
+        garrisonRange: (a, b) => {
+            const p = a && a.pos ? a.pos : a, q = b && b.pos ? b.pos : b;
+            return Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y));
+        },
+    };
+    ctx.global = ctx;
+    vm.runInNewContext("var pro = {" + defendKeeperSource + "};", ctx,
+        { filename: "team_raL1.defend-keeper.vm.js" });
+    const creep = crew[0];
+    const wave = {
+        crew, slots: crew, full: true, pivot: pivotAtPost ? post : position(40, 30),
+        goal: post, combat: null,
+    };
+    return {
+        ctx, creep, wave, calls,
+        run(task = {roomName: "W31N51", wave: 1, slot: 0}) {
+            ctx.pro.keeperFrame = () => ({ byWave: new Map([[task.wave, wave]]) });
+            ctx.pro.defendKeeper(creep, task, { name: "W31N51" });
+            return calls;
+        },
+    };
+}
+
+{
+    const h = makeKeeperHarness({hostiles: [{name: "ravager", pos: position(34, 35)}]});
+    const calls = h.run();
+    const nav = calls.find(c => c[0] === "navigate");
+    assert.ok(nav, "an empty gate with hostiles in the room must not idle");
+    assert.ok(nav[2], "the keeper closes in through the contact goals");
+    assert.match(nav[1], /keeper-contact/, "the contact route uses its own movement key");
+}
+
+{
+    const h = makeKeeperHarness({targets: [{name: "ravager"}], hostiles: [{name: "ravager", pos: position(45, 20)}]});
+    const calls = h.run();
+    assert.deepEqual(calls, [["combat"]], "with a target in range the keeper fights instead of walking");
+}
+
+{
+    const h = makeKeeperHarness({hostiles: []});
+    const calls = h.run();
+    assert.ok(!calls.some(c => c[0] === "navigate"), "a cleared room returns the crew to the gate post");
+}
+
 console.log("garrison-contact-advance.test.cjs: ok");

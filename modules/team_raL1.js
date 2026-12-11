@@ -1506,9 +1506,17 @@ const garrisonPro = {
     defendKeeper(creep,task,room) {
         const wave=this.keeperFrame(room)?.byWave.get(task.wave);
         if(!wave)return;
-        garrisonIssueCombat(creep,wave.combat ||= garrisonKeeperCombat(room,wave.crew));
+        const combat=wave.combat ||= garrisonKeeperCombat(room,wave.crew);
+        garrisonIssueCombat(creep,combat);
         if(!wave.full||wave.slots[task.slot]!==creep)return;
         const p=wave.goal;
+        const engaged=[...combat.shots.values()].some(Boolean);
+        if(engaged)return;
+        // A held gate with nothing in range is how the crew idled while the
+        // base was dismantled: close in on a hostile instead of standing guard.
+        if(wave.pivot&&garrisonHostiles(room).some(c=>!c.spawning))
+            return garrisonNavigateSquare(wave.crew,wave.pivot,[],task.roomName+":keeper-contact:"+task.wave,
+                undefined,true,garrisonContactGoals);
         if(garrisonRange(wave.pivot,p)===0)return;
         const closed=garrisonBlocks(room,wave.crew),terrain=Game.map.getRoomTerrain(room.name);
         if(!garrisonSquareLegal(room,p.x,p.y,closed,terrain))return;
