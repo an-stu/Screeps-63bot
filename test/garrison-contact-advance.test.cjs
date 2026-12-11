@@ -225,17 +225,25 @@ function extractMethod(text, header) {
 }
 
 const defendKeeperSource = extractMethod(source, "defendKeeper(creep,task,room) {");
+const idleShooterSource = extractFunction(source, "garrisonIdleShooter");
 
 function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true} = {}) {
     const calls = [];
     const post = position(46, 18);
-    const crew = [0, 1, 2, 3].map(i => ({name: "k" + i, pos: position(46 + (i % 2), 18 + Math.floor(i / 2))}));
+    // Slots 0/2 carry the squad's firepower, 1/3 are the healers' side arms.
+    const crew = [0, 1, 2, 3].map(i => ({
+        name: "k" + i,
+        pos: position(46 + (i % 2), 18 + Math.floor(i / 2)),
+        body: Array.from({length: i % 2 === 0 ? 21 : 8}, () => ({type: "ranged_attack", hits: 100})),
+        getActiveBodyparts: type => crew[i].body.filter(p => p.type === type && p.hits > 0).length,
+    }));
     const ctx = {
         RoomPosition: function (x, y, roomName) { this.x = x; this.y = y; this.roomName = roomName; },
+        RANGED_ATTACK: "ranged_attack", ATTACK: "attack", HEAL: "heal", MOVE: "move",
         GARRISON_OFFSETS: [[0, 0], [0, 1], [1, 0], [1, 1]],
         Game: { map: { getRoomTerrain: () => ({ id: "terrain" }) } },
         garrisonHostiles: () => hostiles,
-        garrisonKeeperCombat: () => ({ heal: new Map(), shots: new Map(targets.map((t, i) => ["k" + i, t])) }),
+        garrisonKeeperCombat: () => ({ heal: new Map(), shots: new Map(targets.map(t => [t.who, t.target])) }),
         garrisonIssueCombat: () => calls.push(["combat"]),
         garrisonContactGoals: () => [{ pos: position(34, 35), range: 3 }],
         garrisonNavigateSquare: (...args) => { calls.push(["navigate", args[3], args[6] === ctx.garrisonContactGoals]); return true; },
@@ -247,8 +255,11 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true} = {
         },
     };
     ctx.global = ctx;
-    vm.runInNewContext("var pro = {" + defendKeeperSource + "};", ctx,
-        { filename: "team_raL1.defend-keeper.vm.js" });
+    vm.runInNewContext(`
+        ${powerSource}
+        ${idleShooterSource}
+        var pro = {${defendKeeperSource}};
+    `, ctx, { filename: "team_raL1.defend-keeper.vm.js" });
     const creep = crew[0];
     const wave = {
         crew, slots: crew, full: true, pivot: pivotAtPost ? post : position(40, 30),
@@ -274,9 +285,20 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true} = {
 }
 
 {
-    const h = makeKeeperHarness({targets: [{name: "ravager"}], hostiles: [{name: "ravager", pos: position(45, 20)}]});
+    const target = {name: "ravager"};
+    const h = makeKeeperHarness({targets: [{who: "k0", target}, {who: "k2", target}],
+        hostiles: [{name: "ravager", pos: position(45, 20)}]});
     const calls = h.run();
-    assert.deepEqual(calls, [["combat"]], "with a target in range the keeper fights instead of walking");
+    assert.deepEqual(calls, [["combat"]], "with every real shooter on target the keeper fights instead of walking");
+}
+
+{
+    const target = {name: "transfuser"};
+    const h = makeKeeperHarness({targets: [{who: "k1", target}, {who: "k3", target}],
+        hostiles: [{name: "ravager", pos: position(45, 20)}]});
+    const calls = h.run();
+    assert.ok(calls.some(c => c[0] === "navigate"),
+        "healers on target while both attackers idle must not freeze the squad");
 }
 
 {

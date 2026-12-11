@@ -1204,14 +1204,30 @@ function garrisonKeeperCombat(room,crew) {
     for(const c of crew)incoming.set(c.name,garrisonIncomingOn(c,c.pos,enemies,cover));
     const {heal,projected}=garrisonPlanHealing(crew,incoming,new Set([...inRange].filter(([,a])=>a.length).map(([n])=>n)));
     const output=ranged.filter(c=>heal.get(c.name)?.direct!==false);
-    const choices=enemies.map(e=>({e,power:output.reduce((n,c)=>n+(inRange.get(c.name).includes(e)
-        ?garrisonPower(c,RANGED_ATTACK,"rangedAttack",10):0),0)})).filter(o=>o.power>0);
-    choices.sort((a,b)=>Number(b.power>=b.e.hits)-Number(a.power>=a.e.hits)
-        ||b.power-a.power||a.e.hits-b.e.hits||String(a.e.name).localeCompare(String(b.e.name)));
+    const choices=enemies.map(e=>{
+        const power=output.reduce((n,c)=>n+(inRange.get(c.name).includes(e)
+            ?garrisonPower(c,RANGED_ATTACK,"rangedAttack",10):0),0);
+        // A target the enemy heals faster than we hurt it wastes the volley.
+        const repair=enemies.reduce((n,h)=>{
+            const d=garrisonRange(h,e);
+            return n+(d<=3?garrisonPower(h,HEAL,d<=1?"heal":"rangedHeal",d<=1?12:4):0);
+        },0);
+        return {e,power,net:garrisonDamageAfterTough(e,power)-repair};
+    }).filter(o=>o.power>0);
+    choices.sort((a,b)=>Number(b.net>=b.e.hits)-Number(a.net>=a.e.hits)
+        ||Number(b.net>0)-Number(a.net>0)||b.net-a.net||a.e.hits-b.e.hits
+        ||String(a.e.name).localeCompare(String(b.e.name)));
     const shots=new Map(output.map(c=>[c.name,choices.find(o=>inRange.get(c.name).includes(o.e))?.e]));
     return {heal,shots,projected};
 }
 
+// The squad is only engaged when its real firepower has something to hit.
+// Two healers plinking a transfuser while both 21-RA attackers idle is not.
+function garrisonIdleShooter(crew,shots) {
+    const power=c=>garrisonPower(c,RANGED_ATTACK,"rangedAttack",10)+garrisonPower(c,ATTACK,"attack",30);
+    const best=Math.max(0,...crew.map(power));
+    return crew.some(c=>power(c)>=best*0.5&&!shots.get(c.name));
+}
 function garrisonIssueCombat(creep,frame) {
     const heal=frame.heal.get(creep.name);
     if(heal)creep[heal.direct?"heal":"rangedHeal"](heal.patient);
@@ -1510,7 +1526,7 @@ const garrisonPro = {
         garrisonIssueCombat(creep,combat);
         if(!wave.full||wave.slots[task.slot]!==creep)return;
         const p=wave.goal;
-        const engaged=[...combat.shots.values()].some(Boolean);
+        const engaged=!garrisonIdleShooter(wave.crew,combat.shots);
         if(engaged)return;
         // A held gate with nothing in range is how the crew idled while the
         // base was dismantled: close in on a hostile instead of standing guard.
@@ -2033,7 +2049,7 @@ const garrisonPro = {
             towerAid:patient?{patient,deficit}:{},wave:ready[0].wave,pivot,
             // Nothing to shoot and nowhere to walk: close in on a hostile
             // instead of standing still in front of the base.
-            stalled:formed&&!shots.size&&!transfer&&!reform&&!direction,
+            stalled:formed&&garrisonIdleShooter(crew,shots)&&!transfer&&!reform&&!direction,
             transfer:transfer||ingress?{pivot,post:posts[0],ingress}:null};
     },
     towerFocus(room) { return this.combatFrame(room)?.focus; },
