@@ -102,8 +102,12 @@ const managerRooms = {
 
         if (room.memory?.w31LocalDefense && room.memory.w31LocalDefense.migrated !== true && global.MeleeDefenseLegacy)
             HelperError.catchError(() => MeleeDefenseLegacy.migrate(room), room.name + ":meleeDefenseMigration");
-        if (room.memory?.meleeDefense?.enabled === true && global.MeleeDefense)
+        if (global.MeleeDefense?.discover && !room.memory?.meleeDefense)
+            HelperError.catchError(() => MeleeDefense.discover(room), room.name + ":gateDiscovery");
+        if ((room.memory?.meleeDefense?.enabled === true || room.memory?.gateDefense) && global.MeleeDefense)
             HelperError.catchError(() => MeleeDefense.exec(room), room.name + ":meleeDefense");
+
+        if (global.StationSiege) HelperError.catchError(() => StationSiege.prepare(room), room.name + ":siege");
 
         // 观察房/过道没有己方建筑，跳过这些 station pass，省掉每 tick 的
         // 敌对扫描与结构体 getter 构建（room.lab/tower 首次访问会建缓存）。
@@ -115,8 +119,7 @@ const managerRooms = {
         }
         if (room.tower && room.tower.length) {
             HelperError.catchError(() => StationTower.exec(room), room.name);
-        } else if (room.name === "W31N51" && Game.shard?.name === "shard2"
-            && room.controller?.level >= 6 && room.controller.safeModeAvailable
+        } else if (room.controller?.level >= 6 && room.controller.safeModeAvailable
             && !room.controller.safeModeCooldown && !room.controller.safeMode && room.spawn?.length) {
             HelperError.catchError(() => StationDefense.checkSafeMode(room), room.name);
         }

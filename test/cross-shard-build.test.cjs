@@ -1024,22 +1024,22 @@ function runExec(sb, time) {
         assert.equal(selected,room);
         return keeper;
     }};
-    assert.equal(target.StrategyBuildCrossShard.reliefReady(),true,
+    assert.equal(target.StrategyBuildCrossShard.reliefReady("W31N51"),true,
         "target endpoint opens relief only with an owned room and ready keeper post");
     keeper={ready:false};
-    assert.equal(target.StrategyBuildCrossShard.reliefReady(),false,"a missing/partial post fails closed");
+    assert.equal(target.StrategyBuildCrossShard.reliefReady("W31N51"),false,"a missing/partial post fails closed");
     keeper={ready:true};
     room.hostiles=[{body:[{type:RANGED_ATTACK,hits:100}]}];
-    assert.equal(target.StrategyBuildCrossShard.reliefReady(),false,"an armed hostile blocks target-side relief");
+    assert.equal(target.StrategyBuildCrossShard.reliefReady("W31N51"),false,"an armed hostile blocks target-side relief");
     room.hostiles=[{body:[{type:"work",hits:100}]}];
-    assert.equal(target.StrategyBuildCrossShard.reliefReady(),true,"a WORK-only unit is not an armed threat");
+    assert.equal(target.StrategyBuildCrossShard.reliefReady("W31N51"),true,"a WORK-only unit is not an armed threat");
     room.controller.my=false;
-    assert.equal(target.StrategyBuildCrossShard.reliefReady(),false,"an unowned room cannot authorize relief");
+    assert.equal(target.StrategyBuildCrossShard.reliefReady("W31N51"),false,"an unowned room cannot authorize relief");
     room.controller.my=true;
     delete target.Game.rooms.W31N51;
-    assert.equal(target.StrategyBuildCrossShard.reliefReady(),false,"missing target vision fails closed");
+    assert.equal(target.StrategyBuildCrossShard.reliefReady("W31N51"),false,"missing target vision fails closed");
     target.Game.shard.name="shard1";
-    assert.equal(target.StrategyBuildCrossShard.reliefReady(),false,"unconfigured shard cannot authorize relief");
+    assert.equal(target.StrategyBuildCrossShard.reliefReady("W31N51"),false,"unconfigured shard cannot authorize relief");
 }
 
 function reliefReport(sb,count=4) {
@@ -1058,36 +1058,36 @@ function reliefReport(sb,count=4) {
     const cfg={active:true,roomName:"W31N51",originShard:"shard3",targetShard:"shard2",
         remote:reliefReport(sb,4)};
     sb.Memory.crossShardGarrisons={W31N51:cfg};
-    assert.equal(sb.StrategyBuildCrossShard.reliefReady(),true,"fresh four-person aid report opens source relief");
+    assert.equal(sb.StrategyBuildCrossShard.reliefReady("W31N51"),true,"fresh four-person aid report opens source relief");
     cfg.remote=reliefReport(sb,2);
-    assert.equal(sb.StrategyBuildCrossShard.reliefReady(),true,"a full two-person A1H1 post is valid");
+    assert.equal(sb.StrategyBuildCrossShard.reliefReady("W31N51"),true,"a full two-person A1H1 post is valid");
     cfg.remote.aidSize=3;
-    assert.equal(sb.StrategyBuildCrossShard.reliefReady(),false,"unsupported post size is rejected");
+    assert.equal(sb.StrategyBuildCrossShard.reliefReady("W31N51"),false,"unsupported post size is rejected");
 
     cfg.remote=reliefReport(sb,4);
     cfg.remote.observedAt=world.now-150001;
-    assert.equal(sb.StrategyBuildCrossShard.reliefReady(),false,"expired remote status is rejected");
+    assert.equal(sb.StrategyBuildCrossShard.reliefReady("W31N51"),false,"expired remote status is rejected");
     cfg.remote=reliefReport(sb,4);
     cfg.remote.observedAt=world.now+1;
-    assert.equal(sb.StrategyBuildCrossShard.reliefReady(),false,"future-dated status is rejected");
+    assert.equal(sb.StrategyBuildCrossShard.reliefReady("W31N51"),false,"future-dated status is rejected");
     cfg.remote=reliefReport(sb,4);
     cfg.remote.aidReady=false;
-    assert.equal(sb.StrategyBuildCrossShard.reliefReady(),false,"a report without aidReady is rejected");
+    assert.equal(sb.StrategyBuildCrossShard.reliefReady("W31N51"),false,"a report without aidReady is rejected");
     cfg.remote=reliefReport(sb,4);
     cfg.remote.members[2][4]++;
-    assert.equal(sb.StrategyBuildCrossShard.reliefReady(),false,"a mixed deployment wave is rejected");
+    assert.equal(sb.StrategyBuildCrossShard.reliefReady("W31N51"),false,"a mixed deployment wave is rejected");
     cfg.remote=reliefReport(sb,4);
     cfg.remote.members[2][3]=false;
-    assert.equal(sb.StrategyBuildCrossShard.reliefReady(),false,"a member without an active post is rejected");
+    assert.equal(sb.StrategyBuildCrossShard.reliefReady("W31N51"),false,"a member without an active post is rejected");
     cfg.remote=reliefReport(sb,4);
     cfg.remote.members[2][2]=60;
-    assert.equal(sb.StrategyBuildCrossShard.reliefReady(),false,"a member with at most 60 TTL is rejected");
+    assert.equal(sb.StrategyBuildCrossShard.reliefReady("W31N51"),false,"a member with at most 60 TTL is rejected");
     cfg.remote=reliefReport(sb,4);
     cfg.remote.members[2][0]=1;
-    assert.equal(sb.StrategyBuildCrossShard.reliefReady(),false,"a missing slot is rejected");
+    assert.equal(sb.StrategyBuildCrossShard.reliefReady("W31N51"),false,"a missing slot is rejected");
     cfg.remote=reliefReport(sb,4);
     cfg.remote.members[2][1]=cfg.remote.members[1][1];
-    assert.equal(sb.StrategyBuildCrossShard.reliefReady(),false,"duplicate creep names cannot fill two slots");
+    assert.equal(sb.StrategyBuildCrossShard.reliefReady("W31N51"),false,"duplicate creep names cannot fill two slots");
 }
 
 // A source mission remains retryable while the post is unready, then may
@@ -1155,3 +1155,33 @@ function reliefReport(sb,count=4) {
 }
 
 console.log("cross-shard build checks passed");
+
+// A mature room with an existing spawn dispatches aid to the terminal
+// before filling a small energy gap. Re-path locally after two stalled ticks.
+{
+    const sb=makeWorld(), name='E19S22';
+    const terminal={id:'term',structureType:'terminal',pos:new RoomPosition(39,38,name)};
+    const sp={id:'spawn',structureType:'spawn',pos:new RoomPosition(41,35,name),store:{getFreeCapacity:()=>25}};
+    const room=makeRoom(sb,name,{level:7,sites:[terminal],spawns:[sp],structures:[sp]});
+    sb.Memory.crossShardBuilds={[name]:{requireKeeperPost:true}};
+    sb.StationWork={recoverySite:()=>terminal};
+    const c=makeBuilder(sb,name,{energy:300}),paths=[];
+    c.room=room;
+    c.build=s=>{assert.equal(s,terminal);return ERR_NOT_IN_RANGE};
+    c.transfer=()=>assert.fail('small refill must not preempt recovery');
+    c.moveTo=(s,opts)=>paths.push(['ordinary',opts]);
+    c.originMoveTo=(s,opts)=>paths.push(['fresh',opts]);
+    for(let i=0;i<3;i++){sb.Game.time++;c.buildCrossShardRoom()}
+    assert.deepEqual(paths.map(p=>p[0]),['ordinary','ordinary','fresh']);
+    assert.equal(paths[2][1].ignoreCreeps,false);
+    assert.equal(paths[2][1].maxRooms,1);
+    const source=(id,x,y,n)=>({id,energy:2500,pos:Object.assign(new RoomPosition(x,y,name),{
+        findPathTo:()=>Array(n).fill({x:38,y:36})})});
+    room.sources=[source('behind mountain',30,17,37),source('short route',29,22,12)];
+    assert.equal(sb.chooseEnergyTarget(c,room,c.lastTask()).object.id,'short route');
+    c.lastTask().gathering=true;c.lastTask().sourceId='short route';
+    c.harvest=()=>ERR_NOT_IN_RANGE;
+    c.store.energy=0;
+    for(let i=0;i<6;i++){sb.Game.time++;c.buildCrossShardRoom()}
+    assert.equal(c.lastTask().sourceId,'behind mountain','temporarily reject a congested mine');
+}

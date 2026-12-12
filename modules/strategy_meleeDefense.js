@@ -1,4 +1,4 @@
-// Opt-in owner-room defense. The complete layout comes from room Memory.
+// Owned-room sentries. Explicit layouts take precedence over observed breach points.
 const ROLE = "meleeSentry";
 const TASK = "holdMeleeSentry";
 // Front-row TOUGH is for burst protection; owned Ramparts and tower heals do the sustaining.
@@ -59,10 +59,10 @@ function validate(room, cfg) {
 }
 
 function planFor(room) {
-    if (!room?.controller?.my || room.memory?.meleeDefense?.enabled !== true) return null;
-    if (room._meleeDefensePlan === undefined)
-        room._meleeDefensePlan = validate(room, room.memory.meleeDefense);
-    return room._meleeDefensePlan;
+    if (!room?.controller?.my) return null;
+    const cfg=room.memory?.meleeDefense ?? room.memory?.gateDefense;
+    if (cfg?.enabled !== true) return null;
+    return room._meleeDefensePlan ??= validate(room,cfg);
 }
 
 function sentries(room) {
@@ -160,6 +160,9 @@ function regroup(creep, plan, dest, goalRange) {
     if (creep.memory.dontPullMe) creep.memory.dontPullMe = false;
     const move = creep.originMoveTo || creep.moveTo;
     const options = {range: goalRange, reusePath: 0, maxRooms: 1};
+    // A passing hauler should not send the guard back around the same
+    // corner each tick. Wait for a moving blocker, periodically route around it.
+    if (creep._gateSupport) options.ignoreCreeps = Game.time%5!==0;
     const stayInZone = inZone(plan, creep.pos);
     const threats = threatRanges(creep.room);
     if (stayInZone || threats.length) options.costCallback = (name, matrix) => {
@@ -226,7 +229,78 @@ function bestPost(sector, cover) {
         .sort((a, b) => range(a, sector.post) - range(b, sector.post) || keyOf(a) - keyOf(b))[0];
 }
 
+// Borrow idle guards without changing their home assignment. Recompute the
+// slots before towers score damage. The original post wins on renewed contact.
+function assignSupport(room,plan,cover,hostiles,guards,threatened) {
+    const busy=new Set();
+    for(const c of guards) delete c._gateSupport;
+    const live=guards.filter(c=>!c.spawning && fullyBoosted(c) && c.room.name===room.name);
+    const hot=[];
+    for(const sector of plan.sectors.values()) {
+        if (!threatened.has(sector.id)) continue;
+        const slots=[...sector.tiles.values()].filter(p=>cover.has(keyOf(p)));
+        const near=hostiles.filter(h=>slots.some(p=>range(p,h.pos)<=h.reach));
+        if (!near.length) continue;
+        const primary=live.find(c=>assignment(c).sector===sector.id);
+        const home=primary && currentCover(plan,sector,cover,primary.pos)?primary.pos:bestPost(sector,cover);
+        if (home && (primary || slots.length>1)) busy.add(keyOf(home));
+        hot.push({sector,slots,near});
+    }
+    hot.sort((a,b)=>b.near.length-a.near.length);
+    for (const c of live) {
+        const own=plan.sectors.get(assignment(c).sector);
+        if (!own || threatened.has(own.id) || (currentCover(plan,own,cover,c.pos)
+            && hostiles.some(h=>range(c.pos,h.pos)<=1))) continue;
+        for (const {sector,slots,near} of hot) {
+            const options=slots.filter(p=>!busy.has(keyOf(p))
+                && !room.lookForAt(LOOK_CREEPS,p.x,p.y).some(o=>o!==c)
+                && !room.lookForAt(LOOK_POWER_CREEPS,p.x,p.y).length);
+            const score=p=>Math.min(...near.map(h=>range(p,h.pos)))*100+range(c.pos,p);
+            const post=options.sort((a,b)=>score(a)-score(b))[0];
+            if (!post) continue;
+            busy.add(keyOf(post));
+            c._gateSupport={sector,post};
+            break;
+        }
+    }
+}
+
+// If no layout was supplied, learn a temporary post from a real strike on
+// a private, walkable rampart. Never replace a user's disabled/invalid plan.
+function discover(room) {
+    if (room.memory.meleeDefense!=null || !room.controller.my) return;
+    const old=room.memory.gateDefense;
+    const s=global.StationSiege?.get(room);
+    if (!s) {
+        if (old && old.until<Game.time) delete room.memory.gateDefense;
+        return;
+    }
+    if (old) old.until=Game.time+50;
+    if (!s.targets.length || !room.storage || room.energyCapacityAvailable<BODY_COST || room.controller.level<6
+        || !room.getHostileCreeps().some(c=>c.owner?.username!=='Invader'&&c.owner?.username!=='Source Keeper')) return;
+    const cfg=old||{enabled:true, safeZone:s.zone, retreat:[s.anchor.x,s.anchor.y],sectors:{}};
+    for (const {wall,damage} of s.targets) {
+        if (!damage || Object.keys(cfg.sectors).length>=3) continue;
+        if (Object.values(cfg.sectors).some(t=>t.tiles.some(([x,y])=>x===wall.pos.x && y===wall.pos.y))) continue;
+        const candidates=room.getStructures().filter(o=>o.structureType===STRUCTURE_RAMPART
+            && o.my && !o.isPublic && o.hits>=100000 && range(o.pos,wall.pos)<=1
+            && inside(cfg.safeZone,o.pos.x,o.pos.y)
+            && !room.lookForAt(LOOK_STRUCTURES,o.pos.x,o.pos.y).some(a=>OBSTACLE_OBJECT_TYPES.includes(a.structureType)));
+        if(!candidates.length)continue;
+        const used=new Set(Object.values(cfg.sectors).flatMap(t=>t.tiles.map(([x,y])=>cell(x,y))));
+        const tiles=candidates.filter(o=>!used.has(keyOf(o.pos))).sort((a,b)=>range(a.pos,wall.pos)-range(b.pos,wall.pos))
+            .map(o=>[o.pos.x,o.pos.y]);
+        if (!tiles.length) continue;
+        cfg.sectors['gate'+cell(...tiles[0])]={post:tiles[0],tiles};
+        cfg.until=Game.time+50;
+        room.memory.gateDefense=cfg;
+        room._meleeDefensePlan=null;
+    }
+}
+
 const api = {
+    discover,
+    zone: room=>planFor(room)?.zone,
     isSentry,
     enabled: room => !!planFor(room),
     exposedSentry(room) {
@@ -251,6 +325,7 @@ const api = {
         if (!cover.size) { plan.cfg.blocked = "no usable cover"; return; }
         const threatened = threatenedSectors(plan, cover, hostiles);
         const guards = sentries(room);
+        assignSupport(room,plan,cover,hostiles,guards,threatened);
         const occupied = new Set(guards.map(c => assignment(c).sector));
         const roster = state(plan.cfg, "roster");
         for (const sector of plan.sectors.values()) {
@@ -283,7 +358,7 @@ const api = {
             if (!StationLab.boostAble(room, BOOSTS_NEEDED)) { plan.cfg.blocked = "boost stock or labs"; break; }
             const boost = {...BOOSTS_NEEDED};
             const tasks = [UtilsTask.taskData(TASK, undefined, {roomName: room.name, sector: id}),
-                ...StationLab.generatorBoostResTask(boost)];
+                ...StationLab.generatorBoostResTask(boost,undefined,{requireFullT3:true})];
             if (tasks.length < 2) { plan.cfg.blocked = "no boost task"; break; }
             const beforeFailure = room.spawnFailure;
             const name = StationHive.trySpawn(room, room.name, body(), ROLE, tasks);
@@ -305,7 +380,7 @@ const api = {
             || (target.pos.roomName && target.pos.roomName !== room.name)) return 0;
         const cover = usableCover(room, plan);
         return sentries(room).reduce((sum, c) => {
-            const sector = plan.sectors.get(assignment(c).sector);
+            const sector = c._gateSupport?.sector || plan.sectors.get(assignment(c).sector);
             return sector && !c.spawning && fullyBoosted(c) && currentCover(plan, sector, cover, c.pos)
                 && range(c.pos, target.pos) <= 1 ? sum + c.getActiveBodyparts(ATTACK) * ATTACK_POWER * 4 : sum;
         }, 0);
@@ -320,7 +395,7 @@ const api = {
                 creep.moveTo(new RoomPosition(point[0], point[1], task.roomName), {range: 2, maxRooms: 3});
             return;
         }
-        const plan = planFor(room), sector = plan?.sectors.get(task.sector);
+        const plan = planFor(room), sector = creep._gateSupport?.sector || plan?.sectors.get(task.sector);
         const boosted = fullyBoosted(creep);
         // StationLab enters this task immediately after submitting its last boost.
         // The engine does not publish the new body parts until the next tick.
@@ -334,7 +409,7 @@ const api = {
             creep.moveTo(plan.retreat, {range: 2, maxRooms: 3});
             return;
         }
-        const cover = usableCover(room, plan), post = bestPost(sector, cover);
+        const cover = usableCover(room, plan), post = creep._gateSupport?.post || bestPost(sector, cover);
         if (!currentCover(plan, sector, cover, creep.pos)) {
             regroup(creep, plan, post || plan.retreat, post ? 0 : 2);
             return;
@@ -347,6 +422,7 @@ const api = {
             b.getActiveBodyparts(WORK) - a.getActiveBodyparts(WORK) || a.hits - b.hits)[0];
         if (target) { creep.attack(target); return; }
         if (creep.fatigue > 0 || (!hostiles.length && range(creep.pos, post) === 0)) return;
+        if (creep._gateSupport) return;
         const options = reachable(creep, sector, cover);
         const step = hostiles.length ? intercept(options, hostiles)
             : options.find(option => keyOf(option.pos) === keyOf(post))?.step;

@@ -162,8 +162,9 @@ let pro = {
         // 核弹即将落地：孵化出的爬在落地时会被一起抹掉，暂停补员到落地后。
         if (global.StationDefense && StationDefense.nukeEvacActive && StationDefense.nukeEvacActive(room)) return;
         // Let a due east/north tripwire use the spawn ahead of maintenance.
-        if (room.name === "W31N51" && Game.shard.name === "shard2") {
-            let cfg = Memory.crossShardGarrisons && Memory.crossShardGarrisons.W31N51;
+        if (room._wallRecruit) return;
+        if (Memory.crossShardGarrisons?.[room.name]) {
+            let cfg = Memory.crossShardGarrisons[room.name];
             if (cfg && cfg.active !== false && (room.currentEnergyAvailable === undefined
                 ? room.energyAvailable : room.currentEnergyAvailable) >= 50
                 && global.CrossShardGarrison?.nextTripwire?.(cfg,room)) return;

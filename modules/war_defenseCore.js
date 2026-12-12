@@ -139,6 +139,10 @@ let pro={
             flag.memory.lastHostileTime = Game.time;
 
             if (room.controller?.safeMode || !pro.isFullSpawn(room)) return;
+            // Ranged pressure on a defended wall needs repair capacity, not
+            // a second automatic pair competing for the same labs and spawns.
+            if (global.MeleeDefense?.enabled?.(room) && global.StationSiege?.get(room)?.targets.length
+                && room.getHostileCreeps().every(c=>!c.getActiveBodyparts(ATTACK) && !c.getActiveBodyparts(WORK))) return;
             if ((flag.memory.lastSpawnTime ?? -Infinity) + 300 > Game.time || room.flags("defenseAH").length >= 2) return;
             const name = "defenseAH_" + room.name + "_" + Game.time;
             if (room.randomPosition().createFlag(name) === name) flag.memory.lastSpawnTime = Game.time;

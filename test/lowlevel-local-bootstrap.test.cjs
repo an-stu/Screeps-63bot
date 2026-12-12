@@ -401,8 +401,8 @@ function loaded2() {
     };
 }
 
-// 6. W31N51 on shard2 must not produce the legacy 3 MOVE + 1 ATTACK body.
-//    Keep a nearby non-W31 room as a negative control for the old defense recipe.
+// 6. A damaged high-level room must not produce the legacy 3 MOVE + 1 ATTACK body.
+//    Keep a young colony as a negative control for the old defense recipe.
 {
     const bodyStubs = {
         MOVE: "move", ATTACK: "attack",
@@ -415,7 +415,7 @@ function loaded2() {
         ...bodyStubs,
         Game: {time:100, shard:{name:"shard2"}, rooms:{}},
     });
-    pro.trySpawnLowLevelDefense(makeRoom({name:"W31N51", getEnergyCapacityAvailable:() => 300}));
+    pro.trySpawnLowLevelDefense(makeRoom({name:"W31N51", level:7, getEnergyCapacityAvailable:() => 300}));
     assert.equal(spawned.length, 0, "W31N51 shard2 must not dispatch the ineffective 3M1A defender");
 
     const generic = loadLow({
@@ -423,6 +423,7 @@ function loaded2() {
         Game: {time:100, shard:{name:"shard2"}, rooms:{}},
     });
     generic.pro.trySpawnLowLevelDefense(makeRoom({name:"W31N52", getEnergyCapacityAvailable:() => 300}));
+    generic.pro.trySpawnLowLevelDefense(makeRoom({name:"E11S13",level:6,getEnergyCapacityAvailable:()=>300}));
     assert.equal(generic.spawned.length, 1, "other low-level rooms retain the legacy defense dispatch");
     assert.deepEqual(Array.from(generic.spawned[0].body), ["move","move","move","attack"]);
 }
@@ -433,7 +434,7 @@ function loaded2() {
     const spawn = {name:"W31N51-spawn"};
     const enemy = {name:"distant-attacker"};
     const {sandbox} = loadLow({Game:{time:100, shard:{name:"shard2"},
-        rooms:{W31N51:{spawn:[spawn]}}}});
+        rooms:{W31N51:{level:7,spawn:[spawn]}}}});
     const attacks = [], moves = [];
     const creep = {
         memory:{roomName:"W31N51", dontPullMe:true}, room:{name:"W31N51"},

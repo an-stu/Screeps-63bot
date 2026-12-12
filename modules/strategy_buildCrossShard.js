@@ -129,8 +129,7 @@ let pro = {
         cfg.nextSlotSeq = Math.max(1, Number(cfg.nextSlotSeq) || 1);
         cfg.nextRequestSeq = Math.max(1, Number(cfg.nextRequestSeq) || 1);
         copyOptionsInto(cfg, options);
-        if (roomName === "W31N51" && Game.shard.name === "shard2"
-            && Memory.crossShardGarrisons?.W31N51?.singleSquad) cfg.requireKeeperPost = true;
+        if (Memory.crossShardGarrisons?.[roomName]?.singleSquad) cfg.requireKeeperPost = true;
         cfg.builders = normalizeBuilderCount(cfg.builders, 2);
         return cfg.originShard && cfg.spawnRoom ? cfg : false;
     },
@@ -219,15 +218,15 @@ let pro = {
 
     // Target occupancy is not enough. The active post must have signed off
     // a complete wave, and the report must still be fresh at the portal.
-    reliefReady() {
-        const cfg = Memory.crossShardGarrisons?.W31N51;
-        if (!cfg?.active || cfg.targetShard !== "shard2" || cfg.originShard !== "shard3") return false;
-        if (Game.shard.name === "shard2") {
-            const target = Game.rooms.W31N51;
+    reliefReady(roomName) {
+        const cfg = Memory.crossShardGarrisons?.[roomName];
+        if (!cfg?.active || !cfg.targetShard || !cfg.originShard) return false;
+        if (Game.shard.name === cfg.targetShard) {
+            const target = Game.rooms[roomName];
             return !!target?.controller?.my && global.CrossShardGarrison?.keeperStatus?.(target)?.ready === true
                 && armedHostiles(target)?.length === 0;
         }
-        if (Game.shard.name !== "shard3") return false;
+        if (Game.shard.name !== cfg.originShard) return false;
         const report = cfg.remote, age = now() - report?.observedAt;
         if (!(age >= 0 && age <= 150000) || report.aidReady !== true
             || !Number.isInteger(report.aidWave) || !Array.isArray(report.members)) return false;
@@ -240,15 +239,22 @@ let pro = {
 
     isRelief(creep) {
         const m = creep?.memory;
-        return m?.role === "crossShardBuilder" && (m.crossShardBuildRoom || m.roomName) === "W31N51"
-            && (Game.shard.name === "shard2" || Game.shard.name === "shard3");
+        if (m?.role !== "crossShardBuilder") return false;
+        const name=m.crossShardBuildRoom || m.roomName;
+        const cfg=Memory.crossShardGarrisons?.[name];
+        return !!(cfg?.singleSquad || cfg?.keeper || cfg?.remote?.aidWave
+            || Memory.crossShardBuilds?.[name]?.requireKeeperPost
+            || m.tasks?.some(t=>t.waitForKeeperPost || t.requireKeeperPost));
     },
 
     // Runs before alarm-driven movement and before the top task, including
     // waypoints on existing builders. Inside the room, keep safe work enabled.
     holdRelief(creep) {
-        if (!pro.isRelief(creep) || (Game.shard.name === "shard2" && creep.pos.roomName === "W31N51")) return false;
-        if (!pro.reliefReady()) {
+        if (!pro.isRelief(creep)) return false;
+        const name=creep.memory.crossShardBuildRoom || creep.memory.roomName;
+        const cfg=Memory.crossShardGarrisons?.[name];
+        if (Game.shard.name===cfg?.targetShard && creep.pos.roomName===name) return false;
+        if (!pro.reliefReady(name)) {
             if (creep.pos.isBorder?.()) {
                 const inside = creep.pos.nearPos?.(1).find(p => !p.isBorder() && p.walkable(true));
                 if (inside) creep.move(creep.pos.getDirectionTo(inside));
@@ -256,14 +262,13 @@ let pro = {
             return true;
         }
         const top = creep.lastTask();
-        if (top?.taskName === "doNothing" && top.waitForKeeperPost === true && top.roomName === "W31N51")
+        if (top?.taskName === "doNothing" && top.waitForKeeperPost === true && top.roomName === name)
             creep.memory.tasks.pop();
         return false;
     },
 
     execRoom(cfg) {
-        if (cfg.roomName === "W31N51" && Game.shard.name === "shard2"
-            && Memory.crossShardGarrisons?.W31N51?.singleSquad) cfg.requireKeeperPost = true;
+        if (Memory.crossShardGarrisons?.[cfg.roomName]?.singleSquad) cfg.requireKeeperPost = true;
         let room = Game.rooms[cfg.roomName];
         if (!room || !room.my || !room.controller) {
             pro.recordOperation(cfg, "WAITING_FOR_OWNERSHIP", {visible:!!room});
@@ -474,6 +479,7 @@ let pro = {
         // Describe the ideal worker on the target shard. The source handler
         // replaces this with the largest affordable variant at spawn time.
         let body = pro.preferredBuilderBody();
+        if (cfg.requireKeeperPost) tasks[0].requireKeeperPost=true;
         let mission = {
             func:"spawnCrossShardBuilder",
             data:{
@@ -513,8 +519,9 @@ let pro = {
         if (!data.targetShard || !data.expiresAt || now() >= data.expiresAt) {
             return pro.sendExpiredReceipt(data);
         }
-        if (data.targetShard === "shard2" && data.targetRoomName === "W31N51"
-            && Game.shard.name === "shard3" && !pro.reliefReady()) return false;
+        const guard=Memory.crossShardGarrisons?.[data.targetRoomName];
+        if ((guard?.singleSquad || guard?.keeper || guard?.remote?.aidWave || data.tasks.some(t=>t.requireKeeperPost))
+            && (guard?.targetShard!==data.targetShard || !pro.reliefReady(data.targetRoomName))) return false;
         let room = Game.rooms[data.spawnRoom];
         if (!room || room.name != data.spawnRoom || !room.my || !room.find(FIND_MY_SPAWNS).length) return false;
         // 用户政策（2026-11-18）：**出兵房 RCL 必须 >4**，否则只能产出小体型
@@ -701,17 +708,59 @@ function availableEnergyCaches(room) {
         room.find(FIND_STRUCTURES).forEach(structure => {
             // 绝不从 Hive（spawn/extension）抽能量：那是 invader 来时产防守爬的
             // 储备。援建爬只能从源/掉落/容器/废墟/墓碑取能，并负责把 Hive 填满。
-            if (structure.structureType == STRUCTURE_SPAWN || structure.structureType == STRUCTURE_EXTENSION) return;
+            if (!["storage","terminal","container","link"].includes(structure.structureType)) return;
             if (structure.store) add(structure, "store", structure.store[RESOURCE_ENERGY] || 0);
         });
     }
     return entries;
 }
 
+// Full haulers must be able to leave a mining pocket. Use fresh native
+// paths after a stall and let loaded builders move before incoming miners.
+function builderStep(creep, target, range, task) {
+    const p=creep.pos, key=p.x+50*p.y;
+    const last=task.step;
+    const stuck=last?.tile===key && last.target===target.id && last.tick===Game.time-1 && !creep.fatigue ? last.stuck+1 : 0;
+    task.step={tile:key,target:target.id,tick:Game.time,stuck};
+    const retry=stuck>=2 || creep.memory.lastPos?.time>=5;
+    // Empty miners yield the lane to loaded returners at a crowded source.
+    if (task.gathering && stuck>=2 && stuck<4 && creep.pos.nearPos && creep.room?.lookForAt) {
+        const around=creep.pos.nearPos(1);
+        if (around.some(pos=>creep.room.lookForAt(LOOK_CREEPS,pos.x,pos.y).some(o=>o.my &&
+            o.memory.role==="crossShardBuilder" && o.store[RESOURCE_ENERGY] && !o.lastTask()?.gathering))) {
+            const step=around.find(q=>!q.isBorder() && q.walkable(true) && q.getRangeTo(target)>1);
+            if (step) return creep.move(creep.pos.getDirectionTo(step));
+        }
+    }
+    if (retry && task.gathering && stuck>=4) {
+        task.avoidSource=task.sourceId;
+        task.retrySourceAt=Game.time+15;
+        delete task.sourceId;
+    }
+    const native=retry && creep.originMoveTo && !global.StationDefense?.isCivilianMoveRestricted?.(creep);
+    const result=(native ? creep.originMoveTo : creep.moveTo).call(creep,target,
+        {range,maxRooms:1,reusePath:retry?0:10,ignoreCreeps:!retry});
+    if (typeof ERR_NO_PATH!=="undefined" && result===ERR_NO_PATH && task.gathering && task.sourceId) {
+        task.avoidSource=task.sourceId;
+        task.retrySourceAt=Game.time+15;
+        delete task.sourceId;
+    }
+}
+
 function chooseEnergyTarget(creep, room, task) {
     let cached = availableEnergyCaches(room);
     let sources = room.find(FIND_SOURCES).filter(source => source.energy > 0)
         .map(source => ({object:source, kind:"source", amount:source.energy}));
+    const siege=global.StationSiege?.get(room);
+    if (siege) {
+        sources=sources.filter(s=>siege.safe(s.object.pos));
+        cached=cached.filter(s=>siege.safe(s.object.pos));
+    }
+    const blocked=task?.retrySourceAt>Game.time ? task.avoidSource : undefined;
+    if (blocked) {
+        cached=cached.filter(e=>e.object.id!==blocked);
+        if (sources.length>1) sources=sources.filter(e=>e.object.id!==blocked);
+    }
     let candidates = cached.concat(sources);
     if (task && task.sourceId) {
         let selected = candidates.find(entry => entry.object.id == task.sourceId);
@@ -730,10 +779,24 @@ function chooseEnergyTarget(creep, room, task) {
             || other.memory.role != "crossShardBuilder") return;
         let tasks = other.memory.tasks || [];
         let buildTask = tasks.find(item => item && item.taskName == "buildCrossShardRoom");
-        if (buildTask && buildTask.sourceId) assigned[buildTask.sourceId] = (assigned[buildTask.sourceId] || 0) + 1;
+        if (buildTask && buildTask.gathering!==false && buildTask.sourceId) assigned[buildTask.sourceId] = (assigned[buildTask.sourceId] || 0) + 1;
     });
-    sources.sort((left, right) => (assigned[left.object.id] || 0) - (assigned[right.object.id] || 0)
-        || creep.pos.getRangeTo(left.object) - creep.pos.getRangeTo(right.object));
+    // Count the return trip to the actual project. A close-looking mining
+    // spot behind a mountain can cost most of the remaining working life.
+    const site=global.StationWork?.recoverySite?.(room);
+    const score=entry=>{
+        const src=entry.object, count=assigned[src.id]||0;
+        if (!site || !src.pos.findPathTo) return count*100+creep.pos.getRangeTo(src);
+        const lengths=room._aidLengths ||= {};
+        if (lengths[src.id]===undefined) {
+            const path=src.pos.findPathTo(site.pos,{range:3,maxRooms:1,ignoreCreeps:true,maxOps:1800});
+            const end=path.at(-1)||src.pos;
+            lengths[src.id]=Math.max(Math.abs(end.x-site.pos.x),Math.abs(end.y-site.pos.y))<=3 ? path.length : 100;
+        }
+        const length=lengths[src.id];
+        return (2*length)+creep.pos.getRangeTo(src)+count*12;
+    };
+    sources.sort((a,b)=>score(a)-score(b));
     return sources[0];
 }
 
@@ -745,7 +808,8 @@ function gatherBootstrapEnergy(creep, room, task) {
     if (target.kind == "drop") result = creep.pickup(target.object);
     else if (target.kind == "store") result = creep.withdraw(target.object, RESOURCE_ENERGY);
     else result = creep.harvest(target.object);
-    if (result == ERR_NOT_IN_RANGE) creep.moveTo(target.object, {range:1, reusePath:20});
+    if (result == ERR_NOT_IN_RANGE) builderStep(creep,target.object,1,task);
+    else if (result===OK) delete task.step;
     return result == OK || result == ERR_NOT_IN_RANGE;
 }
 
@@ -809,8 +873,8 @@ Creep.prototype.buildCrossShardRoom = function () {
     let spawnSite = sites.filter(site => site.structureType == STRUCTURE_SPAWN).sort(byRange)[0];
     // Prefer the spawn site; after a spawn exists, aid any owned site while
     // bootstrap/keeper-post policy keeps this creep in the building role.
-    let buildSite = global.StationWork?.recoverySite?.(room)
-        || spawnSite || (spawns.length ? sites.slice().sort(byRange)[0] : undefined);
+    const recovery=global.StationWork?.recoverySite?.(room);
+    let buildSite = recovery || spawnSite || (spawns.length ? sites.slice().sort(byRange)[0] : undefined);
     let nearDowngrade = room.controller && room.controller.ticksToDowngrade !== undefined
         && room.controller.ticksToDowngrade < DOWNGRADE_PROTECTION_TICKS;
 
@@ -820,6 +884,9 @@ Creep.prototype.buildCrossShardRoom = function () {
     // commuting. Urgent controller upkeep still uses any carried energy.
     let energy = this.store[RESOURCE_ENERGY] || 0;
     if (energy == 0) task.gathering = true;
+    // Leave enough life for the return and at least one build action.
+    if (energy>0 && task.gathering && recovery && this.ticksToLive<=this.pos.getRangeTo(recovery)*2+12)
+        task.gathering=false;
     if (task.gathering && !(nearDowngrade && energy > 0)) {
         if (this.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
             let gathering = gatherBootstrapEnergy(this, room, task);
@@ -828,6 +895,7 @@ Creep.prototype.buildCrossShardRoom = function () {
         // Full, or temporarily no more energy available. Use the load already
         // carried instead of waiting indefinitely on an exhausted source.
         task.gathering = false;
+        delete task.sourceId;
     }
 
     // 控制器濒危优先保级（不可逆）。
@@ -837,6 +905,11 @@ Creep.prototype.buildCrossShardRoom = function () {
         return;
     }
     if (energy > 0) {
+        if (recovery) {
+            delete task.sourceId;
+            if (this.build(recovery)===ERR_NOT_IN_RANGE) builderStep(this,recovery,3,task);
+            return;
+        }
         // 优先填满 Hive（spawn/extension）：保证 invader 来时 spawn 有能量产防守爬。
         // 援建爬只往 Hive 填、绝不从 Hive 抽（gather 已排除 spawn/extension）。
         let hiveTarget = room.find(FIND_STRUCTURES)
@@ -844,7 +917,7 @@ Creep.prototype.buildCrossShardRoom = function () {
                 && s.store && s.store.getFreeCapacity(RESOURCE_ENERGY) > 0)
             .sort(byRange)[0];
         if (hiveTarget) {
-            if (this.transfer(hiveTarget, RESOURCE_ENERGY) == ERR_NOT_IN_RANGE) this.moveTo(hiveTarget, {range:1, reusePath:20});
+            if (this.transfer(hiveTarget, RESOURCE_ENERGY) == ERR_NOT_IN_RANGE) builderStep(this,hiveTarget,1,task);
             return;
         }
         // RCL1 的蓝图会持续补道路工地。关键工地完成后留一只援建爬升
@@ -853,7 +926,7 @@ Creep.prototype.buildCrossShardRoom = function () {
             && sites.length && sites.every(site => site.structureType === STRUCTURE_ROAD)
             && isRoadBootstrapUpgrader(this, room);
         if (buildSite && !roadUpgrade) {
-            if (this.build(buildSite) == ERR_NOT_IN_RANGE) this.moveTo(buildSite, {range:3, reusePath:20});
+            if (this.build(buildSite) == ERR_NOT_IN_RANGE) builderStep(this,buildSite,3,task);
             return;
         }
         // 无工地，或为道路队列预留的升 2 级爬 → 升级控制器。

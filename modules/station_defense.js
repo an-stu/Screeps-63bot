@@ -113,7 +113,7 @@ function nukeDamageOn(wall, nukes) {
 }
 
 function isPerimeterCover(cfg, wall) {
-    return wall?.pos && cfg.perimeterTiles.has(wall.pos.x + "," + wall.pos.y);
+    return wall?.pos && cfg?.perimeterTiles?.has(wall.pos.x + "," + wall.pos.y);
 }
 
 function perimeterRepairTarget(cfg, wall, base, damage, outer = isPerimeterCover(cfg, wall)) {
@@ -290,6 +290,7 @@ const SAFE_ZONE_CIVILIAN_ROLES = new Set([
     "worker", "carrier", "upgrader", "harvester", "minRoomWorker",
     "outerHarvestEnergyCarrier", "harvestEnergyKeeper", "harvestEnergyOuterKeeper",
     "harvestMineralKeeper", "harvestMineralOuterKeeper", "reserver", "crossShardBuilder",
+    "outerOccupier", "crossTrade", "PBCarrier", "carrierDeposits", "harDeposits", "npcSalvage",
 ]);
 // 警戒期允许孵化的角色（用户 2026-12-03）：内部运营 + 防守/战斗队。
 const SAFE_ZONE_ALERT_SPAWN_ROLES = new Set([
@@ -310,6 +311,7 @@ function roomMemory(roomName, room) {
 
 function safeZoneAlertActive(room, roomName) {
     roomName = roomName || (room && room.name);
+    if (global.StationSiege?.get(room)) return true;
     if (!specialDefense(roomName)) return false;
     let memory = roomMemory(roomName, room);
     if (room && pro.armedHostiles(room).length) {
@@ -349,6 +351,12 @@ function safeZoneForCreep(creep) {
     let currentRoom = currentName && (Game.rooms && Game.rooms[currentName]
         || (creep.room && creep.room.name === currentName ? creep.room : undefined));
     let homeRoom = homeName && Game.rooms && Game.rooms[homeName];
+    const siege = global.StationSiege?.get(currentRoom);
+    if (siege) {
+        if (specialDefense(currentName)) currentRoom.memory[SAFE_ZONE_ALERT_MEMORY]=Game.time+SAFE_ZONE_ALERT_TICKS;
+        setPullProtection(creep, true);
+        return {roomName:currentName,room:currentRoom,cfg:{safeZone:siege.zone},siege};
+    }
     let roomName = specialDefense(currentName) ? currentName
         : (specialDefense(homeName) ? homeName : undefined);
     if (!roomName || !safeZoneAlertActive(roomName === currentName ? currentRoom : homeRoom, roomName)) {
@@ -361,6 +369,7 @@ function safeZoneForCreep(creep) {
 
 function civilianMoveRestricted(creep) {
     if (!isCivilian(creep)) return false;
+    if (global.StationSiege?.get(creep.room)) return true;
     let currentName = creep.room && creep.room.name || creep.pos && creep.pos.roomName;
     let homeName = creep.memory.roomName;
     let roomName = specialDefense(currentName) ? currentName
@@ -381,6 +390,7 @@ function civilianMoveRestricted(creep) {
 }
 
 function safeZoneAnchor(info) {
+    if (info?.siege) return info.siege.anchor;
     let zone = info && info.cfg && info.cfg.safeZone;
     if (!zone) return null;
     let room = info.room;
@@ -493,7 +503,7 @@ function nextRoomPosition(pos, direction) {
     let delta = offsets[direction];
     if (!delta) return null;
     let x = pos.x + delta[0], y = pos.y + delta[1];
-    // W31 safe-zone bounds are well inside the room; any border crossing is
+    // Protected bounds are inside the room. Any border crossing is
     // therefore always an unsafe step while a civilian is protected.
     if (x < 0 || x > 49 || y < 0 || y > 49) return null;
     return {x, y, roomName: pos.roomName};
@@ -541,6 +551,8 @@ let pro = {
         return civilianMoveRestricted(creep);
     },
     inSafeZone(room, pos) {
+        const siege = global.StationSiege?.get(room);
+        if (siege) return !!pos && siege.safe(pos);
         let cfg = specialDefense(room), zone = cfg && cfg.safeZone;
         if (!zone || !pos) return false;
         return pos.x >= zone.minX && pos.x <= zone.maxX
@@ -566,6 +578,16 @@ let pro = {
             // their protected room; movement wrapper fences the destination room.
             creep.moveTo(anchor, {range: 1, reusePath: 0});
             return true;
+        }
+        if (info.siege && StationSiege.civilian(creep,info.siege)) return true;
+        if (info.siege) {
+            // Safe internal logistics and lab tasks can run normally. Reject
+            // exposed targets, including salvage and stale tasks across rooms.
+            const task = creep.lastTask?.();
+            const target = creep.lastTaskObj?.()?.pos || (task?.x != null ? task : null);
+            if ((!target || inside(target)) && !global.StationWork?.recoverySite?.(room,inside)) return false;
+            if (task?.taskName === "boostCreepBodyPart" || task?.taskName === "recycleCreep") return false;
+            if (role !== "worker" && role !== "crossShardBuilder" && (!target || inside(target))) return false;
         }
         if (!inside(creep.pos)) {
             creep.moveTo(anchor, {range: 1, reusePath: 0});
@@ -767,9 +789,9 @@ let pro = {
      */
     spawnAllowedDuringAlert(room, role) {
         if (pro.nukeEvacActive(room)) return false;
-        if (!specialDefense(room)) return true;
+        if (!specialDefense(room) && !global.StationSiege?.get(room)) return true;
         if (!safeZoneAlertActive(room, room && room.name)) return true;
-        return SAFE_ZONE_ALERT_SPAWN_ROLES.has(role);
+        return SAFE_ZONE_ALERT_SPAWN_ROLES.has(role) || role === "lowLevelDefense";
     },
     /**
      * 「本房能量够不够养一只修墙 worker」的门槛（只看 storage）。
@@ -1109,7 +1131,7 @@ let pro = {
         // 援建中的低级跨 shard 房不自动开 safe mode：invader 不拆建筑，远程援建房
         // 被 NPC 打也不值得消耗 safe mode（用户政策：低 RCL 只援建、少反应）。
         if (Memory.crossShardBuilds && Memory.crossShardBuilds[room.name]
-            && !(room.name === "W31N51" && Game.shard?.name === "shard2" && room.controller.level >= 6)) return;
+            && !(room.controller.level >= 6)) return;
         hostiles = hostiles || room.getHostileCreeps();
         let dangerous = false;
         for(let hostile of hostiles){
@@ -1145,7 +1167,7 @@ let pro = {
 global.StationDefense = pro;
 
 // BetterMove (loaded before prototype_creep) normally serves its cached path and
-// calls the engine's captured move() internally. Install the narrow W31 guard
+// calls the engine's captured move() internally. Install the civilian guard
 // after it so in-zone civilians use native moveTo with a fresh fenced route, and
 // every public move intent is checked once more before it reaches the engine.
 if (!Creep.prototype._w31SafeZoneMoveWrapped) {
@@ -1189,6 +1211,7 @@ if (!Creep.prototype._w31SafeZoneMoveWrapped) {
                 || currentRoomName !== info.roomName) return result;
             let zone = info.cfg.safeZone;
             let fenced = result && result.clone ? result.clone() : new PathFinder.CostMatrix();
+            if (info.siege) return StationSiege.cost(info.siege,fenced,currentPos);
             let currentInside = isInZone(info, currentPos);
             for (let y = 0; y < 50; y++) {
                 for (let x = 0; x < 50; x++) {
@@ -1272,6 +1295,8 @@ if (!Creep.prototype._w31SafeZoneMoveWrapped) {
             }
             let next = nextRoomPosition(this.pos, direction);
             if (!next) return blockedMoveCode();
+            if (info.siege) return StationSiege.allowed(info.siege,this.pos,next)
+                ? nativeMove.apply(this, arguments) : blockedMoveCode();
             if (isInZone(info, this.pos)) {
                 if (!isInZone(info, next)) return blockedMoveCode();
             } else {

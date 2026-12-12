@@ -136,7 +136,7 @@ function runTower(o) {
         HEAL, ATTACK, RANGED_ATTACK, WORK: "work",
         BOOSTS: {tough:{XGHO2:{damage:0.3}}},
         isCpuFeatureEnabled: () => false,
-        StationDefense: { checkSafeMode: () => {} },
+        StationDefense: { checkSafeMode: () => {}, specialConfig: r=>r.name==="W31N51" && o.shard==="shard2" ? {safeZone:{}} : undefined },
         Utils: { decodePosArray: () => [], randomGet: a => a[0] },
         WarDamageCal: { calTowerDamage: () => 600 },
         _: { values: x => Object.values(x || {}), keys: x => Object.keys(x || {}) },

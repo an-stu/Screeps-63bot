@@ -622,3 +622,47 @@ for (const phase of ['spawning','boosting','posted']) {
 }
 
 console.log("melee-defense.test.cjs passed");
+
+// A posted guard from a quiet front may lend its damage on adjacent cover,
+// never at range or on a tile occupied by the primary. Recall takes priority.
+{
+    const {ctx,room}=load({hostiles:[hostile("ra",36,29,{ranged_attack:20})]});
+    const primary=makeSentry(ctx,room,"north",36,31);
+    const helper=makeSentry(ctx,room,"west",31,31);
+    // West extends to x=35 in the fixture, shorten it to isolate that gate.
+    room.memory.meleeDefense.sectors.west.tiles=[];
+    ctx.MeleeDefense.exec(room);
+    ctx.MeleeDefense.hold(helper,helper.lastTask());
+    assert.equal(helper.lastTask().sector,"west");
+    assert.equal(helper._gateSupport.sector.id,"north");
+    assert.deepEqual([helper.moveCalls[0].target.x,helper.moveCalls[0].target.y],[37,31]);
+    assert.equal(ctx.MeleeDefense.damageOn(room,{pos:pos(36,30)}),ATTACK_DAMAGE);
+    helper.pos=pos(37,31);
+    assert.equal(ctx.MeleeDefense.damageOn(room,{pos:pos(36,30)}),ATTACK_DAMAGE*2);
+    room._hostiles.push(hostile("other",31,30,{attack:5}));
+    ctx.MeleeDefense.exec(room);
+    assert.equal(helper._gateSupport,undefined);
+    assert.equal(primary._gateSupport,undefined);
+    assert.equal(ctx.MeleeDefense.damageOn(room,{pos:pos(36,30)}),ATTACK_DAMAGE);
+}
+{
+    const {ctx,room,spawnCalls}=load({roomName:"E11S22",hostiles:[hostile("archer",36,29,{ranged_attack:5},"E11S22")]});
+    delete room.memory.meleeDefense;
+    room.storage={pos:pos(38,37,room.name)};
+    room.energyCapacityAvailable=5600;
+    room._ramparts=room._ramparts.slice(0,1);
+    const siege={targets:[{wall:room._ramparts[0],damage:600}],anchor:room.storage.pos,zone:{minX:1,minY:1,maxX:48,maxY:48}};
+    ctx.StationSiege={get:()=>siege};
+    ctx.MeleeDefense.discover(room);
+    ctx.MeleeDefense.exec(room);
+    assert.equal(spawnCalls.length,1);
+    assert.deepEqual(clone(Object.values(room.memory.gateDefense.sectors)[0].post),[36,31]);
+    ctx.StationSiege.get=()=>undefined;
+    ctx.Game.time+=51;
+    ctx.MeleeDefense.discover(room);
+    assert.equal(room.memory.gateDefense,undefined);
+    room.memory.meleeDefense={enabled:false};
+    ctx.StationSiege.get=()=>siege;
+    ctx.MeleeDefense.discover(room);
+    assert.equal(room.memory.gateDefense,undefined);
+}

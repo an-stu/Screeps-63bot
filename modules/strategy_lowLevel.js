@@ -9,18 +9,19 @@ function isTaskDispatchThrottled() {
     return typeof taskDispatchThrottle == "undefined" ? true : !!taskDispatchThrottle;
 }
 
-function w31Rebuild(name) {
-    return name === "W31N51" && global.Game?.shard?.name === "shard2";
+function rebuildingColony(room) {
+    return (room?.controller?.level ?? room?.level) >= 6 && !room.storage?.my;
 }
 
 Creep.prototype.lowLevelDefense = function () {
-    if (w31Rebuild(this.memory.roomName)) {
+    const home = Game.rooms?.[this.memory.roomName];
+    if (rebuildingColony(home)) {
         const adjacent = this.pos.findInRange(FIND_HOSTILE_CREEPS, 1)[0];
         if (adjacent) this.attack(adjacent);
         this.memory.dontPullMe = false;
-        const anchor = Game.rooms.W31N51?.spawn?.[0] || Game.rooms.W31N51?.controller;
+        const anchor = home.spawn?.[0] || home.controller;
         if (anchor && !adjacent && !this.pos.inRangeTo(anchor, 2))
-            this.moveTo(anchor, {range:2, maxRooms:this.room.name === "W31N51" ? 1 : 2});
+            this.moveTo(anchor, {range:2, maxRooms:this.room.name === this.memory.roomName ? 1 : 2});
         return;
     }
     let em = this.pos.findClosestByPath(FIND_HOSTILE_CREEPS);
@@ -41,7 +42,7 @@ let pro = {
     trySpawnLowLevelDefense(room) {
         // Losing storage at RCL7 selected the beginner defense. A 300-energy
         // hive could only send 3 MOVE + 1 ATTACK against a fully boosted pair.
-        if (w31Rebuild(room.name)) return;
+        if (rebuildingColony(room)) return;
         let totalEnergy = room.getEnergyCapacityAvailable(room);
         let attackNeed = BODYPART_COST[ATTACK] + 3 * BODYPART_COST[MOVE]
         let cnt = Math.floor(totalEnergy / attackNeed)
@@ -217,7 +218,7 @@ let pro = {
             if (Memory.crossShardBuilds && Memory.crossShardBuilds[room.name]) {
                 // 高 RCL 战损房本地恢复三名工人。普通低级援建房仍只调度已有工人。
                 let localWorkers = room.creeps("worker");
-                const rebuilding = w31Rebuild(room.name) && room.controller?.level >= 6;
+                const rebuilding = rebuildingColony(room);
                 if (rebuilding && room.spawn.some(s => !s.spawning) && room.creeps("worker",false).length < 3
                     && !room.find(FIND_HOSTILE_CREEPS).some(c => c.getActiveBodyparts(ATTACK) || c.getActiveBodyparts(RANGED_ATTACK))) {
                     const body = StationWork.getLowLevelWorkerBodyConfig(room);

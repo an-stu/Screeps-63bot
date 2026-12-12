@@ -75,20 +75,19 @@ let pro={
         if (site.structureType == "road") return 2;
         return 1;
     },
-    // W31N51 can retain RCL7 after the entire economy is gone. Share one
+    // A mature colony can lose all its buildings without losing RCL. Share one
     // order across local workers, the alerted core and cross-shard builders.
     recoverySite(room, inside) {
-        if (room?.name !== "W31N51" || global.Game?.shard?.name !== "shard2"
-            || !room.my || room.level < 6) return;
+        if (!room?.my || !(room.level >= 6) || (room.spawn?.length && room.storage && room.terminal)) return;
         const sites = room.constructionSite || [];
         if (!sites.length) return;
         const key = inside ? "_recoveryInside" : "_recoveryAny";
-        if (room[key] !== undefined) return room[key];
+        if (Object.hasOwn(room,key)) return room[key];
         const hasSpawn = room.spawn?.length > 0;
         const firstExtensions = (room.extension?.length || 0) < 2;
         const priority = !hasSpawn ? ["spawn"] : firstExtensions
-            ? ["extension","storage","terminal","spawn","tower"]
-            : ["storage","terminal","spawn","tower","extension"];
+            ? ["extension","terminal","storage","spawn","tower"]
+            : ["terminal","storage","spawn","tower","extension"];
         let best, rank = Infinity, fraction = -1;
         for (const site of sites) {
             if (site.my === false || (inside && !inside(site.pos))) continue;

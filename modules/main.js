@@ -252,7 +252,11 @@ let pro = {
         let activeCreeps = objects.creeps.filter(e => {
             if (e._nukeEvacHandled === Game.time) return false;
             if (shouldPauseOptionalMissionCreep(e)) return false;
-            if (MIN_CPU && !ROLE_PRIORITY_ALLOWED(e.memory.role) && !isOptionalMissionReturner(e)) return false;
+            if (MIN_CPU && !ROLE_PRIORITY_ALLOWED(e.memory.role) && !isOptionalMissionReturner(e)) {
+                // Do not count repairs or retreat intents that the CPU filter would discard.
+                const siege = e.room?._siege;
+                if (!siege || (!siege.repairs?.jobs.has(e) && siege.safe(e.pos))) return false;
+            }
             return shouldRunCreep(e);
         });
         if (cpuProfile) {

@@ -420,6 +420,7 @@ function makeReliefHop(destinationShard="shard2", destinationRoom="W30N50", read
     const creep=makeCreep(world.Creep,"shard3",29,8,"W30N50",[move],portal);
     creep.memory.role="crossShardBuilder";
     creep.memory.crossShardBuildRoom="W31N51";
+    world.sandbox.Memory={crossShardGarrisons:{W31N51:{originShard:"shard3",targetShard:"shard2",landingRoom:"W30N50"}}};
     let allowed=ready, checks=0;
     world.sandbox.StrategyBuildCrossShard={
         isRelief:c=>c.memory.role==="crossShardBuilder"&&c.memory.crossShardBuildRoom==="W31N51",

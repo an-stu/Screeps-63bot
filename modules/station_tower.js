@@ -91,14 +91,12 @@ let pro={
         return room._towerSentryPatient.creep;
     },
     exec (room){
-        const w31Shard2TowerWindow = room.name === "W31N51"
-            && typeof Game !== "undefined" && Game.shard?.name === "shard2";
+
         const meleeDefense = typeof global !== "undefined" ? global.MeleeDefense : undefined;
         const meleeDefenseEnabled = meleeDefense?.enabled?.(room) === true;
-        // W31N51 keeps its existing strict tactics on shard2 even when local
-        // sentries are not opted in. Other rooms opt into the same tactics via
-        // the generic MeleeDefense API.
-        const strictMeleeTowerWindow = w31Shard2TowerWindow || meleeDefenseEnabled;
+        const strictMeleeTowerWindow = meleeDefenseEnabled || !!room._siege ||
+            !!global.StationDefense?.specialConfig?.(room)?.safeZone ||
+            !!global.Memory?.crossShardGarrisons?.[room.name]?.active;
         if (!strictMeleeTowerWindow) delete room._meleeDefenseFocus;
         // Keep peaceful repair pacing (tower energy), separate from combat detection.
         const maintenanceTick = !pro.lastUpdateMap[room.name] || pro.lastUpdateMap[room.name] <= 0;
@@ -112,7 +110,7 @@ let pro={
         // A marked defender needs an immediate hostile scan even on a
         // throttled shard; peaceful rooms keep the normal cadence.
         const scanTick = global.taskDispatchThrottle === false || maintenanceTick
-            || !!localSentry || !!room._defenseHits || (strictMeleeTowerWindow && liveInjuredMark);
+            || !!room._siege || !!localSentry || !!room._defenseHits || (strictMeleeTowerWindow && liveInjuredMark);
         let hostiles = scanTick ? room.getHostileCreeps() : undefined;
         if (global.taskDispatchThrottle === false || (Game.time + room.hashCode()) % SAFE_MODE_CHECK_INTERVAL == 0) {
             StationDefense.checkSafeMode(room, hostiles);
@@ -357,6 +355,8 @@ let pro={
                 }
             }
 
+            // Do not spend a discretionary probe when the gate is about to fall.
+            const criticalGate = room._siege?.targets?.some(t=>t.damage && t.ttl<30);
             let probeMode, measuredShots=0;
             if (strictMeleeTowerWindow) {
                 if (safeMode || !hostiles.length) delete meleeDefenseVolley[room.name];
@@ -371,7 +371,7 @@ let pro={
                         && (!squadFocus || observed===squadFocus)) {
                         focus=observed;
                         probeMode="follow";
-                    } else if (readyWith(MELEE_PROBE_RESERVE)
+                    } else if (!criticalGate && readyWith(MELEE_PROBE_RESERVE)
                         && (Game.time+room.hashCode())%MELEE_PROBE_INTERVAL===0) {
                         // Probe against the target's own heal only. Enemy
                         // support can make the normal model pessimistic even
@@ -414,6 +414,8 @@ let pro={
                         const ret=tower.attack(focus);
                         if(probeMode&&ret===0)measuredShots++;
                         lastAttackCreepMap[room.name] = focus
+                    } else if (towerReady(tower) && typeof global !== "undefined" && global.StationSiege?.towerRepair(room,tower)) {
+                        return;
                     } else if (holdFire) {
                         // 打不穿：留着电，等目标进入 ≤5 格（600 伤）或奶妈离开，
                         // 或 garrison 的 squadFocus 把多只爬的火力合起来。

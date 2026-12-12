@@ -396,13 +396,15 @@ let pro={
         if(room._boost_res_carry) cnt += room._boost_res_carry[resType] || 0;
         return cnt;
     },
-    getNoBoostLab(room){
+    getNoBoostLab(room,resType){
         let obj =  room.memory[pro.stationName] || (room.memory[pro.stationName] = {})
         let boostLabMap = (obj.boostLabMap = obj.boostLabMap||{} ); // 使用中的lab
         // 同 getBoostLab：死 id（lab 被拆）过滤后再参与排序/取用
         let labs = (obj["otherLabs"].concat(obj["centerLabs"])).map(id=>Game.getObjectById(id)).filter(Boolean);
         let allUsed_= _.values(boostLabMap).flat()
-        let out = labs.filter(e=>!allUsed_.contains(e.id)).head()
+        const free = labs.filter(e=>!allUsed_.contains(e.id));
+        let out = free.find(e=>resType && e.store?.[resType]>0)
+            || free.find(e=>!e.mineralType) || free[0]
         if(!obj["centerLabs"]||!out) return undefined;
         if((obj["centerLabs"].contains(out.id))){ //如果动到了 中心lab 就停止反应
             obj["stat"]='clear'
@@ -432,7 +434,7 @@ let pro={
                 while(true){
                     let allCap = currentLabs.length*3000
                     if(allCap>= regCnt)break;
-                    let freeLab = pro.getNoBoostLab(room);
+                    let freeLab = pro.getNoBoostLab(room,resType);
                     if(freeLab&&currentLabs.length==0){// 只填一个 后期再改
                         currentLabs.push(freeLab)
                         boostLabMap[resType] = currentLabs.map(e=>e.id)

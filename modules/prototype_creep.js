@@ -306,7 +306,7 @@ Creep.prototype.execLastTask = function () {
     }
     this._taskExecDepth = depth;
     try {
-        // Special-defense rooms (shard2/W31N51): during an armed incursion,
+        // During an armed incursion in any owned room,
         // keep civilian creeps inside the rampart core and let workers repair
         // the ramparts there instead of walking into the attackers.
         if (depth === 1 && global.StationDefense
@@ -331,7 +331,7 @@ Creep.prototype.execLastTask = function () {
         // tick, while the next real task's movement must take precedence.
         if (depth === 1) {
             // Ordinary in-zone tasks may toggle dontPullMe themselves. Reassert
-            // the W31 civilian lock after the whole task chain, before another
+            // the civilian lock after the whole task chain, before another
             // creep's BetterMove pass can try to push/pull this one.
             if (global.StationDefense && StationDefense.safeZoneForCreep)
                 StationDefense.safeZoneForCreep(this);
@@ -844,6 +844,15 @@ Creep.prototype.fillRes = function () {
 
 Creep.prototype.buildConst = function () {
     let obj = this.lastTaskObj();
+    // Priorities can change after the task was queued. Keep the old site
+    // intact and replace only the current local construction task.
+    if (obj && this.memory?.role==="worker" && obj.pos?.roomName===this.room?.name) {
+        const preferred=global.StationWork?.recoverySite?.(this.room);
+        if (preferred && preferred.id!==obj.id) {
+            this.popTask().addTask(UtilsTask.task(preferred,"buildConst","registerStationBuild"));
+            obj=preferred;
+        }
+    }
     // 目标消失（工地被别人建好 / 被撤销）→ **先弹任务再谈别的**，不要拿 null 去调
     // this.build()：万一那条路径抛异常，异常会被外层 runEach 吞掉，而这个叶子任务
     // 永远弹不掉 —— 爬就顶着一条死任务站在原地不动了（实测：一只 worker 的

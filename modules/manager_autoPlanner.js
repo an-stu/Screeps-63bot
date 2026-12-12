@@ -529,15 +529,15 @@ let pro={
         const sites = room.constructionSite;
         const start = room._construct_builed || 0;
         const used = Game._blueprintTierSiteCount ?? (Game._blueprintTierSiteCount = Object.keys(Game.constructionSites || {}).length);
-        const recovery = room.name === "W31N51" && Game.shard?.name === "shard2" && room.level >= 6;
+        const recovery = room.level >= 6 && (!room.spawn?.length || !room.storage || !room.terminal);
         const backlog = recovery && sites.length + start >= 10;
         // A full queue of extensions must never exclude the first storage
         // or terminal. Only missing core sites can exceed this room's quota.
         const budget = Math.min((global.MAX_CONSTRUCTION_SITES || 100)-used,
             backlog ? 3 : 10-sites.length-start);
         if (budget <= 0) return {state:"queued", placed:0};
-        const priority = backlog ? ["spawn","storage","terminal","extension","tower"]
-            : recovery ? ["spawn","storage","terminal","extension","tower","container","link",
+        const priority = backlog ? ["spawn","terminal","storage","extension","tower"]
+            : recovery ? ["spawn","terminal","storage","extension","tower","container","link",
                 "extractor","lab","factory","observer","powerSpawn","nuker","road"]
             : ["spawn","extension","tower","storage","container","link","terminal","extractor",
                 "lab","factory","observer","powerSpawn","nuker","road"];

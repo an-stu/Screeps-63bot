@@ -356,3 +356,80 @@ console.log("w31-dual-cohort.test.cjs: ok");
     pro.audit(cfg);
     assert.equal(reports.at(-1).aidReady,false,"known hostile in transit blocks aid even with a ready post");
 }
+
+// Destination flag, blocked cells, distinct relief seats, no idle swapping.
+{
+    const {ctx}=load(), roomName="E16S23";
+    Object.assign(ctx,{FIND_POWER_CREEPS:8,FIND_MY_CONSTRUCTION_SITES:9,FIND_SOURCES:10});
+    const pos=(x,y)=>new ctx.RoomPosition(x,y,roomName);
+    ctx.Game.shard.name='shard2';
+    const cfg={roomName,active:true,targetShard:'shard2',originShard:'shard3',
+        singleSquad:true,keeper:{x:22,y:12,firstWave:1},anchor:{x:25,y:25}};
+    const flag=ctx.Game.flags['crossShardGuard_'+roomName]={pos:pos(12,15)};
+    const blocked={name:'worker',pos:pos(12,15)};
+    const room={name:roomName,controller:{my:true},getTerrain:()=>({get:()=>0}),
+        getStructures:()=>[{structureType:'road',pos:pos(12,16)}],
+        find:k=>k===ctx.FIND_CREEPS?[blocked]:k===ctx.FIND_MY_CONSTRUCTION_SITES?[{pos:pos(13,15)}]:[]};
+    const fake=(name)=>({name,body:[],pos:{isNearTo:()=>true}});
+    const groups=new Map([[100,[fake('front'),fake('medic')]],[200,[fake('relief'),fake('reliefH')]]]);
+    const key=p=>p.x+','+p.y;
+    let seats=ctx.pairPosts(room,cfg,groups);
+    const used=[...seats.values()].flatMap(s=>[key(s.front),key(s.medic)]);
+    assert.equal(new Set(used).size,4);
+    assert.ok(!used.includes('12,15') && !used.includes('13,15'));
+    assert.equal(seats.get(100).primary,true);
+    assert.equal(seats.get(200).primary,false);
+    flag.pos=pos(38,28);
+    delete room._pairPosts;
+    seats=ctx.pairPosts(room,cfg,groups);
+    assert.equal(key(seats.get(100).front),'38,28');
+    assert.equal(ctx.garrisonRange(seats.get(100).front,seats.get(100).medic),1);
+    assert.equal(cfg.keeper.x,22);
+    flag.pos={x:9,y:9,roomName:"W2S4"};
+    assert.equal(ctx.guardFlag(room,cfg),undefined);
+}
+
+// A passing unarmed creep cannot drag a live pair off the exact flag tile.
+// A blocked substitute does not release relief. Dragging the flag updates
+// the decision without changing the keeper, route or wave.
+{
+    const {ctx,spawnCalls}=load(), pro=ctx.CrossShardGarrison;
+    const cfg=configure(ctx,{singleSquad:true,keeper:{x:46,y:18,firstWave:1}});
+    ctx.Game.rooms.W31N55=makeRoom('W31N55');
+    pro.ensure(cfg);
+    Object.assign(ctx,{FIND_POWER_CREEPS:8,FIND_MY_CONSTRUCTION_SITES:9,FIND_SOURCES:10});
+    ctx.Game.shard.name='shard2';
+    let block=false;
+    const room={name:cfg.roomName,controller:{my:true},getTerrain:()=>({get:()=>0}),getStructures:()=>[],
+        getHostileCreeps:()=>[{pos:{x:49,y:26},getActiveBodyparts:()=>0}],
+        find:k=>k===ctx.FIND_CREEPS&&block?[{name:'builder',pos:{x:47,y:18}}]:[]};
+    const flag=ctx.Game.flags.crossShardGuard_W31N51={pos:{x:47,y:18,roomName:room.name}};
+    const moves=[];
+    const pair=spawnCalls.map(({name},i)=>{
+        const c=ctx.Game.creeps[name];c.memory.tasks.pop();c.spawning=false;c.room=room;
+        c.pos=new ctx.RoomPosition(48-i,20,room.name);
+        c.pos.isNearTo=o=>ctx.garrisonRange(c,o)<=1;
+        c.pos.isEqualTo=o=>ctx.garrisonRange(c,o)===0;
+        c.pos.getRangeTo=o=>ctx.garrisonRange(c,o);
+        c.pos.getDirectionTo=()=>1;
+        c.hits=c.hitsMax=5000;
+        c.heal=()=>{};c.moveTo=p=>moves.push([i,p.x,p.y]);c.move=()=>moves.push([i]);
+        return c;
+    });
+    delete ctx.Game._crossGarrisonUnits;
+    const seats=ctx.pairPosts(room,cfg,pro.pairRoster(room)).get(cfg.wave);
+    assert.equal(pro.keeperStatus(room).ready,false);
+    ctx.runGatePair(room,pair,cfg,seats);
+    assert.deepEqual(moves,[[0,47,18]]);
+    Object.assign(pair[0].pos,seats.front);Object.assign(pair[1].pos,seats.medic);
+    assert.equal(pro.keeperStatus(room).ready,true);
+    moves.length=0;ctx.runGatePair(room,pair,cfg,seats);
+    assert.deepEqual(moves,[]);
+    block=true;delete room._pairPosts;
+    const fallback=ctx.pairPosts(room,cfg,pro.pairRoster(room)).get(cfg.wave);
+    Object.assign(pair[0].pos,fallback.front);Object.assign(pair[1].pos,fallback.medic);
+    assert.equal(pro.keeperStatus(room).ready,false);
+    flag.pos.x=40;delete room._pairPosts;
+    ctx.runGatePair(room,pair,cfg,ctx.pairPosts(room,cfg,pro.pairRoster(room)).get(cfg.wave));
+    assert.deepEqual(moves,[[0,40,18]]);
+}

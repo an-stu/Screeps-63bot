@@ -416,10 +416,10 @@ for (const role of ["worker","crossShardBuilder"]) {
     assert.equal(creep.repairCalls.length,0);
     room.extension=[{},{}];
     delete room._recoveryInside;
-    assert.equal(ctx.StationWork.recoverySite(room,p=>ctx.StationDefense.inSafeZone(room,p)),storage);
-    room.constructionSite=[terminal,ext];
-    delete room._recoveryInside;
     assert.equal(ctx.StationWork.recoverySite(room,p=>ctx.StationDefense.inSafeZone(room,p)),terminal);
+    room.constructionSite=[storage,ext];
+    delete room._recoveryInside;
+    assert.equal(ctx.StationWork.recoverySite(room,p=>ctx.StationDefense.inSafeZone(room,p)),storage);
 }
 
 {
