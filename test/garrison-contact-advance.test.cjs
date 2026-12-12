@@ -511,7 +511,7 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
         console: { log() {} },
     };
     ctx.global = ctx;
-    vm.runInNewContext("var pro = {" + defendSource + "};", ctx,
+    vm.runInNewContext(extractFunction(source, "gateColumn") + "\nvar pro = {" + defendSource + "};", ctx,
         { filename: "team_raL1.defend-door.vm.js" });
     ctx.pro.units = () => [landed, outside];
     ctx.pro.spec = creep => ({ wave: 84797490, taskName: "crossShardGarrison", slot: 3 });

@@ -497,3 +497,163 @@ console.log("w31-dual-cohort.test.cjs: ok");
     assert.equal(reports.at(-1).members.length,2);
     assert.equal(reports.at(-1).aidReady,false);
 }
+
+// A room flag changes the next wave only. The second column cannot open
+// the portal by itself or authorize aid before the four hold their own tiles.
+{
+    const {ctx,spawnCalls}=load(),pro=ctx.CrossShardGarrison;
+    const cfg=configure(ctx,{singleSquad:true,keeper:{x:46,y:18,firstWave:1},guard:undefined});
+    Object.assign(ctx,{FIND_POWER_CREEPS:8,FIND_MY_CONSTRUCTION_SITES:9,FIND_SOURCES:10});
+    ctx.Game.shard.name='shard2';ctx.Memory.rooms={};
+    cfg.entryGate={x:0,y:18};
+    const n=cfg.roomName, base='crossShardGuard_'+n, reports=[];
+    const room=ctx.Game.rooms[n]={name:n,controller:{my:true},getHostileCreeps:()=>[],
+        find:()=>[],getTerrain:()=>({get:()=>0}),getStructures:()=>[],spawn:[]};
+    const pos=(x,y)=>new ctx.RoomPosition(x,y,n);
+    ctx.Game.flags[base]={pos:pos(47,18)};
+    ctx.Game.flags[base+'_A2H2Team']={pos:pos(48,19)};
+    assert.equal(ctx.guardOrder(cfg).formation,'A2H2');
+    delete ctx.Game.flags[base+'_A2H2Team'];
+    ctx.Game.flags[base+'_2A2H']={pos:pos(48,19)};
+    ctx.ManagerCrossShard.addCrossShardRequest=(_,r)=>reports.push(r.data);
+    pro.audit(cfg);
+    assert.equal(reports.at(-1).formation,'A2H2');
+    assert.equal(ctx.guardFlag(room,cfg).x,48);
+    ctx.Game.shard.name='shard3';
+    ctx.Game.rooms.W31N55=makeRoom('W31N55');
+    const frame={...reports.at(-1),observedAt:Date.now()+0,scoutTtl:500};
+    pro.receivePlan(frame);
+    pro.ensure(cfg);
+    assert.equal(spawnCalls.length,4);
+    assert.equal(cfg.formation,'A2H2');
+    assert.deepEqual(spawnCalls.map(c=>c.tasks[0].slot),[0,1,2,3]);
+    assert.ok(spawnCalls.every(o=>o.tasks[0].gateColumn&&o.tasks[1].requireFullT3));
+    const actors=spawnCalls.map(({name},i)=>{
+        const c=ctx.Game.creeps[name]; c.spawning=false;c.memory.tasks.pop();
+        c.room=room;c.pos=pos(43+i%2,16+Math.floor(i/2));
+        c.pos.isNearTo=o=>ctx.garrisonRange(c,o)<=1;
+        c.ticksToLive=1200;c.lastTask=()=>c.memory.tasks[0];
+        return c;
+    });
+    delete ctx.Game._crossGarrisonUnits;
+    cfg.remote.formation='A1H1';
+    pro.ensure(cfg);
+    assert.equal(cfg.formation,'A2H2','a pending roster cannot be resized');
+    const outbound={name:'W30N50',getHostileCreeps:()=>[]};
+    const portal={id:'gate',pos:cfg.path.path[0],destination:{shard:'shard2',room:'W30N50'}};
+    const tag=i=>({garrisonPortal:{roomName:n,wave:cfg.wave,kind:'member',slot:i}});
+    cfg.landingGate=false;
+    for (const [i,c] of actors.entries()){
+        c.getActiveBodyparts=type=>c.body.filter(p=>p.type===type&&p.hits).length;
+        c.addTask=()=>({execLastTask(){}});
+        c.room=outbound;
+        Object.assign(c.pos,{roomName:outbound.name,x:29+i%2,y:9+Math.floor(i/2)});
+    }
+    const first=actors[0], t=pro.spec(first);
+    actors[3].pos.x=36;
+    pro.travel(first,t,false);
+    assert.equal(cfg.portalCrew,undefined,'wait for the other column');
+    actors[3].pos.x=30;
+    actors[3].body[0].hits=0;
+    pro.travel(first,t,false);
+    assert.equal(cfg.portalCrew,undefined,'incomplete T3 roster');
+    actors[3].body[0].hits=100;
+    pro.travel(first,t,false);
+    assert.equal(cfg.portalCrew.names.length,4);
+    assert.ok(actors.every(c=>pro.spec(c).portalReleased));
+    for (const [i,c] of actors.entries()) {
+        assert.equal(pro.canEnterPortal(c,tag(i),portal),true);
+        if(i<3)assert.equal(pro.canEnterPortal(actors[i+1],tag(i+1),portal),false);
+        ctx.Game.time++;delete ctx.Game._garrisonPortalUsed;
+        c.room=room;
+        Object.assign(c.pos,{roomName:n,x:43+i%2,y:16+Math.floor(i/2)});
+    }
+    ctx.Game.shard.name='shard2';
+    delete ctx.Game._crossGarrisonUnits;delete room._gatePairs;delete room._pairPosts;delete room._garrisonKeeperFrame;
+    const groups=pro.pairRoster(room);
+    const key=cfg.wave+':rear';
+    const waiting=ctx.pairPosts(room,cfg,new Map([[key,groups.get(key)]])).get(key);
+    assert.equal(waiting.primary,false);
+    assert.ok(ctx.garrisonRange(waiting.front,ctx.Game.flags[base+'_2A2H'])>=2);
+    delete room._pairPosts;
+    const seats=ctx.pairPosts(room,cfg,groups);
+    assert.equal(groups.size,2);
+    assert.equal(seats.size,2);
+    const tiles=new Set();
+    for(const c of actors){
+        const t=pro.spec(c), seat=seats.get(ctx.columnKey(t));
+        Object.assign(c.pos,t.slot%2?seat.medic:seat.front);
+        tiles.add(c.pos.x+','+c.pos.y);
+    }
+    assert.equal(tiles.size,4);
+    assert.deepEqual(actors.filter((_,i)=>!(i%2)).map(c=>[c.pos.x,c.pos.y]),[[48,19],[48,18]]);
+    assert.ok(actors.filter((_,i)=>i%2).every(c=>c.pos.x===47));
+    assert.equal(pro.keeperStatus(room).members.length,4);
+    actors[3].body[0].hits=0;
+    assert.notEqual(pro.keeperStatus(room)?.ready,true);
+    actors[3].body[0].hits=100;
+    ctx.Game.flags[base+'_1A1H']={pos:pos(48,18)};
+    assert.equal(ctx.guardOrder(cfg).conflict,true);
+    ctx.Game.time+=20;pro.audit(cfg);
+    ctx.Game.shard.name='shard3';
+    pro.receivePlan({...reports.at(-1),scoutTtl:500});
+    pro.ensure(cfg);
+    assert.equal(cfg.dispatchError,'conflicting guard flags');
+    assert.equal(spawnCalls.length,4);
+    ctx.Game.shard.name='shard2';
+    delete ctx.Game.flags[base+'_2A2H'];
+    assert.equal(ctx.guardOrder(cfg).formation,'A1H1');
+    ctx.Game.time+=20;pro.audit(cfg);
+    ctx.Game.shard.name='shard3';ctx.Game.creeps={};delete ctx.Game._crossGarrisonUnits;
+    ctx.Game.rooms.W31N55=makeRoom('W31N55');
+    pro.receivePlan({...reports.at(-1),scoutTtl:500,members:actors.map((c,i)=>[i,c.name,100,true,cfg.wave,true])});
+    pro.ensure(cfg);
+    assert.equal(cfg.formation,'A1H1');
+    assert.equal(spawnCalls.length,6);
+    ctx.Game.creeps={};delete ctx.Game._crossGarrisonUnits;
+    ctx.Game.rooms.W31N55=makeRoom('W31N55');
+    cfg.remote.formation='A2H2';cfg.arrivedWave=cfg.wave;cfg.replacementLead=657;
+    cfg.remote.members=[[0,'front',800,true,cfg.wave,true],[1,'medic',815,true,cfg.wave,true]];
+    pro.ensure(cfg);
+    assert.equal(spawnCalls.length,10,'reserve a second spawn cycle when upgrading');
+    assert.equal(cfg.formation,'A2H2');
+}
+
+// One-shot retirement waits through portal transfer and for the last
+// survivor. A stale message must not delete a future wave or a room flag.
+{
+    const {ctx,spawnCalls}=load(),pro=ctx.CrossShardGarrison;
+    const n='W30N50',cfg=configure(ctx,{roomName:n,landingRoom:n,landingRoute:[n],originRoute:primaryRoute,
+        portalPost:{x:4,y:21},singleSquad:true,keeper:{x:4,y:20,firstWave:1},formation:'A1H1',
+        wave:101,finalWave:101,waveDeployed:true,guard:undefined,roster:{0:{name:'a'},1:{name:'h'}}});
+    ctx.Game.rooms.W31N55=makeRoom('W31N55');
+    const requests=[];
+    ctx.ManagerCrossShard.addCrossShardRequest=(_,r)=>requests.push(r.data);
+    ctx.Game.creeps.a={name:'a',memory:{tasks:[]}};
+    pro.ensure(cfg);
+    assert.equal(cfg.departedAt,undefined);
+    delete ctx.Game.creeps.a;
+    pro.ensure(cfg);
+    ctx.Game.time+=89;pro.ensure(cfg);
+    assert.equal(requests.length,0);
+    ctx.Game.time++;pro.ensure(cfg);
+    assert.equal(requests.length,1);
+    assert.equal(spawnCalls.length,0);
+    const request=requests[0];
+    ctx.Game.shard.name='shard2';
+    const target={...cfg,wave:undefined};ctx.Memory.crossShardGarrisons[n]=target;
+    let removed=0;ctx.Game.flags.crossShardGuard_W30N50={pos:{roomName:n},remove(){removed++;return 0}};
+    ctx.Game.creeps.h={name:'h',memory:{tasks:[{taskName:'crossShardGarrison',roomName:n,wave:101}]}};
+    delete ctx.Game._crossGarrisonUnits;
+    pro.retire(request);
+    assert.equal(removed,0);
+    delete ctx.Game.creeps.h;delete ctx.Game._crossGarrisonUnits;
+    pro.retire({...request,wave:100});
+    assert.equal(removed,0);
+    pro.retire(request);
+    assert.equal(removed,1);
+    assert.equal(pro.config(n),undefined);
+    ctx.Game.shard.name='shard3';ctx.Memory.crossShardGarrisons[n]=cfg;
+    pro.retire(requests.at(-1));
+    assert.equal(pro.config(n),undefined);
+}
