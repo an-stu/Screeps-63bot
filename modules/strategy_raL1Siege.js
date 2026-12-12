@@ -47,7 +47,7 @@ function towerRawAt(creep, pos, towers) {
     let raw = 0;
     for (const tower of towers) {
         const distance = range(pos, tower.pos);
-        if (tower.store?.[RESOURCE_ENERGY] >= 10) raw += WarDamageCal.calTowerDamage(distance);
+        if (tower.store?.[RESOURCE_ENERGY] >= 10) raw += WarDamageCal.calTowerDamage(distance, WarDamageCal.towerMultiplier(tower));
     }
     return raw;
 }

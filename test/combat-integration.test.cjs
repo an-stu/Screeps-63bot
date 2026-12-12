@@ -113,4 +113,58 @@ shooter.pos.findInRange=()=>[road,tower,rampart];
 assert.equal(action.structures(flag,shooter)[0],rampart);
 shooter.pos.findInRange=()=>[road,tower];
 assert.equal(action.structures(flag,shooter)[0],tower);
+
+// Prioritize actual tower exposure over HEAL count when choosing a full-HP patient.
+{
+    const healed=[];
+    const medic = {pos:pos(12),body:Array(30).fill(part('heal',100,'XLHO2')),
+        heal(c){healed.push(c);return 0;}};
+    const front = {pos:pos(11),body:Array(10).fill(part('tough',100,'XGHO2'))};
+    const forecast = [medic,front].map((c,i)=>({c,missing:0,tower:[3300,3500][i],damage:[990,1167][i]}));
+    action.healTeam({_creeps:[medic,front]},forecast);
+    assert.deepEqual(healed,[front]);
+    healed.length=0;
+    forecast[0].tower=3500;
+    action.healTeam({_creeps:[medic,front]},forecast);
+    assert.deepEqual(healed,[medic],'when exposure is equal protect the healer');
+    healed.length=0;
+    const guard={pos:pos(8),body:Array(18).fill(part('ranged_attack'))};
+    const window={_creeps:[medic,front],_hostileTowersByRoom:{E1S1:[{}]},
+        _hostileCreepsByRoom:{E1S1:[guard]}};
+    action.healTeam(window,forecast);
+    assert.deepEqual(healed,[front],'the guard and battery can switch focus onto the exposed attacker');
+    const medBody=queues.find(q=>q.requiredT3Flag.endsWith('_a2')).spawnList[1].body;
+    assert.equal(medBody.filter(p=>p==='tough').length,10);
+    assert.equal(medBody.filter(p=>p==='heal').length,30);
+    const damage=calc.afterTough(front,3600);
+    assert.equal(damage,1267);
+    assert.ok(calc.power(medic).heal>=damage);
+}
+
+{
+    const defender = {pos:pos(10),room:{my:true},body:[part('attack')],lastTask:()=>({taskName:'defenseAttacker'}),
+        attack:()=>0};
+    const hostile = {pos:pos(11)};
+    action.autoAttack({},defender,[hostile]);
+    assert.equal(defender.room._defenseHits.get(hostile),30,'count an accepted defender attack once');
+    action.autoAttack({},defender,[hostile]);
+    assert.equal(defender.room._defenseHits.get(hostile),30);
+}
+
+// Nearby economy units must not lure a mixed squad away from the last
+// tower. Once the base is breached a squad with ATTACK still clears guards.
+{
+    const q={name:'mixed',memory:{},pos:pos(10),_creeps:[
+        {body:[part('attack')],getActiveBodyparts:()=>0},
+        {body:[part('work')],getActiveBodyparts:()=>1}]};
+    const structures=[tower];
+    ctx.FIND_HOSTILE_CREEPS=1;
+    Game.rooms={E1S1:{find:t=>t===ctx.FIND_STRUCTURES?structures:t===1?[exposed]:[]}};
+    action.targetFilter(q);
+    assert.deepEqual(Array.from(q._targets),[tower]);
+    delete q._targets;
+    structures.length=0;
+    action.targetFilter(q);
+    assert.deepEqual(Array.from(q._targets),[exposed]);
+}
 console.log('combat integration passed');

@@ -3,8 +3,10 @@
 // must not accumulate requests while an earlier wave is still spawning.
 const quickBodies = {
     assault: () => ({[TOUGH]:10, [ATTACK]:30, [MOVE]:10}),
-    medic: () => ({[TOUGH]:6, [MOVE]:10, [HEAL]:34}),
-    breach: () => ({[TOUGH]:6, [WORK]:34, [MOVE]:10}),
+    // A T3 pair must withstand a focus switch onto either member. With
+    // 10 TOUGH, 3600 raw becomes 1267 HP, below a 30 HEAL direct heal.
+    medic: () => ({[TOUGH]:10, [MOVE]:10, [HEAL]:30}),
+    breach: () => ({[TOUGH]:10, [WORK]:30, [MOVE]:10}),
     ranger: () => ({[TOUGH]:10, [RANGED_ATTACK]:15, [MOVE]:10, [HEAL]:15}),
     solo: () => ({[TOUGH]:11, [RANGED_ATTACK]:6, [MOVE]:10, [HEAL]:23}),
 };

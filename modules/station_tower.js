@@ -12,7 +12,7 @@ StructureTower.prototype.getDamageTo = function (target){
     // 塔在本房任意距离都能开火；TOWER_FALLOFF_RANGE(20) 只是伤害衰减封顶，
     // 超出 20 格固定最低 150 伤/座（引擎 tower_power 把距离 clamp 到 20）。
     // 不能再把 >20 格当成 0：那会让 towerDmgOn/canBreak 恒假，塔直接不选目标。
-    return global.WarDamageCal ? WarDamageCal.calTowerDamage(range) : 0
+    return global.WarDamageCal ? WarDamageCal.calTowerDamage(range, WarDamageCal.towerMultiplier(this)) : 0
 }
 
 let lastAttackCreepMap={}
@@ -36,7 +36,7 @@ const meleeDefenseVolley = {};
 function towerHealAt(tower, patient) {
     const d=tower.pos.getRangeTo?.(patient)??Math.max(Math.abs(tower.pos.x-patient.pos.x),Math.abs(tower.pos.y-patient.pos.y));
     // Heal falloff: 400 through range 5, 100 from range 20 onward.
-    return 400-20*Math.min(15,Math.max(0,d-5));
+    return Math.floor((400-20*Math.min(15,Math.max(0,d-5))) * WarDamageCal.towerMultiplier(tower));
 }
 
 let pro={
@@ -112,12 +112,13 @@ let pro={
         // A marked defender needs an immediate hostile scan even on a
         // throttled shard; peaceful rooms keep the normal cadence.
         const scanTick = global.taskDispatchThrottle === false || maintenanceTick
-            || !!localSentry || (strictMeleeTowerWindow && liveInjuredMark);
+            || !!localSentry || !!room._defenseHits || (strictMeleeTowerWindow && liveInjuredMark);
         let hostiles = scanTick ? room.getHostileCreeps() : undefined;
         if (global.taskDispatchThrottle === false || (Game.time + room.hashCode()) % SAFE_MODE_CHECK_INTERVAL == 0) {
             StationDefense.checkSafeMode(room, hostiles);
         }
         if (scanTick) {
+            if (hostiles.length) room._towerCombatTick = Game.time;
             if (maintenanceTick) pro.lastUpdateMap[room.name]=TOWER_SCAN_INTERVAL
             if (global.WarDefenseCore && isCpuFeatureEnabled("combat")) WarDefenseCore.checkNeedDefense(room, hostiles);
             if (localSentry) {
@@ -211,9 +212,16 @@ let pro={
             };
             const rawTowerDmgOn = (creep) => room.tower.reduce((sum,tower) =>
                 sum+(towerReady(tower)&&!healDuty?.has(tower)&&tower.getDamageTo?tower.getDamageTo(creep):0),0);
-            const towerDmgOn = (creep) => {
-                const raw=rawTowerDmgOn(creep)+meleeDamageOn(creep);
-                return strictMeleeTowerWindow ? WarDamageCal.afterTough(creep,raw) : raw;
+            // Every owned room faces boosted armor, even without a sentry plan.
+            // Apply TOUGH once to the combined volley, and reuse it for probes.
+            const damage = hostiles.length ? new Map() : null;
+            const towerDmgOn = creep => {
+                if (!damage.has(creep)) {
+                    const raw = rawTowerDmgOn(creep) + meleeDamageOn(creep)
+                        + (room._defenseHits?.get(creep) || 0);
+                    damage.set(creep, WarDamageCal.afterTough(creep,raw));
+                }
+                return damage.get(creep);
             };
             const selfHealOf = (creep) => creep.getActiveBodyparts(HEAL) > 0
                 ? (creep.possibleHealDamage ? creep.possibleHealDamage(1, false, true) : creep.getActiveBodyparts(HEAL) * 12)
@@ -271,8 +279,9 @@ let pro={
                 && hostiles.find(h => h.id === lastAttackCreepMap[room.name].id);
             // Finish an exposed frontliner before a supported backline
             // healer. Require the kill even if every reachable heal lands.
-            const finish = !holdFire && meleeDamageCache && !injured && hostiles
-                .filter(c => meleeDamageOn(c) > 0 && towerDmgOn(c) >= c.hits + effectiveHeal(c))
+            const finish = !holdFire && (meleeDamageCache || room._defenseHits) && !injured && hostiles
+                .filter(c => (meleeDamageOn(c) > 0 || room._defenseHits?.has(c))
+                    && towerDmgOn(c) >= c.hits + effectiveHeal(c))
                 .sort((a,b) => threatOf(b)-threatOf(a) || a.hits-b.hits)[0];
             if (finish) {
                 focus = finish;
@@ -442,7 +451,11 @@ let pro={
         if (typeof global !== "undefined" && global.CrossShardGarrison?.towerSupplyUrgent?.(room)) return true;
         let hostiles = room.getHostileCreeps
             ? room.getHostileCreeps() : room.find(FIND_HOSTILE_CREEPS);
-        return (hostiles || []).some(c => c && c.owner && c.owner.username == "Invader");
+        // A scout alone must not preempt hive logistics. Reuse the same
+        // emergency delivery pipeline for armed players and their support.
+        return (hostiles || []).some(c => c?.owner && (c.owner.username === "Invader"
+            || c.owner.username !== "Source Keeper" && !c.spawning && c.body?.some(p =>
+                p.hits > 0 && (p.type === "attack" || p.type === "ranged_attack" || p.type === "heal"))));
     },
     generatorFillEnergyTasks(roomName){
         let room = Game.rooms[roomName.name||roomName]

@@ -276,6 +276,25 @@ function makeSentry(ctx, room, sector, x, y, {body = fullBoostedBody(), spawning
     assert.equal(room._boost_need, undefined, "a rejected spawn does not reserve compounds or Lab slots");
 }
 
+// vlab: a Swarm entered from the south, then locked onto the east gate
+// before the south recruit was born. Reuse that slot without pulling a guard.
+for (const phase of ['spawning','boosting','posted']) {
+    const {ctx,room,spawnCalls} = load({hostiles:[hostile("ram",31,30,{attack:30})]});
+    const guard = makeSentry(ctx,room,"north",36,31,{spawning:phase==='spawning'});
+    if (phase==='boosting') guard.memory.tasks.push({taskName:'boostCreepBodyPart'});
+    const roster=room.memory.meleeDefense.roster={north:{name:guard.name,tick:900}};
+    ctx.MeleeDefense.exec(room);
+    if (phase==='posted') {
+        assert.equal(guard.memory.tasks[0].sector,'north');
+        assert.equal(spawnCalls.length,1);
+    } else {
+        assert.equal(guard.memory.tasks[0].sector,'west');
+        assert.equal(roster.west.name,guard.name);
+        assert.equal(roster.north,undefined);
+        assert.equal(spawnCalls.length,0);
+    }
+}
+
 // A second room on shard3 uses the same generic implementation and its own
 // configuration, rather than inheriting the old W31/shard2 gate.
 {

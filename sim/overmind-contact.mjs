@@ -39,7 +39,7 @@ const upstream = [
         'Pair',['attackActions','handleHealer']),
 ].join('\n');
 
-const modules = ['class_RoomArray','war_cache','war_damageCal','war_teamCore','strategy_raL1Siege','strategy_meleeDefense','station_tower']
+const modules = ['algo_algorithm','prototype_roomPostiton','class_RoomArray','war_cache','war_damageCal','war_teamCore','strategy_raL1Siege','strategy_meleeDefense','station_tower']
     .map(name => '(function(){\n'+readFileSync(new URL('../modules/'+name+'.js',import.meta.url),'utf8')+'\n})();').join('\n');
 
 // The fixture adapts both players' room views to a single JS runtime.
@@ -124,13 +124,24 @@ function runTick() {
 const bundle = `
 var global=globalThis;
 (function(){
-const _={values:Object.values,filter:(xs,f)=>xs.filter(f),map:(xs,f)=>xs.map(f),sum:(xs,f)=>xs.reduce((n,x)=>n+(typeof f==='function'?f(x):x),0),
+const _={
+    shuffle(xs) {
+        const a=xs.slice();
+        for(let i=a.length-1;i>0;i--) {
+            const j=Math.floor(Math.random()*(i+1));
+            [a[i],a[j]]=[a[j],a[i]];
+        }
+        return a;
+    },
+    values:Object.values,filter:(xs,f)=>xs.filter(f),map:(xs,f)=>xs.map(f),
+    sum:(xs,f)=>xs.reduce((n,x)=>n+(typeof f==='function'?f(x):x),0),
     min:xs=>Math.min(...xs),max:xs=>Math.max(...xs),uniq:xs=>[...new Set(xs)]};
 const maxBy=(xs,fn)=>{let best,score=-Infinity;for(const x of xs){const n=fn(x);if(n!==false&&n>score){score=n;best=x}}return best};
 const toCreep=c=>c.creep||c, AttackStructureScores={rampart:1}, _RM={CREEPS_IN_ROOM:'occupied'};
 const boostResources={heal:[null,'LO','LHO2','XLHO2'],attack:[null,'UH','UH2O','XUH2O'],
     ranged_attack:[null,'KO','KHO2','XKHO2'],tough:[null,'GO','GHO2','XGHO2']};
 const WHO_AM_I='63bot';
+global.HelperVisual={showText(){}};
 global.taskDispatchThrottle=false;
 global.StationDefense={checkSafeMode(){},specialConfig(){return null}};
 Array.prototype.head=function(){return this[0]};
@@ -138,15 +149,9 @@ Array.prototype.last=function(){return this[this.length-1]};
 Array.prototype.toMap=function(){return Object.fromEntries(this)};
 Array.prototype.toSet=function(){return new Set(this)};
 Array.prototype.take=function(n){return this.slice(0,n)};
-RoomPosition.prototype.walkable=function(){return !this.lookFor(LOOK_CREEPS).length && this.lookFor(LOOK_STRUCTURES).every(s=>s.structureType==='road')};
-RoomPosition.prototype.isCrossRoomNearTo=function(c){return this.getRangeTo(c)<=1};
-RoomPosition.prototype.crossRoomSubPos=function(obj){const p=obj.pos||obj;return {x:this.y-p.y,y:this.x-p.x}};
-RoomPosition.prototype.getDirectPos=function(d){return new RoomPosition(this.x+(d===3||d===4?1:d===7?-1:0),
-    this.y+(d===4||d===5?1:d===1?-1:0),this.roomName)};
-RoomPosition.prototype.hashCode=function(){return this.x*50+this.y};
 Creep.prototype.getPartCnt=function(t){return this.getActiveBodyparts(t)};
 Creep.prototype.moveOuterBorder=()=>{};
-Creep.prototype.possibleDamage=function(){const p=WarDamageCal.power(this);return Math.max(p.melee,p.work)+p.ranged};
+Creep.prototype.possibleDamage=function(work=true){const p=WarDamageCal.power(this);return (work && p.work || p.melee)+p.ranged};
 
 Array.prototype.minBy=function(fn){return maxBy(this,x=>-fn(x))};
 Room.prototype.getStructures=function(){return this.find(FIND_STRUCTURES)};
@@ -157,8 +162,6 @@ Room.prototype.creeps=function(role){return this.find(FIND_MY_CREEPS).filter(c=>
 Object.defineProperty(Room.prototype,'tower',{get(){return this.find(FIND_MY_STRUCTURES).filter(s=>s.structureType==='tower')}});
 RoomPosition.prototype.inRangeToXY=function(x,y,r){return Math.max(Math.abs(this.x-x),Math.abs(this.y-y))<=r};
 RoomPosition.prototype.lookForStructure=function(type){return this.lookFor(LOOK_STRUCTURES).find(s=>s.structureType===type)};
-RoomPosition.prototype.coverRampart=function(){return this.lookForStructure('rampart')};
-RoomPosition.prototype.isBorder=()=>false;
 Creep.prototype.lastTask=()=>({regFun:'registerFlag1t'});
 Creep.prototype.possibleHealDamage=function(d){let p=WarDamageCal.power(this);return d>1?p.rangedHeal:p.heal};
 Creep.prototype.touchAbleNTickInRange=function(c,t,r){return this.pos.getRangeTo(c)<=t+r};
@@ -176,7 +179,7 @@ function unit(name,pos,counts,enemy=false) {
 function scenario(name) {
     const defense=name.startsWith('hold'), pair=name==='hold2', solo=name.startsWith('raL1');
     const units=[], structures=[];
-    const healer={tough:6,move:10,heal:34}, assault={tough:10,attack:30,move:10};
+    const healer={tough:10,move:10,heal:30}, assault={tough:10,attack:30,move:10};
     if (defense) {
         units.push(unit('sentry',[25,25],{tough:3,attack:37,move:10}));
         for(let i=0;i<(pair?1:2);i++) {
@@ -193,8 +196,8 @@ function scenario(name) {
             for (let i=0;i<4;i++) units.push(unit('r'+i,[25+i%2,19-Math.floor(i/2)],
                 {tough:10,ranged_attack:15,move:10,heal:15}));
         } else {
-            units.push(unit('a',[25,24],name.startsWith('w2')?{tough:6,work:34,move:10}:assault),unit('h',[25,23],healer));
-            if (name.startsWith('a4')) units.push(unit('w',[26,24],{tough:6,work:34,move:10}),unit('h2',[26,23],healer));
+            units.push(unit('a',[25,24],name.startsWith('w2')?{tough:10,work:30,move:10}:assault),unit('h',[25,23],healer));
+            if (name.startsWith('a4')) units.push(unit('w',[26,24],{tough:10,work:30,move:10}),unit('h2',[26,23],healer));
         }
         structures.push({type:'spawn',pos:[24,25],enemy:true,hits:5000},
             {type:'road',pos:[25,24],hits:50},{type:'rampart',pos:[25,25],hits:6000,enemy:true});
@@ -211,7 +214,7 @@ function scenario(name) {
     const memory={defense,pair,solo,orders:{mode:'attack'},force:name.endsWith('-fire'),rooms:{W1N1:{meleeDefense:{enabled:true,
         safeZone:{minX:20,maxX:30,minY:25,maxY:35},retreat:[25,27],sectors:{main:{post:[25,25]}}}}},
         creeps:{sentry:{role:'meleeSentry',tasks:[{taskName:'holdMeleeSentry',roomName,sector:'main'}]}}};
-    return {name,ticks:150,seed:1,alwaysVisible:true,deterministicRandom:true,memory:JSON.stringify(memory),
+    return {name,ticks:name==='r1-six-fire'?240:150,seed:1,alwaysVisible:true,deterministicRandom:true,memory:JSON.stringify(memory),
         rooms:[{name:roomName,terrain:{kind:'flat'},controller:{level:8,pos:[40,40],mine:defense},structures,creeps:units}],
         asserts:[{kind:'noErrors'}]};
 }
@@ -221,13 +224,19 @@ try {
     const file=join(tmp,'bot.js');
     writeFileSync(file,bundle);
     const bin=ensureBinary();
-    for(const name of ['raL1','a2','a4','raL1-fire','a2-fire','a4-fire','raL1-guard','a2-guard','a4-guard','r1-fire','w2-fire','r4-fire','a2-guard-fire','a4-guard-fire','a4-six-fire','r4-six-fire','hold2','hold4']) {
+    const cases = [
+        'raL1','a2','a4','raL1-fire','a2-fire','a4-fire','raL1-guard','a2-guard','a4-guard',
+        'r1-fire','w2-fire','r4-fire','a2-guard-fire','a4-guard-fire',
+        'r1-six-fire','a2-six-fire','w2-six-fire','a4-six-fire','r4-six-fire',
+        'r4-six-guard-fire','a4-six-guard-fire','hold2','hold4',
+    ];
+    for(const name of cases) {
         const spec=scenario(name);
         const r=runBinaryCapture(bin,['--scenario','-','--bundle',file,'--json-report','-','--verbose'],
             JSON.stringify(toWireScenario(spec)));
         const report=JSON.parse(r.stdout||'{}');
         if(r.status || report.totalErrors!==0 || report.fatalError)
-            throw Error((r.stderr+' '+r.stdout).slice(0,1400));
+            throw Error(name+' '+r.stderr.split('\n').filter(line=>!line.includes('FRAME ')).join('\n').slice(0,1400)+' '+r.stdout.slice(0,500));
         const frames=r.stderr.split('\n').filter(l=>l.includes('FRAME ')).map(l=>JSON.parse(l.split('FRAME ')[1]));
         const last=frames.at(-1);
         if (process.env.TRACE) console.log(name,JSON.stringify(frames.slice(0,24)));
@@ -243,6 +252,9 @@ try {
         } else {
             assert.ok(frames[0].towers.length===(name.includes('-six')?6:3) && frames[0].spawn && frames[0].gate);
             if (name.endsWith('-fire')) assert.ok(frames.some(f=>f.shots>0),name+' no tower hits');
+            if (['a2-six-fire','w2-six-fire','a4-six-fire','r4-six-fire'].includes(name)) {
+                assert.ok(frames.find(done).tick < 100, name+' cannot rely on draining a full battery');
+            }
             if (name.includes('-guard')) assert.ok(frames[0].enemy.length && frames.some(f=>f.shots>0));
         }
         console.log(name,JSON.stringify({end:last,cleared:frames.find(done)?.tick,

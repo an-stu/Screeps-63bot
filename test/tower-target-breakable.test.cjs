@@ -96,6 +96,7 @@ function runTower(o) {
     const room = {
         name: o.roomName || "E56S29",
         my: true,
+        _defenseHits:o.defenseHits,
         controller:{safeMode:o.safeMode},
         memory: {},
         tower: towers,
@@ -570,5 +571,15 @@ Array.prototype.minBy = function (fn) {
     assert.deepEqual(Array.from(result),["front","front","front"]);
     assert.equal(result.meleeFocus,front.id);
     assert.equal(runTower({...opts,safeMode:100}).length,0);
+}
+// Plain rooms also see TOUGH mitigation. A mobile defender's registered
+// hit can turn the same engagement into a kill without overwriting tower intents.
+{
+    const enemy=hostile({id:'armor',hits:800,heal:20,body:[{type:'tough',hits:100,boost:'XGHO2'}]});
+    const base={hostiles:[enemy],towers:1,towerDamage:400,towerEnergy:1000};
+    assert.equal(runTower(base).length,0,'167 effective damage is below 240 healing');
+    const rear=hostile({id:'rear',hits:5000,heal:10,x:10,y:10});
+    const volley=runTower({...base,hostiles:[rear,enemy],defenseHits:new Map([[enemy,1000]]),legacyAttacker:rear});
+    assert.deepEqual(Array.from(volley),['armor'],'the registered strike and one tower suffice');
 }
 console.log("tower target breakable checks passed");

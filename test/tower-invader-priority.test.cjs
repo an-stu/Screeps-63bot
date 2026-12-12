@@ -8,7 +8,7 @@ const towerSrc = fs.readFileSync(path.join(root, "modules", "station_tower.js"),
 const low = fs.readFileSync(path.join(root, "modules", "strategy_lowLevel.js"), "utf8");
 const high = fs.readFileSync(path.join(root, "modules", "strategy_highLevel.js"), "utf8");
 
-// ① 威胁检测只认 Invader 玩家（不是任意 hostile）
+// ① Invader 和有威胁的玩家触发紧急塔补给，侦察不抢占物流。
 const m = /invaderThreat\(room\) \{[\s\S]*?\n    \},/.exec(towerSrc);
 assert.ok(m, "StationTower.invaderThreat 必须存在");
 const ctx = {FIND_HOSTILE_CREEPS: 101};
@@ -64,5 +64,12 @@ assert.ok(/while \(invaderThreat && fillTowerTasks\.length && freeCarries\.lengt
     "高级房空手 carrier 在 Invader 下必须优先领塔任务");
 const highWorker = /} else \{\s*\/\/ Invader 在场时[\s\S]{0,220}?invaderThreat && towerFillTasks\.length[\s\S]{0,180}?StationHive\.HiveNeedToFill/.exec(high);
 assert.ok(highWorker, "高级房已载 worker 在 Invader 下必须先补塔");
+
+for (const type of ['attack','ranged_attack','heal']) {
+    const player = {owner:{username:'Opponent'},body:[{type,hits:100}]};
+    assert.equal(ctx.fn({getHostileCreeps:()=>[player]}),true, 'active PvP also needs tower supply');
+    player.body[0].hits=0;
+    assert.equal(ctx.fn({getHostileCreeps:()=>[player]}),false);
+}
 
 console.log("tower invader priority: OK");

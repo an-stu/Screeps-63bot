@@ -1,0 +1,252 @@
+{
+  "date": "2026-12-12",
+  "base": "3993ee8",
+  "server": "vlab",
+  "records": [
+    {
+      "scenario": "r1",
+      "versions": [
+        "0.78.656"
+      ],
+      "start": 2088985,
+      "ticks": 593,
+      "payload": "cbea19a0851ac7ca843160436470f37356bb6899afd3f499fbd85d66b67f59fa",
+      "opponent": "e78ad3c8e58a955163fc81adf6be1d584c881081a6b0a78156d519f202b5a4b8",
+      "attackUnitDeaths": [],
+      "supportDeaths": [],
+      "sentryHits": 0,
+      "homeCore": {
+        "towers": 6,
+        "spawns": 3,
+        "stores": 2
+      },
+      "first": {
+        "entered": 317,
+        "firstHit": 321,
+        "towersDown": 503,
+        "spawnsDown": 530
+      },
+      "fullBoostInTarget": 1,
+      "rally": false,
+      "lowestAttackUnitHP": 5000,
+      "towerShots": 496,
+      "attackDamage": 94368,
+      "lossesInTarget": {
+        "creep": 6,
+        "tower": 6,
+        "extension": 15,
+        "spawn": 3,
+        "lab": 10,
+        "link": 1,
+        "nuker": 1,
+        "terminal": 1
+      },
+      "failed": [],
+      "framesSHA256": "96487cff167cf5deeabf84a4b41d946811c51cef3d10fd1b85ac2648cf3219be"
+    },
+    {
+      "scenario": "a2",
+      "versions": [
+        "0.78.656"
+      ],
+      "start": 2088985,
+      "ticks": 455,
+      "payload": "cbea19a0851ac7ca843160436470f37356bb6899afd3f499fbd85d66b67f59fa",
+      "opponent": "e78ad3c8e58a955163fc81adf6be1d584c881081a6b0a78156d519f202b5a4b8",
+      "attackUnitDeaths": [],
+      "supportDeaths": [],
+      "sentryHits": 0,
+      "homeCore": {
+        "towers": 6,
+        "spawns": 3,
+        "stores": 2
+      },
+      "first": {
+        "entered": 330,
+        "firstHit": 372,
+        "spawnsDown": 386,
+        "towersDown": 403
+      },
+      "fullBoostInTarget": 2,
+      "rally": false,
+      "lowestAttackUnitHP": 4721,
+      "towerShots": 353,
+      "attackDamage": 226800,
+      "lossesInTarget": {
+        "creep": 9,
+        "extension": 20,
+        "spawn": 3,
+        "tower": 6,
+        "lab": 9,
+        "link": 1,
+        "powerSpawn": 1,
+        "storage": 1,
+        "observer": 1,
+        "nuker": 1,
+        "terminal": 1
+      },
+      "failed": [],
+      "framesSHA256": "53aec9815f8bad3e14eeb550d76b86e7ccb2960e27c7e321623d9a0303ea903f"
+    },
+    {
+      "scenario": "a4",
+      "versions": [
+        "0.78.656"
+      ],
+      "start": 2088985,
+      "ticks": 717,
+      "payload": "cbea19a0851ac7ca843160436470f37356bb6899afd3f499fbd85d66b67f59fa",
+      "opponent": "e78ad3c8e58a955163fc81adf6be1d584c881081a6b0a78156d519f202b5a4b8",
+      "attackUnitDeaths": [],
+      "supportDeaths": [],
+      "sentryHits": 0,
+      "homeCore": {
+        "towers": 6,
+        "spawns": 3,
+        "stores": 2
+      },
+      "first": {
+        "entered": 554,
+        "firstHit": 582,
+        "spawnsDown": 614,
+        "towersDown": 652
+      },
+      "fullBoostInTarget": 4,
+      "rally": false,
+      "lowestAttackUnitHP": 4384,
+      "towerShots": 329,
+      "attackDamage": 432800,
+      "lossesInTarget": {
+        "creep": 9,
+        "extension": 26,
+        "spawn": 3,
+        "tower": 6,
+        "lab": 7,
+        "link": 1,
+        "terminal": 1,
+        "powerSpawn": 1,
+        "storage": 1,
+        "nuker": 1,
+        "container": 1,
+        "observer": 1
+      },
+      "failed": [],
+      "framesSHA256": "455075b1e6a287131a7d164f05dd055c5d770771692272211ee94e98b4cf8b42"
+    },
+    {
+      "scenario": "hold2",
+      "versions": [
+        "0.78.656"
+      ],
+      "start": 2088985,
+      "ticks": 642,
+      "payload": "8ae31f2ade3e17214f9e6446e94d3a36294387caf164b37ed7b21bb93739930c",
+      "opponent": "e78ad3c8e58a955163fc81adf6be1d584c881081a6b0a78156d519f202b5a4b8",
+      "attackUnitDeaths": [
+        586
+      ],
+      "supportDeaths": [],
+      "sentryHits": 0,
+      "homeCore": {
+        "towers": 6,
+        "spawns": 3,
+        "stores": 2
+      },
+      "first": {
+        "entered": 447,
+        "firstHit": 472,
+        "sentryBoosted": 618
+      },
+      "fullBoostInTarget": 2,
+      "rally": false,
+      "lowestAttackUnitHP": 253,
+      "towerShots": 90,
+      "attackDamage": 237600,
+      "lossesInTarget": {
+        "creep": 11,
+        "road": 20,
+        "link": 1
+      },
+      "failed": [],
+      "framesSHA256": "12daa8f1f3d5c8108dcd36200dcdd8b10d27d7859454b3708065819683edaa92"
+    },
+    {
+      "scenario": "hold2",
+      "versions": [
+        "0.78.656"
+      ],
+      "start": 2088985,
+      "ticks": 613,
+      "payload": "5e72efc81b7364954d2b342fd842126a537473048fcc7fc691c07e07a4f8ba14",
+      "opponent": "e78ad3c8e58a955163fc81adf6be1d584c881081a6b0a78156d519f202b5a4b8",
+      "attackUnitDeaths": [
+        562
+      ],
+      "supportDeaths": [],
+      "sentryHits": 0,
+      "homeCore": {
+        "towers": 6,
+        "spawns": 3,
+        "stores": 2
+      },
+      "first": {
+        "entered": 449,
+        "firstHit": 478
+      },
+      "fullBoostInTarget": 2,
+      "rally": false,
+      "lowestAttackUnitHP": 733,
+      "towerShots": 90,
+      "attackDamage": 270000,
+      "lossesInTarget": {
+        "creep": 10,
+        "road": 24,
+        "link": 1
+      },
+      "failed": [],
+      "framesSHA256": "d1209946db83e68ed66fdaf447b7b8667a6c8908d40ae5fbcffd513d9a0f046e"
+    },
+    {
+      "scenario": "hold4",
+      "versions": [
+        "0.78.656"
+      ],
+      "start": 2089489,
+      "ticks": 267,
+      "payload": "2673229f31bda51cf2fd5aa580f7aa2a852a96befc120c942a5ad2fb2109f6f9",
+      "opponent": "e78ad3c8e58a955163fc81adf6be1d584c881081a6b0a78156d519f202b5a4b8",
+      "attackUnitDeaths": [
+        208,
+        215
+      ],
+      "supportDeaths": [
+        255,
+        259
+      ],
+      "sentryHits": 4,
+      "homeCore": {
+        "towers": 6,
+        "spawns": 3,
+        "stores": 2
+      },
+      "first": {
+        "entered": 7,
+        "sentryBoosted": 14,
+        "firstHit": 26,
+        "sentryHit": 207
+      },
+      "fullBoostInTarget": 4,
+      "rally": true,
+      "lowestAttackUnitHP": 793,
+      "towerShots": 132,
+      "attackDamage": 1200360,
+      "lossesInTarget": {
+        "link": 1,
+        "road": 13,
+        "creep": 10
+      },
+      "failed": [],
+      "framesSHA256": "46c2bb8a031cd1d8e98e5981bacfe45216d1a2fd981c2635c31a2e71c3cb5a21"
+    }
+  ]
+}

@@ -83,4 +83,50 @@ assert.equal(late.next.taskName,'recycleCreep');
     assert.ok(!tf._targets.includes(structs[0]) && !tf._targets.includes(structs[49]),
         '远处建筑留给下一批，避免目标爆炸');
 }
+
+// Native server W9N8 -> W8N8. The front is on x0 with the healer still
+// one step short of x49. Healing is unavailable until the following tick.
+{
+    const next = {isBorder:()=>false,walkable:()=>true};
+    const exit = {roomName:'W9N8',x:49,y:41,walkable:()=>true};
+    const moves = [];
+    const front = {hits:5000,body:[{type:'attack',hits:100}],move(d){moves.push(['front',d]);return 0;},
+        pos:{roomName:'W8N8',x:0,y:41,isBorder:()=>true,borderNextPos:()=>exit,
+            nearPos:()=>[next],getDirectionTo(p){assert.equal(p,next);return 3;}}};
+    const rear = {body:[{type:'heal',hits:100}],move(d){moves.push(['rear',d]);return 0;},
+        pos:{roomName:'W9N8',x:48,y:40,isBorder:()=>false,isNearTo:p=>p===exit,
+            getDirectionTo(p){assert.equal(p,exit);return 4;}}};
+    Object.assign(context,{OK:0,WarDamageCal:{power:c=>({heal:c===rear?1440:0}),afterTough:(c,raw,hp)=>raw}});
+    const risk={c:front,raw:900,tower:900,damage:270};
+    const split={name:'pair',memory:{lastCalPath:80},_creeps:[rear,front],_forecast:[risk],_needFlee:true};
+    // Also let the old regroup path execute, so the negative control
+    // fails on the missing movement rather than a missing array helper.
+    split._creeps.head=()=>rear;
+    split._creeps.last=()=>front;
+    rear.pos.isCrossRoomNearTo=()=>false;
+    rear.pos.inRangeTo=()=>true;
+    context.ManageTeam.execTeam2(split);
+    assert.deepEqual(moves,[['front',3],['rear',4]],'commit both halves of the transition');
+    assert.equal(split.memory.lastCalPath,0);
+    moves.length=0;
+    const finish=()=>context.WarTeamCore.action.finishPairCrossing(split);
+    rear.fatigue=1;
+    assert.equal(finish(),false);
+    rear.fatigue=0;
+    next.walkable=()=>false;
+    assert.equal(finish(),false);
+    next.walkable=()=>true;
+    split.memory.mode='flee';
+    assert.equal(finish(),false);
+    split.memory.mode='attack';
+    risk.raw=1200;
+    assert.equal(finish(),false,'do not force passage through a mobile threat');
+    risk.raw=risk.tower=2000;
+    assert.equal(finish(),false,'insufficient healing on the following tick');
+    risk.raw=risk.tower=900;
+    front.hits=200;
+    assert.equal(finish(),false,'a lethal first volley cannot be healed from the other room');
+    assert.deepEqual(moves,[]);
+}
+
 console.log('WarTeam movement: passed');

@@ -539,6 +539,35 @@ let pro = {
         }
         freeCarries.push(carrier);   // 没有脏容器 ⇒ 把 carrier 还回去
     },
+    // An active defender may be waiting for the last few boosted parts
+    // while the hive keeps every carrier busy. A staged mineral with <20
+    // energy cannot boost even one part. Send one small load ahead of the
+    // hive queue, without displacing a tower run or a mineral delivery.
+    refuelWaitingBoost(room, freeCarries) {
+        if (!room._boost_waiting?.size || !global.StationLab) return;
+        const carriers = room.creeps("carrier");
+        for (const compound of room._boost_waiting) {
+            const lab = StationLab.getBoostLab(room, compound);
+            if (!lab || lab.store[RESOURCE_ENERGY] >= 20 || !(lab.store[compound] >= 30)
+                || room.used?.[lab.id]) continue;
+            if (carriers.some(c => c.memory.tasks?.some(t => t.taskName === "fillRes"
+                && t.id === lab.id && t.resType === RESOURCE_ENERGY))) continue;
+            const loaded = carriers.find(c => c.store[RESOURCE_ENERGY] >= 20
+                && !c.storeContainsEnergyOtherResType()
+                && (c.isFree() || c.memory.tasks.every(t => t.taskName === "fillHive"
+                    || (t.taskName === "fillRes" && t.resType === RESOURCE_ENERGY
+                        && Game.getObjectById(t.id)?.structureType === STRUCTURE_EXTENSION))));
+            const carrier = loaded || freeCarries.pop();
+            if (!carrier) return;
+            const available = loaded ? loaded.store[RESOURCE_ENERGY] : carrier.store.getFreeCapacity();
+            const amount = Math.min(available, Math.floor(lab.store[compound] / 30) * 20);
+            carrier.addTask(UtilsTask.task(lab, "fillRes", undefined, {
+                resType:RESOURCE_ENERGY, resCount:amount, fromStorage:!loaded,
+            }));
+            (room.used ||= {})[lab.id] = true;
+            return;
+        }
+    },
     dispatchBoostCarrier(room, freeCarries) {
         if (!global.StationLab || room.carryLabs || !room._boost_need?.length) return;
         for (let i = freeCarries.length - 1; i >= 0; i--) {
@@ -648,6 +677,9 @@ let pro = {
                 creep.addTask(fillTowerTasks.shift());
             }
         }
+
+        if (invaderThreat && !fillTowerTasks.length && room._boost_waiting?.size)
+            pro.refuelWaitingBoost(room, freeCarries);
 
         if (StationHive.HiveNeedToFill(room)) {
             // Invader 在场时塔先于 hive：已载货 carrier 优先补塔，塔任务清完再填 hive。

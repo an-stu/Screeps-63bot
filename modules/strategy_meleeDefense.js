@@ -250,13 +250,34 @@ const api = {
         const cover = usableCover(room, plan);
         if (!cover.size) { plan.cfg.blocked = "no usable cover"; return; }
         const threatened = threatenedSectors(plan, cover, hostiles);
-        const occupied = new Set(sentries(room).map(c => assignment(c).sector));
+        const guards = sentries(room);
+        const occupied = new Set(guards.map(c => assignment(c).sector));
         const roster = state(plan.cfg, "roster");
         for (const sector of plan.sectors.values()) {
             const {id} = sector;
             if (!threatened.has(id)) continue;
             const queued = ownValue(roster, id);
             if (occupied.has(id) || (queued && (Game.creeps[queued.name]?.spawning || Game.time === queued.tick))) continue;
+            // An intruder can cross several sectors during a 150-tick spawn.
+            // Redirect an unposted recruit to a gate already taking contact.
+            // Never move a posted guard, or leave another threatened gate empty.
+            const inContact = hostiles.some(h => [...sector.tiles].some(([key, tile]) =>
+                cover.has(key) && range(h.pos, tile) <= h.reach));
+            const recruit = inContact && guards.find(c => {
+                const from = assignment(c).sector;
+                return plan.sectors.has(from) && !threatened.has(from)
+                    && (c.spawning || c.lastTask()?.taskName === "boostCreepBodyPart");
+            });
+            if (recruit) {
+                const task = assignment(recruit), from = task.sector;
+                const old = ownValue(roster, from);
+                if (old?.name === recruit.name) delete roster[from];
+                task.sector = id;
+                roster[id] = {name:recruit.name, tick:Game.time};
+                occupied.add(id);
+                delete plan.cfg.blocked;
+                continue;
+            }
             const free = room.spawn?.some(s => !s.spawning && !room.spawnedMap?.[s.id] && s.isActive());
             if (!free || (room.currentEnergyAvailable ?? room.energyAvailable) < BODY_COST) break;
             if (!StationLab.boostAble(room, BOOSTS_NEEDED)) { plan.cfg.blocked = "boost stock or labs"; break; }

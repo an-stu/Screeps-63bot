@@ -160,8 +160,7 @@ global.ManageTeam = {
     },
     execTeam2(flag){
 
-        // HelperVisual.showText(flag._creeps,flag._needFlee)
-
+        if (action.finishPairCrossing(flag)) return;
         if(flag.memory.mode=="line"){
             if(flag._creeps.length==2)action.team4together(flag)
             else flag._creeps[0].moveTo(flag)
@@ -278,7 +277,10 @@ let action = {
         // 现在已经获取了位置了
         // 开始交换位置
 
-        let damageMap = flag._creeps.map(e=>[e.id,e.possibleDamage(true,1,false,true)]).toMap()
+        // A dismantler cannot damage a creep. Give the contact tile to
+        // the melee attacker when clearing the remaining guards.
+        const fightingCreep = flag._targets?.some(t => t.body && t.pos.isEqualTo(targetPos));
+        const damageMap = flag._creeps.map(c => [c.id,c.possibleDamage(!fightingCreep,1,false,true)]).toMap()
         let switchPos = function (dir,others){
             let currentCreep = flag._directCreeps[dir]; // 这里可以为空
             let currentDamage = flag._directCreeps[dir]?damageMap[flag._directCreeps[dir].id]:0;
@@ -475,7 +477,9 @@ let action = {
             return action.directionByCachePath(flag)
 
         // 如果不是我的房间启动阀清理spawn模式
-        let forceSpawn = (flag.room&&!flag.room.my&&creeps.find(e=>Game.map.getRoomLinearDistance(e.room.name,flag.room.name)<=1)&&goals.find(e=>e.structureType==STRUCTURE_SPAWN))
+        const forceSpawn = flag.room && !flag.room.my
+            && creeps.some(c => Game.map.getRoomLinearDistance(c.room.name,flag.room.name) <= 1)
+            && goals.some(s => s.structureType === STRUCTURE_SPAWN || s.structureType === STRUCTURE_TOWER);
         let checkAttackingStructs = ()=>creeps.every(e=>!e.pos.isBorder())&&goals.find(e=>creeps.find(c=>e.pos.isNearTo(c))) // 如果靠近建筑就不寻路了
         if((flee1Tick&&!pathMode)&&(flag.memory.lastCalPath+10 > Game.time || (forceSpawn&&creeps.head().ticksToLive%30&&checkAttackingStructs()))){
             if(flag._creeps.head().ticksToLive%7==0)return action.getSmallMove(flag)
@@ -561,7 +565,8 @@ let action = {
             const enemies = hostileCreepsByRoom[room.name] ||= room.getHostileCreeps();
             const towers = hostileTowersByRoom[room.name] ||= room.getHostileStructures()
                 .filter(t => t.structureType === STRUCTURE_TOWER && t.store[RESOURCE_ENERGY] >= 10);
-            let raw = towers.reduce((sum,t) => sum + t.getDamageTo(c), 0);
+            const tower = towers.reduce((sum,t) => sum + t.getDamageTo(c), 0);
+            let raw = tower;
             for (const enemy of enemies) {
                 const d = distance(c, enemy);
                 if (d > 3 + tick || enemy.spawning) continue;
@@ -576,12 +581,32 @@ let action = {
             // A second volley sees only the armor actually left after healing.
             const unsafe = raw > 0 && (remaining <= 0 || damage > available
                 && afterTough(c, raw, remaining) > available);
-            return {c, damage, missing:c.hitsMax - c.hits, unsafe};
+            return {c, raw, tower, damage, missing:c.hitsMax - c.hits, unsafe};
         });
     },
     healTeam(flag, forecast) {
         const {power, distance} = WarDamageCal;
         const patients = forecast.map(f => ({...f, need:f.missing + f.damage}));
+        // Mobile defenders frequently mark a patient before the battery
+        // fires. Attribute their shots once, to a reachable wounded unit
+        // or healer. Keep the conservative per-member forecast for retreat.
+        for (const [roomName,enemies] of Object.entries(flag._hostileCreepsByRoom || {})) {
+            if (!flag._hostileTowersByRoom?.[roomName]?.length) continue;
+            for (const enemy of enemies) {
+                if (enemy.spawning) continue;
+                const p = power(enemy);
+                if (!p.ranged && !p.melee) continue;
+                let focus, best = -1, incoming = 0;
+                for (const patient of patients) {
+                    const d = distance(enemy, patient.c);
+                    const raw = (d <= 3 ? p.ranged : 0) + (d <= 1 ? p.melee : 0);
+                    if (!raw) continue;
+                    const score = patient.missing + power(patient.c).heal / HEAL_POWER + (patient.marked || 0);
+                    if (score > best) { focus = patient; best = score; incoming = raw; }
+                }
+                if (focus) focus.marked = (focus.marked || 0) + incoming;
+            }
+        }
         // Spend direct heals first. A ranged heal consumes the ranged shot.
         const healers = flag._creeps.filter(c => power(c).heal)
             .sort((a,b) => power(b).heal - power(a).heal);
@@ -592,11 +617,15 @@ let action = {
                 const d = distance(healer, patient.c);
                 if (d > 3) continue;
                 const heal = d <= 1 ? power(healer).heal : power(healer).rangedHeal;
-                const priority = (patient.need >= patient.c.hitsMax ? 100000 : 0)
-                    + Math.min(patient.need, heal) + patient.missing + patient.need / 10
-                    // At full HP tower batteries often focus the healer:
-                    // pre-heal it before losing the leading TOUGH layer.
-                    + (patient.damage && !patient.missing ? power(patient.c).heal / 5 : 0);
+                // A full-health frontliner under six close towers can lose
+                // all its armor in a single tick. Estimate focus from unmitigated
+                // tower pressure, missing HP and active healing potential.
+                const emergency = patient.need >= patient.c.hitsMax;
+                const priority = (emergency ? 100000 : 0) + (patient.tower
+                    ? patient.tower + power(patient.c).heal / HEAL_POWER
+                        + patient.missing + (patient.marked || 0)
+                        - (d > 1 ? power(healer).heal - heal : 0)
+                    : Math.min(patient.need, heal) + patient.missing + patient.need / 10);
                 if (priority > score) {
                     best = patient; score = priority; amount = heal; ranged = d > 1;
                 }
@@ -654,6 +683,10 @@ let action = {
         if (code === OK) {
             creep._usingAttack = true;
             flag._attackingTarget ||= target;
+            if (creep.room.my && !target.structureType && creep.lastTask()?.taskName === "defenseAttacker") {
+                const hits = creep.room._defenseHits ||= new Map();
+                hits.set(target, (hits.get(target) || 0) + p.melee);
+            }
         }
         // Room towers belong to StationTower (sentry rescue, safe mode and
         // shared focus). Never spend a tower intent from a travelling squad.
@@ -757,6 +790,35 @@ let action = {
         if(action.team4checkSquarePos(flag)) return true;
         return !action.team4reSquarePos(flag)
     },
+    // In the handoff tick the front is already on the destination edge.
+    // Waiting there bounces it back. The rear must step onto the matching
+    // exit while the front steps inward, without counting a cross-room heal.
+    finishPairCrossing(flag) {
+        const pair = flag._creeps;
+        if (pair.length !== 2 || pair[0].pos.roomName === pair[1].pos.roomName
+            || flag.memory.mode === "flee" || pair.some(c => c.fatigue)) return false;
+        const lead = pair.find(c => c.pos.isBorder());
+        if (!lead) return false;
+        const rear = pair.find(c => c !== lead);
+        const exit = lead.pos.borderNextPos();
+        if (rear.pos.isBorder() || !rear.pos.isNearTo(exit) || !exit.walkable(true)) return false;
+        if (flag._needFlee || flag._needAvoid) {
+            const risk = flag._forecast?.find(f => f.c === lead);
+            if (!risk?.tower || risk.raw !== risk.tower || flag._avoidObj?.length) return false;
+            const nextHits = lead.hits - risk.damage;
+            const heal = WarDamageCal.power(rear).heal + WarDamageCal.power(lead).heal;
+            if (nextHits <= 0 || WarDamageCal.afterTough(lead, risk.raw, nextHits) > heal) return false;
+        }
+        const step = lead.pos.nearPos(1).filter(p => !p.isBorder() && p.walkable(true))
+            .sort((a,b) => a.crossRoomGetRangeTo(flag.pos) - b.crossRoomGetRangeTo(flag.pos))[0];
+        if (!step) return false;
+        const moved = lead.move(lead.pos.getDirectionTo(step));
+        if (moved !== OK) return false;
+        rear.move(rear.pos.getDirectionTo(exit));
+        delete teamPathCache[flag.name];
+        flag.memory.lastCalPath = 0;
+        return true;
+    },
     team2together (flag){
         let creeps = flag._creeps;
         if(creeps.last().pos.isBorder()){// 在边界的时候
@@ -773,7 +835,7 @@ let action = {
         const members = flag._creeps;
         flag._canHeal = Math.min(...members.map(c =>
             WarDamageCal.rawHealCapacity(c, WarDamageCal.support(c, members))));
-        const current = action.incoming(flag, 0);
+        const current = flag._forecast = action.incoming(flag, 0);
         action.healTeam(flag, current);
         const mode = flag.memory.mode;
         flag._needFlee = mode === "flee";
@@ -801,8 +863,12 @@ let action = {
             for (const c of members) {
                 const p = WarDamageCal.power(c);
                 const structures = !room.my && (p.melee || p.ranged || p.work) ? action.structures(flag,c) : [];
+                // Finish an exposed tower/spawn instead of chasing a worker
+                // that the hostile battery can heal faster than we can shoot.
                 const first = flag.memory.forceStructs || structures.some(s =>
-                    flag._targets_select?.some(t => t.pos.isEqualTo(s.pos)));
+                    (s.structureType === STRUCTURE_TOWER || s.structureType === STRUCTURE_SPAWN ||
+                        flag._targets_select?.some(t => t.pos.isEqualTo(s.pos)))
+                    && WarDamageCal.distance(c,s) <= (p.ranged && !c._usingRangeAttack ? 3 : 1));
                 action.autoAttack(flag,c,first ? structures : enemies);
                 action.autoAttack(flag,c,first ? enemies : structures);
             }
@@ -950,7 +1016,12 @@ let action = {
                     }
                     out.push(...structs)
                 }
-                if(!forceStructs&&!flag.memory.forceStructs){//&&!out.length
+                const siege = out.some(s => s.structureType === "tower" || s.structureType === STRUCTURE_SPAWN);
+                const canFight = !forceStructs || flag._creeps.some(c => {
+                    const p = WarDamageCal.power(c);
+                    return p.melee || p.ranged;
+                });
+                if(!siege && canFight && !flag.memory.forceStructs){
                     out.push(...room.find(FIND_HOSTILE_POWER_CREEPS))
                     out.push(...room.find(FIND_HOSTILE_CREEPS))
                 }

@@ -99,7 +99,21 @@ function volleyScore(target, raw, allies) {
     return 100000 / Math.ceil(hits / net) + power(target).heal + net / 100;
 }
 
+// The engine multiplies operate/disrupt before rounding down each tower.
+// Game objects expose effect; older private servers also expose power.
+function towerMultiplier(tower) {
+    let multiplier = 1;
+    for (const effect of tower.effects || []) {
+        const id = effect.effect ?? effect.power;
+        if (effect.ticksRemaining <= 0 || id == null ||
+            (id !== global.PWR_OPERATE_TOWER && id !== global.PWR_DISRUPT_TOWER)) continue;
+        multiplier *= global.POWER_INFO?.[id]?.effect?.[effect.level - 1] ?? 1;
+    }
+    return multiplier;
+}
+
 let pro = {
+    towerMultiplier,
     afterTough, rawHealCapacity, power, distance, support, volleyScore,
     /**
      * 打死一只敌人所需的每 tick 伤害（见 BREAK_TICKS 的说明）。
@@ -120,10 +134,9 @@ let pro = {
      * 计算点到tower的伤害
      * @param {number} dist 点到tower的距离
      */
-    calTowerDamage(dist) {
-        if (dist <= 5) return 600;
-        else if (dist <= 20) return 600 - (dist - 5) * 30;
-        else return 150;
+    calTowerDamage(dist, multiplier = 1) {
+        const base = 600 - 30 * Math.max(0, Math.min(15, dist - 5));
+        return Math.floor(base * multiplier);
     },
 
     // 已删除三个死方法（2026-10 全量审查）：possibleTowerDamage /

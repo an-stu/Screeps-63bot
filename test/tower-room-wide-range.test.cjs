@@ -24,8 +24,6 @@ for (const [name, fn] of Object.entries({
     }
 }
 
-const realTowerDamage = d => d <= 5 ? 600 : d <= 20 ? 600 - (d - 5) * 30 : 150;
-
 function load() {
     const events = [];
     const ctx = {
@@ -42,7 +40,8 @@ function load() {
         isCpuFeatureEnabled: () => false,
         StationDefense: {checkSafeMode: () => {}},
         Utils: {decodePosArray: () => [], randomGet: a => a[0]},
-        WarDamageCal: {calTowerDamage: realTowerDamage},
+        PWR_OPERATE_TOWER: 3, PWR_DISRUPT_TOWER: 10,
+        POWER_INFO: {3:{effect:[1.1,1.2]},10:{effect:[0.9,0.8]}},
     };
     ctx.global = ctx;
     vm.runInNewContext(`
@@ -53,6 +52,7 @@ Array.prototype.minBy = function (fn) {
     return best;
 };
 `, ctx);
+    vm.runInNewContext("(()=>{" + fs.readFileSync(path.join(__dirname, "../modules/war_damageCal.js"), "utf8") + "})();", ctx);
     vm.runInNewContext(source, ctx, {filename: "station_tower.js"});
     ctx.events = events;
     return ctx;
@@ -66,6 +66,10 @@ Array.prototype.minBy = function (fn) {
     for (const [range, want] of [[5, 600], [10, 450], [20, 150], [25, 150], [33, 150]]) {
         assert.equal(tower.getDamageTo({range}), want, `距离 ${range} 的塔伤应为 ${want}`);
     }
+    tower.effects = [{effect:3,level:2,ticksRemaining:1},{power:10,level:1,ticksRemaining:10}];
+    assert.equal(tower.getDamageTo({range:6}),615, "combine active effects and floor each shot");
+    tower.effects[0].ticksRemaining = 0;
+    assert.equal(tower.getDamageTo({range:5}),540);
     assert.ok(!/if \(range > 20\) return 0/.test(source), "不得再把 >20 格当成 0 伤害");
 }
 

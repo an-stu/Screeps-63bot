@@ -19,7 +19,7 @@ let pro={
         let arr = new RoomArray().init();
         let work = posList.filter(e=>e.work);
         arr.forEach((x,y)=>{
-            arr.set(x,y,_.sum(work.map(e=> e.effect*WarDamageCal.calTowerDamage(Math.max(Math.abs(e.x-x),Math.abs(e.y-y))))))
+            arr.set(x,y,_.sum(work.map(e=> WarDamageCal.calTowerDamage(Math.max(Math.abs(e.x-x),Math.abs(e.y-y)), e.effect))))
         })
         // Logger.log("WarCache", Game.cpu.getUsed()-t)
         return arr;
@@ -39,11 +39,7 @@ let pro={
                 return emptyRoomArray;
             }
             let processed = towers.map(e=>{
-                let effect = 1;
-                if(e.effects){
-                    effect *= 1+0.1*((e.effects.find(e=>e.power==PWR_OPERATE_TOWER)&&e.effects.find(e=>e.power==PWR_OPERATE_TOWER).level)||0)
-                    effect *= 1-0.1*((e.effects.find(e=>e.power==PWR_DISRUPT_TOWER)&&e.effects.find(e=>e.power==PWR_DISRUPT_TOWER).level)||0)
-                }
+                const effect = WarDamageCal.towerMultiplier(e);
                 return {
                     id:e.id,x:e.pos.x,y:e.pos.y,
                     work:e.store.energy >= 10,
@@ -235,13 +231,15 @@ let pro={
             }
             let myName = myCreeps[0].owner.username;
             let structs = pro.getRoomStructures(roomName).filter(e=>e&&e.structureType!=STRUCTURE_ROAD)
-            let hasSpawn = false;
-            if(forceSpawn&&room&&room.controller&&room.controller.owner&&!room.my&&structs.find(e=>e.structureType==STRUCTURE_SPAWN))hasSpawn = true;// 如果不是我的房间启动阀清理spawn模式
+            // Clearing the last spawn must not make the remaining towers
+            // unreachable behind extensions or ramparts.
+            const siege = forceSpawn && room?.controller?.owner && !room.my
+                && structs.some(s => s.structureType === STRUCTURE_SPAWN || s.structureType === STRUCTURE_TOWER);
             structs.forEach(e=>{
                 if (e.structureType == 'container' || (e.structureType == 'rampart' && e.owner?.username== myName)) {
                 } else {// 不能穿过无法行走的建筑
-                    if(hasSpawn&&e.hits>100000)base.set(e.pos.x, e.pos.y, Math.min(254,Math.ceil(e.hits/2000000)+100));
-                    else if(hasSpawn&&e.hits)base.set(e.pos.x, e.pos.y, 10);
+                    if(siege&&e.hits>100000)base.set(e.pos.x, e.pos.y, Math.min(254,Math.ceil(e.hits/2000000)+100));
+                    else if(siege&&e.hits)base.set(e.pos.x, e.pos.y, 10);
                     else base.set(e.pos.x, e.pos.y, 255);
                 }
             })
