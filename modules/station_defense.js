@@ -6,6 +6,11 @@ Creep.prototype.repairWall = function () {
     if (this.store[RESOURCE_ENERGY] == 0) {
         return this.popTask()
     }
+    const core = global.StationWork?.recoverySite?.(this.room);
+    if (core && this.memory?.role === "worker" && !pro.safeZoneActive(this.room)) {
+        this.popTask().addTask(UtilsTask.task(core,"buildConst","registerStationBuild"));
+        return this.execLastTask();
+    }
     let task = this.lastTask && this.lastTask();
     let obj = this.lastTaskObj();
     if (task?.taskName === "repairWall" && pro.retargetPerimeterRepair)
@@ -548,6 +553,7 @@ let pro = {
      */
     safeZoneTick(creep) {
         if (!creep || !creep.room || creep.spawning) return false;
+        if (creep.memory?.role === "crossShardBuilder" && global.StrategyBuildCrossShard?.holdRelief?.(creep)) return true;
         let info = safeZoneForCreep(creep);
         if (!info || !info.cfg || !info.cfg.safeZone) return false;
         let room = info.room;
@@ -564,6 +570,32 @@ let pro = {
         if (!inside(creep.pos)) {
             creep.moveTo(anchor, {range: 1, reusePath: 0});
             return true;
+        }
+        if (role === "worker" || role === "crossShardBuilder") {
+            const core = global.StationWork?.recoverySite?.(room, inside);
+            if (core && creep.store?.[RESOURCE_ENERGY] > 0) {
+                // A loaded worker can build inside the fence even while the
+                // ordinary task stack is suspended. Do not drain it on a lab wall.
+                const rc = creep.build(core);
+                if (rc === ERR_NOT_IN_RANGE) creep.moveTo(core, {range:3, reusePath:0, maxRooms:1});
+                return true;
+            }
+            if (core) {
+                // No storage may remain after a breach. Reuse local salvage
+                // without crossing the fence, or wait inside for a safe route.
+                const stock = [room.storage, room.terminal, ...(room.container || [])]
+                    .find(s => s?.store?.[RESOURCE_ENERGY] > 0 && inside(s.pos));
+                const source = stock || (room._recoverySalvage ??= [
+                    ...room.find(FIND_DROPPED_RESOURCES), ...room.find(FIND_RUINS), ...room.find(FIND_TOMBSTONES)
+                ].find(s => inside(s.pos) && (s.store?.[RESOURCE_ENERGY] > 0
+                    || s.resourceType === RESOURCE_ENERGY && s.amount > 0)) || false);
+                if (source) {
+                    if (creep.pos.getRangeTo(source.pos) > 1) creep.moveTo(source,{range:1,maxRooms:1,reusePath:3});
+                    else if (source.store) creep.withdraw(source,RESOURCE_ENERGY);
+                    else creep.pickup(source);
+                }
+                return true;
+            }
         }
         if (role === "worker") {
             // 修墙工空仓时先回核心 storage 取能，避免站在 rampart 边空转。
@@ -1076,7 +1108,8 @@ let pro = {
         // HelperError.catchError(()=>StationDefense.checkSafeMode(room))
         // 援建中的低级跨 shard 房不自动开 safe mode：invader 不拆建筑，远程援建房
         // 被 NPC 打也不值得消耗 safe mode（用户政策：低 RCL 只援建、少反应）。
-        if (Memory.crossShardBuilds && Memory.crossShardBuilds[room.name]) return;
+        if (Memory.crossShardBuilds && Memory.crossShardBuilds[room.name]
+            && !(room.name === "W31N51" && Game.shard?.name === "shard2" && room.controller.level >= 6)) return;
         hostiles = hostiles || room.getHostileCreeps();
         let dangerous = false;
         for(let hostile of hostiles){

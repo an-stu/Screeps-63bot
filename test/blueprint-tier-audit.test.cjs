@@ -217,3 +217,20 @@ const structMap = {extension: enc(EXT), link: enc([[20, 20]])};
 }
 
 console.log("blueprint-tier-audit.test.cjs: ok");
+
+// War losses can leave dozens of extension sites and no place in the room quota.
+for (const [shard,used,expected] of [["shard2",69,["storage:38:37","terminal:39:38","tower:43:33"]],
+    ["shard2",99,["storage:38:37"]],["shard2",100,[]],["shard3",69,[]]]) {
+    const h=makeHarness(source,{structMap:{storage:enc([[38,37]]),terminal:enc([[39,38]]),
+        tower:enc([[43,33],[45,35]]),spawn:enc([[37,35],[41,35]])},
+        built:{spawn:[{x:37,y:35}]},
+        sites:[{structureType:"spawn",pos:{x:41,y:35}},...Array.from({length:48},(_,i)=>
+            ({structureType:"extension",pos:{x:i,y:11}}))]});
+    h.context.Game.shard={name:shard};
+    h.context.Game._blueprintTierSiteCount=used;
+    const result=h.pro.tryCurrentBlueprintTier(h.room);
+    assert.deepEqual(h.created,expected);
+    assert.equal(result.state,"queued");
+    assert.equal(h.context.Game._blueprintTierSiteCount,used+expected.length);
+    assert.equal(h.room._recoveryPlacement,undefined);
+}

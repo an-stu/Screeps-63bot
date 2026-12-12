@@ -394,3 +394,44 @@ function loadHighLevel({alert}) {
 }
 
 console.log("W31N51 in-zone operation checks passed");
+
+// A loaded civilian must build an interior recovery site before routine
+// repair, even with a stale repair task already on top of its stack.
+for (const role of ["worker","crossShardBuilder"]) {
+    const ctx=loadDefense();
+    vm.runInNewContext("(()=>{"+fs.readFileSync(path.join(root,"modules/station_work.js"),"utf8")+"})()",ctx);
+    const room=makeRoom(ctx,[armed],{spawns:[structure("spawn",37,35,300)],
+        ramparts:[structure("rampart",33,37,0,{hits:650000,hitsMax:300000000})]});
+    const ext=structure("extension",38,35,0,{my:true,progress:50,progressTotal:3000});
+    const storage=structure("storage",38,37,0,{my:true});
+    const terminal=structure("terminal",39,38,0,{my:true});
+    room.storage=null;
+    room.constructionSite=[structure("extension",47,42,0,{progress:2500,progressTotal:3000}),
+        structure("extension",36,35,0),storage,terminal,ext];
+    const creep=makeCreep(ctx,role,36,36,room,{taskName:"repairWall"},{energy:50});
+    const built=[];
+    creep.build=t=>{built.push(t);return 0};
+    assert.equal(ctx.StationDefense.safeZoneTick(creep),true);
+    assert.deepEqual(built,[ext],"ignore exposed extension and finish the in-progress interior site");
+    assert.equal(creep.repairCalls.length,0);
+    room.extension=[{},{}];
+    delete room._recoveryInside;
+    assert.equal(ctx.StationWork.recoverySite(room,p=>ctx.StationDefense.inSafeZone(room,p)),storage);
+    room.constructionSite=[terminal,ext];
+    delete room._recoveryInside;
+    assert.equal(ctx.StationWork.recoverySite(room,p=>ctx.StationDefense.inSafeZone(room,p)),terminal);
+}
+
+{
+    const ctx=loadDefense();
+    Object.assign(ctx,{FIND_DROPPED_RESOURCES:101,FIND_RUINS:102,FIND_TOMBSTONES:103});
+    ctx.StationWork={recoverySite:()=>({structureType:"spawn"})};
+    const room=makeRoom(ctx,[armed]);
+    room.storage=null;
+    const ruin=structure("ruin",37,36,250);
+    room.find=k=>k===102?[structure("ruin",10,10,5000),ruin]:[];
+    const creep=makeCreep(ctx,"worker",36,36,room,{taskName:"repairWall"});
+    assert.ok(ctx.StationDefense.safeZoneTick(creep));
+    assert.equal(creep.withdrawCalls[0][0],ruin,"empty workers salvage energy inside the alarm zone");
+    assert.equal(creep.repairCalls.length,0);
+}

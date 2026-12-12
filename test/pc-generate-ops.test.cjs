@@ -11,7 +11,7 @@ const strip = (t) => t.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/
 // 工厂全部 prod0、PC 空转 —— 而 PWR_GENERATE_OPS 是 0 级就自带、无消耗、只吃冷却
 // 的能力，整个代码库却从未调用。这里锁住三件事：
 //   ① prototype 上有 needGenerateOps（校验等级/冷却/上限）
-//   ② execRoom 在本房孵化判定之前就先白嫖
+//   ② 存活 OPF 先续命，随后在任何生产任务之前生成 ops
 //   ③ usePower 的目标就是 PWR_GENERATE_OPS
 {
     const pcCode = strip(fs.readFileSync(path.join(root, "modules", "prototype_powerCreep.js"), "utf8"));
@@ -22,9 +22,11 @@ const strip = (t) => t.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/
 
     const highCode = strip(fs.readFileSync(path.join(root, "modules", "strategy_factoryPowerCreep.js"), "utf8"));
     const genIdx = highCode.indexOf("if (pc.needGenerateOps()) pc.generateOps();");
-    const spawnIdx = highCode.indexOf("let mainRoom = pc.mainRoom();");
-    assert.ok(genIdx > 0, "execRoom 必须接入 generateOps");
-    assert.ok(genIdx < spawnIdx, "白嫖 ops 要发生在主房逻辑之前（越早越好，且不依赖房间）");
+    const renewIdx = highCode.indexOf("pc.needRenewInRoom()");
+    const serviceIdx = highCode.indexOf("pc.serviceReliefSpawn");
+    const factoryIdx = highCode.indexOf("let factoryNeedsPower");
+    assert.ok(renewIdx > 0 && genIdx > renewIdx, "低寿命 OPF 必须先续命");
+    assert.ok(genIdx < serviceIdx && genIdx < factoryIdx, "正常 OPF 在加速和工厂工作之前生成 ops");
 }
 
 // ── manager_creeps 的按档产量必须夹住数组下标（两次踩坑：-1 与 +1 都炸过）──────

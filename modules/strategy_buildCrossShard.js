@@ -129,6 +129,8 @@ let pro = {
         cfg.nextSlotSeq = Math.max(1, Number(cfg.nextSlotSeq) || 1);
         cfg.nextRequestSeq = Math.max(1, Number(cfg.nextRequestSeq) || 1);
         copyOptionsInto(cfg, options);
+        if (roomName === "W31N51" && Game.shard.name === "shard2"
+            && Memory.crossShardGarrisons?.W31N51?.singleSquad) cfg.requireKeeperPost = true;
         cfg.builders = normalizeBuilderCount(cfg.builders, 2);
         return cfg.originShard && cfg.spawnRoom ? cfg : false;
     },
@@ -215,7 +217,53 @@ let pro = {
         });
     },
 
+    // Target occupancy is not enough. The active post must have signed off
+    // a complete wave, and the report must still be fresh at the portal.
+    reliefReady() {
+        const cfg = Memory.crossShardGarrisons?.W31N51;
+        if (!cfg?.active || cfg.targetShard !== "shard2" || cfg.originShard !== "shard3") return false;
+        if (Game.shard.name === "shard2") {
+            const target = Game.rooms.W31N51;
+            return !!target?.controller?.my && global.CrossShardGarrison?.keeperStatus?.(target)?.ready === true
+                && armedHostiles(target)?.length === 0;
+        }
+        if (Game.shard.name !== "shard3") return false;
+        const report = cfg.remote, age = now() - report?.observedAt;
+        if (!(age >= 0 && age <= 150000) || report.aidReady !== true
+            || !Number.isInteger(report.aidWave) || !Array.isArray(report.members)) return false;
+        const posted = report.members.filter(m => m[4] === report.aidWave && m[3] === true && m[2] > 60);
+        const count = report.aidSize;
+        return (count === 2 || count === 4) && posted.length === count
+            && new Set(posted.map(m => m[1])).size === count
+            && Array.from({length:count}, (_,i) => i).every(i => posted.some(m => m[0] === i));
+    },
+
+    isRelief(creep) {
+        const m = creep?.memory;
+        return m?.role === "crossShardBuilder" && (m.crossShardBuildRoom || m.roomName) === "W31N51"
+            && (Game.shard.name === "shard2" || Game.shard.name === "shard3");
+    },
+
+    // Runs before alarm-driven movement and before the top task, including
+    // waypoints on existing builders. Inside the room, keep safe work enabled.
+    holdRelief(creep) {
+        if (!pro.isRelief(creep) || (Game.shard.name === "shard2" && creep.pos.roomName === "W31N51")) return false;
+        if (!pro.reliefReady()) {
+            if (creep.pos.isBorder?.()) {
+                const inside = creep.pos.nearPos?.(1).find(p => !p.isBorder() && p.walkable(true));
+                if (inside) creep.move(creep.pos.getDirectionTo(inside));
+            }
+            return true;
+        }
+        const top = creep.lastTask();
+        if (top?.taskName === "doNothing" && top.waitForKeeperPost === true && top.roomName === "W31N51")
+            creep.memory.tasks.pop();
+        return false;
+    },
+
     execRoom(cfg) {
+        if (cfg.roomName === "W31N51" && Game.shard.name === "shard2"
+            && Memory.crossShardGarrisons?.W31N51?.singleSquad) cfg.requireKeeperPost = true;
         let room = Game.rooms[cfg.roomName];
         if (!room || !room.my || !room.controller) {
             pro.recordOperation(cfg, "WAITING_FOR_OWNERSHIP", {visible:!!room});
@@ -465,6 +513,8 @@ let pro = {
         if (!data.targetShard || !data.expiresAt || now() >= data.expiresAt) {
             return pro.sendExpiredReceipt(data);
         }
+        if (data.targetShard === "shard2" && data.targetRoomName === "W31N51"
+            && Game.shard.name === "shard3" && !pro.reliefReady()) return false;
         let room = Game.rooms[data.spawnRoom];
         if (!room || room.name != data.spawnRoom || !room.my || !room.find(FIND_MY_SPAWNS).length) return false;
         // 用户政策（2026-11-18）：**出兵房 RCL 必须 >4**，否则只能产出小体型
@@ -731,6 +781,7 @@ Creep.prototype.buildCrossShardRoom = function () {
 
     // Observer visibility does not mean the creep is physically in the target.
     if (this.pos.roomName != roomName) {
+        if (pro.holdRelief(this)) return;
         this.goTo(new RoomPosition(25, 25, roomName));
         return;
     }
@@ -758,7 +809,8 @@ Creep.prototype.buildCrossShardRoom = function () {
     let spawnSite = sites.filter(site => site.structureType == STRUCTURE_SPAWN).sort(byRange)[0];
     // Prefer the spawn site; after a spawn exists, aid any owned site while
     // bootstrap/keeper-post policy keeps this creep in the building role.
-    let buildSite = spawnSite || (spawns.length ? sites.slice().sort(byRange)[0] : undefined);
+    let buildSite = global.StationWork?.recoverySite?.(room)
+        || spawnSite || (spawns.length ? sites.slice().sort(byRange)[0] : undefined);
     let nearDowngrade = room.controller && room.controller.ticksToDowngrade !== undefined
         && room.controller.ticksToDowngrade < DOWNGRADE_PROTECTION_TICKS;
 

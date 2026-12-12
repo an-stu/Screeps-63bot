@@ -230,7 +230,17 @@ let pro = {
         if (room.currentEnergyAvailable < spend) {
             room.spawnFailure = true; return undefined;
         }
-        let spawn = room.spawn.find(e => !e.spawning && !room.spawnedMap[e.id] && (room.level == 8 || e.isActive()));
+        const idle = e => !e.spawning && !room.spawnedMap[e.id] && (room.level == 8 || e.isActive());
+        let spawn = room.spawn.find(idle);
+        if (spawn && room.name === "W31N55" && Game.shard?.name === "shard3") {
+            let best = 0;
+            for (const s of room.spawn) {
+                if (!idle(s)) continue;
+                const buff = s.effects?.find(e => (e.effect ?? e.power) === PWR_OPERATE_SPAWN
+                    && e.ticksRemaining > 0);
+                if (buff?.level > best) { spawn = s; best = buff.level; }
+            }
+        }
         if (!spawn) {
             room.spawnFailure = true;
             return undefined;

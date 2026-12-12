@@ -10,6 +10,66 @@
  */
 
 // log(POWER_INFO)
+function ownedPowerSpawn(powerSpawn, roomName) {
+    if (!powerSpawn || powerSpawn.my === false) return false;
+    if (powerSpawn.structureType && typeof STRUCTURE_POWER_SPAWN !== "undefined"
+        && powerSpawn.structureType !== STRUCTURE_POWER_SPAWN) return false;
+    if (powerSpawn.room?.my === false || (powerSpawn.room?.name && powerSpawn.room.name !== roomName)) return false;
+    return typeof powerSpawn.isActive !== "function" || powerSpawn.isActive();
+}
+
+function opfContext(flag) {
+    const parts = typeof flag?.getNameSplit === "function" ? flag.getNameSplit() : null;
+    if (!Array.isArray(parts) || parts[0] !== "OPF" || !parts[1]
+        || (flag.name && ![`OPF${parts[1]}`, `OPF_${parts[1]}`].includes(flag.name))) return;
+    const pc = Game.powerCreeps?.[parts[1]];
+    if (!pc || pc.my === false || (pc.name && pc.name !== parts[1])
+        || (pc.memory?.role && pc.memory.role !== "OPF")) return;
+
+    const flagRoom = flag.room;
+    const roomName = flag.pos?.roomName || flagRoom?.name;
+    if (!roomName || flagRoom?.my !== true || (flagRoom.name && flagRoom.name !== roomName)
+        || (pc.memory?.roomName && pc.memory.roomName !== roomName)) return;
+
+    const localShard = Game.shard?.name
+        || (typeof LOCAL_SHARD_NAME !== "undefined" ? LOCAL_SHARD_NAME : undefined);
+    const pcShard = pc.shard
+        || (typeof LOCAL_SHARD_NAME !== "undefined" ? LOCAL_SHARD_NAME : localShard);
+    if (localShard && pcShard && localShard !== pcShard) return;
+
+    const room = pc.ticksToLive
+        ? (typeof pc.mainRoom === "function" ? pc.mainRoom() : undefined)
+        : ((typeof pc.mainRoom === "function" && pc.mainRoom()) || flagRoom);
+    if (!room || room.my === false || (room.name && room.name !== roomName)) return;
+    const powerSpawn = room.powerSpawn;
+    const flagPowerSpawn = flagRoom.powerSpawn;
+    if (!ownedPowerSpawn(powerSpawn, roomName) || !ownedPowerSpawn(flagPowerSpawn, roomName)
+        || (powerSpawn.id && flagPowerSpawn.id && powerSpawn.id !== flagPowerSpawn.id)) return;
+    return {pc, room, powerSpawn, roomName};
+}
+
+function queueRenewal(pc) {
+    pc.memory ||= {};
+    if (!Array.isArray(pc.memory.tasks)) pc.memory.tasks = [];
+    const tasks = pc.memory.tasks;
+    const renewals = tasks.filter(task => task?.taskName === "renewMainRoom").length;
+    if (renewals === 1 && tasks.at(-1)?.taskName === "renewMainRoom") return;
+    if (renewals) pc.memory.tasks = tasks.filter(task => task?.taskName !== "renewMainRoom");
+    pc.addRenewMainRoomTask();
+}
+
+function renewDuringMinCpu(pc, powerSpawn) {
+    // The ordinary PowerCreep task loop is paused under MIN_CPU. Keep its
+    // recoverable work on the stack, but do not queue a renew task it cannot run.
+    if (pc.memory?.tasks?.some(task => task?.taskName === "renewMainRoom"))
+        pc.memory.tasks = pc.memory.tasks.filter(task => task?.taskName !== "renewMainRoom");
+    if (pc.pos?.isNearTo?.(powerSpawn) && typeof pc.renew === "function") {
+        const result = pc.renew(powerSpawn);
+        if (result !== ERR_NOT_IN_RANGE) return;
+    }
+    pc.moveTo?.(powerSpawn, {reusePath:25});
+}
+
 let pro = {
     getPowerCreep(room, flag) {
         if (!flag) flag = ManagerFlags.getFlagsByPrefix("OPF").filter(e => e.pos.roomName == room.name).head()
@@ -40,18 +100,29 @@ let pro = {
         let room = flag.room;
         if (!room || !room.my) return hint("不是自己的房间")
         if (!room.powerSpawn) return hint("没有 PowerSpawn")
-        let pc = Game.powerCreeps[flag.getNameSplit()[1]]//pro.getPowerCreep(room,flag);
-        if (!pc) return hint("没有创建 PowerCreep")
+        const context = opfContext(flag);
+        if (!context) return hint("OPF 旗子与本房 PowerCreep/PowerSpawn 不匹配")
+        const {pc, room: mainRoom, powerSpawn, roomName} = context;
+        const evacuating = !!global.StationDefense?.nukeEvacActive?.(mainRoom);
         // spawnCooldownTime is the timestamp when spawning becomes available.
-        if (!pc.ticksToLive && (!pc.spawnCooldownTime || pc.spawnCooldownTime <= Date.now())) {
-            pc.spawnPowerCreep(room.powerSpawn, "OPF", flag.pos.roomName)
+        if (!pc.ticksToLive) {
+            if (!evacuating && (!pc.spawnCooldownTime || pc.spawnCooldownTime <= Date.now()))
+                pc.spawnPowerCreep(powerSpawn, "OPF", roomName)
+            return;
         }
-        if (!pc.ticksToLive) return;
+        // Renewal has priority over the idle parking, ops collection and all
+        // ordinary power work. In normal mode this pushes one resumable task to
+        // the top; MIN_CPU executes the intent here because execLastTask is paused.
+        if (!evacuating && typeof pc.needRenewInRoom === "function" && pc.needRenewInRoom()) {
+            if (typeof MIN_CPU !== "undefined" && MIN_CPU) renewDuringMinCpu(pc, powerSpawn);
+            else queueRenewal(pc);
+            return;
+        }
         // **先把免费的 ops 生成用了**（瞬时、不占任务栈）：ops 归零的 PC 多半
         // 就是因为所在房 ops < 200、needGetOps 永远轮不到，而 GENERATE_OPS 本可白产。
         if (pc.needGenerateOps()) pc.generateOps();
-        let mainRoom = pc.mainRoom();
-        if (!mainRoom) return;
+        if (mainRoom.name === "W31N55" && Game.shard?.name === "shard3"
+            && pc.serviceReliefSpawn?.(mainRoom)) return;
         // needPower 纯读；会改任务栈的停车抢占分支要么提前 return 要么不进 isFree 链，两处可安全复用同一结果。
         let factoryNeedsPower = !!(global.StationFactory && mainRoom.factory
             && pc.powers[PWR_OPERATE_FACTORY] && StationFactory.needPower(mainRoom));
@@ -70,8 +141,7 @@ let pro = {
         }
         if (pc.isFree()) {
             let obj = undefined
-            if (pc.needRenewInRoom()) pc.addRenewMainRoomTask();
-            else if (pc.needGetOps()) pc.getRoomOps();
+            if (pc.needGetOps()) pc.getRoomOps();
             else if (obj = pc.needOpExt()) pc.addTask(UtilsTask.task(obj, "OpExt"))
             else if (mainRoom.storage && (obj = pc.needOpStorage(mainRoom.storage))) pc.addTask(UtilsTask.task(obj, "OpStorage"))
             else if (obj = pc.needOpSource()) pc.addTask(UtilsTask.task(obj, "OpSource"))

@@ -412,4 +412,77 @@ function makeCreep(Creep, shard, x, y, roomName, tasks, portal) {
     assert.equal(sandbox.missionFunc.removeFlag({name: "missing"}), true, "旗子已不存在也必须算完成");
 }
 
+function makeReliefHop(destinationShard="shard2", destinationRoom="W30N50", ready=false) {
+    const portal={x:30,y:8,roomName:"W30N50",destinationShard,destinationRoom};
+    const world=makeWorld({shard:"shard3",portal});
+    const move={taskName:"moveCrossShardByPath",peaceful:true,
+        path:[{shard:"shard3",roomName:"W30N50",x:30,y:8}]};
+    const creep=makeCreep(world.Creep,"shard3",29,8,"W30N50",[move],portal);
+    creep.memory.role="crossShardBuilder";
+    creep.memory.crossShardBuildRoom="W31N51";
+    let allowed=ready, checks=0;
+    world.sandbox.StrategyBuildCrossShard={
+        isRelief:c=>c.memory.role==="crossShardBuilder"&&c.memory.crossShardBuildRoom==="W31N51",
+        reliefReady(){checks++;return allowed;},
+    };
+    return {world,portal,move,creep,setReady:value=>{allowed=value;},get checks(){return checks;}};
+}
+
+// 12) W31N51 relief builders cannot use a closed keeper post or a similarly
+//     named/wrong portal; an authorized first hop can retry without resubmitting.
+{
+    const closed=makeReliefHop("shard2","W30N50",false);
+    closed.creep.moveCrossShardByPath();
+    assert.equal(closed.move.expectedDestShard,"shard2");
+    assert.equal(closed.move.expectedDestRoom,"W30N50");
+    assert.equal(closed.move.index,0,"closed relief gate leaves the source waypoint unchanged");
+    assert.equal(closed.move.pendingTransition,undefined);
+    assert.equal(closed.creep.submitted,undefined);
+    assert.equal(closed.creep.goto,undefined,"closed relief gate does not move onto the portal");
+    assert.equal(closed.checks,1,"source portal authorization consults reliefReady");
+
+    for(const [shard,room] of [["shard1","W30N50"],["shard2","W31N51"]]) {
+        const wrong=makeReliefHop(shard,room,true);
+        wrong.creep.moveCrossShardByPath();
+        assert.equal(wrong.creep.submitted,undefined,"wrong shard/room destination blocks the hop");
+        assert.equal(wrong.move.pendingTransition,undefined);
+        assert.equal(wrong.creep.goto,undefined);
+        assert.equal(wrong.checks,0,"wrong destinations fail before relief approval is consulted");
+    }
+
+    const retry=makeReliefHop("shard2","W30N50",true);
+    retry.creep.moveCrossShardByPath();
+    assert.equal(retry.move.pendingTransition.toShard,"shard2");
+    assert.deepEqual(retry.creep.submitted,["shard2"]);
+    const firstMoves=retry.creep.goto.length;
+    retry.setReady(false);
+    retry.creep.moveCrossShardByPath();
+    assert.equal(retry.move.pendingTransition.toShard,"shard2","lapsed relief permission retains the pending hop");
+    assert.equal(retry.creep.submitted.length,1,"a denied retry never resubmits creep memory");
+    assert.equal(retry.creep.goto.length,firstMoves,"a denied retry pauses before the portal");
+    retry.setReady(true);
+    retry.creep.moveCrossShardByPath();
+    assert.equal(retry.creep.submitted.length,1,"permission recovery retries movement without duplicate memory");
+    assert.equal(retry.creep.goto.length,firstMoves+1);
+    retry.world.sandbox.Game.shard.name="shard2";
+    retry.creep.moveCrossShardByPath();
+    assert.equal(retry.creep.popped,1,"observed arrival on the authorized target shard completes the hop");
+    assert.equal(retry.creep.exec,1);
+}
+
+// A portal retargeted while a relief hop is pending must roll back to the
+// source point and keep the memory submission count at one.
+{
+    const h=makeReliefHop("shard2","W30N50",true);
+    h.creep.moveCrossShardByPath();
+    assert.equal(h.creep.submitted.length,1);
+    const firstMoves=h.creep.goto.length;
+    h.portal.destinationRoom="W31N51";
+    h.creep.moveCrossShardByPath();
+    assert.equal(h.move.pendingTransition,undefined,"a retargeted portal discards the stale transition");
+    assert.equal(h.move.index,0,"a retargeted portal retries its source waypoint");
+    assert.equal(h.creep.submitted.length,1,"a retargeted portal is not resubmitted");
+    assert.equal(h.creep.goto.length,firstMoves,"a wrong-room portal receives no movement intent");
+}
+
 console.log("cross-shard path checks passed");

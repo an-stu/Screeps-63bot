@@ -308,7 +308,7 @@ let pro={
         if(room._constructIntents&&room._constructIntents[intentKey])return false;
         if ((room._construct_builed || 0) >= (room._blueprintTierSiteCeiling ?? Infinity)) return false;
         if (struct === STRUCTURE_ROAD && pro.roadWorkTiles(room).has(pos.y * 50 + pos.x)) return false;
-        if(room.constructionSite.length+(room._construct_builed||0)<10){
+        if(room.constructionSite.length+(room._construct_builed||0)<10 || room._recoveryPlacement){
             let head = pos.lookFor(LOOK_STRUCTURES).filter(e=>e.structureType == struct).head()
             let site = pos.lookFor(LOOK_CONSTRUCTION_SITES).filter(e=>e.structureType == struct).head()
             if(!head&&!site){
@@ -529,14 +529,27 @@ let pro={
         const sites = room.constructionSite;
         const start = room._construct_builed || 0;
         const used = Game._blueprintTierSiteCount ?? (Game._blueprintTierSiteCount = Object.keys(Game.constructionSites || {}).length);
-        const budget = Math.min(100-used,10-sites.length-start);
+        const recovery = room.name === "W31N51" && Game.shard?.name === "shard2" && room.level >= 6;
+        const backlog = recovery && sites.length + start >= 10;
+        // A full queue of extensions must never exclude the first storage
+        // or terminal. Only missing core sites can exceed this room's quota.
+        const budget = Math.min((global.MAX_CONSTRUCTION_SITES || 100)-used,
+            backlog ? 3 : 10-sites.length-start);
         if (budget <= 0) return {state:"queued", placed:0};
-        const priority = ["spawn","extension","tower","storage","container","link","terminal","extractor",
-            "lab","factory","observer","powerSpawn","nuker","road"];
+        const priority = backlog ? ["spawn","storage","terminal","extension","tower"]
+            : recovery ? ["spawn","storage","terminal","extension","tower","container","link",
+                "extractor","lab","factory","observer","powerSpawn","nuker","road"]
+            : ["spawn","extension","tower","storage","container","link","terminal","extractor",
+                "lab","factory","observer","powerSpawn","nuker","road"];
         let pending = false, queued = false;
+        if (backlog) room._recoveryPlacement = true;
         room._blueprintTierSiteCeiling = start+budget;
         try {
             for (const type of priority) {
+                if (recovery && type !== "spawn" && !room.find(FIND_MY_SPAWNS).length) {
+                    queued = true;
+                    break;
+                }
                 // Keep low-RCL bootstrap focus on the first spawn until it has been built.
                 if (type === "extension" && !room.find(FIND_MY_SPAWNS).length) {
                     queued = !!map.spawn;
@@ -565,7 +578,9 @@ let pro={
                 if (missing <= 0) continue;
                 const before = room._construct_builed || 0;
                 if (before-start >= budget) { queued = true; break; }
-                pro.tryCreateStructs(room,map,type);
+                const cap = backlog && type === "extension" ? 2 : backlog && type === "tower" ? 1 : limit;
+                if (backlog && existing.length >= cap) continue;
+                pro.tryCreateStructs(room,map,type,cap);
                 const added = (room._construct_builed || 0)-before;
                 if (added < missing) {
                     if (added || (room._construct_builed || 0)-start >= budget) queued = true;
@@ -574,10 +589,11 @@ let pro={
             }
         } finally {
             delete room._blueprintTierSiteCeiling;
+            if (backlog) delete room._recoveryPlacement;
             Game._blueprintTierSiteCount += (room._construct_builed || 0)-start;
         }
         const placed = (room._construct_builed || 0)-start;
-        return {placed,state:queued ? "queued" : pending ? "blocked" : "complete"};
+        return {placed,state:queued || backlog ? "queued" : pending ? "blocked" : "complete"};
     },
     tryAutoBuildHighLevel (room){
         // min-CPU 模式下 worker（ROLE_PRIORITY -5）不执行，规划出的工地没人

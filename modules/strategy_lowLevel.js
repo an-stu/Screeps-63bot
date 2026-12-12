@@ -9,7 +9,20 @@ function isTaskDispatchThrottled() {
     return typeof taskDispatchThrottle == "undefined" ? true : !!taskDispatchThrottle;
 }
 
+function w31Rebuild(name) {
+    return name === "W31N51" && global.Game?.shard?.name === "shard2";
+}
+
 Creep.prototype.lowLevelDefense = function () {
+    if (w31Rebuild(this.memory.roomName)) {
+        const adjacent = this.pos.findInRange(FIND_HOSTILE_CREEPS, 1)[0];
+        if (adjacent) this.attack(adjacent);
+        this.memory.dontPullMe = false;
+        const anchor = Game.rooms.W31N51?.spawn?.[0] || Game.rooms.W31N51?.controller;
+        if (anchor && !adjacent && !this.pos.inRangeTo(anchor, 2))
+            this.moveTo(anchor, {range:2, maxRooms:this.room.name === "W31N51" ? 1 : 2});
+        return;
+    }
     let em = this.pos.findClosestByPath(FIND_HOSTILE_CREEPS);
     if (em) {
         this.attack(em)
@@ -26,6 +39,9 @@ let pro = {
         if (!head) pos.createConstructionSite(struct)
     },
     trySpawnLowLevelDefense(room) {
+        // Losing storage at RCL7 selected the beginner defense. A 300-energy
+        // hive could only send 3 MOVE + 1 ATTACK against a fully boosted pair.
+        if (w31Rebuild(room.name)) return;
         let totalEnergy = room.getEnergyCapacityAvailable(room);
         let attackNeed = BODYPART_COST[ATTACK] + 3 * BODYPART_COST[MOVE]
         let cnt = Math.floor(totalEnergy / attackNeed)
@@ -199,13 +215,22 @@ let pro = {
             // RCL<3 跨 shard 援建房：建设由跨 shard 建筑爬负责，本地 spawn 只产防守爬
             // （上面入侵分支已处理），不本地产 worker / 采集 / 升级（用户政策：一直援建、不自产）。
             if (Memory.crossShardBuilds && Memory.crossShardBuilds[room.name]) {
-                // 援建房本地产爬停掉（用户政策），但**已在场的本地 worker 不能挂机**：
-                // 空手去直采；满载按 hive > 工地 > 升级 的顺序分配（2026-11-18）。
+                // 高 RCL 战损房本地恢复三名工人。普通低级援建房仍只调度已有工人。
                 let localWorkers = room.creeps("worker");
+                const rebuilding = w31Rebuild(room.name) && room.controller?.level >= 6;
+                if (rebuilding && room.spawn.some(s => !s.spawning) && room.creeps("worker",false).length < 3
+                    && !room.find(FIND_HOSTILE_CREEPS).some(c => c.getActiveBodyparts(ATTACK) || c.getActiveBodyparts(RANGED_ATTACK))) {
+                    const body = StationWork.getLowLevelWorkerBodyConfig(room);
+                    if (body.length && Utils.getBodyEnergyNeed(body) <= (room.currentEnergyAvailable ?? room.getEnergyAvailable()))
+                        StationHive.trySpawn(room,room.name,body,"worker",[]);
+                }
                 pro.assignDirectHarvest(room, pro.directHarvestSources(room), localWorkers);
                 localWorkers.filter(e => e.isFree()).forEach(creep => {
                     if (creep.storeEmpty()) return;
-                    if (StationHive.HiveNeedToFill(room)) creep.addTask(StationHive.generatorFillHiveTask(room, creep));
+                    if (rebuilding && StationWork.recoverySite(room) && !room.isDownGrade()
+                        && (localWorkers.length >= 3 || !StationHive.HiveNeedToFill(room)))
+                        creep.addTask(StationWork.generatorBuildTask(creep));
+                    else if (StationHive.HiveNeedToFill(room)) creep.addTask(StationHive.generatorFillHiveTask(room, creep));
                     else if (StationWork.constructionNeedBuild(room) && !room.isDownGrade()) creep.addTask(StationWork.generatorBuildTask(creep));
                     else creep.addTask(StationUpgrade.generatorUpgradeTask(room));
                 });

@@ -1396,8 +1396,10 @@ let pro = {
     shouldRunMarketRoom() {
         if (!isSaveCpu || Game.shard?.name !== "shard3") return true;
         const {time, cpu:{bucket}} = Game;
-        return !((bucket < 5000 && time % 29 !== 0)
-            || (bucket < 8000 && time % 10 !== 0)
+        // Below 5000, the old market room gate required the 870-tick intersection.
+        // Run one of each three such rounds; modulo-4 room batches still all rotate through.
+        if (bucket < 5000) return time % 870 === 0 && Math.floor(time / 870) % 3 === 1;
+        return !((bucket < 8000 && time % 10 !== 0)
             || (bucket < 9000 && time % 5 !== 0)
             || (bucket < 9500 && time % 3 !== 0));
     },

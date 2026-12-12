@@ -15,7 +15,7 @@ const strip = s => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm
 
 {
     const code = strip(src);
-    assert.ok(/wallRepairNeeded && e\.memory[\s\S]{0,160}taskName === "upgrade"/.test(code),
+    assert.ok(/\(wallRepairNeeded \|\| recovery\) && e\.memory[\s\S]{0,160}taskName === "upgrade"/.test(code),
         "修墙缺人时必须把 upgrade-only worker 纳入经济 pass");
     assert.ok(/taskName === "upgrade"\) \{[\s\S]{0,420}creep\.memory\.tasks = \[\];[\s\S]{0,160}generatorRepairTask/.test(code),
         "upgrade-only worker 需要修墙时清栈并改派修墙（Invader 威胁时塔优先）");

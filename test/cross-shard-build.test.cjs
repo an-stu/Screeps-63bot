@@ -1010,4 +1010,148 @@ function runExec(sb, time) {
     assert.equal(world.missions.length, 1, "fresh ready status releases the recovered aid config");
 }
 
+// 23. W31N51 relief is gated at both endpoints: shard2 checks its live keeper
+//     post and armed hostiles; shard3 trusts only a fresh complete-wave report.
+{
+    const target=makeWorld();
+    target.Game.shard.name="shard2";
+    const cfg={active:true,roomName:"W31N51",originShard:"shard3",targetShard:"shard2"};
+    target.Memory.crossShardGarrisons={W31N51:cfg};
+    const room=makeRoom(target,"W31N51",{my:true,hostiles:[]});
+    room.controller.my=true;
+    let keeper={ready:true};
+    target.CrossShardGarrison={keeperStatus:selected=>{
+        assert.equal(selected,room);
+        return keeper;
+    }};
+    assert.equal(target.StrategyBuildCrossShard.reliefReady(),true,
+        "target endpoint opens relief only with an owned room and ready keeper post");
+    keeper={ready:false};
+    assert.equal(target.StrategyBuildCrossShard.reliefReady(),false,"a missing/partial post fails closed");
+    keeper={ready:true};
+    room.hostiles=[{body:[{type:RANGED_ATTACK,hits:100}]}];
+    assert.equal(target.StrategyBuildCrossShard.reliefReady(),false,"an armed hostile blocks target-side relief");
+    room.hostiles=[{body:[{type:"work",hits:100}]}];
+    assert.equal(target.StrategyBuildCrossShard.reliefReady(),true,"a WORK-only unit is not an armed threat");
+    room.controller.my=false;
+    assert.equal(target.StrategyBuildCrossShard.reliefReady(),false,"an unowned room cannot authorize relief");
+    room.controller.my=true;
+    delete target.Game.rooms.W31N51;
+    assert.equal(target.StrategyBuildCrossShard.reliefReady(),false,"missing target vision fails closed");
+    target.Game.shard.name="shard1";
+    assert.equal(target.StrategyBuildCrossShard.reliefReady(),false,"unconfigured shard cannot authorize relief");
+}
+
+function reliefReport(sb,count=4) {
+    const wave=84820000;
+    return {
+        observedAt:world.now, aidReady:true, aidWave:wave, aidSize:count,
+        members:Array.from({length:count},(_,slot)=>[slot,"relief-"+slot,500,true,wave]),
+    };
+}
+
+// The source accepts both supported complete sizes, and rejects expired,
+// future-dated, mixed-wave, unposted, short-TTL, duplicate, or partial reports.
+{
+    const sb=makeWorld();
+    sb.Game.shard.name="shard3";
+    const cfg={active:true,roomName:"W31N51",originShard:"shard3",targetShard:"shard2",
+        remote:reliefReport(sb,4)};
+    sb.Memory.crossShardGarrisons={W31N51:cfg};
+    assert.equal(sb.StrategyBuildCrossShard.reliefReady(),true,"fresh four-person aid report opens source relief");
+    cfg.remote=reliefReport(sb,2);
+    assert.equal(sb.StrategyBuildCrossShard.reliefReady(),true,"a full two-person A1H1 post is valid");
+    cfg.remote.aidSize=3;
+    assert.equal(sb.StrategyBuildCrossShard.reliefReady(),false,"unsupported post size is rejected");
+
+    cfg.remote=reliefReport(sb,4);
+    cfg.remote.observedAt=world.now-150001;
+    assert.equal(sb.StrategyBuildCrossShard.reliefReady(),false,"expired remote status is rejected");
+    cfg.remote=reliefReport(sb,4);
+    cfg.remote.observedAt=world.now+1;
+    assert.equal(sb.StrategyBuildCrossShard.reliefReady(),false,"future-dated status is rejected");
+    cfg.remote=reliefReport(sb,4);
+    cfg.remote.aidReady=false;
+    assert.equal(sb.StrategyBuildCrossShard.reliefReady(),false,"a report without aidReady is rejected");
+    cfg.remote=reliefReport(sb,4);
+    cfg.remote.members[2][4]++;
+    assert.equal(sb.StrategyBuildCrossShard.reliefReady(),false,"a mixed deployment wave is rejected");
+    cfg.remote=reliefReport(sb,4);
+    cfg.remote.members[2][3]=false;
+    assert.equal(sb.StrategyBuildCrossShard.reliefReady(),false,"a member without an active post is rejected");
+    cfg.remote=reliefReport(sb,4);
+    cfg.remote.members[2][2]=60;
+    assert.equal(sb.StrategyBuildCrossShard.reliefReady(),false,"a member with at most 60 TTL is rejected");
+    cfg.remote=reliefReport(sb,4);
+    cfg.remote.members[2][0]=1;
+    assert.equal(sb.StrategyBuildCrossShard.reliefReady(),false,"a missing slot is rejected");
+    cfg.remote=reliefReport(sb,4);
+    cfg.remote.members[2][1]=cfg.remote.members[1][1];
+    assert.equal(sb.StrategyBuildCrossShard.reliefReady(),false,"duplicate creep names cannot fill two slots");
+}
+
+// A source mission remains retryable while the post is unready, then may
+// spawn when the same target-side report is complete and current.
+{
+    const sb=makeWorld();
+    sb.Game.shard.name="shard3";
+    const cfg={active:true,roomName:"W31N51",originShard:"shard3",targetShard:"shard2",
+        remote:{observedAt:world.now,open:true,aidReady:false,aidWave:8,aidSize:4,members:[]}};
+    sb.Memory.crossShardGarrisons={W31N51:cfg};
+    world.spawnResult="relief-builder";
+    const data={requestId:"relief-r1",slotId:"relief-slot0",targetShard:"shard2",targetRoomName:"W31N51",
+        originShard:"shard3",expiresAt:world.now+60000,spawnRoom:"W31N55",body:["work"],tasks:[{}],role:"crossShardBuilder"};
+    assert.equal(sb.StrategyBuildCrossShard.spawnCrossShardBuilder(data),false,
+        "source mission returns false and can retry until relief is ready");
+    assert.equal(world.spawnCalls,0);
+
+    cfg.remote={...reliefReport(sb,4),open:true};
+    makeRoom(sb,"W31N55",{level:5,spawns:[{id:"relief-spawn"}],energyAvailable:3000,energyCapacityAvailable:3000});
+    assert.equal(sb.StrategyBuildCrossShard.spawnCrossShardBuilder(data),true,
+        "fresh ready relief permits the source spawn");
+    assert.equal(world.spawnCalls,1);
+}
+
+// Existing builders wait outside W31N51 while the keeper post is unready;
+// the wait marker is removed automatically when relief becomes ready.
+{
+    const sb=makeWorld();
+    sb.Game.shard.name="shard3";
+    const cfg={active:true,roomName:"W31N51",originShard:"shard3",targetShard:"shard2",
+        remote:{observedAt:world.now,open:false,aidReady:false,aidWave:9,aidSize:4,members:[]}};
+    sb.Memory.crossShardGarrisons={W31N51:cfg};
+    const builder=makeBuilder(sb,"W31N51",{name:"held-relief",memory:{role:"crossShardBuilder",
+        crossShardBuildRoom:"W31N51",tasks:[{taskName:"doNothing",roomName:"W31N51",waitForKeeperPost:true}]}});
+    const edge={isBorder:() => true,walkable:() => true};
+    const blocked={isBorder:() => false,walkable:() => false};
+    const inside={isBorder:() => false,walkable:allowBorder => {
+        assert.equal(allowBorder,true);
+        return true;
+    }};
+    let selected, moves=[];
+    builder.pos={x:49,y:20,roomName:"W30N50",isBorder:() => true,
+        nearPos:range => {assert.equal(range,1);return [edge,blocked,inside];},
+        getDirectionTo:target => {selected=target;return 6;}};
+    builder.move=direction => {moves.push(direction);};
+    let borderMoves=0;
+    builder.moveOuterBorder=() => { borderMoves++; };
+    assert.equal(sb.StrategyBuildCrossShard.holdRelief(builder),true,"unready relief remains paused");
+    assert.equal(builder.memory.tasks.length,1,"the wait marker remains while relief is closed");
+    assert.equal(selected,inside,"a paused builder on the border chooses a walkable interior tile");
+    assert.deepEqual(moves,[6],"the pause issues one explicit inward move");
+    assert.equal(borderMoves,0,"the pause does not call the generic border mover");
+
+    cfg.remote={...reliefReport(sb,4),open:true};
+    assert.equal(sb.StrategyBuildCrossShard.holdRelief(builder),false,"ready relief releases the builder");
+    assert.equal(builder.memory.tasks.length,0,"the waitForKeeperPost marker is automatically cleared");
+
+    sb.Game.shard.name="shard2";
+    builder.pos.roomName="W31N51";
+    cfg.remote.aidReady=false;
+    builder.memory.tasks=[{taskName:"doNothing",roomName:"W31N51",waitForKeeperPost:true}];
+    assert.equal(sb.StrategyBuildCrossShard.holdRelief(builder),false,
+        "a builder already inside the target room is not held by the transit gate");
+    assert.equal(builder.memory.tasks.length,1,"inside-room work keeps its task stack");
+}
+
 console.log("cross-shard build checks passed");

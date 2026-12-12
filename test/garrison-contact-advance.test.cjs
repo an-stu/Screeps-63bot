@@ -387,10 +387,15 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
 {
     const h = makeKeeperHarness({hostiles: [{name: "zergling", pos: position(46, 20)}]});
     h.ctx.Memory.rooms.W31N51 = {};
+    h.wave.full = false;
     const calls = h.run({roomName: "W31N51", wave: 1, slot: 0}, {doorGuard: true});
+    const full = makeKeeperHarness({hostiles: [], pivotAtPost:false});
+    const assembled = full.run({roomName:"W31N51",wave:1,slot:0},{doorGuard:true});
+    assert.ok(assembled.some(c=>c[0]==="navigate"),"a full Keeper can form up and release gated builder requests");
+    assert.ok(!assembled.some(c=>c[0]==="findPathTo"));
     const path = calls.find(c => c[0] === "findPathTo");
     assert.ok(path, "the door guard paths to its seat");
-    assert.equal(path[1], 49, "the seat is on the room edge nearest the hostile");
+    assert.equal(path[1], 48, "the seat covers the room edge without automatically changing rooms");
     assert.equal(path[3], 1, "the seat path stays inside the room");
     assert.ok(calls.some(c => c[0] === "move"), "the guard steps along that path");
     assert.ok(!calls.some(c => c[0] === "navigate"),
@@ -399,6 +404,7 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
         "the door guard never uses moveTo, which routed through the next room");
 
     const other = makeKeeperHarness({hostiles: [{name: "zergling", pos: position(46, 20)}]});
+    other.wave.full = false;
     other.ctx.Memory.rooms.W31N51 = {};
     const otherCalls = other.run({roomName: "W31N51", wave: 1, slot: 2}, {doorGuard: true});
     assert.ok(!otherCalls.some(c => c[0] === "moveTo"),
@@ -406,6 +412,7 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
 
     // Slot 0 is gone: the lowest surviving slot takes over the door.
     const survivor = makeKeeperHarness({hostiles: [{name: "zergling", pos: position(46, 20)}]});
+    survivor.wave.full = false;
     survivor.ctx.Memory.rooms.W31N51 = {};
     survivor.wave.crew = survivor.wave.crew.slice(2);
     survivor.wave.slots = survivor.wave.slots.slice(2);
@@ -417,15 +424,17 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
     // Already adjacent: one explicit step, never a cached moveTo that could
     // carry the guard past the room edge.
     const near = makeKeeperHarness({hostiles: []});
+    near.wave.full = false;
     near.ctx.Memory.rooms.W31N51 = {garrisonDoorSeat: {x: 49, y: 18, tick: 1}};
-    near.creep.pos.x = 48; near.creep.pos.y = 18;
+    near.creep.pos.x = 47; near.creep.pos.y = 18;
     const nearCalls = near.run({roomName: "W31N51", wave: 1, slot: 0}, {doorGuard: true});
     assert.ok(nearCalls.some(c => c[0] === "move"), "an adjacent guard steps explicitly");
     assert.ok(!nearCalls.some(c => c[0] === "moveTo"), "no cached path near the room edge");
 
     const seated = makeKeeperHarness({hostiles: []});
+    seated.wave.full = false;
     seated.ctx.Memory.rooms.W31N51 = {garrisonDoorSeat: {x: 49, y: 18, tick: 1}};
-    seated.creep.pos.x = 49; seated.creep.pos.y = 18;
+    seated.creep.pos.x = 48; seated.creep.pos.y = 18;
     const seatedCalls = seated.run({roomName: "W31N51", wave: 1, slot: 0}, {doorGuard: true});
     assert.ok(!seatedCalls.some(c => c[0] === "move" || c[0] === "moveTo"),
         "a guard already on its seat does not move at all");
@@ -612,7 +621,7 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
         getActiveBodyparts: () => 0 }];
     const first = ctx.seat(room, creep, ctx.hostiles, new Set(), terrain);
     assert.ok(first, "a hostile in the room picks a seat");
-    assert.equal(first.x, 49, "the seat is the edge tile nearest the hostile");
+    assert.equal(first.x, 48, "the seat covers the hostile entrance from inside");
     const second = ctx.seat(room, creep, [{ name: "other", armed: true, pos: { x: 10, y: 40, roomName: "W31N51" },
         getActiveBodyparts: () => 0 }], new Set(), terrain);
     assert.ok(second && second.x === first.x && second.y === first.y,
@@ -633,9 +642,9 @@ function makeKeeperHarness({targets = [], hostiles = [], pivotAtPost = true, piv
 
     ctx.Memory.rooms.W31N51 = {};
     const fallback = ctx.seat(room, creep, [], new Set(), terrain, { x: 49, y: 18 });
-    assert.ok(fallback && fallback.x === 49 && fallback.y === 18,
+    assert.ok(fallback && fallback.x === 48 && fallback.y === 18,
         "with no hostiles and no memory the configured entry gate is the seat");
-    assert.equal(ctx.Memory.rooms.W31N51.garrisonDoorSeat.x, 49, "the fallback seat is remembered");
+    assert.equal(ctx.Memory.rooms.W31N51.garrisonDoorSeat.x, 48, "the fallback seat is remembered");
 }
 
 console.log("garrison-contact-advance.test.cjs: ok");

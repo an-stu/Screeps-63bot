@@ -266,3 +266,14 @@ function refresh(ctx, room) {
 }
 
 console.log("w31 keeper post checks passed");
+
+// The room proxy tries to resolve unknown 24-character fields as object
+// ids. A null result cannot count as a cached no-breach decision.
+{
+    const {ctx,room,keeper}=load();
+    room._garrisonKeeperIntercept=null;
+    addQuartet(ctx,room,2000,{x:46,y:18});
+    room.getHostileCreeps=()=>[{pos:{x:35,y:37},getActiveBodyparts:t=>t===TYPES.ATTACK?30:0}];
+    assert.equal(ctx.CrossShardGarrison.keeperIntercept(room,keeper),true);
+    assert.equal(ctx.CrossShardGarrison.keeperStatus(room).ready,false);
+}

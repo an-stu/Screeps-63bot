@@ -399,8 +399,9 @@ let pro = {
         // 会自己从 link/container 取能补给、永不弹栈 ⇒ worker 永不变 isFree，
         // 修墙永远轮不到。修墙缺人时把「只剩一条 upgrade 任务」的 worker 也拉回来。
         let wallRepairNeeded = StationDefense.needBuildWallWorkerFree(room);
+        const recovery = StationWork.recoverySite?.(room);
         room.creeps("worker").filter(e => e.isFree()
-            || (wallRepairNeeded && e.memory && Array.isArray(e.memory.tasks)
+            || ((wallRepairNeeded || recovery) && e.memory && Array.isArray(e.memory.tasks)
                 && e.memory.tasks.length === 1 && e.memory.tasks[0].taskName === "upgrade")
         ).forEach(creep => {
             if (creep.storeEmpty()) {
@@ -450,6 +451,12 @@ let pro = {
                     if (!creep.memory.idleSince) creep.memory.idleSince = Game.time;
                     if (pro.shouldRecycleIdleWorker(room, creep)) creep.addTask([UtilsTask.taskData("recycleCreep")]);
                 }
+            } else if (recovery && !room.isDownGrade() && !(invaderThreat && towerFillTasks.length)
+                && (room.creeps("carrier").length || room.energyAvailable >= 250)) {
+                // Even an upgrade-only worker can have a self-refilling task.
+                // Reassign it once the new storage brings high-level mode back.
+                if (!creep.isFree()) creep.memory.tasks.pop();
+                creep.addTask(StationWork.generatorBuildTask(creep));
             } else if (creep.memory && Array.isArray(creep.memory.tasks)
                 && creep.memory.tasks.length === 1 && creep.memory.tasks[0].taskName === "upgrade") {
                 // upgrade-only worker（用户 2026-12-04，W31N51）：upgrade 会自补给、

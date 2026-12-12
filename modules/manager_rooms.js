@@ -115,6 +115,10 @@ const managerRooms = {
         }
         if (room.tower && room.tower.length) {
             HelperError.catchError(() => StationTower.exec(room), room.name);
+        } else if (room.name === "W31N51" && Game.shard?.name === "shard2"
+            && room.controller?.level >= 6 && room.controller.safeModeAvailable
+            && !room.controller.safeModeCooldown && !room.controller.safeMode && room.spawn?.length) {
+            HelperError.catchError(() => StationDefense.checkSafeMode(room), room.name);
         }
 
         // A live Power Bank attacker is unsafe without its healer. Dispatch

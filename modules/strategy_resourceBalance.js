@@ -522,7 +522,6 @@ let pro = {
         if (rampart && rampart.hits >= TERMINAL_EVAC_RAMPART_HITS) return;
         const target = pro.evacTarget(room);
         if (!target) return;
-        const distance = Game.map.getRoomLinearDistance(room.name, target.name);
         const energy = terminal.store[RESOURCE_ENERGY] || 0;
         const valuables = Object.keys(terminal.store)
             .filter(r => r !== RESOURCE_ENERGY && terminal.store[r] > 0)
@@ -530,7 +529,7 @@ let pro = {
         const type = valuables[0] || (energy > TERMINAL_EVAC_ENERGY_KEEP ? RESOURCE_ENERGY : null);
         if (!type) return;
         const amount = type === RESOURCE_ENERGY ? energy - TERMINAL_EVAC_ENERGY_KEEP : terminal.store[type];
-        const cost = Game.market.calcTransactionCost(amount, distance);
+        const cost = Game.market.calcTransactionCost(amount, room.name, target.name);
         if (energy - cost < (type === RESOURCE_ENERGY ? 0 : TERMINAL_EVAC_ENERGY_KEEP / 2)) return;
         const code = terminal.send(type, amount, target.name);
         if (code === OK) Logger.log("Resource", "terminal evac", room.name, "->", target.name, type, amount);

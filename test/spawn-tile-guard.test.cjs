@@ -125,3 +125,17 @@ const body = ["work", "carry", "move"];
 }
 
 console.log("spawn selection handles occupied tiles and busy spawns");
+
+{
+    const {world,room,sandbox}=makeWorld({spawnStates:[null,null,null]});
+    room.name="W31N55"; room.level=8;
+    sandbox.Game.shard={name:"shard3"};
+    sandbox.PWR_OPERATE_SPAWN=2;
+    room.spawn[0].effects=[{power:2,level:5,ticksRemaining:0}];
+    room.spawn[1].effects=[{power:2,level:1,ticksRemaining:200}];
+    room.spawn[2].effects=[{effect:2,level:3,ticksRemaining:600}];
+    sandbox.StationHive.trySpawn(room,room.name,body,"worker",[]);
+    sandbox.StationHive.trySpawn(room,room.name,body,"worker",[]);
+    assert.deepEqual(world.spawnCalls.map(s=>s.id),["spawn3","spawn2"],
+        "new units use the strongest active speedup, reserving each Spawn once");
+}

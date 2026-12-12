@@ -65,7 +65,11 @@ function makeHarness({rampartHits = 26_000_000, hostiles = 1, cooldown = 0, stor
         Game: {
             rooms,
             map: {getRoomLinearDistance: (a, b) => rooms[b]._distance ?? 1},
-            market: {calcTransactionCost: (amount, distance) => Math.ceil(amount * distance * 0.001)},
+            market: {calcTransactionCost: (amount, from, to) => {
+                assert.equal(from, "W31N51");
+                assert.ok(typeof to === "string" && rooms[to]);
+                return Math.ceil(amount * rooms[to]._distance * 0.001);
+            }},
         },
     };
     ctx.global = ctx;

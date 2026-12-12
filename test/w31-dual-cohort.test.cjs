@@ -178,4 +178,142 @@ function configure(ctx, overrides = {}) {
     assert.equal(actor.fired,target,"an A2H2 attacker issues an actual melee intent from range one");
 }
 
+
+// The explicit single-squad policy supersedes any old guard donor list.
+// First wave after rollout must be A1H1 even when a legacy roster was lost.
+for(const prior of [{},{wave:90000,roster:{}}]) {
+    const {ctx,spawnCalls}=load();
+    const cfg=configure(ctx,{...prior,singleSquad:true,keeper:{x:46,y:18,firstWave:1}});
+    ctx.Game.rooms.W31N55=makeRoom("W31N55");
+    ctx.Game.rooms.W32N56=makeRoom("W32N56");
+    const pro=ctx.CrossShardGarrison;
+    pro.ensure(cfg);pro.ensure(cfg,"defense");
+    assert.equal(cfg.formation,"A1H1");
+    assert.equal(pro.squad(cfg),2);
+    assert.equal(spawnCalls.length,2);
+    assert.deepEqual(spawnCalls.map(c=>c.tasks[0].slot),[0,1]);
+    assert.deepEqual(spawnCalls.map(c=>c.body.length),[50,50]);
+    assert.deepEqual(spawnCalls.map(c=>c.body.filter(p=>p==="move").length),[10,10]);
+    assert.equal(spawnCalls[0].body.filter(p=>p==="attack").length,32);
+    assert.equal(spawnCalls[1].body.filter(p=>p==="heal").length,38);
+    assert.equal(spawnCalls[0].tasks[1].data.XUH2O,960);
+    assert.equal(spawnCalls[1].tasks[1].data.XLHO2,1140);
+    assert.ok(spawnCalls.every(c=>c.tasks[1].requireFullT3 && c.tasks[0].formation==="A1H1"));
+    const wave=cfg.wave;
+    ctx.Game.creeps={};
+    delete ctx.Game._crossGarrisonUnits;
+    cfg.remote.members=[[0,"a",970,false,wave,true],[1,"h",980,false,wave,true]];
+    pro.ensure(cfg);
+    assert.equal(cfg.wave,wave);
+    assert.equal(cfg.lastTravelTicks,530);
+    assert.equal(cfg.replacementLead,760);
+    assert.equal(cfg.waveDeployed,false,"presence during combat is not permission for aid");
+    ctx.Game.time+=210;
+    cfg.remote.members[0][2]=761;
+    pro.ensure(cfg);
+    assert.equal(spawnCalls.length,2,"do not continuously refresh TTL cost while on station");
+    cfg.remote.members[0][2]=760;
+    pro.ensure(cfg);
+    assert.equal(spawnCalls.length,4);
+    assert.notEqual(cfg.wave,wave);
+    assert.equal(cfg.formation,"A1H1");
+    pro.ensure(cfg);
+    assert.equal(spawnCalls.length,4,"never queue a third wave on the previous wave's report");
+}
+
+// A complete older quartet already on its way keeps its portal grant.
+{
+    const {ctx,spawnCalls}=load(), pro=ctx.CrossShardGarrison;
+    const cfg=configure(ctx,{wave:99000,singleSquad:true,keeper:{x:46,y:18,firstWave:1},roster:{}});
+    ctx.Game.rooms.W31N55=makeRoom("W31N55");
+    for(let slot=0;slot<4;slot++)cfg.roster[slot]={name:"old"+slot,tick:ctx.Game.time};
+    pro.ensure(cfg);
+    assert.equal(pro.squad(cfg),4);
+    assert.equal(spawnCalls.length,0);
+    cfg.remote.members=Array.from({length:4},(_,s)=>[s,"old"+s,843+s,false,cfg.wave,true]);
+    pro.ensure(cfg);
+    assert.equal(cfg.replacementLead,887);
+    assert.equal(cfg.formation,"A1H1");
+    assert.equal(spawnCalls.length,2);
+}
+
+// Check post readiness, dispatch audit, melee intent and pre-heal with the
+// actual production task handlers and the two boosted bodies.
+{
+    const {ctx,spawnCalls}=load(), pro=ctx.CrossShardGarrison;
+    const cfg=configure(ctx,{singleSquad:true,keeper:{x:46,y:18,firstWave:1}});
+    ctx.Game.rooms.W31N55=makeRoom("W31N55");
+    pro.ensure(cfg);
+    ctx.Game.shard.name="shard2";
+    const room=ctx.Game.rooms.W31N51={name:"W31N51",controller:{my:true},find:()=>[],spawn:[]};
+    const actions=[];
+    ctx.Memory.rooms={};
+    const [a,h]=spawnCalls.map(({name},i)=>{
+        const c=ctx.Game.creeps[name];
+        c.spawning=false;c.memory.tasks.pop();c.room=room;c.hits=c.hitsMax=5000;
+        c.getActiveBodyparts=t=>c.body.filter(p=>p.type===t&&p.hits>0).length;
+        c.pos={x:48-i,y:18,roomName:room.name,isNearTo:t=>c.pos.getRangeTo(t)<=1,
+            getRangeTo:t=>Math.max(Math.abs(c.pos.x-t.pos.x),Math.abs(c.pos.y-t.pos.y))};
+        c.heal=t=>actions.push(["heal",t.name]);
+        c.attack=t=>actions.push(["attack",t.name]);
+        return c;
+    });
+    delete ctx.Game._crossGarrisonUnits;
+    const reports=[];
+    ctx.ManagerCrossShard.addCrossShardRequest=(_,r)=>reports.push(r.data);
+    assert.equal(pro.keeperStatus(room).ready,true);
+    pro.audit(cfg);
+    assert.equal(reports[0].aidReady,true);
+    assert.equal(reports[0].aidSize,2);
+    assert.ok(reports[0].members.every(m=>m[3]&&m[5]));
+    const enemy=(name,part)=>({name,pos:{x:49,y:18},owner:{username:"opponent"},
+        getActiveBodyparts:t=>t===part?30:0});
+    room.getHostileCreeps=()=>[enemy("healer","heal"),enemy("attacker","attack")];
+    ctx.Game.time+=20;pro.audit(cfg);
+    assert.equal(reports[1].aidReady,false);
+    for(const c of [h,a])pro.defend(c,pro.spec(c));
+    assert.deepEqual(actions,[["heal",a.name],["attack","attacker"]]);
+    h.body[0].hits=0;
+    assert.equal(pro.keeperStatus(room).ready,false);
+    h.body[0].hits=100;h.pos.x=45;
+    assert.equal(pro.keeperStatus(room).ready,false);
+    h.pos.x=49;
+    assert.equal(pro.keeperStatus(room).ready,false);
+}
 console.log("w31-dual-cohort.test.cjs: ok");
+
+// Follow a verified one-tile exit in single file. Avoid leaving a unit on
+// a different exit tile while it waits for the other to cross.
+{
+    const {ctx,spawnCalls}=load(), pro=ctx.CrossShardGarrison;
+    const cfg=configure(ctx,{singleSquad:true,keeper:{x:46,y:18,firstWave:1}});
+    ctx.Game.rooms.W31N55=makeRoom("W31N55");
+    pro.ensure(cfg);
+    const from=ctx.Game.rooms.W30N53={name:"W30N53",getHostileCreeps:()=>[]};
+    const to=ctx.Game.rooms.W30N52={name:"W30N52",getHostileCreeps:()=>[]};
+    ctx.Game.map.findExit=()=>5;
+    const actions=[];
+    const [a,h]=spawnCalls.map(({name},i)=>{
+        const c=ctx.Game.creeps[name];
+        c.room=from;c.spawning=false;c.memory.tasks.pop();c.lastTask=()=>c.memory.tasks[0];
+        c.getActiveBodyparts=t=>c.body.filter(b=>b.type===t).length;
+        c.heal=()=>{};
+        c.pos={x:8,y:48-i,roomName:from.name,isNearTo:t=>
+            Math.max(Math.abs(c.pos.x-(t.pos||t).x),Math.abs(c.pos.y-(t.pos||t).y))<=1,
+            isEqualTo:()=>false};
+        c.moveTo=(p,opts)=>actions.push([i,p.x,p.y,opts.maxRooms]);
+        return c;
+    });
+    delete ctx.Game._crossGarrisonUnits;
+    pro.travel(a,pro.spec(a),false);
+    pro.travel(h,pro.spec(h),false);
+    assert.deepEqual(actions,[[0,8,49,1],[1,8,49,1]]);
+    assert.equal(pro.spec(h).roomExit.to,to.name);
+    a.room=to;
+    a.pos={x:8,y:0,isBorder:()=>true,nearPos:()=>[
+        {x:9,y:0,isBorder:()=>true,walkable:()=>true},
+        {x:8,y:1,isBorder:()=>false,walkable:()=>true}],getDirectionTo:p=>p.y===1?5:3};
+    a.move=d=>actions.push(d);
+    pro.travel(a,pro.spec(a),false);
+    assert.equal(actions.at(-1),5,"step inside, never slide along the border");
+}

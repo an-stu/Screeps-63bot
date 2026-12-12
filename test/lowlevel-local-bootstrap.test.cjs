@@ -401,4 +401,130 @@ function loaded2() {
     };
 }
 
+// 6. W31N51 on shard2 must not produce the legacy 3 MOVE + 1 ATTACK body.
+//    Keep a nearby non-W31 room as a negative control for the old defense recipe.
+{
+    const bodyStubs = {
+        MOVE: "move", ATTACK: "attack",
+        BODYPART_COST: {move:50, attack:80},
+        ManagerCreeps: {calcBodyPart: counts => Object.entries(counts)
+            .flatMap(([part,count]) => Array(count).fill(part))},
+        UtilsTask:{taskData:taskName => ({taskName})},
+    };
+    const {pro, spawned} = loadLow({
+        ...bodyStubs,
+        Game: {time:100, shard:{name:"shard2"}, rooms:{}},
+    });
+    pro.trySpawnLowLevelDefense(makeRoom({name:"W31N51", getEnergyCapacityAvailable:() => 300}));
+    assert.equal(spawned.length, 0, "W31N51 shard2 must not dispatch the ineffective 3M1A defender");
+
+    const generic = loadLow({
+        ...bodyStubs,
+        Game: {time:100, shard:{name:"shard2"}, rooms:{}},
+    });
+    generic.pro.trySpawnLowLevelDefense(makeRoom({name:"W31N52", getEnergyCapacityAvailable:() => 300}));
+    assert.equal(generic.spawned.length, 1, "other low-level rooms retain the legacy defense dispatch");
+    assert.deepEqual(Array.from(generic.spawned[0].body), ["move","move","move","attack"]);
+}
+
+// 7. Legacy low-level defenders in W31N51 hold/rejoin the owned spawn instead
+//    of pathing after a distant hostile; ordinary rooms still chase it.
+{
+    const spawn = {name:"W31N51-spawn"};
+    const enemy = {name:"distant-attacker"};
+    const {sandbox} = loadLow({Game:{time:100, shard:{name:"shard2"},
+        rooms:{W31N51:{spawn:[spawn]}}}});
+    const attacks = [], moves = [];
+    const creep = {
+        memory:{roomName:"W31N51", dontPullMe:true}, room:{name:"W31N51"},
+        pos:{findInRange:() => [], findClosestByPath:() => enemy, inRangeTo:() => false},
+        attack:target => attacks.push(target), moveTo:(target, options) => moves.push({target,options}),
+    };
+    sandbox.Creep.prototype.lowLevelDefense.call(creep);
+    assert.deepEqual(attacks, [], "distant W31N51 threats are not chased or attacked");
+    assert.equal(moves.length, 1);
+    assert.equal(moves[0].target, spawn, "the legacy defender returns to the local spawn anchor");
+
+    const other = loadLow({Game:{time:100, shard:{name:"shard2"}, rooms:{}}}).sandbox;
+    const ordinaryAttacks = [], ordinaryMoves = [];
+    const ordinary = {...creep, memory:{roomName:"W30N51"},
+        attack:target => ordinaryAttacks.push(target), moveTo:target => ordinaryMoves.push(target)};
+    other.Creep.prototype.lowLevelDefense.call(ordinary);
+    assert.deepEqual(ordinaryAttacks, [enemy], "negative control: ordinary low-level defense still attacks");
+    assert.deepEqual(ordinaryMoves, [enemy], "negative control: ordinary low-level defense still pursues");
+}
+
+function runW31Rebuild({workerCount = 0, energy = 300, hiveNeedsFill = false} = {}) {
+    const spawned = [], workerTasks = [], fillTasks = [];
+    const site = {id:"recovery-site", structureType:"extension", pos:{x:31,y:30,roomName:"W31N51"}};
+    const workers = Array.from({length:workerCount}, (_, i) => ({
+        name:"local-worker-" + i, pos:{roomName:"W31N51",x:35+i,y:34}, store:{energy:100},
+        storeEmpty:() => false, isFree:() => true, lastTask:() => null,
+        addTask(task) { workerTasks[i].push(task); },
+    }));
+    for (let i = 0; i < workers.length; i++) workerTasks.push([]);
+    const room = {
+        name:"W31N51", my:true, level:6, spawn:[{spawning:null}], tower:[], source:[],
+        controller:{id:"w31-controller",level:6,ticksToDowngrade:20000},
+        constructionSite:[site], memory:{stationSources:{}},
+        energyAvailable:energy, currentEnergyAvailable:energy, energyCapacityAvailable:500,
+        hashCode:() => 0, isDownGrade:() => false,
+        getEnergyAvailable:() => energy, getEnergyCapacityAvailable:() => 500,
+        find(type) { return type === "myCreeps" ? workers : type === "hostiles" ? [] : []; },
+        creeps(role) { return role === "worker" ? workers : []; },
+    };
+    const sandbox = {
+        Creep:function Creep(){},
+        Game:{time:102,shard:{name:"shard2"},rooms:{W31N51:room},map:{getRoomLinearDistance:() => 5}},
+        Memory:{crossShardBuilds:{W31N51:{roomName:"W31N51",originShard:"shard3"}}},
+        taskDispatchThrottle:false,
+        HelperError:{catchError:fn => fn()}, StrategyHighLevel:{spawnTickBudget:() => 0},
+        StationHive:{
+            trySpawn:(rm,target,body,role) => spawned.push({room:rm.name,target,body,role}),
+            HiveNeedToFill:() => hiveNeedsFill,
+            generatorFillHiveTask:() => { const task={taskName:"fillHive"}; fillTasks.push(task); return task; },
+        },
+        StationWork:{
+            getLowLevelWorkerBodyConfig:() => ["work","carry","move","move"],
+            getMiddleLevelWorkerBodyConfig:() => ["work","carry","move"],
+            recoverySite:() => site,
+            generatorBuildTask:() => ({taskName:"buildConst",roomName:"W31N51"}),
+            constructionNeedBuild:r => !!r.constructionSite.length,
+        },
+        StationSources:{stationName:"stationSources",trySpawnHarKeeper(){},
+            generatorCarryEnergyTask:() => [],generatorReleaseAbleHarTask:() => ({taskName:"harvestEnergy"})},
+        StationCarry:{generatorPickTask:() => [],generatorCarryStorageEnergyTask:() => [],roomMassStoreCnt:() => 0},
+        StationMineral:{generatorCarryMineralTask:() => []},
+        StationUpgrade:{generatorUpgradeTask:() => ({taskName:"upgrade"})},
+        Utils:{getBodyEnergyNeed:body => body.reduce((sum,part) =>
+            sum + ({work:100,carry:50,move:50}[part] || 0),0)}, UtilsTask:{task:() => ({})},
+        ManagerCreeps:{}, ManagerAutoPlanner:{tryAutoBuildLowLevel0(){}}, ManagerFlags:{},
+        FIND_MY_CREEPS:"myCreeps",FIND_HOSTILE_CREEPS:"hostiles",FIND_FLAGS:"flags",
+        RESOURCE_ENERGY:"energy",STRUCTURE_ROAD:"road",BODYPART_COST:{work:100,carry:50,move:50},
+        console:{log(){}},
+    };
+    sandbox.global=sandbox;
+    vm.runInNewContext(lowSource,sandbox);
+    sandbox.StrategyLowLevel.exec(room);
+    return {spawned,workerTasks,fillTasks};
+}
+
+// 8. A W31N51 RCL6 cross-shard rebuild can use 300 local energy for a 250-
+//    energy worker; once the three-worker post is staffed, sites outrank hive fill.
+{
+    const bootstrap=runW31Rebuild({workerCount:2,energy:300,hiveNeedsFill:false});
+    assert.equal(bootstrap.spawned.length,1,"300 local energy can spawn one rebuild worker");
+    assert.equal(bootstrap.spawned[0].room,"W31N51");
+    assert.equal(bootstrap.spawned[0].role,"worker");
+    assert.deepEqual(Array.from(bootstrap.spawned[0].body),["work","carry","move","move"],
+        "the 4-part emergency worker costs 250, so 300 available energy is sufficient");
+
+    const staffed=runW31Rebuild({workerCount:3,energy:300,hiveNeedsFill:true});
+    assert.equal(staffed.spawned.length,0,"three local workers meet the W31 staffing threshold");
+    assert.equal(staffed.workerTasks.length,3);
+    assert.ok(staffed.workerTasks.every(tasks => tasks.some(task => task.taskName === "buildConst")),
+        "a recovery site takes priority once staffing is met even when hive fill is still requested");
+    assert.equal(staffed.fillTasks.length,0,"do not send staffed rebuild workers to fill the hive first");
+}
+
 console.log("lowlevel-local-bootstrap OK");

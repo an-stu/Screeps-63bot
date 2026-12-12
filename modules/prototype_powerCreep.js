@@ -99,7 +99,7 @@ PowerCreep.prototype.storageOnCapacityCliff = function () {
 PowerCreep.prototype.needOpStorage = function (storage) {
     let pcPower = this.powers[PWR_OPERATE_STORAGE]//
     if (!storage) return false;
-    let effect = storage.effects && storage.effects.find(e => e.power == PWR_OPERATE_STORAGE);
+    let effect = storage.effects && storage.effects.find(e => (e.effect ?? e.power) === PWR_OPERATE_STORAGE);
     // **付不起就别挂任务**（2026-11-12 W31N55）：usePower 的 ops 成本是 100，
     // 而 OpStorage 对 ERR_NOT_ENOUGH_RESOURCES 是「弹栈交给别人」—— 不在这里拦，
     // 就会每 3 tick 挂一次、下一 tick 必然失败弹掉，PC 整个周期都耗在这条注定
@@ -187,49 +187,58 @@ PowerCreep.prototype.OpSource = function () {
 }
 
 PowerCreep.prototype.hasPBInRoom = function (room) {
-    if (!global.ManagerFlags) return false;
+    if (!global.ManagerFlags || (global.isCpuFeatureEnabled && !isCpuFeatureEnabled("powerBank"))) return false;
     // 只看持久化的 powerBank 任务旗标；不再每次 find 全房 creep，省 CPU。
     let flags = ManagerFlags.getFlagsByPrefix("powerBank") || [];
     return flags.some(f => f.getRoomName(1) === room.name);
 };
 
-PowerCreep.prototype.needOpSpawn = function () {
-    let pcPower = this.powers[PWR_OPERATE_SPAWN];
-    if (!pcPower || pcPower.cooldown > 0) return false;
-    // ops 很贵：至少保留 200 ops（两次效果）。
-    if ((this.store[RESOURCE_OPS] || 0) < 200) return false;
-    // **容量悬崖上的房，OP_STORAGE 的 100 ops 要先扣出来**（2026-11-12 W31N55）：
-    // 一次 OP_SPAWN 花 100 ops ≈ 这只 PC 900 tick 的全部 ops 收入，换来的只是
-    // 缩短 10~40% 孵化时间；而同房 OP_STORAGE 断档 = storage 永久卡死（见
-    // storageOnCapacityCliff 的说明）。所以悬崖边上必须留出 200 + 100 才允许花。
-    // 不是给 spawn 排队重新排优先级，只是给一个**只提速**的技能加预算上限。
-    if (this.storageOnCapacityCliff()
-        && (this.store[RESOURCE_OPS] || 0) < 200 + POWER_INFO[PWR_OPERATE_STORAGE].ops) return false;
-    let room = this.mainRoom();
-    if (!room || !room.my) return false;
-    // 什么时候值得花这笔 ops：
-    //  1) PB 任务房（原逻辑）：为了快速把抢 PB 的爬生出来。
-    //  2) **出兵压力大的房**。原来只认 PB 房，于是主房（W33N55 要同时给 W34N55 + W35N55
-    //     出 keeper / carrier / defenser，只有 3 个 spawn，排队严重。
-    //     用 OP_SPAWN（等级 4 ≈ 缩短 40% 生成时间）能直接缓解排队。
-    //
-    // 判据用「**所有 spawn 都忙**——说明确实在排队。平时不浪费 ops。
-    // 这是通用规则，与具体房间无关：任何房只要 spawn 全忙就值得加速。
-    if (!this.hasPBInRoom(room)) {
-        let spawns = room.spawn || [];
-        let busy = spawns.filter(s => s.spawning).length;
-        if (!spawns.length || busy < spawns.length) return false;
+// Operate Spawn affects a new creep's needTime at creation. It cannot
+// shorten work already in progress. Prefer the next free, unpowered slot.
+function spawnPowerActive(spawn) {
+    return spawn.effects?.some(e => (e.effect ?? e.power) === PWR_OPERATE_SPAWN
+        && (e.ticksRemaining == null || e.ticksRemaining > 0));
+}
+
+function spawnOpsFloor(pc) {
+    return 200 + (pc.storageOnCapacityCliff() ? POWER_INFO[PWR_OPERATE_STORAGE].ops : 0);
+}
+
+function w31Queue(room) {
+    if (room.name !== "W31N55" || Game.shard?.name !== "shard3") return false;
+    const cfg = Memory.crossShardGarrisons?.W31N51;
+    const age = Date.now() - cfg?.remote?.observedAt;
+    if (!cfg?.active || !cfg.dispatchEnabled || cfg.spawnRoom !== room.name
+        || !cfg.remote?.open || !(age >= 0 && age <= 150000)) return false;
+    return cfg.dispatchError === "waiting spawn capacity"
+        || (cfg.wave && Object.keys(cfg.roster || {}).length < (cfg.formation === "A1H1" ? 2 : 4));
+}
+
+function nextSpawn(pc, room) {
+    const spawns = room?.spawn;
+    if (!room?.my || !spawns?.length || room.controller?.isPowerEnabled === false) return false;
+    const occupied = s => !!(s.spawning || room.spawnedMap?.[s.id]);
+    if (!spawns.every(occupied) && !w31Queue(room) && !pc.hasPBInRoom(room)) return false;
+    let best, delay = Infinity;
+    for (const s of spawns) {
+        if (s.my === false || spawnPowerActive(s) || s.isActive?.() === false) continue;
+        const wait = s.spawning?.remainingTime ?? (occupied(s) ? 150 : 0);
+        if (wait < delay) { best = s; delay = wait; }
     }
-    let spawns = (room.spawn || []).filter(s => !s.effects || !s.effects.some(e => e.power == PWR_OPERATE_SPAWN));
-    if (!spawns.length) return false;
-    let spawning = spawns.filter(s => s.spawning);
-    return spawning[0] || spawns[0];
+    return best || false;
+}
+
+PowerCreep.prototype.needOpSpawn = function () {
+    const power = this.powers[PWR_OPERATE_SPAWN];
+    if (!power || power.cooldown > 0 || (this.store[RESOURCE_OPS] || 0) < spawnOpsFloor(this)) return false;
+    return nextSpawn(this, this.mainRoom());
 };
 
 PowerCreep.prototype.OpSpawn = function () {
-    let pcPower = this.powers[PWR_OPERATE_SPAWN];
-    let spawn = this.lastTaskObj();
-    if (!pcPower || pcPower.cooldown > 0 || !spawn) {
+    const power = this.powers[PWR_OPERATE_SPAWN];
+    const spawn = this.lastTaskObj();
+    if (!power || power.cooldown > 0 || !spawn || spawnPowerActive(spawn)
+        || (this.store[RESOURCE_OPS] || 0) < spawnOpsFloor(this)) {
         this.popTask().execLastTask();
         return;
     }
@@ -237,8 +246,43 @@ PowerCreep.prototype.OpSpawn = function () {
         this.moveTo(spawn, { range: 3, reusePath: 25 });
         return;
     }
-    let code = this.usePower(PWR_OPERATE_SPAWN, spawn);
-    if (code != ERR_NOT_IN_RANGE) this.popTask().execLastTask();
+    const code = this.usePower(PWR_OPERATE_SPAWN, spawn);
+    if (code !== ERR_NOT_IN_RANGE) this.popTask().execLastTask();
+};
+
+// OPF's normal task stack sleeps in MIN_CPU. Only service the local relief
+// queue here, on its existing three-tick cadence. Never preempt a live task.
+PowerCreep.prototype.serviceReliefSpawn = function (room) {
+    const power = this.powers[PWR_OPERATE_SPAWN];
+    if (!power || power.cooldown > 25 || this.room !== room || this.memory.roomName !== room.name
+        || this.needRenewInRoom() || global.StationDefense?.nukeEvacActive?.(room)) return false;
+    const tasks = this.memory.tasks || [];
+    if (tasks.length && (tasks.length !== 1 || tasks[0].taskName !== "goToNearPop")) return false;
+    const target = nextSpawn(this,room);
+    if (!target) return false;
+    const ops = this.store[RESOURCE_OPS] || 0;
+    const floor = spawnOpsFloor(this);
+    const due = room.storage && this.needOpStorage(room.storage);
+    if (due) return false;
+    let action, code;
+    if (ops < floor) {
+        const amount = Math.min(floor + POWER_INFO[PWR_OPERATE_SPAWN].ops - ops,
+            this.store.getFreeCapacity(RESOURCE_OPS));
+        const from = [room.storage,room.terminal].find(s => s && s.store[RESOURCE_OPS] >= floor-ops);
+        if (!from || amount < floor-ops) return false;
+        if (tasks.length) this.popTask();
+        action = "withdraw";
+        code = this.withdraw(from, RESOURCE_OPS, Math.min(amount,from.store[RESOURCE_OPS]));
+        if (code === ERR_NOT_IN_RANGE) this.moveTo(from,{range:1,maxRooms:1,reusePath:5});
+    } else {
+        if (power.cooldown > 0) return false;
+        if (tasks.length) this.popTask();
+        action = "operate";
+        code = this.usePower(PWR_OPERATE_SPAWN,target);
+        if (code === ERR_NOT_IN_RANGE) this.moveTo(target,{range:3,maxRooms:1,reusePath:5});
+    }
+    this.memory.spawnService = {tick:Game.time,action,spawn:target.name,level:power.level,code};
+    return true;
 };
 
 PowerCreep.prototype.needOpTower = function () {

@@ -75,6 +75,33 @@ let pro={
         if (site.structureType == "road") return 2;
         return 1;
     },
+    // W31N51 can retain RCL7 after the entire economy is gone. Share one
+    // order across local workers, the alerted core and cross-shard builders.
+    recoverySite(room, inside) {
+        if (room?.name !== "W31N51" || global.Game?.shard?.name !== "shard2"
+            || !room.my || room.level < 6) return;
+        const sites = room.constructionSite || [];
+        if (!sites.length) return;
+        const key = inside ? "_recoveryInside" : "_recoveryAny";
+        if (room[key] !== undefined) return room[key];
+        const hasSpawn = room.spawn?.length > 0;
+        const firstExtensions = (room.extension?.length || 0) < 2;
+        const priority = !hasSpawn ? ["spawn"] : firstExtensions
+            ? ["extension","storage","terminal","spawn","tower"]
+            : ["storage","terminal","spawn","tower","extension"];
+        let best, rank = Infinity, fraction = -1;
+        for (const site of sites) {
+            if (site.my === false || (inside && !inside(site.pos))) continue;
+            const i = priority.indexOf(site.structureType);
+            if (i < 0) continue;
+            const built = (site.progress || 0) / (site.progressTotal || 1);
+            if (i < rank || (i === rank && built > fraction)) {
+                best = site; rank = i; fraction = built;
+            }
+        }
+        // Room is recreated every tick. Do not pin a destroyed site in Memory.
+        return room[key] = best || null;
+    },
     generatorBuildTask(creep){
         // **目标房 = 编制房（memory.roomName），不是当前所在房**（2026-11-26 E58S26）。
         // 调用方（`strategy_lowLevel`）判的是 `creep.mainRoom()` 有没有工地，旧实现却
@@ -85,6 +112,8 @@ let pro={
         let home = creep.mainRoom ? creep.mainRoom() : null;
         let room = (home && home.constructionSite && home.constructionSite.length) ? home : creep.room;
         if (!room) return [];
+        const recovery = pro.recoverySite(room);
+        if (recovery) return UtilsTask.task(recovery,"buildConst","registerStationBuild");
         if (room.level >= 4) {
             // 先按结构类型优先级，再按距离；跨房走位时距离无意义，同优先级按清单顺序。
             let sites = room.find(FIND_CONSTRUCTION_SITES);

@@ -294,3 +294,20 @@ function mkRoom({ workers, carriers = [], storageEnergy = 98671, fillTowerTasks,
 }
 
 console.log("worker-full-employment: passed");
+
+// As soon as rebuilt storage activates high-level dispatch the local crew
+// keeps working on core sites, including workers stuck in an upgrade loop.
+for (const busy of [false,true]) {
+    const w=mkCreep({store:{energy:100}});
+    if (busy) w.memory.tasks=[{taskName:"upgrade"}];
+    const room=mkRoom({workers:[w]});
+    room.name="W31N51";
+    room._wallFree=true;
+    room.energyAvailable=300;
+    const high=load({StationWork:{
+        recoverySite:()=>({structureType:"terminal"}),constructionNeedBuild:()=>true,
+        generatorBuildTask:()=>[{taskName:"buildConst"}]
+    }});
+    high.workerManagerAfterCarrier(room);
+    assert.deepEqual(w.memory.tasks.map(t=>t.taskName),["buildConst"]);
+}
