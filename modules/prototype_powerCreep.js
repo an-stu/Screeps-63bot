@@ -204,21 +204,21 @@ function spawnOpsFloor(pc) {
     return 200 + (pc.storageOnCapacityCliff() ? POWER_INFO[PWR_OPERATE_STORAGE].ops : 0);
 }
 
-function w31Queue(room) {
-    if (room.name !== "W31N55" || Game.shard?.name !== "shard3") return false;
-    const cfg = Memory.crossShardGarrisons?.W31N51;
-    const age = Date.now() - cfg?.remote?.observedAt;
-    if (!cfg?.active || !cfg.dispatchEnabled || cfg.spawnRoom !== room.name
-        || !cfg.remote?.open || !(age >= 0 && age <= 150000)) return false;
-    return cfg.dispatchError === "waiting spawn capacity"
-        || (cfg.wave && Object.keys(cfg.roster || {}).length < (cfg.formation === "A1H1" ? 2 : 4));
+function garrisonQueue(room) {
+    return Object.values(Memory.crossShardGarrisons || {}).some(cfg=>{
+        if (!cfg?.active || !cfg.dispatchEnabled || cfg.spawnRoom!==room.name
+            || (cfg.originShard && cfg.originShard!==Game.shard.name) || !cfg.remote?.open) return false;
+        const age=Date.now()-cfg.remote.observedAt;
+        return age>=0 && age<=150000 && (cfg.dispatchError==="waiting spawn capacity"
+            || (cfg.wave && Object.keys(cfg.roster || {}).length < (cfg.formation==="A1H1" ? 2 : 4)));
+    });
 }
 
 function nextSpawn(pc, room) {
     const spawns = room?.spawn;
     if (!room?.my || !spawns?.length || room.controller?.isPowerEnabled === false) return false;
     const occupied = s => !!(s.spawning || room.spawnedMap?.[s.id]);
-    if (!spawns.every(occupied) && !w31Queue(room) && !pc.hasPBInRoom(room)) return false;
+    if (!spawns.every(occupied) && !garrisonQueue(room) && !pc.hasPBInRoom(room)) return false;
     let best, delay = Infinity;
     for (const s of spawns) {
         if (s.my === false || spawnPowerActive(s) || s.isActive?.() === false) continue;

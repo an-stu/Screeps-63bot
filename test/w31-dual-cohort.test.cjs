@@ -433,3 +433,67 @@ console.log("w31-dual-cohort.test.cjs: ok");
     ctx.runGatePair(room,pair,cfg,ctx.pairPosts(room,cfg,pro.pairRoster(room)).get(cfg.wave));
     assert.deepEqual(moves,[[0,40,18]]);
 }
+
+// Neutral portal posts have no controller and share a doorway with other
+// missions. They need their own heartbeat, slots and destination checks.
+{
+    const {ctx,spawnCalls}=load(),pro=ctx.CrossShardGarrison;
+    const cfg=configure(ctx,{roomName:'W30N50',landingRoom:'W30N50',landingRoute:['W30N50'],
+        originRoute:primaryRoute,guard:undefined,singleSquad:true,formation:'A1H1',landingGate:false,
+        portalPost:{x:4,y:21},keeper:{x:4,y:20,firstWave:1},anchor:{x:6,y:22},remote:undefined});
+    Object.assign(ctx,{FIND_POWER_CREEPS:8,FIND_MY_CONSTRUCTION_SITES:9,FIND_SOURCES:10});
+    ctx.Game.shard.name='shard2';ctx.Memory.rooms={};
+    const n=cfg.roomName,reports=[];
+    ctx.ManagerCrossShard.addCrossShardRequest=(_,r)=>reports.push(r.data);
+    const pos=(x,y)=>new ctx.RoomPosition(x,y,n);
+    const portal={structureType:'portal',pos:pos(4,21),destination:{room:n,shard:'shard3'}};
+    const room=ctx.Game.rooms[n]={name:n,find:()=>[],getStructures:()=>[portal],getHostileCreeps:()=>[],
+        getTerrain:()=>({get:()=>0})};
+    ctx.Game.flags['crossShardGuard_'+n]={pos:pos(4,20)};
+    pro.audit({...cfg,portalPost:undefined});
+    assert.equal(reports.length,0,'ordinary unowned rooms never dispatch');
+    pro.audit(cfg);
+    assert.equal(reports.at(-1).open,true);
+    assert.equal(reports.at(-1).aidReady,false);
+    assert.equal(cfg.portalSeen,true);
+    delete ctx.Game.rooms[n];
+    ctx.Game.time+=20;pro.audit(cfg);
+    assert.equal(reports.at(-1).open,true,'verified highway can bootstrap without vision');
+    ctx.Game.rooms[n]=room;delete room._guardPortalValid;
+    portal.destination.shard='shard1';ctx.Game.time+=20;pro.audit(cfg);
+    assert.equal(reports.at(-1).open,false,'retargeted portal suspends dispatch');
+    portal.destination.shard='shard3';delete room._guardPortalValid;
+    ctx.Game.time+=20;pro.audit(cfg);
+    ctx.Game.shard.name='shard3';
+    ctx.Game.rooms.W31N55=makeRoom('W31N55');
+    assert.equal(pro.receivePlan(reports.at(-1)),true);
+    pro.ensure(cfg);
+    assert.equal(spawnCalls.length,2,'one A1H1, no scout');
+    assert.deepEqual(spawnCalls.map(x=>x.tasks[0].slot),[0,1]);
+    const pair=spawnCalls.map(({name},i)=>{
+        const c=ctx.Game.creeps[name];c.memory.tasks.pop();c.room=room;c.pos=pos(29+i,9);
+        c.pos.isNearTo=o=>ctx.garrisonRange(c,o)<=1;
+        c.spawning=false;c.ticksToLive=950;
+        return c;
+    });
+    const source={id:'out',pos:pos(30,8),destination:{shard:'shard2',room:n}};
+    const task=i=>({garrisonPortal:{roomName:n,wave:cfg.wave,slot:i,kind:'member'}});
+    assert.equal(pro.canEnterPortal(pair[0],task(0),source),false,'no crossing before full pair release');
+    cfg.portalCrew={wave:cfg.wave,names:pair.map(c=>c.name)};
+    assert.equal(pro.canEnterPortal(pair[0],task(0),source),true);
+    assert.equal(pro.canEnterPortal(pair[1],task(1),source),false,'only one member per tick');
+    ctx.Game.time++;delete ctx.Game._garrisonPortalUsed;
+    assert.equal(pro.canEnterPortal(pair[1],task(1),source),true);
+    ctx.Game.shard.name='shard2';delete ctx.Game._crossGarrisonUnits;delete room._pairPosts;delete room._gatePairs;
+    const seats=ctx.pairPosts(room,cfg,pro.pairRoster(room)).get(cfg.wave);
+    assert.deepEqual([seats.front.x,seats.front.y],[4,20]);
+    assert.notEqual(ctx.garrisonRange(seats.medic,portal),0);
+    Object.assign(pair[0].pos,seats.front);Object.assign(pair[1].pos,seats.medic);
+    assert.equal(pro.keeperStatus(room).ready,true);
+    const blocked=[];
+    ctx.avoidPortalTiles(room,n,{set:(...a)=>blocked.push(a)});
+    assert.deepEqual(blocked,[[4,21,255]]);
+    ctx.Game.time+=20;pro.audit(cfg);
+    assert.equal(reports.at(-1).members.length,2);
+    assert.equal(reports.at(-1).aidReady,false);
+}
