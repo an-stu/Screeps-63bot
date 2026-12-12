@@ -590,7 +590,7 @@ function runGatePair(room, crew, cfg) {
     }
     const close = front.pos.isNearTo(medic);
     if (medic.pos.isBorder?.()) garrisonClearRail(medic);
-    const enemies = room.controller.safeMode ? [] : garrisonHostiles(room).filter(c =>
+    const enemies = room.controller?.safeMode ? [] : garrisonHostiles(room).filter(c =>
         !c.spawning && !c.pos.coverRampart?.());
     const rank = c => c.getActiveBodyparts(ATTACK) ? 4 : c.getActiveBodyparts(WORK) ? 3
         : c.getActiveBodyparts(RANGED_ATTACK) ? 2 : c.getActiveBodyparts(HEAL) ? 1 : 0;
@@ -2001,7 +2001,9 @@ const garrisonPro = {
         ManagerCrossShard.addCrossShardRequest(cfg.originShard,{
             func:"crossShardGarrisonPlan",data:{roomName:cfg.roomName,targetShard:cfg.targetShard,
                 observedAt:Date.now(),armedFor:cfg.armedFor,open,prepare,members,scoutTtl,
-                aidReady:!!keeperStatus?.ready && !hostiles.some(garrisonArmed),
+                aidReady:!!keeperStatus?.ready && !hostiles.some(garrisonArmed)
+                    && (!gatePair(cfg) || !["W30N50","W30N51"].some(n=>
+                        Game.rooms[n] && garrisonHostiles(Game.rooms[n]).some(garrisonArmed))),
                 aidWave:keeperStatus?.wave,aidSize:keeperStatus?.members?.length},
         },"garrison-plan:"+cfg.roomName+":"+Game.time);
     },
@@ -2172,7 +2174,14 @@ const garrisonPro = {
                         observedAt:Date.now(),landingRoom:task.landingRoom,clear},
                 },"garrison-landing:"+task.roomName+":"+Game.time);
             }
-            if(!clear||Game.time<(task.scoutRetryAt||0))return;
+            // Still report an unsafe landing, but do not strand the escort
+            // when a distant melee pair enters behind it on this highway.
+            const cfg=this.config(task.roomName);
+            const canScout=!clear && gatePair(cfg) && cfg.landingGate===false && room.name==="W30N50"
+                && !room.controller?.owner && !room.find(FIND_HOSTILE_POWER_CREEPS).length
+                && !room.find(FIND_HOSTILE_STRUCTURES,{filter:s=>s.structureType===STRUCTURE_TOWER}).length
+                && !garrisonHostiles(room).some(c=>garrisonArmed(c)&&garrisonRange(c,creep)<=6);
+            if((!clear&&!canScout)||Game.time<(task.scoutRetryAt||0))return;
         }
         if(index<0||!route[index+1]||route.length<=2)return;
         const fighters=this.units(task.roomName).filter(c=>!c.spawning&&this.spec(c).taskName==="crossShardGarrison");
@@ -2198,6 +2207,15 @@ const garrisonPro = {
     travelPair(creep,task,arrived,crew) {
         const room=creep.room, cfg=this.config(task.roomName);
         if (!arrived && task.portalReleased) return this.startPortal(creep,task,"member");
+        const transit = arrived && !room.controller?.owner && task.landingRoute?.includes(room.name);
+        if (transit && crew.length===2 && crew.every(c=>c.room===room)
+            && garrisonHostiles(room).some(c=>garrisonArmed(c)&&crew.some(u=>garrisonRange(c,u)<=3))) {
+            if (crew[0]._escortAction !== Game.time) {
+                crew[0]._escortAction = Game.time;
+                runGatePair(room,crew,cfg);
+            }
+            return;
+        }
         if (creep.getActiveBodyparts(HEAL)) {
             const patient = crew.find(c=>c.room===room && c.hits<c.hitsMax && creep.pos.isNearTo(c));
             creep.heal(patient || creep);
@@ -2219,7 +2237,7 @@ const garrisonPro = {
         if(index<0)return;
         const next=route[index+1];
         const enemies=garrisonHostiles(room).filter(garrisonArmed);
-        if(enemies.length) {
+        if(!transit && enemies.length) {
             const enemy=enemies.find(h=>front.pos.isNearTo(h));
             if(creep===front && enemy)front.attack(enemy);
             return;

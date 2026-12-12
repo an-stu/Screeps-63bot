@@ -317,3 +317,42 @@ console.log("w31-dual-cohort.test.cjs: ok");
     pro.travel(a,pro.spec(a),false);
     assert.equal(actions.at(-1),5,"step inside, never slide along the border");
 }
+
+// The neutral landing highway can have an enemy on its far side. Do not
+// stall in place, but keep civilians back and preheal on actual contact.
+{
+    const {ctx,spawnCalls}=load(), pro=ctx.CrossShardGarrison;
+    const cfg=configure(ctx,{singleSquad:true,keeper:{x:46,y:18,firstWave:1},landingGate:false});
+    ctx.Game.rooms.W31N55=makeRoom("W31N55");
+    pro.ensure(cfg);
+    ctx.Game.shard.name="shard2";ctx.Memory.rooms={};
+    const enemy={pos:{x:11,y:44},getActiveBodyparts:t=>t==="attack"?30:0};
+    const room=ctx.Game.rooms.W30N50={name:"W30N50",find:()=>[],getHostileCreeps:()=>[enemy]};
+    ctx.Game.rooms.W30N51={name:"W30N51",find:()=>[],getHostileCreeps:()=>[]};
+    ctx.Game.map.findExit=()=>1;
+    const log=[];
+    const crew=spawnCalls.map(({name},i)=>{
+        const c=ctx.Game.creeps[name];c.memory.tasks.pop();c.spawning=false;c.room=room;
+        c.lastTask=()=>c.memory.tasks[0];c.hits=c.hitsMax=5000;
+        c.pos={x:7,y:19+i,roomName:room.name,isEqualTo:()=>false,
+            getRangeTo(t){return Math.max(Math.abs(c.pos.x-(t.pos||t).x),Math.abs(c.pos.y-(t.pos||t).y))},
+            isNearTo(t){return this.getRangeTo(t)<=1},getDirectionTo:()=>1};
+        c.getActiveBodyparts=t=>c.body.filter(p=>p.type===t).length;
+        c.moveTo=p=>log.push(["path",p.x,p.y]);c.move=d=>log.push(["move",d]);
+        c.heal=t=>log.push(["heal",t.name]);c.attack=()=>log.push(["attack"]);
+        return c;
+    });
+    delete ctx.Game._crossGarrisonUnits;
+    for(const c of crew)pro.travel(c,pro.spec(c),true);
+    assert.deepEqual(log[0],["path",12,0],"the column keeps moving toward the verified north exit");
+    enemy.pos={x:7,y:18};
+    log.length=0;
+    for(const c of crew.slice().reverse())pro.travel(c,pro.spec(c),true);
+    assert.deepEqual(log,[["heal",crew[0].name],["attack"]],"one coordinated exchange per tick");
+    const reports=[];
+    ctx.ManagerCrossShard.addCrossShardRequest=(_,r)=>reports.push(r.data);
+    const target=ctx.Game.rooms.W31N51={name:"W31N51",controller:{my:true},find:()=>[],spawn:[]};
+    pro.keeperStatus=()=>({ready:true,wave:cfg.wave,members:["a","b"]});
+    pro.audit(cfg);
+    assert.equal(reports.at(-1).aidReady,false,"known hostile in transit blocks aid even with a ready post");
+}
