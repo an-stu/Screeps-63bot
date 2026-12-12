@@ -223,7 +223,8 @@ let pro = {
         if (!cfg?.active || !cfg.targetShard || !cfg.originShard) return false;
         if (Game.shard.name === cfg.targetShard) {
             const target = Game.rooms[roomName];
-            return !!target?.controller?.my && global.CrossShardGarrison?.keeperStatus?.(target)?.ready === true
+            return !!target?.controller?.my && !cfg.aidBlockedRooms?.length
+                && global.CrossShardGarrison?.keeperStatus?.(target)?.ready === true
                 && armedHostiles(target)?.length === 0;
         }
         if (Game.shard.name !== cfg.originShard) return false;

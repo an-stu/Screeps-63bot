@@ -1026,6 +1026,9 @@ function runExec(sb, time) {
     }};
     assert.equal(target.StrategyBuildCrossShard.reliefReady("W31N51"),true,
         "target endpoint opens relief only with an owned room and ready keeper post");
+    cfg.aidBlockedRooms=["W30N50"];
+    assert.equal(target.StrategyBuildCrossShard.reliefReady("W31N51"),false,"a blocked route holds relief");
+    delete cfg.aidBlockedRooms;
     keeper={ready:false};
     assert.equal(target.StrategyBuildCrossShard.reliefReady("W31N51"),false,"a missing/partial post fails closed");
     keeper={ready:true};

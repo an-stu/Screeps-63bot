@@ -355,6 +355,15 @@ console.log("w31-dual-cohort.test.cjs: ok");
     pro.keeperStatus=()=>({ready:true,wave:cfg.wave,members:["a","b"]});
     pro.audit(cfg);
     assert.equal(reports.at(-1).aidReady,false,"known hostile in transit blocks aid even with a ready post");
+    delete ctx.Game.rooms.W30N50;
+    ctx.Game.time+=20;pro.audit(cfg);
+    assert.equal(reports.at(-1).aidReady,false,"losing scout vision does not clear a blocked route");
+    assert.equal(reports.at(-1).routeBlocked,true);
+    assert.deepEqual([...cfg.aidBlockedRooms],["W30N50"]);
+    ctx.Game.rooms.W30N50={name:"W30N50",getHostileCreeps:()=>[]};
+    ctx.Game.time+=10;pro.audit(cfg);
+    assert.equal(reports.at(-1).aidReady,true,"new clear observation reopens relief");
+    assert.equal(cfg.aidBlockedRooms,undefined);
 }
 
 // Destination flag, blocked cells, distinct relief seats, no idle swapping.
@@ -479,11 +488,15 @@ console.log("w31-dual-cohort.test.cjs: ok");
     const source={id:'out',pos:pos(30,8),destination:{shard:'shard2',room:n}};
     const task=i=>({garrisonPortal:{roomName:n,wave:cfg.wave,slot:i,kind:'member'}});
     assert.equal(pro.canEnterPortal(pair[0],task(0),source),false,'no crossing before full pair release');
-    cfg.portalCrew={wave:cfg.wave,names:pair.map(c=>c.name)};
+    cfg.portalCrew={wave:cfg.wave,names:pair.map(c=>c.name),ordered:true};
+    assert.equal(pro.canEnterPortal(pair[1],task(1),source),false,'hold medic until attacker leaves');
     assert.equal(pro.canEnterPortal(pair[0],task(0),source),true);
     assert.equal(pro.canEnterPortal(pair[1],task(1),source),false,'only one member per tick');
     ctx.Game.time++;delete ctx.Game._garrisonPortalUsed;
+    assert.equal(pro.canEnterPortal(pair[1],task(1),source),false,'retry attacker before medic');
+    delete ctx.Game.creeps[pair[0].name];
     assert.equal(pro.canEnterPortal(pair[1],task(1),source),true);
+    ctx.Game.creeps[pair[0].name]=pair[0];
     ctx.Game.shard.name='shard2';delete ctx.Game._crossGarrisonUnits;delete room._pairPosts;delete room._gatePairs;
     const seats=ctx.pairPosts(room,cfg,pro.pairRoster(room)).get(cfg.wave);
     assert.deepEqual([seats.front.x,seats.front.y],[4,20]);
@@ -559,17 +572,23 @@ console.log("w31-dual-cohort.test.cjs: ok");
     assert.equal(cfg.portalCrew,undefined,'incomplete T3 roster');
     actors[3].body[0].hits=100;
     pro.travel(first,t,false);
+    assert.equal(cfg.portalCrew,undefined,'no hop before the rear column reaches the portal ring');
+    actors[2].pos.y=7;actors[3].pos.y=7;
+    pro.travel(first,t,false);
     assert.equal(cfg.portalCrew.names.length,4);
+    assert.equal(pro.canEnterPortal(actors[1],tag(1),portal),false,'medic cannot enter first');
     assert.ok(actors.every(c=>pro.spec(c).portalReleased));
     for (const [i,c] of actors.entries()) {
         assert.equal(pro.canEnterPortal(c,tag(i),portal),true);
         if(i<3)assert.equal(pro.canEnterPortal(actors[i+1],tag(i+1),portal),false);
         ctx.Game.time++;delete ctx.Game._garrisonPortalUsed;
+        delete ctx.Game.creeps[c.name];
         c.room=room;
         Object.assign(c.pos,{roomName:n,x:43+i%2,y:16+Math.floor(i/2)});
     }
     ctx.Game.shard.name='shard2';
     delete ctx.Game._crossGarrisonUnits;delete room._gatePairs;delete room._pairPosts;delete room._garrisonKeeperFrame;
+    for (const c of actors) ctx.Game.creeps[c.name]=c;
     const groups=pro.pairRoster(room);
     const key=cfg.wave+':rear';
     const waiting=ctx.pairPosts(room,cfg,new Map([[key,groups.get(key)]])).get(key);
@@ -656,4 +675,23 @@ console.log("w31-dual-cohort.test.cjs: ok");
     ctx.Game.shard.name='shard3';ctx.Memory.crossShardGarrisons[n]=cfg;
     pro.retire(requests.at(-1));
     assert.equal(pro.config(n),undefined);
+}
+
+// A scattered landing must not leave the first unit stationary within
+// reach of a melee camper, or send it back onto a return portal.
+{
+    const {ctx}=load(),log=[];
+    const pos=(x,y)=>({x,y,roomName:'E10S20',walkable:()=>true,isBorder:()=>false});
+    const enemy={pos:pos(8,19),getActiveBodyparts:t=>t==='attack'?30:0};
+    const room={name:'E10S20',getHostileCreeps:()=>[enemy],
+        getStructures:()=>[{structureType:'portal',pos:pos(8,16)}]};
+    const medic={pos:pos(8,17),hits:5000,getActiveBodyparts:t=>t==='heal'?38:0,
+        heal:c=>log.push(c===medic?'self':'other'),move:d=>log.push(d)};
+    medic.pos.nearPos=()=>[pos(8,16),pos(7,16),pos(8,18)];
+    medic.pos.getDirectionTo=p=>[p.x,p.y];
+    ctx.regroupLanding(medic,undefined,room);
+    assert.deepEqual(log,['self',[7,16]]);
+    const front={pos:pos(1,21),hits:5000,getActiveBodyparts:()=>0,moveTo:c=>log.push(c.pos.x)};
+    ctx.regroupLanding(front,medic,room);
+    assert.equal(log.at(-1),8,'the attacker also closes the gap');
 }
