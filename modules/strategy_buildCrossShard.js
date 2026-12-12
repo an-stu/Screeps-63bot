@@ -761,6 +761,18 @@ function chooseEnergyTarget(creep, room, task) {
         cached=cached.filter(e=>e.object.id!==blocked);
         if (sources.length>1) sources=sources.filter(e=>e.object.id!==blocked);
     }
+    // Reject expiring salvage even if it was pinned on an earlier tick.
+    // Compare detour cost with local harvesting, including a return leg.
+    const harvest = (creep.getActiveBodyparts?.(WORK)||0) * (global.HARVEST_POWER||2);
+    cached=cached.filter(entry=>{
+        const p=entry.object.pos, steps=Math.max(0,creep.pos.getRangeTo(p)-1);
+        if (steps===0) return true;
+        if (entry.object.ticksToDecay<=steps+1 || creep.ticksToLive<=steps+1) return false;
+        if (!sources.length || !harvest) return true;
+        if (p.x===0 || p.x===49 || p.y===0 || p.y===49) return false;
+        const usable=Math.min(entry.amount,creep.store.getFreeCapacity(RESOURCE_ENERGY));
+        return usable>=Math.min(2*steps*harvest,creep.store.getFreeCapacity(RESOURCE_ENERGY));
+    });
     let candidates = cached.concat(sources);
     if (task && task.sourceId) {
         let selected = candidates.find(entry => entry.object.id == task.sourceId);

@@ -1185,3 +1185,23 @@ console.log("cross-shard build checks passed");
     for(let i=0;i<6;i++){sb.Game.time++;c.buildCrossShardRoom()}
     assert.equal(c.lastTask().sourceId,'behind mountain','temporarily reject a congested mine');
 }
+
+// A stale lock on 23 energy at the exit must not cost a second round trip.
+{
+    const sb=makeWorld(),name='E18S24',pos=(x,y)=>new RoomPosition(x,y,name);
+    const small={id:'tiny',pos:pos(49,26),store:{energy:23},ticksToDecay:7};
+    const source={id:'source',pos:pos(29,22),energy:3000};
+    const room=makeRoom(sb,name,{sources:[source],tombstones:[small]});
+    const c=makeBuilder(sb,name,{pos:pos(36,35)});
+    c.getActiveBodyparts=()=>12;
+    const pick=()=>sb.chooseEnergyTarget(c,room,{sourceId:'tiny'})?.object.id;
+    assert.equal(pick(),'source');
+    small.pos=pos(39,35);small.ticksToDecay=70;
+    assert.equal(pick(),'source','skip an uneconomical detour');
+    small.pos=pos(37,35);
+    assert.equal(pick(),'tiny','adjacent salvage costs no travel');
+    small.pos=pos(42,35);small.ticksToDecay=2;room.sources=[];
+    assert.equal(pick(),undefined,'do not walk to a cache that will be gone');
+    small.ticksToDecay=30;
+    assert.equal(pick(),'tiny','no working source, reachable salvage remains usable');
+}
