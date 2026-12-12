@@ -52,6 +52,8 @@ function fixture() {
         TOP:1,RIGHT:3,BOTTOM:5,LEFT:7,ERR_NO_PATH:-2,
     };
     ctx.global=ctx;
+    Object.assign(ctx, {ATTACK_POWER:30, RANGED_ATTACK_POWER:10, HEAL_POWER:12, RANGED_HEAL_POWER:4});
+    vm.runInNewContext("(()=>{" + fs.readFileSync(path.join(__dirname, "../modules/war_damageCal.js"), "utf8") + "})();", ctx);
     vm.runInNewContext(coordination,ctx,{filename:"strategy_raLCombat.js"});
     vm.runInNewContext(code,ctx,{filename:"strategy_raL6.js"});
     return {game,memory,targets,enemy,fires,heals,moves,add,act:c=>ctx.RaL6Keeper.defend(c,c.memory.tasks[0]),

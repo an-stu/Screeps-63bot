@@ -95,11 +95,9 @@ global.StationDefense = {
     nukeEvacActive: function () { return false; },
     specialConfig: function () { return null; },
 };
-// Selection only: native Rust tower intents determine actual engine damage.
-global.WarDamageCal = { calTowerDamage: function (range) {
-    if (range <= 5) return 600;
-    return Math.round(600 - 450 * (Math.min(range, 20) - 5) / 15);
-}};
+(function () {
+${readFileSync(join(ROOT, 'modules', 'war_damageCal.js'), 'utf8')}
+})();
 
 var __defs = {
     "strategy_meleeDefense": function (module, exports, require) {

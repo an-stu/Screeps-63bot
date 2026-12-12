@@ -24,21 +24,83 @@
  */
 const BREAK_TICKS = 12;
 
-/**
- * TOUGH 部件对入射伤害的减免。
- *
- * 这个函数以前**根本没定义**却在 possibleDamage 里被调用，那条路径一走到就
- * 抛 ReferenceError。
- *
- * 未 boost 的 TOUGH 只是血更厚（100 血/部件），**不减伤**，所以按规则原样返回。
- * boost 后的减伤这里没有建模（保守起见按不减伤算，会高估受到伤害、偏保守），
- * 因为本模块现有的调用方都只看「会不会破防」，高估不会导致误判成安全。
- */
-function hitsOnTough(body, damage) {
-    return damage;
+// Engine damage is aggregated before TOUGH. Round the total reduction once,
+// preserving overflow (same-tick healing can save a unit below zero HP).
+function afterTough(creep, raw, hits) {
+    let remaining = raw, reduction = 0;
+    const body = creep.body || [];
+    for (let i = 0; i < body.length && remaining > 0; i++) {
+        const part = body[i];
+        const hp = hits === undefined ? part.hits
+            : Math.min(100, hits - 100 * (body.length - i - 1));
+        if (!(hp > 0)) continue;
+        const ratio = part.type === "tough" && part.boost
+            ? global.BOOSTS?.tough?.[part.boost]?.damage || 1 : 1;
+        const used = Math.min(remaining, hp / ratio);
+        reduction += used * (1 - ratio);
+        remaining -= used;
+    }
+    return Math.max(0, raw - Math.round(reduction));
+}
+
+// Invert the same ordered armor model for the path cost matrix. Do not
+// assume that a destroyed TOUGH part can absorb the next tower volley.
+function rawHealCapacity(c, heal) {
+    let raw = 0;
+    for (const p of c.body || []) {
+        if (heal <= 0) break;
+        if (!(p.hits > 0)) continue;
+        const used = Math.min(heal, p.hits);
+        raw += used / (p.type === "tough" && p.boost ? global.BOOSTS?.tough?.[p.boost]?.damage || 1 : 1);
+        heal -= used;
+    }
+    return raw + heal;
+}
+
+// No persistent Memory. Each visible combatant is counted once per tick.
+function power(c) {
+    if (c._combatPower?.tick === Game.time) return c._combatPower;
+    const result = {tick: Game.time, melee: 0, ranged: 0, heal: 0, rangedHeal: 0, work: 0};
+    for (const part of c.body || []) {
+        if (!(part.hits > 0)) continue;
+        const b = part.boost ? global.BOOSTS?.[part.type]?.[part.boost] : undefined;
+        switch (part.type) {
+            case "attack": result.melee += ATTACK_POWER * (b?.attack || 1); break;
+            case "ranged_attack": result.ranged += RANGED_ATTACK_POWER * (b?.rangedAttack || 1); break;
+            case "work": result.work += DISMANTLE_POWER * (b?.dismantle || 1); break;
+            case "heal":
+                result.heal += HEAL_POWER * (b?.heal || 1);
+                result.rangedHeal += RANGED_HEAL_POWER * (b?.rangedHeal || 1);
+        }
+    }
+    return c._combatPower = result;
+}
+
+function distance(a, b) {
+    if (a.pos.roomName !== b.pos.roomName) return Infinity;
+    return Math.max(Math.abs(a.pos.x-b.pos.x), Math.abs(a.pos.y-b.pos.y));
+}
+
+function support(target, allies) {
+    let total = 0;
+    for (const ally of allies) {
+        const d = distance(ally, target);
+        if (d <= 3 && !ally.spawning) total += d <= 1 ? power(ally).heal : power(ally).rangedHeal;
+    }
+    return total;
+}
+
+// A guaranteed kill beats chip damage. Among breakable targets prefer
+// fewer volleys, then remove enemy healing. Never count an out-of-range ally.
+function volleyScore(target, raw, allies) {
+    const net = afterTough(target, raw) - support(target, allies);
+    const hits = target.hits || 1;
+    if (net <= 0) return net - 10000;
+    return 100000 / Math.ceil(hits / net) + power(target).heal + net / 100;
 }
 
 let pro = {
+    afterTough, rawHealCapacity, power, distance, support, volleyScore,
     /**
      * 打死一只敌人所需的每 tick 伤害（见 BREAK_TICKS 的说明）。
      *

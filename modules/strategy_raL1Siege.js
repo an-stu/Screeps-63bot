@@ -13,7 +13,7 @@
  *  · 墙/rampart 只在没有更优先目标、且剩余寿命内拆得完时才打。
  *  · 每个候选攻击位先算“塔 + 射程内敌对爬”的原始伤害，按 TOUGH 减伤、
  *    再减自身每 tick 治疗，得到净掉血；净掉血 > 0 时要求拆完目标后仍留
- *    至少 800 血，否则不接战，撤到塔射程外/出口。
+ *    至少 800 血，否则不接战，优先撤往低火力出口。
  *  · 安全模式直接撤。
  */
 const PRIORITY = Object.create(null);
@@ -39,51 +39,15 @@ const MIN_ENGAGE_HP = 2000;
 const WALL_RESERVE = 400;
 
 const range = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
-const activeParts = (creep, type) => (creep.body || []).reduce(
-    (n, part) => n + (part.type === type && part.hits > 0 ? 1 : 0), 0);
-const boost = (part, action) => {
-    const table = global.BOOSTS && BOOSTS[part.type] && BOOSTS[part.type][part.boost];
-    return table && table[action] || 1;
-};
-
-function healPower(creep) {
-    return (creep.body || []).reduce((sum, part) => sum
-        + (part.type === HEAL && part.hits > 0 ? HEAL_POWER * boost(part, "heal") : 0), 0);
-}
-
-function attackPower(creep) {
-    return (creep.body || []).reduce((sum, part) => {
-        if (!(part.hits > 0)) return sum;
-        if (part.type === RANGED_ATTACK) return sum + RANGED_ATTACK_POWER * boost(part, "rangedAttack");
-        if (part.type === ATTACK) return sum + ATTACK_POWER * boost(part, "attack");
-        return sum;
-    }, 0);
-}
-
-/** 原始伤害按身体顺序过 TOUGH 减伤；与引擎的先行结算一致。 */
-function afterTough(creep, raw) {
-    let remaining = raw;
-    let reduce = 0;
-    for (const part of creep.body || []) {
-        if (remaining <= 0) break;
-        if (!(part.hits > 0)) continue;
-        const ratio = part.type === TOUGH ? boost(part, "damage") : 1;
-        const effective = part.hits / ratio;
-        const used = Math.min(effective, remaining);
-        reduce += used * (1 - ratio);
-        remaining -= used;
-    }
-    return Math.max(0, raw - Math.round(reduce));
-}
+const {afterTough, power} = WarDamageCal;
+const healPower = creep => power(creep).heal;
+const attackPower = creep => power(creep).ranged + power(creep).melee;
 
 function towerRawAt(creep, pos, towers) {
     let raw = 0;
     for (const tower of towers) {
         const distance = range(pos, tower.pos);
-        if (distance > 20) continue;
-        if (!(tower.store && tower.store[RESOURCE_ENERGY] >= 10)) continue;
-        raw += global.WarDamageCal ? WarDamageCal.calTowerDamage(distance)
-            : (distance <= 5 ? 600 : 600 - (distance - 5) * 30);
+        if (tower.store?.[RESOURCE_ENERGY] >= 10) raw += WarDamageCal.calTowerDamage(distance);
     }
     return raw;
 }
@@ -93,11 +57,8 @@ function creepRawAt(creep, pos, hostiles) {
     for (const hostile of hostiles) {
         const distance = range(pos, hostile.pos);
         if (distance > 3) continue;
-        for (const part of hostile.body || []) {
-            if (!(part.hits > 0)) continue;
-            if (part.type === RANGED_ATTACK) raw += RANGED_ATTACK_POWER * boost(part, "rangedAttack");
-            else if (part.type === ATTACK && distance <= 1) raw += ATTACK_POWER * boost(part, "attack");
-        }
+        const p = power(hostile);
+        raw += p.ranged + (distance <= 1 ? p.melee : 0);
     }
     return raw;
 }
@@ -161,27 +122,35 @@ function feasibleTargets(creep, room) {
     return targets;
 }
 
-function attackPositions(room, target) {
+function attackPositions(room, target, reach = 3) {
     const terrain = Game.map.getRoomTerrain(room.name);
     const positions = [];
     for (let dx = -3; dx <= 3; dx++) for (let dy = -3; dy <= 3; dy++) {
         const distance = Math.max(Math.abs(dx), Math.abs(dy));
-        if (distance < 1 || distance > 3) continue;
+        if (distance < 1 || distance > reach) continue;
         const x = target.pos.x + dx;
         const y = target.pos.y + dy;
         if (x < 1 || x > 48 || y < 1 || y > 48) continue;
         if (terrain.get(x, y) === TERRAIN_MASK_WALL) continue;
-        positions.push(new RoomPosition(x, y, room.name));
+        const pos = new RoomPosition(x, y, room.name);
+        if (pos.lookFor?.(LOOK_STRUCTURES).some(s => s.structureType === STRUCTURE_RAMPART
+            ? !s.my && !s.isPublic : OBSTACLE_OBJECT_TYPES.includes(s.structureType))) continue;
+        positions.push(pos);
     }
     return positions;
 }
 
 function pickPosition(creep, target, room, towers, hostiles) {
     let best = null;
-    for (const pos of attackPositions(room, target.structure)) {
-        const net = pressure(creep, pos, towers, hostiles);
+    const p = power(creep);
+    for (const pos of attackPositions(room, target.structure, p.ranged ? 3 : 1)) {
+        // HEAL and ATTACK are mutually exclusive. Budget no self-heal in melee.
+        const net = pressure(creep, pos, towers, hostiles)
+            + (p.melee && range(pos, target.structure.pos) <= 1 ? p.heal : 0);
         const travel = range(creep.pos, pos);
-        const totalTicks = Math.max(1, travel) + target.ticks;
+        const dps = p.ranged + (range(pos, target.structure.pos) <= 1 ? p.melee : 0);
+        const totalTicks = travel + Math.ceil(target.structure.hits / dps);
+        if (totalTicks > (creep.ticksToLive || CREEP_LIFE_TIME)) continue;
         const hpAfter = creep.hits - Math.max(0, net) * totalTicks;
         const safe = net <= 0
             ? true
@@ -200,8 +169,14 @@ function retreat(creep, room, towers) {
     // ping-pong on the border under fire.
     creep.memory.siegeHold = Game.time + 100;
     const exits = room.find(FIND_EXIT);
-    let target = exits.find(exit => towers.every(tower => range(tower.pos, exit) > 20))
-        || exits[0];
+    const hostiles = room.getHostileCreeps?.() || room.find(FIND_HOSTILE_CREEPS);
+    let target, best = Infinity;
+    for (const exit of exits) {
+        const travel = Math.max(1, range(creep.pos, exit));
+        const loss = Math.max(0, pressure(creep, exit, towers, hostiles));
+        const cost = travel * (1 + loss);
+        if (cost < best) { best = cost; target = exit; }
+    }
     if (!target) target = new RoomPosition(25, 25, room.name);
     creep.moveTo(target, {reusePath: 5, maxRooms: 1});
     creep.heal(creep);
@@ -231,10 +206,31 @@ function tick(creep, flag) {
         retreat(creep, room, towers);
         return true;
     }
+    // Once the battery is down, stop a breakable defender from shooting
+    // through the rest of the demolition. Stay out of contact with melee.
+    const p = power(creep);
+    if (!towers.length && p.ranged) {
+        const inRange = hostiles.filter(e => !e.spawning && e.owner?.username !== "lp136"
+            && range(creep.pos, e.pos) <= 3 && !e.pos.coverRampart?.()
+            && (power(e).ranged || power(e).melee || power(e).heal));
+        const focus = inRange.map(e => ({e, score:WarDamageCal.volleyScore(e,p.ranged,hostiles)}))
+            .filter(t => t.score > 0).sort((a,b) => b.score-a.score)[0];
+        if (focus && pressure(creep, creep.pos, towers, hostiles) <= 0) {
+            creep.rangedAttack(focus.e);
+            if (p.heal) creep.heal(creep);
+            const melee = inRange.filter(e => power(e).melee && range(creep.pos,e.pos) <= 2);
+            if (melee.length) {
+                const path = PathFinder.search(creep.pos, melee.map(e=>({pos:e.pos,range:2})),
+                    {flee:true, maxRooms:1, maxOps:300}).path;
+                if (path.length) creep.move(creep.pos.getDirectionTo(path[0]));
+            }
+            return true;
+        }
+    }
     const targets = feasibleTargets(creep, room);
     if (!targets.length) {
         // There are buildings, but none can be finished before the creep dies.
-        // Hold outside tower range instead of charging a wall/bunker.
+        // Withdraw from the room instead of charging a wall/bunker.
         const any = room.find(FIND_STRUCTURES, {filter: structure =>
             !structure.my && structure.hits > 0
             && structure.structureType !== STRUCTURE_CONTROLLER});
@@ -251,12 +247,16 @@ function tick(creep, flag) {
         retreat(creep, room, towers);
         return true;
     }
-    creep.heal(creep);
-    if (creep.pos.isEqualTo(pick.pos)) {
-        if (range(creep.pos, target.structure.pos) <= 3) creep.rangedAttack(target.structure);
-    } else {
-        creep.moveTo(pick.pos, {range: 0, reusePath: 5});
+    const dist = range(creep.pos, target.structure.pos);
+    if (p.ranged && dist <= 3) creep.rangedAttack(target.structure);
+    else if (p.ranged) {
+        const guard = hostiles.find(e => !e.spawning && e.owner?.username !== "lp136"
+            && range(creep.pos,e.pos)<=3 && !e.pos.coverRampart?.());
+        if (guard) creep.rangedAttack(guard);
     }
+    if (p.melee && dist <= 1) creep.attack(target.structure);
+    else if (p.heal) creep.heal(creep);
+    if (!creep.pos.isEqualTo(pick.pos)) creep.moveTo(pick.pos, {range: 0, reusePath: 5});
     creep.memory.siege = {
         tick: Game.time, target: target.structure.id,
         type: target.structure.structureType, net: pick.net, safe: pick.safe,

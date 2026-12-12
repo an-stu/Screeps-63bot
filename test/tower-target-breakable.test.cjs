@@ -96,6 +96,7 @@ function runTower(o) {
     const room = {
         name: o.roomName || "E56S29",
         my: true,
+        controller:{safeMode:o.safeMode},
         memory: {},
         tower: towers,
         getHostileCreeps: () => o.hostiles || [],
@@ -167,6 +168,7 @@ Array.prototype.minBy = function (fn) {
     return best;
 };
 `, ctx);
+    vm.runInNewContext("(()=>{" + fs.readFileSync(path.join(root,"modules/war_damageCal.js"), "utf8") + "})();", ctx);
     vm.runInNewContext(source, ctx, { filename: "station_tower.js" });
     ctx.StationTower.update(room);
     if (o.skipMaintenance) ctx.StationTower.lastUpdateMap[room.name] = 4;
@@ -556,4 +558,17 @@ Array.prototype.minBy = function (fn) {
         "the other ready towers attack the same shared breakable focus");
 }
 
+// A guaranteed combined kill must beat a breakable backline healer, even
+// if a legacy attacker and a garrison both request the other target.
+{
+    const front=hostile({id:"front",hits:4000,attack:30,x:10,y:10});
+    const rear=hostile({id:"rear",hits:5000,heal:10,x:10,y:11});
+    const opts={hostiles:[rear,front],towers:3,towerDamage:600,towerEnergy:800,
+        garrisonFocus:rear,legacyAttacker:rear,meleeDefenseEnabled:true,
+        meleeDefense:{damageOn:(_,c)=>c===front?4440:0}};
+    const result=runTower(opts);
+    assert.deepEqual(Array.from(result),["front","front","front"]);
+    assert.equal(result.meleeFocus,front.id);
+    assert.equal(runTower({...opts,safeMode:100}).length,0);
+}
 console.log("tower target breakable checks passed");

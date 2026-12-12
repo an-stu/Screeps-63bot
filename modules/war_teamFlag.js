@@ -1,244 +1,82 @@
-/**
- * 完全以旗帜为管理的战斗系统（适合微操，结束任务）
- *
- * 3600/48/4 每个人带的奶
- * 50- 每个人带的奶-10 == 其他的part
- * 然后你可以算出你需要几个tough
- * 堆在其他part里面就好了
- */
+// Quick flags share the same queue, preparation and combat lifecycle.
+// Keep all TOUGH in front and HEAL behind MOVE. The persistent r4 template
+// must not accumulate requests while an earlier wave is still spawning.
+const quickBodies = {
+    assault: () => ({[TOUGH]:10, [ATTACK]:30, [MOVE]:10}),
+    medic: () => ({[TOUGH]:6, [MOVE]:10, [HEAL]:34}),
+    breach: () => ({[TOUGH]:6, [WORK]:34, [MOVE]:10}),
+    ranger: () => ({[TOUGH]:10, [RANGED_ATTACK]:15, [MOVE]:10, [HEAL]:15}),
+    solo: () => ({[TOUGH]:11, [RANGED_ATTACK]:6, [MOVE]:10, [HEAL]:23}),
+};
+const waves = {
+    a4: ["assault", "medic", "breach", "medic"],
+    a2: ["assault", "medic"],
+    w2: ["breach", "medic"],
+    r4: ["ranger", "ranger", "ranger", "ranger"],
+    r1: ["solo"],
+};
 
-
-
-let spawn_pro = {
-    getAttack (){
-        return ManagerCreeps.calcBodyPart({ [ATTACK]: 25,[MOVE]: 24 })
-            .concat(ManagerCreeps.calcBodyPart({ [MOVE]: 1}))
-    },
-    getRangeAttack (){
-        return ManagerCreeps.calcBodyPart({ [RANGED_ATTACK]: 20,[MOVE]: 24, [HEAL]: 5 })
-            .concat(ManagerCreeps.calcBodyPart({ [MOVE]: 1}))
-    },
-    getHeal (){
-        return ManagerCreeps.calcBodyPart({ [RANGED_ATTACK]: 5,[MOVE]: 24, [HEAL]: 20 })
-            .concat(ManagerCreeps.calcBodyPart({ [MOVE]: 1}))
-    },
-    getBoostBalanceRangeAttack (){
-        return ManagerCreeps.calcBodyPart({ [RANGED_ATTACK]: 5})
-            .concat(ManagerCreeps.calcBodyPart({ [TOUGH]: 10,[RANGED_ATTACK]: 10,[MOVE]: 9, [HEAL]: 15 }))
-            .concat(ManagerCreeps.calcBodyPart({ [MOVE]: 1}))
-    },
-    getBoostSingleRangeAttack (){
-        return ManagerCreeps.calcBodyPart({ [TOUGH]: 11, [RANGED_ATTACK]: 6, [MOVE]: 10 , [HEAL]: 23 })
-    },
-    getBoostAttack (){
-        return ManagerCreeps.calcBodyPart({ [ATTACK]: 5 ,[TOUGH]: 4, })
-            .concat(ManagerCreeps.calcBodyPart({ [ATTACK]: 25 ,[TOUGH]: 6,[MOVE]: 10}))
-    },
-    getBoostWork (){
-        return ManagerCreeps.calcBodyPart({ [WORK]: 5 ,[TOUGH]: 6, })
-            .concat(ManagerCreeps.calcBodyPart({ [WORK]: 29,[MOVE]: 10}))
-    },
-    getBoostRangeAttack (){
-        return ManagerCreeps.calcBodyPart({ [RANGED_ATTACK]: 6,[TOUGH]: 6} )
-            .concat(ManagerCreeps.calcBodyPart({ [RANGED_ATTACK]: 28,[MOVE]: 5, [HEAL]: 5 })).
-            concat(ManagerCreeps.calcBodyPart({ [MOVE]: 5}))
-    },
-    getBoostHeal (){
-        return ManagerCreeps.calcBodyPart({ [HEAL]: 5,[TOUGH]: 6,[MOVE]: 5})
-            .concat(ManagerCreeps.calcBodyPart({ [HEAL]: 29 ,[MOVE]: 5}))
-    },
-
-    getCreepSpawn(flagName, body, boost=false){
-        let out = {
-            body:body,
-            tasks:[UtilsTask.taskData("doNothing","registerFlag1t",{id:flagName})]
-        }
-        if(boost){
-            out.tasks.push(StationLab.generatorBoostFightBodyTask(body,2).head())
-        }
-        return out
-    },
-    rangeAttackKeeper(){
-        let r4 = Game.flags.r4;
-        // r4.room 需要有视野：旗在失明房间里 r4.room 为 undefined，
-        // 下面 r4.room.name 裸取每 300 tick 抛一次 TypeError
-        if(r4&&r4.room&&Game.flags.targetRoom){
-            // r4 is intentionally persistent. Do not enqueue another squad
-            // while its prior spawn request is still waiting.
-            if(Game.time%300 == 0 && !pro.hasPendingSpawnTeam(r4.room.name)){
-                let name = "spawnTeam_"+r4.room.name+"_"+Game.time;
-                let name2 = "f4team_"+Game.time+"_"+Math.random();
-                r4.pos.createFlag(name)
-                r4.pos.createFlag(name2)
-                if(Game.flags[name2])Game.flags[name2].setPosition(r4.pos);
-                Memory.flags[name] = { createdAt: Game.time,
-                    spawnList:[
-                        spawn_pro.getCreepSpawn(name2,spawn_pro.getBoostBalanceRangeAttack(),true),
-                        spawn_pro.getCreepSpawn(name2,spawn_pro.getBoostBalanceRangeAttack(),true),
-                        spawn_pro.getCreepSpawn(name2,spawn_pro.getBoostBalanceRangeAttack(),true),
-                        spawn_pro.getCreepSpawn(name2,spawn_pro.getBoostBalanceRangeAttack(),true)
-                    ]
-                }
-                // r4.remove();
-
-            }
-
-        }
-
-    },
-    rangeAttackKeeper1(){
-        let r1 = Game.flags.r1;
-        if(r1&&Game.flags.targetRoom){
-            if(Game.time%1 == 0){
-                let name = "spawnTeam_"+r1.room.name+"_"+Game.time;
-                let name2 = "f2team_"+Game.time+"_"+Math.random();
-                r1.pos.createFlag(name)
-                r1.pos.createFlag(name2)
-                if(Game.flags[name2])Game.flags[name2].setPosition(r1.pos);
-                Memory.flags[name] = { createdAt: Game.time,
-                    spawnList:[
-                        spawn_pro.getCreepSpawn(name2,spawn_pro.getBoostSingleRangeAttack(),true),
-                    ]
-                }
-                r1.remove();
-            }
-        }
-    },
-    attackKeeper(){
-        let a4 = Game.flags.a4;
-        if(a4&&Game.flags.targetRoom){
-            if(Game.time%3 == 0){
-                let name = "spawnTeam_"+a4.room.name+"_"+Game.time;
-                let name2 = "f4team_"+Game.time+"_"+Math.random();
-                a4.pos.createFlag(name)
-                a4.pos.createFlag(name2)
-                if(Game.flags[name2])Game.flags[name2].setPosition(a4.pos);
-                Memory.flags[name] = { createdAt: Game.time,
-                    spawnList:[
-                        // pro.getCreepSpawn(name2,pro.getBoostRangeAttack(),true),
-                        spawn_pro.getCreepSpawn(name2,spawn_pro.getBoostAttack(),true),
-                        spawn_pro.getCreepSpawn(name2,spawn_pro.getBoostHeal(),true),
-                        spawn_pro.getCreepSpawn(name2,spawn_pro.getBoostWork(),true),
-                        spawn_pro.getCreepSpawn(name2,spawn_pro.getBoostHeal(),true)
-                    ]
-                }
-                a4.remove();
-            }
-
-        }
-    },
-    attackKeeper2(){
-        let a2 = Game.flags.a2;
-        if(a2&&Game.flags.targetRoom){
-            if(Game.time%1 == 0){
-                let name = "spawnTeam_"+a2.room.name+"_"+Game.time;
-                let name2 = "f2team_"+Game.time+"_"+Math.random();
-                a2.pos.createFlag(name)
-                a2.pos.createFlag(name2)
-                if(Game.flags[name2])Game.flags[name2].setPosition(a2.pos);
-                Memory.flags[name] = { createdAt: Game.time,
-                    spawnList:[
-                        spawn_pro.getCreepSpawn(name2,spawn_pro.getBoostAttack(),true),
-                        spawn_pro.getCreepSpawn(name2,spawn_pro.getBoostHeal(),true)
-                    ]
-                }
-                a2.remove();
-            }
-
-        }
-
-    },
-    attackKeeper3(){
-        let w4 = Game.flags.w2;
-        if(w4&&Game.flags.targetRoom){
-            if(Game.time%3 == 0){
-                let name = "spawnTeam_"+w4.room.name+"_"+Game.time;
-                let name2 = "f2team_"+Game.time+"_"+Math.random();
-                w4.pos.createFlag(name)
-                w4.pos.createFlag(name2)
-                if(Game.flags[name2])Game.flags[name2].setPosition(w4.pos);
-                Memory.flags[name] = { createdAt: Game.time,
-                    spawnList:[
-                        spawn_pro.getCreepSpawn(name2,spawn_pro.getBoostWork(),true),
-                        spawn_pro.getCreepSpawn(name2,spawn_pro.getBoostHeal(),true)
-                    ]
-                }
-                w4.remove();
-            }
-
-        }
-
-    },
-    exec (targets){
-        spawn_pro.attackKeeper();
-        spawn_pro.attackKeeper2();
-        spawn_pro.attackKeeper3();
-        spawn_pro.rangeAttackKeeper();
-        spawn_pro.rangeAttackKeeper1();
-
-        ManagerFlags.getFlagsByPrefix("f4team").forEach(flag=>{
-            if(targets.length) flag._targets_select = targets
-            // flag.remove();
-            // 四人队减员到 2~3 只时 checkSquare 永远 false，旗子留在出兵房，
-            // 残队原地待命。两只以上到齐就允许搬旗，残队继续执行目标。
-            let ready = ManageTeam.checkSquare(flag) || (flag._creeps && flag._creeps.length >= 2);
-            if(flag.room&&flag.room.my&&ready&&Game.flags.targetRoom){
-                flag.setPosition(Game.flags.targetRoom.pos)
-            }
-            ManageTeam.execCalTarget(flag)
-            // 只有移动/选目标，没有伤害计算 ⇒ 旗队走到目标旁也不会开火/治疗。
-            if (ManageTeam.execCalDamage) ManageTeam.execCalDamage(flag)
-            if (flag.memory.creeps) {
-                if (flag.memory.creeps.length == 4 && !flag.memory.creeps.find(id => Game.getObjectById(id))) {
-                    flag.remove();
-                }
-            }
-        })
-
-        ManagerFlags.getFlagsByPrefix("f2team").forEach(flag=>{
-            if(targets.length) flag._targets_select = targets
-            // flag.remove();
-            // f2team 只有两只爬：checkSquare 永远 false，旧逻辑会把旗子
-            // 永远留在出兵房，二人小队一步不出。两只到齐就搬旗去目标房。
-            let ready = ManageTeam.checkSquare(flag) || (flag._creeps && flag._creeps.length >= 2);
-            if(flag.room&&flag.room.my&&ready&&Game.flags.targetRoom){
-                flag.setPosition(Game.flags.targetRoom.pos)
-            }
-            ManageTeam.execCalTarget(flag)
-            if (ManageTeam.execCalDamage) ManageTeam.execCalDamage(flag)
-            if (flag.memory.creeps) {
-                if (flag.memory.creeps.length == 2 && !flag.memory.creeps.find(id => Game.getObjectById(id))) {
-                    flag.remove();
-                }
-            }
-        })
-
-        // ManagerFlags.getFlagsByPrefix("test").forEach(flag=>{
-        //     let name = "spawnTeam_"+flag.room.name+"_1";
-        //     let name2 = "team_1";
-        //     flag.pos.createFlag(name)
-        //     flag.pos.createFlag(name2)
-        //     if(Game.flags[name2])Game.flags[name2].setPosition(flag.pos);
-        //     // Memory.flags[name] = {
-        //     //     spawnList:[pro.getCreepSpawn(name2),pro.getCreepSpawn(name2),pro.getCreepSpawn(name2),pro.getCreepSpawn(name2)]
-        //     // }
-        //     Memory.flags[name] = {
-        //         spawnList:[
-        //             pro.getCreepSpawn(name2,pro.getAttack()),
-        //             pro.getCreepSpawn(name2,pro.getHeal()),
-        //             pro.getCreepSpawn(name2,pro.getRangeAttack()),
-        //             pro.getCreepSpawn(name2,pro.getHeal())
-        //         ]
-        //     }
-        //     flag.remove();
-        // })
-
-        // ManagerFlags.getFlagsByPrefix("team").forEach(flag=>{
-        //     ManageTeam.exec(flag)
-        // })
+function enqueue(template) {
+    const source = Game.flags[template];
+    if (!source?.room?.my || !Game.flags.targetRoom) return;
+    const roles = waves[template];
+    const suffix = Game.time + "_" + template;
+    const queue = "spawnTeam_" + source.room.name + "_" + suffix;
+    const control = (roles.length === 4 ? "f4team_" : "f2team_") + suffix;
+    const spawnList = roles.map(role => pro.getCreepSpawnUnit(control,
+        ManagerCreeps.calcBodyPart(quickBodies[role]()), [], 2));
+    if (source.pos.createFlag(control) !== control) return;
+    Memory.flags[control] = {expectedSize:roles.length, createdAt:Game.time, requireFullT3:true};
+    if (source.pos.createFlag(queue) !== queue) {
+        Memory.flags[control].boostFailedAt = Game.time;
+        return;
     }
+    Memory.flags[queue] = {createdAt:Game.time, spawnList, requiredT3Flag:control};
+    if (template !== "r4") source.remove();
 }
 
+function runQuickTeam(flag, size, targets) {
+    const mem = flag.memory;
+    // Keep the failed control flag until every spawned member has seen
+    // the cancellation, including teammates still queued at the lab.
+    if (mem.boostFailedAt) {
+        if (Game.time > mem.boostFailedAt + CREEP_LIFE_TIME) flag.remove();
+        return;
+    }
+    if (mem.createdAt + FLAG_TTL < Game.time
+        || (mem.creeps?.length >= (mem.expectedSize || size)
+            && !mem.creeps.some(id => Game.getObjectById(id)))) {
+        flag.remove();
+        return;
+    }
+    if (targets.length) flag._targets_select = targets;
+    // New waves wait for every active Lab task to finish. A deployed wave
+    // retains its orders on casualties. Old flags have no expectedSize.
+    if (mem.expectedSize && !mem.fullT3Ready) {
+        if (flag._creeps?.length !== mem.expectedSize) {
+            if (mem.creeps?.some(id => !Game.getObjectById(id))) mem.boostFailedAt = Game.time;
+            return;
+        }
+        mem.fullT3Ready = true;
+    }
+    // Damage sets the same tick's avoidance and filters non-combat tasks.
+    ManageTeam.execCalDamage(flag);
+    const ready = flag._creeps?.length >= (mem.fullT3Ready ? 1 : 2);
+    if (flag.room?.my && ready && Game.flags.targetRoom) {
+        flag.setPosition(Game.flags.targetRoom.pos);
+    }
+    if (ready || !flag.room?.my) ManageTeam.execCalTarget(flag);
+}
+
+function runQuickFlags(targets) {
+    if (Game.time % 3 === 0) { enqueue("a4"); enqueue("w2"); }
+    enqueue("a2");
+    enqueue("r1");
+    const r4 = Game.flags.r4;
+    if (r4?.room && Game.time % 300 === 0 && !pro.hasPendingSpawnTeam(r4.room.name)) enqueue("r4");
+    for (const flag of ManagerFlags.getFlagsByPrefix("f4team")) runQuickTeam(flag, 4, targets);
+    for (const flag of ManagerFlags.getFlagsByPrefix("f2team")) runQuickTeam(flag, 2, targets);
+}
 
 global.FLAG_TTL = 1500*2
 
@@ -300,7 +138,7 @@ let pro = {
         })
 
 
-        spawn_pro.exec(targets);
+        runQuickFlags(targets);
 
         /**
          * team_4_123

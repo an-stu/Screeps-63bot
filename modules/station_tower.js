@@ -39,18 +39,6 @@ function towerHealAt(tower, patient) {
     return 400-20*Math.min(15,Math.max(0,d-5));
 }
 
-function damageAfterTough(creep, raw) {
-    let effective=0;
-    for(const p of creep.body||[]){
-        if(raw<=0 || !(p.hits>0)) continue;
-        const ratio=p.type==="tough" ? global.BOOSTS?.tough?.[p.boost]?.damage || 1 : 1;
-        const used=Math.min(raw,p.hits/ratio);
-        raw-=used;
-        effective+=used*ratio;
-    }
-    return effective+raw;
-}
-
 let pro={
     stationName:"stationTower",
     needRepairsRoomMap:{},
@@ -222,13 +210,13 @@ let pro={
                 return meleeDamageCache.get(creep);
             };
             const rawTowerDmgOn = (creep) => room.tower.reduce((sum,tower) =>
-                sum+(towerReady(tower)&&tower.getDamageTo?tower.getDamageTo(creep):0),0);
+                sum+(towerReady(tower)&&!healDuty?.has(tower)&&tower.getDamageTo?tower.getDamageTo(creep):0),0);
             const towerDmgOn = (creep) => {
                 const raw=rawTowerDmgOn(creep)+meleeDamageOn(creep);
-                return strictMeleeTowerWindow?damageAfterTough(creep,raw):raw;
+                return strictMeleeTowerWindow ? WarDamageCal.afterTough(creep,raw) : raw;
             };
             const selfHealOf = (creep) => creep.getActiveBodyparts(HEAL) > 0
-                ? (creep.possibleHealDamage ? creep.possibleHealDamage(1, false) : creep.getActiveBodyparts(HEAL) * 12)
+                ? (creep.possibleHealDamage ? creep.possibleHealDamage(1, false, true) : creep.getActiveBodyparts(HEAL) * 12)
                 : 0;
             const healRange = (a, b) => Math.max(Math.abs(a.pos.x - b.pos.x), Math.abs(a.pos.y - b.pos.y));
             // 有效自愈 = 自己的 HEAL + 敌对奶妈能提供的上限治疗：
@@ -242,7 +230,7 @@ let pro={
                     let range = healRange(h, creep);
                     if (range <= 1) heal += selfHealOf(h);
                     else if (range <= 3) heal += h.possibleHealDamage
-                        ? h.possibleHealDamage(3, true) : h.getActiveBodyparts(HEAL) * 4;
+                        ? h.possibleHealDamage(3, true, true) : h.getActiveBodyparts(HEAL) * 4;
                 }
                 return heal;
             };
@@ -281,7 +269,14 @@ let pro={
             }
             const previousMeleeTarget = strictMeleeTowerWindow && lastAttackCreepMap[room.name]
                 && hostiles.find(h => h.id === lastAttackCreepMap[room.name].id);
-            if (!holdFire && strictMeleeTowerWindow && previousMeleeTarget
+            // Finish an exposed frontliner before a supported backline
+            // healer. Require the kill even if every reachable heal lands.
+            const finish = !holdFire && meleeDamageCache && !injured && hostiles
+                .filter(c => meleeDamageOn(c) > 0 && towerDmgOn(c) >= c.hits + effectiveHeal(c))
+                .sort((a,b) => threatOf(b)-threatOf(a) || a.hits-b.hits)[0];
+            if (finish) {
+                focus = finish;
+            } else if (!holdFire && strictMeleeTowerWindow && previousMeleeTarget
                 && towerDmgOn(previousMeleeTarget) > 0 && canBreak(previousMeleeTarget)) {
                 // Keep a focus that remains breakable, rather than
                 // splitting a still-profitable volley as health rankings move.
@@ -341,7 +336,7 @@ let pro={
             // The opt-in cross-shard garrison scores the same target for all
             // RA defenders. Join that volley instead of splitting tower fire.
             const squadFocus = hostiles.length && typeof global !== "undefined" && global.CrossShardGarrison?.towerFocus?.(room);
-            if (squadFocus && hostiles.includes(squadFocus)) {
+            if (!safeMode && !finish && squadFocus && hostiles.includes(squadFocus)) {
                 // A W31 garrison focus is a preference, not permission to
                 // override Safe Mode or a target the towers cannot break. If
                 // it is breakable, join the squad; otherwise retain any
@@ -389,7 +384,7 @@ let pro={
             }
 
             if (strictMeleeTowerWindow) {
-                if (!safeMode && focus) room._meleeDefenseFocus=focus;
+                if (!safeMode && !injured && focus) room._meleeDefenseFocus=focus;
                 else delete room._meleeDefenseFocus;
             }
 

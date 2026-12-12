@@ -2,7 +2,7 @@
  * Focused VM regressions for the raL1 siege/damage model.
  * A foreign claimed/reserved room is dismantled in priority order, but the
  * creep only engages when towers + hostiles cannot kill it before the target
- * falls; otherwise it retreats out of tower range.
+ * falls; otherwise it retreats from the room.
  */
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -34,7 +34,6 @@ function load() {
         Memory: {},
         RoomPosition: function (x, y, roomName) { return pos(x, y, roomName); },
         Creep: function () {},
-        WarDamageCal: {calTowerDamage: d => d <= 5 ? 600 : 600 - (d - 5) * 30},
         BOOSTS: {
             tough: {XGHO2: {damage: 0.3}},
             ranged_attack: {XKHO2: {rangedAttack: 4}},
@@ -54,6 +53,8 @@ function load() {
         RESOURCE_ENERGY: "energy", CREEP_LIFE_TIME: 1500, WHO_AM_I: "an_w", OK: 0,
     };
     ctx.global = ctx;
+    ctx.RANGED_HEAL_POWER = 4;
+    vm.runInNewContext("(()=>{" + fs.readFileSync(path.join(__dirname, "../modules/war_damageCal.js"), "utf8") + "})();", ctx);
     vm.runInNewContext(source, ctx, {filename: "strategy_raL1Siege.js"});
     return {ctx, mod: ctx.RaL1Siege, attacks, moves, heals};
 }
@@ -117,7 +118,7 @@ function structure(type, x, y, hits = 4000, store = {energy: 1000}) {
     const near = [structure("tower", 25, 28), structure("tower", 22, 25)];
     assert.equal(mod.towerRawAt(creep, creep.pos, near), 1200);
     const far = [structure("tower", 49, 49)];
-    assert.equal(mod.towerRawAt(creep, creep.pos, far), 0);
+    assert.equal(mod.towerRawAt(creep, creep.pos, far), 150);
     const empty = [structure("tower", 25, 28, 4000, {energy: 0})];
     assert.equal(mod.towerRawAt(creep, creep.pos, empty), 0);
     assert.ok(mod.pressure(creep, creep.pos, near, []) < 0, "2 towers are out-healed");
@@ -160,7 +161,7 @@ function structure(type, x, y, hits = 4000, store = {energy: 1000}) {
     assert.equal(creep.memory.siege.safe, true);
 }
 
-// 6. Six towers around the target: no engage, retreat out of tower range.
+// 6. Six towers around the target: no engage, retreat from the room.
 {
     const {mod, attacks, moves} = load();
     const towers = [
@@ -259,4 +260,19 @@ function structure(type, x, y, hits = 4000, store = {energy: 1000}) {
     assert.equal(targets.length, 1, "rampart deduplicated");
 }
 
+// A melee-only raL4 cannot dismantle from range 3 or spend HEAL over ATTACK.
+{
+    const {mod}=load(), calls=[];
+    const room=makeRoom({structures:[structure("spawn",25,28,800)]});
+    const creep=makeCreep(25,25,{room,body:[{type:"attack",hits:100},{type:"heal",hits:100}],
+        attack(){calls.push("attack");},heal(){calls.push("heal");},
+        rangedAttack(){assert.fail("melee body cannot shoot");},moveTo(p){calls.push(p);}});
+    const flag={pos:{roomName:room.name}};
+    mod.tick(creep,flag);
+    assert.equal(calls[0],"heal");
+    assert.equal(calls[1].y,27);
+    creep.pos=calls[1];
+    mod.tick(creep,flag);
+    assert.deepEqual(calls.slice(2),["attack"]);
+}
 console.log("raL1 siege damage checks passed");

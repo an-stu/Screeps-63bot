@@ -33,7 +33,8 @@ Creep.prototype.defenseAttacker=function () {
     let target = this.pos.findInRange(FIND_HOSTILE_CREEPS,1).sort((a,b)=>a.hits-b.hits).head()
     if(target&&this.room.my){
         // Creep tasks run after StationTower. Never replace a sentry heal with this legacy volley.
-        if(this.room._meleeDefenseHealTick!==Game.time) this.room.tower.forEach(e=>e.attack(target))
+        if(!this.room._meleeDefenseFocus && !this.room.controller?.safeMode
+            && this.room._meleeDefenseHealTick!==Game.time) this.room.tower.forEach(e=>e.attack(target))
         this.moveTo(target);
         // 旗可能已被 exec 删除（房间不可见/敌情消失 200 tick），41 行有
         // flag 守卫而这里没有——补上，否则敌爬路过即抛 TypeError
@@ -74,7 +75,7 @@ let pro={
         return room.getEnergyCapacityAvailable()>=9300;
     },
     getFullBoostAttack (){
-        return ManagerCreeps.calcBodyPart([ [ATTACK,6],[TOUGH,10],[MOVE,9],[ATTACK,24],[MOVE,1]])
+        return ManagerCreeps.calcBodyPart([[TOUGH,10],[ATTACK,30],[MOVE,10]])
     },
     getFullBoostHeal (){
         return ManagerCreeps.calcBodyPart([ [TOUGH,10],[MOVE,9],[HEAL,30],[MOVE,1]])
@@ -90,7 +91,7 @@ let pro={
         for(let hostile of hostiles){
             if(hostile.owner.username == "Invader")continue;
             for(let part of hostile.body){
-                if(part.type == HEAL && part.boost == "XLHO2")healCnt++;
+                if(part.hits > 0 && part.type == HEAL && part.boost == "XLHO2")healCnt++;
             }
         }
         let flag  = Game.flags["defense_"+room.name];
@@ -113,9 +114,11 @@ let pro={
 
             if(!flag.memory.lastSpawnTime)flag.memory.lastSpawnTime=Game.time-290;
 
-            if (!room.find(FIND_HOSTILE_CREEPS).length&&(flag.memory.lastHostileTime||0)+200>Game.time)
-                return flag.remove();
-            flag.memory.lastHostileTime = Game.time
+            if (!room.getHostileCreeps().length) {
+                if ((flag.memory.lastHostileTime || 0) + 200 <= Game.time) flag.remove();
+                return;
+            }
+            flag.memory.lastHostileTime = Game.time;
 
             if((flag.memory.lastSpawnTime||0)+300>Game.time)return;
 
@@ -162,7 +165,7 @@ let pro={
             // 过期后孵化中的爬仍不在 Game.creeps/ObjectById 里，
             // `!flag.memory.attacker` 会再次排队 —— 3 个 spawn 各排一只，
             // 每旗多烧 2 份全额小队能量。
-            let canSpawn = (flag.memory.lastSpawnTime||0)+200 <= Game.time;
+            let canSpawn = !flag.memory.noHostileSince && (flag.memory.lastSpawnTime||0)+200 <= Game.time;
             let spawned = false;
             if(canSpawn && !flag.memory.attacker){
                 let body = pro.getFullBoostAttack ();

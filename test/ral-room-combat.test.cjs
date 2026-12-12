@@ -30,6 +30,8 @@ function load() {
         raL1Target: "",
     };
     ctx.global = ctx;
+    Object.assign(ctx, {ATTACK_POWER:30, RANGED_ATTACK_POWER:10, HEAL_POWER:12, RANGED_HEAL_POWER:4});
+    vm.runInNewContext("(()=>{" + fs.readFileSync(path.join(__dirname, "../modules/war_damageCal.js"), "utf8") + "})();", ctx);
     vm.runInNewContext(source, ctx, {filename: "strategy_raLCombat.js"});
 
     function makeRoom(name = ROOM) {

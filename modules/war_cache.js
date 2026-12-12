@@ -201,7 +201,7 @@ let pro={
         let room = Game.rooms[roomName];
         if(room && cacheStructsTime[roomName] != Game.time){
             cacheStructsTime[roomName] = Game.time;
-            cacheStructs[roomName] = room.getStructures().map(e=>{return {pos:e.pos,my:e.my,owner:e.owner,structureType:e.structureType}})
+            cacheStructs[roomName] = room.getStructures().map(e=>{return {pos:e.pos,my:e.my,owner:e.owner,structureType:e.structureType,hits:e.hits}})
         }
         return cacheStructs[roomName] || []
     },
@@ -218,7 +218,7 @@ let pro={
      * @param forceSpawn 是否专注spawn
      * @param swampCost 是否专注spawn
      */
-    getMoveAbleCostMatrix(roomName,myCreeps,damageLimit = 0,avoidObjects=undefined,damageRangePlus=0,avoidHostile=false,isFourTeam = false,forceSpawn = true,swampCost=5){
+    getMoveAbleCostMatrix(roomName,myCreeps,damageLimit = 0,avoidObjects=undefined,damageRangePlus=0,avoidHostile=false,isFourTeam = false,forceSpawn = true,swampCost=5,retreating=false){
         let room = Game.rooms[roomName];
         // 静态层缓存：地形+建筑（结构变化不频繁，20 tick 内复用，clone 后叠加动态层）
         let staticKey = roomName + ":" + swampCost + ":" + (forceSpawn?1:0);
@@ -238,9 +238,9 @@ let pro={
             let hasSpawn = false;
             if(forceSpawn&&room&&room.controller&&room.controller.owner&&!room.my&&structs.find(e=>e.structureType==STRUCTURE_SPAWN))hasSpawn = true;// 如果不是我的房间启动阀清理spawn模式
             structs.forEach(e=>{
-                if (e.structureType == 'container' || (e.structureType == 'rampart' && e.owner.username== myName)) {
+                if (e.structureType == 'container' || (e.structureType == 'rampart' && e.owner?.username== myName)) {
                 } else {// 不能穿过无法行走的建筑
-                    if(hasSpawn&&e.hits>100000)base.set(e.pos.x, e.pos.y, Math.ceil(e.hits/2000000)+100);
+                    if(hasSpawn&&e.hits>100000)base.set(e.pos.x, e.pos.y, Math.min(254,Math.ceil(e.hits/2000000)+100));
                     else if(hasSpawn&&e.hits)base.set(e.pos.x, e.pos.y, 10);
                     else base.set(e.pos.x, e.pos.y, 255);
                 }
@@ -255,7 +255,9 @@ let pro={
         if(towerDamage){
             for (let y = 0; y < 50; y++) {
                 for (let x = 0; x < 50; x++) {
-                    if(towerDamage.get(x,y)>damageLimit)cm.set(x,y,255); // 算伤,如果超过伤害默认几乎不可移动
+                    // Never trap a retreating team inside a hard exclusion zone.
+                    if(towerDamage.get(x,y)>damageLimit && cm.get(x,y)<255)
+                        cm.set(x,y,retreating ? 254 : 255);
                 }
             }
         }
@@ -266,8 +268,7 @@ let pro={
             if (!myCreepsIdSet.has(e.id)&&((!e.my&&avoidHostile)||(e.my&&(!e.body||e.body.find(e=>e.type!=MOVE||e.type!=CARRY)))))
                 cm.set(e.pos.x, e.pos.y, 255);
             if(!e.my){
-                let atk = e.possibleAttackDamage()
-                let ra = e.possibleRangeDamage()
+                let {melee:atk, ranged:ra} = WarDamageCal.power(e)
                 if(atk+ra>0&&!inited){
                     tmpRoomArray.init()
                     inited = true
@@ -311,7 +312,7 @@ let pro={
         if(isFourTeam){ // 如果是四人小队就改一下
             for (let x = 0; x < 49; x++) {
                 for (let y = 0; y < 49; y++) {
-                    if (x == 0 || y == 0 || y == 48 || x == 48) cm.set(x, y, 50);
+                    if (x == 0 || y == 0 || y == 48 || x == 48) cm.set(x, y, Math.max(50,cm.get(x,y)));
                     let c = Math.max(cm.get(x, y), cm.get(x + 1, y), cm.get(x, y + 1), cm.get(x + 1, y + 1));//算出cost
                     cm.set(x, y, c);
                 }
