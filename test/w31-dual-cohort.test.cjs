@@ -443,6 +443,43 @@ console.log("w31-dual-cohort.test.cjs: ok");
     assert.deepEqual(moves,[[0,40,18]]);
 }
 
+// A heal-only intruder (no ATTACK/RANGED_ATTACK) must not be ignored forever:
+// a pinned pair still hunts it once no armed enemy is left, but the armed
+// targets keep priority while they are in the room.
+{
+    const {ctx}=load(),pro=ctx.CrossShardGarrison;
+    const cfg=configure(ctx,{singleSquad:true,keeper:{x:46,y:18,firstWave:1}});
+    ctx.Game.shard.name='shard2';
+    const pos=(x,y)=>({x,y,roomName:cfg.roomName,isBorder:()=>false,
+        isNearTo:o=>ctx.garrisonRange({pos:{x,y}},o)<=1,
+        isEqualTo:o=>{const p=o?.pos||o;return p.x===x&&p.y===y;},
+        getRangeTo:o=>ctx.garrisonRange({pos:{x,y}},o),getDirectionTo:()=>1});
+    const hostile=(x,y,{attack=0,heal=0}={})=>({pos:pos(x,y),
+        getActiveBodyparts:t=>t===ctx.ATTACK?attack:t===ctx.HEAL?heal:0});
+    const healer=hostile(20,20,{heal:24});
+    const room={name:cfg.roomName,controller:{my:true},getHostileCreeps:()=>room._hostiles,
+        find:()=>[],getTerrain:()=>({get:()=>0}),getStructures:()=>[]};
+    room._hostiles=[healer];
+    ctx.Game.rooms[room.name]=room;
+    ctx.Game.flags.crossShardGuard_W31N51={pos:pos(41,35)};
+    const moves=[],creep=name=>{
+        const c={name,room,pos:pos(name==='front'?41:41,name==='front'?35:36),fatigue:0,
+            hits:5000,hitsMax:5000,body:[],getActiveBodyparts:t=>t===ctx.ATTACK&&name==='front'?32:0,
+            heal(){},rangedHeal(){},move(){},attack(){},moveTo(p){moves.push([name,p.x,p.y]);return ctx.OK;}};
+        return c;
+    };
+    const pair=[creep('front'),creep('medic')];
+    const seats={front:pos(41,35),medic:pos(41,36),primary:true};
+    ctx.runGatePair(room,pair,cfg,seats);
+    assert.deepEqual(moves,[['front',20,20]],'a heal-only intruder is hunted when nobody armed is left');
+    // Armed hostiles outrank the healer: the pair holds the flag even if the
+    // healer is still standing in the room.
+    room._hostiles=[healer,hostile(30,30,{attack:30})];
+    moves.length=0;
+    ctx.runGatePair(room,pair,cfg,seats);
+    assert.deepEqual(moves,[],'an armed enemy keeps priority over a heal-only creep');
+}
+
 // Neutral portal posts have no controller and share a doorway with other
 // missions. They need their own heartbeat, slots and destination checks.
 {

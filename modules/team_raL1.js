@@ -789,8 +789,13 @@ function runGatePair(room, crew, cfg, seats) {
     // clear, return immediately rather than following a retreating blocker.
     const blocking = c=>portal && seats?.primary && garrisonArmed(c)
         && garrisonRange(c,cfg.portalPost)<=1 && garrisonRange(c,seats.front)<=2;
-    const foe = enemies.find(c=>range(c)<=1 || blocking(c) || !pinned && rank(c)>0 && (!seats || seats.primary
+    let foe = enemies.find(c=>range(c)<=1 || blocking(c) || !pinned && rank(c)>0 && (!seats || seats.primary
         && garrisonRange(c,seats.front)<=6));
+    // A pinned pair fights in place, so a heal-only creep (no attack parts,
+    // e.g. a 24-heal stomper) parks in the room for free. Armed targets keep
+    // priority; with none left, hunt the healer down instead of ignoring it.
+    if (!foe && pinned && !enemies.some(garrisonArmed))
+        foe = enemies.find(c=>!garrisonArmed(c) && c.getActiveBodyparts(HEAL)>0);
     const enemy = clustered && foe && range(foe)>3 ? undefined : foe;
     // Preheal the point unit on contact. An unshielded melee exchange
     // includes retaliation even when the enemy has its own attack intent.
