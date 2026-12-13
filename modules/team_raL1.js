@@ -2233,7 +2233,10 @@ const garrisonPro = {
         const keeper=garrisonKeeperConfig(cfg), keeperStatus=keeper?this.keeperStatus(room):undefined;
         const armedPlayer=hostiles.some(c=>c.owner?.username!=="Invader"
             && c.owner?.username!=="Source Keeper"&&garrisonArmed(c));
-        const open=keeper?!safe:w31Garrison(cfg) ? !safe&&(armedPlayer||tripwire)
+        // 门卫房在 safe mode 期间也必须继续补员：safe mode 只是暂时的无敌窗，
+        // 用它挡住补员会死锁——门卫不在岗 → 援建不放行，且 safe mode 一结束
+        // 就是空的驻守位。
+        const open=keeper?true:w31Garrison(cfg) ? !safe&&(armedPlayer||tripwire)
             : safe<=lead&&(hostiles.length>0||tripwire);
         const prepare=open||w31Garrison(cfg)&&!safe&&staging;
         const fighters=units.filter(c=>this.spec(c).taskName==="crossShardGarrison");

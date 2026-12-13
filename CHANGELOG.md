@@ -1,3 +1,9 @@
+## v0.78.665 — Safe Mode 误触与门卫补员死锁
+
+- 2026-12-13，zGeneral 的 16T+24H+10M 纯治疗爬单独蹲进 W31N51，房间当时还有己方废墟，`checkSafeMode` 仅凭「≥5 个强化 HEAL」就判定危险并开掉了 20k tick 的 safe mode。现在必须同房存在 ATTACK/RANGED_ATTACK/WORK 进攻部件，强化奶量才算威胁；纯治疗/纯坦克爬不再触发。
+- 同一现场还暴露死锁：safe mode 期间 `open=false` → 来源片不补门卫 → 门卫不在岗 → 援建要求门卫到岗，整个 safe mode 窗口内既不补员也不援建。keeper 房现在无视 safe mode 继续补员，safe mode 结束后驻守位不会为空。
+- 回归：safe-mode-npc-guard 覆盖纯治疗不触发、进攻部件+强化奶触发、WORK 拆除手触发；w31-dual-cohort 覆盖 safe mode 下 keeper 派发仍为 open/prepare。
+
 ## v0.78.664 — 跨片门卫追击纯治疗爬
 
 - 2026-12-13，官服 W31N51 的 crossShardGuard（A1H1 一攻一疗）驻守时只打贴脸目标：zGeneral 的 16T+24H+10M 纯治疗爬蹲在房里，被门卫完全无视。现在武装敌人仍优先；房内没有武装敌人后，门卫低优先级追击带 HEAL 且无 ATTACK/RANGED 部件的爬并击杀，清完回到驻守旗位。

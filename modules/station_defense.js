@@ -1133,21 +1133,26 @@ let pro = {
         if (Memory.crossShardBuilds && Memory.crossShardBuilds[room.name]
             && !(room.controller.level >= 6)) return;
         hostiles = hostiles || room.getHostileCreeps();
-        let dangerous = false;
+        // 强化奶量本身不构成威胁：纯治疗/纯坦克爬（无攻击、无拆除部件）拆不了
+        // 建筑。只有同房同时存在进攻部件时，≥5 个强化 HEAL 才说明这是能扛着
+        // 塔火拆房的强化小队（2026-12-13 zGeneral 的 16T+24H stomper 单独蹲
+        // W31N51 就误触发了一次 safe mode）。
+        let armed = false, boostedHeal = false;
         for(let hostile of hostiles){
             let owner = hostile.owner && hostile.owner.username;
             // NPC（Invader / Source Keeper）不拆建筑，永不触发 safe mode。
             if(owner == "Invader" || owner == "Source Keeper")continue;
-            let boostedHeal = 0;
+            if(hostile.getActiveBodyparts(ATTACK) > 0 || hostile.getActiveBodyparts(RANGED_ATTACK) > 0
+                || hostile.getActiveBodyparts(WORK) > 0) armed = true;
+            let count = 0;
             for(let part of hostile.body){
-                if(part.type == HEAL && part.boost && ++boostedHeal >= 5){
-                    dangerous = true;
+                if(part.type == HEAL && part.boost && ++count >= 5){
+                    boostedHeal = true;
                     break;
                 }
             }
-            if(dangerous)break;
         }
-        if (!dangerous) return;
+        if (!armed || !boostedHeal) return;
         // room.controller.pos.createFlag("raL1_W19N21_crossShard_114514")
         let MyRuinCnt = room.find(FIND_RUINS, {
             filter: e => e.structure.owner && e.structure.owner.username == room.controller.owner.username

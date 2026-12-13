@@ -480,6 +480,24 @@ console.log("w31-dual-cohort.test.cjs: ok");
     assert.deepEqual(moves,[],'an armed enemy keeps priority over a heal-only creep');
 }
 
+// Safe Mode must not close keeper dispatch: the deadlock safe mode -> no
+// replacement -> no keeper post -> no relief aid left the room stalled for
+// the whole safe-mode window.
+{
+    const {ctx}=load(),pro=ctx.CrossShardGarrison;
+    const cfg=configure(ctx,{singleSquad:true,keeper:{x:46,y:18,firstWave:1}});
+    ctx.Game.shard.name='shard2';ctx.Memory.rooms={};
+    const reports=[];
+    ctx.ManagerCrossShard.addCrossShardRequest=(_,r)=>reports.push(r.data);
+    const room={name:cfg.roomName,controller:{my:true,safeMode:15000,safeModeAvailable:2},
+        find:()=>[],getHostileCreeps:()=>[],getTerrain:()=>({get:()=>0}),getStructures:()=>[],spawn:[]};
+    ctx.Game.rooms[room.name]=room;
+    ctx.Game.flags.crossShardGuard_W31N51={pos:{x:41,y:35,roomName:room.name}};
+    pro.audit(cfg);
+    assert.equal(reports.at(-1).open,true,'Safe Mode must keep keeper dispatch open');
+    assert.equal(reports.at(-1).prepare,true,'keeper replacement stays prepared during Safe Mode');
+}
+
 // Neutral portal posts have no controller and share a doorway with other
 // missions. They need their own heartbeat, slots and destination checks.
 {

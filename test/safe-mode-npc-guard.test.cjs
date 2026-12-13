@@ -14,11 +14,14 @@ const m = defSrc.match(/checkSafeMode\(room, hostiles\) \{[\s\S]*?\n    \}/);
 assert.ok(m, "checkSafeMode 必须存在");
 
 const HEAL = "heal";
+const ATTACK = "attack";
+const RANGED_ATTACK = "ranged_attack";
+const WORK = "work";
 const FIND_RUINS = "ruins";
 function makeCtx(opts = {}) {
     const ctx = {
         Memory: { crossShardBuilds: opts.bootstrap ? { "E41S29": {} } : {} },
-        HEAL, FIND_RUINS,
+        HEAL, ATTACK, RANGED_ATTACK, WORK, FIND_RUINS,
         STRUCTURE_ROAD: "road", STRUCTURE_CONTAINER: "container", STRUCTURE_RAMPART: "rampart",
         STRUCTURE_EXTRACTOR: "extractor", STRUCTURE_LINK: "link",
         console,
@@ -27,10 +30,14 @@ function makeCtx(opts = {}) {
     vm.runInNewContext("var pro = {" + m[0] + "\n};", ctx);
     return ctx;
 }
-function hostile(owner, boostedHeal) {
+function hostile(owner, boostedHeal, { attack = 0, ranged = 0, work = 0 } = {}) {
     const body = [];
-    for (let i = 0; i < boostedHeal; i++) body.push({ type: HEAL, boost: "XLHO2" });
-    return { owner: { username: owner }, body };
+    for (let i = 0; i < attack; i++) body.push({ type: ATTACK, hits: 100 });
+    for (let i = 0; i < ranged; i++) body.push({ type: RANGED_ATTACK, hits: 100 });
+    for (let i = 0; i < work; i++) body.push({ type: WORK, hits: 100 });
+    for (let i = 0; i < boostedHeal; i++) body.push({ type: HEAL, boost: "XLHO2", hits: 100 });
+    return { owner: { username: owner }, body,
+        getActiveBodyparts: type => body.filter(p => p.type === type && p.hits > 0).length };
 }
 function makeRoom(ctx, opts = {}) {
     let activated = 0;
@@ -58,42 +65,57 @@ const ownRuin = { structure: { structureType: "spawn", owner: { username: "an_w"
 // 1. Invader 即便带满强化 HEAL + 有废墟，也不开 safe mode。
 {
     const ctx = makeCtx();
-    const { room, activated } = makeRoom(ctx, { hostiles: [hostile("Invader", 8)], ruins: [ownRuin] });
+    const { room, activated } = makeRoom(ctx, { hostiles: [hostile("Invader", 8, { attack: 5 })], ruins: [ownRuin] });
     ctx.pro.checkSafeMode(room);
     assert.equal(activated(), 0, "Invader 永不触发 safe mode（不拆建筑）");
 }
 // 2. Source Keeper 同样免疫。
 {
     const ctx = makeCtx();
-    const { room, activated } = makeRoom(ctx, { hostiles: [hostile("Source Keeper", 8)], ruins: [ownRuin] });
+    const { room, activated } = makeRoom(ctx, { hostiles: [hostile("Source Keeper", 8, { attack: 5 })], ruins: [ownRuin] });
     ctx.pro.checkSafeMode(room);
     assert.equal(activated(), 0, "Source Keeper 永不触发 safe mode");
 }
-// 3. 玩家带 >=5 强化 HEAL + 己方建筑废墟 → 开 safe mode（保留正当防卫）。
+// 3. 玩家进攻部件 + >=5 强化 HEAL + 己方建筑废墟 → 开 safe mode（保留正当防卫）。
 {
     const ctx = makeCtx();
-    const { room, activated } = makeRoom(ctx, { hostiles: [hostile("SomePlayer", 5)], ruins: [ownRuin] });
+    const { room, activated } = makeRoom(ctx, { hostiles: [hostile("SomePlayer", 5, { attack: 5 })], ruins: [ownRuin] });
     ctx.pro.checkSafeMode(room);
     assert.equal(activated(), 1, "玩家强化奶妈拆房仍应开 safe mode");
+}
+// 3b. 纯治疗爬（无 ATTACK/RANGED/WORK）即便 24 强化 HEAL 也不触发：
+//     2026-12-13 zGeneral 的 16T+24H stomper 单独蹲 W31N51 就浪费过一次 safe mode。
+{
+    const ctx = makeCtx();
+    const { room, activated } = makeRoom(ctx, { hostiles: [hostile("zGeneral", 24)], ruins: [ownRuin] });
+    ctx.pro.checkSafeMode(room);
+    assert.equal(activated(), 0, "纯治疗爬拆不了建筑，不能触发 safe mode");
+}
+// 3c. 强化奶妈 + WORK 拆除部件仍算威胁（能拆建筑）。
+{
+    const ctx = makeCtx();
+    const { room, activated } = makeRoom(ctx, { hostiles: [hostile("SomePlayer", 5, { work: 10 })], ruins: [ownRuin] });
+    ctx.pro.checkSafeMode(room);
+    assert.equal(activated(), 1, "WORK 拆除手配强化奶妈应开 safe mode");
 }
 // 4. 玩家强化奶妈但无废墟 → 不开。
 {
     const ctx = makeCtx();
-    const { room, activated } = makeRoom(ctx, { hostiles: [hostile("SomePlayer", 5)], ruins: [] });
+    const { room, activated } = makeRoom(ctx, { hostiles: [hostile("SomePlayer", 5, { attack: 5 })], ruins: [] });
     ctx.pro.checkSafeMode(room);
     assert.equal(activated(), 0, "无建筑废墟不开 safe mode");
 }
 // 5. 援建中的低级房：即便玩家拆房也不自动开 safe mode（用户政策）。
 {
     const ctx = makeCtx({ bootstrap: true });
-    const { room, activated } = makeRoom(ctx, { hostiles: [hostile("SomePlayer", 8)], ruins: [ownRuin] });
+    const { room, activated } = makeRoom(ctx, { hostiles: [hostile("SomePlayer", 8, { attack: 5 })], ruins: [ownRuin] });
     ctx.pro.checkSafeMode(room);
     assert.equal(activated(), 0, "援建低级房不自动开 safe mode");
 }
 // 6. 玩家 <5 强化 HEAL → 不开（危险阈值）。
 {
     const ctx = makeCtx();
-    const { room, activated } = makeRoom(ctx, { hostiles: [hostile("SomePlayer", 4)], ruins: [ownRuin] });
+    const { room, activated } = makeRoom(ctx, { hostiles: [hostile("SomePlayer", 4, { attack: 5 })], ruins: [ownRuin] });
     ctx.pro.checkSafeMode(room);
     assert.equal(activated(), 0, "不足 5 个强化 HEAL 不算危险");
 }
