@@ -608,11 +608,28 @@ function avoidPortalTiles(room,name,matrix) {
 
 // The room flag carries the desired size. Never rewrite the formation of
 // an existing wave, including creeps in labs or between shards.
+// An owned room can cover its last neutral approach from the same
+// mission. The protected room remains the key for spawning and relief.
+function guardApproach(cfg,name) {
+    return !!name && gatePair(cfg) && !portalPost(cfg) && cfg.landingRoute?.at(-2)===name
+        && cfg.landingRoute.at(-1)===cfg.roomName && name!==cfg.roomName
+        && !Game.rooms[name]?.controller;
+}
+function guardPostRoom(cfg) {
+    const p=Game.flags?.[guardFlagName(cfg)]?.pos;
+    return p && p.x>0 && p.x<49 && p.y>0 && p.y<49 && guardApproach(cfg,p.roomName)
+        ? p.roomName : cfg.roomName;
+}
+function validGuardPost(room,cfg) {
+    return room && room.name===guardPostRoom(cfg) && (room.name===cfg.roomName
+        ? guardRoom(room,cfg) : Game.rooms[cfg.roomName]?.controller?.my);
+}
+
 function guardOrder(cfg) {
     const base=cfg.guardFlag || "crossShardGuard_"+cfg.roomName;
     const valid=name=>{
         const p=Game.flags?.[name]?.pos;
-        return p?.roomName===cfg.roomName && p.x>0 && p.x<49 && p.y>0 && p.y<49;
+        return (p?.roomName===cfg.roomName || guardApproach(cfg,p?.roomName)) && p.x>0 && p.x<49 && p.y>0 && p.y<49;
     };
     const orders=portalPost(cfg)||!gatePair(cfg)?[]:[
         ["1A1H","A1H1"],["2A2H","A2H2"],["InRoomA1H1Team","A1H1"],["A1H1Team","A1H1"],["A2H2Team","A2H2"]
@@ -630,8 +647,7 @@ function gateColumn(t) {
 function columnKey(t) { return t.slot>=2 ? t.wave+":rear" : t.wave; }
 function guardFlagName(cfg) { return guardOrder(cfg).name; }
 function guardFlag(room,cfg) {
-    if (!cfg || !Game.shard || cfg.targetShard!==Game.shard.name || room.name!==cfg.roomName ||
-        !guardRoom(room,cfg) || cfg.active===false) return;
+    if (!cfg || !Game.shard || cfg.targetShard!==Game.shard.name || !validGuardPost(room,cfg) || cfg.active===false) return;
     const name=guardFlagName(cfg);
     const flag=Game.flags?.[name];
     const p=flag?.pos;
@@ -649,8 +665,13 @@ function defaultGuardPost(room,cfg) {
 // Reserve distinct seats for simultaneous waves. Avoid paths through
 // workers, sentries, work sites, occupied tiles and other waves.
 function pairPosts(room,cfg,groups) {
-    if (room._pairPosts) return room._pairPosts;
-    const seats=room._pairPosts=new Map();
+    const external=room.name!==cfg.roomName;
+    const cache=external && (room._approachSeats ||= new Map());
+    const prev=external ? cache.get(cfg.roomName) : room._pairPosts;
+    if (prev) return prev;
+    const seats=new Map();
+    if (external) cache.set(cfg.roomName,seats);
+    else room._pairPosts=seats;
     const flag=guardFlag(room,cfg);
     const point=flag || defaultGuardPost(room,cfg);
     if (!point || !groups.size || !room.getTerrain) return seats;
@@ -667,7 +688,7 @@ function pairPosts(room,cfg,groups) {
     for(const o of room.find(FIND_MY_CONSTRUCTION_SITES)) obstacles.add(key(o.pos));
     for(const o of room.find(FIND_SOURCES)) obstacles.add(key(o.pos));
     if (room.controller?.pos) obstacles.add(key(room.controller.pos));
-    const inside=cfg.anchor || room.storage?.pos || {x:25,y:25};
+    const inside=external ? {x:25,y:25} : cfg.anchor || room.storage?.pos || {x:25,y:25};
     // Rank whole waves. A second column arriving first waits off the
     // flag, leaving the point and its immediate neighbours for the lead.
     const ready=crew=>crew?.every((c,i)=>c && garrisonBodyReady(c,i)) && crew[0].pos.isNearTo(crew[1]);
@@ -782,19 +803,23 @@ function runGatePair(room, crew, cfg, seats) {
     const clustered = melee.length > 1 && garrisonRange(melee[0],melee[1]) <= 5;
     // On a flagged post fight in place. Never follow a passing scout,
     // healer or kiter off the requested tile.
-    const pinned = !!guardFlag(room,cfg);
+    const post = guardFlag(room,cfg);
+    const pinned = !!post;
+    const outside = pinned && room.name!==cfg.roomName;
+    const intercept = c=>outside && seats?.primary && garrisonArmed(c)
+        && garrisonRange(c,post)<=4 && garrisonRange(front,post)<=4;
     const portal = portalPost(cfg) && room.name===cfg.roomName && Game.shard.name===cfg.targetShard;
     const pathOptions = portal ? {costCallback:(name,matrix)=>avoidPortalTiles(room,name,matrix)} : {};
     // Step off the flag only to clear the adjacent arrival ring. Once
     // clear, return immediately rather than following a retreating blocker.
     const blocking = c=>portal && seats?.primary && garrisonArmed(c)
         && garrisonRange(c,cfg.portalPost)<=1 && garrisonRange(c,seats.front)<=2;
-    let foe = enemies.find(c=>range(c)<=1 || blocking(c) || !pinned && rank(c)>0 && (!seats || seats.primary
+    let foe = enemies.find(c=>range(c)<=1 || blocking(c) || intercept(c) || !pinned && rank(c)>0 && (!seats || seats.primary
         && garrisonRange(c,seats.front)<=6));
     // A pinned pair fights in place, so a heal-only creep (no attack parts,
     // e.g. a 24-heal stomper) parks in the room for free. Armed targets keep
     // priority; with none left, hunt the healer down instead of ignoring it.
-    if (!foe && pinned && !enemies.some(garrisonArmed))
+    if (!foe && pinned && !outside && !enemies.some(garrisonArmed))
         foe = enemies.find(c=>!garrisonArmed(c) && c.getActiveBodyparts(HEAL)>0);
     const enemy = clustered && foe && range(foe)>3 ? undefined : foe;
     // Preheal the point unit on contact. An unshielded melee exchange
@@ -2015,22 +2040,32 @@ const garrisonPro = {
         const status={ready,wave:holder?.wave,position:{x:main.x,y:main.y},members:holder?.crew.map(c=>c.name)||[]};
         return room._garrisonKeeperFrame={byWave,status};
     },
-    pairRoster(room) {
-        if (room._gatePairs) return room._gatePairs;
+    pairRoster(room,home=room.name) {
+        const external=home!==room.name;
+        const cache=external && (room._approachPairs ||= new Map());
+        const prev=external ? cache.get(home) : room._gatePairs;
+        if (prev) return prev;
         const groups = new Map();
-        for (const c of this.units(room.name)) {
+        for (const c of this.units(home)) {
             const t = this.spec(c);
             if (c.spawning || c.room !== room || !gateColumn(t) || t.taskName !== "crossShardGarrison") continue;
             const key=columnKey(t);
             if (!groups.has(key)) groups.set(key,[null,null]);
             groups.get(key)[t.slot%2]=c;
         }
-        return room._gatePairs=groups;
+        if (external) cache.set(home,groups);
+        else room._gatePairs=groups;
+        return groups;
     },
     keeperStatus(room) {
         const cfg=this.config(room.name);
         if (gatePair(cfg) && Game.shard.name===cfg.targetShard && cfg.keeper && cfg.active !== false && guardRoom(room,cfg)) {
-            const groups=this.pairRoster(room);
+            const postName=guardPostRoom(cfg);
+            if (postName!==room.name) {
+                room=Game.rooms[postName];
+                if (!validGuardPost(room,cfg) || garrisonHostiles(room).some(garrisonArmed)) return {ready:false,members:[]};
+            }
+            const groups=this.pairRoster(room,cfg.roomName);
             const flag=guardFlag(room,cfg),posts=pairPosts(room,cfg,groups);
             for (const [wave,crew] of groups) {
                 if (typeof wave!=="number") continue;
@@ -2048,9 +2083,10 @@ const garrisonPro = {
                         || garrisonRange(crew[0],rear[0])!==1) continue;
                     members.push(...rear.map(c=>c.name));
                 }
-                return {ready:true,wave,members,position:{x:crew[0].pos.x,y:crew[0].pos.y}};
+                return {ready:true,wave,members,postRoom:room.name,position:{x:crew[0].pos.x,y:crew[0].pos.y}};
             }
         }
+        if (cfg && room.name!==cfg.roomName) return {ready:false,members:[]};
         return this.keeperFrame(room)?.status;
     },
     defendKeeper(creep,task,room) {
@@ -2267,9 +2303,10 @@ const garrisonPro = {
         const open=keeper?true:w31Garrison(cfg) ? !safe&&(armedPlayer||tripwire)
             : safe<=lead&&(hostiles.length>0||tripwire);
         const prepare=open||w31Garrison(cfg)&&!safe&&staging;
+        const postRoom=guardPostRoom(cfg);
         const fighters=units.filter(c=>this.spec(c).taskName==="crossShardGarrison");
         const members=fighters.map(c=>{
-            const t=this.spec(c),landed=c.room.name===cfg.roomName;
+            const t=this.spec(c),landed=c.room.name===postRoom;
             // A keeper wave isn't a deployment until it owns a real firing
             // square; arrival in a room alone must not start its replacement.
             const onDuty=landed&&(!garrisonKeeperWave(keeper,t.wave,t.cohort)
@@ -2279,8 +2316,8 @@ const garrisonPro = {
             return entry;
         });
         const scoutTtl=Math.max(0,...units.filter(c=>this.spec(c).taskName==="crossShardGarrisonScout").map(c=>c.ticksToLive??1500));
-        const inRoom=fighters.filter(c=>c.room.name===cfg.roomName);
-        cfg.audit={tick:Game.time,routeClear,flag:order.name,formation:order.formation,flagConflict:order.conflict||undefined,safeMode:safe,safeModeAvailable:room.controller?.safeModeAvailable||0,
+        const inRoom=fighters.filter(c=>c.room.name===postRoom);
+        cfg.audit={tick:Game.time,postRoom,routeClear,flag:order.name,formation:order.formation,flagConflict:order.conflict||undefined,safeMode:safe,safeModeAvailable:room.controller?.safeModeAvailable||0,
             hostiles:hostiles.length,hostileOwners:[...new Set(hostiles.map(c=>c.owner?.username))].slice(0,4),
             hostileHeal:hostiles.reduce((n,c)=>n+c.getActiveBodyparts(HEAL),0),
             hostileRangedAttack:hostiles.reduce((n,c)=>n+c.getActiveBodyparts(RANGED_ATTACK),0),
@@ -2595,7 +2632,8 @@ const garrisonPro = {
             else if (front.pos.isBorder()) garrisonClearRail(front);
             return;
         }
-        const route=arrived?task.landingRoute:task.originRoute;
+        const outward=arrived && room.name===task.roomName && guardPostRoom(cfg)!==task.roomName;
+        const route=outward ? [room.name,guardPostRoom(cfg)] : arrived?task.landingRoute:task.originRoute;
         const index=route.indexOf(room.name);
         if(index<0)return;
         const next=route[index+1];
@@ -2635,7 +2673,7 @@ const garrisonPro = {
             return;
         }
         let bypass;
-        if (!garrisonCanAdvance(next,task,arrived)) {
+        if (!(outward && !Game.rooms[next]) && !garrisonCanAdvance(next,task,arrived)) {
             if (!arrived || !crew.every(c=>garrisonBodyReady(c,this.spec(c).slot))) return;
             if (front._bypassTick!==Game.time) {
                 front._bypassTick=Game.time;
@@ -2646,7 +2684,7 @@ const garrisonPro = {
         }
         const dir=Game.map.findExit(room.name,next);
         if (dir<0) return;
-        const gate = arrived ? (next===task.roomName ? cfg.entryGate : cfg.landingExits?.[room.name]
+        const gate = outward ? garrisonEntryTile(cfg.entryGate) : arrived ? (next===task.roomName ? cfg.entryGate : cfg.landingExits?.[room.name]
             || (w31Garrison(cfg) && room.name==="W30N50" ? {x:12,y:0}:undefined))
             : cfg.originExits?.[room.name] || (w31Garrison(cfg) ? GARRISON_PAIR_EXITS[room.name] : undefined);
         const exit=bypass || (gate ? new RoomPosition(gate.x,gate.y,room.name) : front.pos.findClosestByPath(dir,{ignoreCreeps:true}));
@@ -2688,6 +2726,8 @@ const garrisonPro = {
             corridorFrame=frames.get(task.wave);
             garrisonIssueCombat(creep,corridorFrame);
         }
+        if (arrived && gateColumn(task) && task.roomExit?.to===creep.room.name &&
+            creep.room.name===task.roomName) delete task.roomExit;
         const s=task.roomExit;
         if(s){
             if(creep.room.name===s.from){
@@ -2909,7 +2949,9 @@ const garrisonPro = {
     defend(creep,task) {
         if(Game.shard.name===task.originShard&&task.portalPath)return this.travel(creep,task,false);
         if(task.targetShard&&Game.shard.name!==task.targetShard)return;
-        if(creep.room.name!==task.roomName){
+        const order=gateColumn(task) && this.config(task.roomName);
+        const postRoom=order ? guardPostRoom(order) : task.roomName;
+        if(creep.room.name!==postRoom){
             if(creep.hits<creep.hitsMax)creep.heal(creep);
             if(task.landingRoute)return this.travel(creep,task,true);
             // Existing stationary garrisons without the new route remain
@@ -2927,10 +2969,12 @@ const garrisonPro = {
             const [dx,dy]=GARRISON_OFFSETS[task.slot]||[0,0];
             const x=(creep.pos.x===49?47:creep.pos.x===0?2:creep.pos.x)+dx;
             const y=(creep.pos.y===49?47:creep.pos.y===0?2:creep.pos.y)+dy;
-            return creep.moveTo(new RoomPosition(x,y,task.roomName),{range:0,maxRooms:1,reusePath:3});
+            return creep.moveTo(new RoomPosition(x,y,postRoom),{range:0,maxRooms:1,reusePath:3});
         }
         if (gateColumn(task)) {
-            const room=creep.room, pair=this.pairRoster(room).get(columnKey(task));
+            const room=creep.room, pair=this.pairRoster(room,task.roomName).get(columnKey(task));
+            if (postRoom!==task.roomName && !validGuardPost(room,order)) return;
+            if (task.roomExit?.to===room.name) delete task.roomExit;
             if (pair && !pair.acted) {
                 pair.acted=true;
                 const cfg=this.config(task.roomName);
@@ -2939,7 +2983,7 @@ const garrisonPro = {
                     for (const c of pair) if(c) garrisonSoloCombat(c,room);
                     return;
                 }
-                const seats=pairPosts(room,cfg,this.pairRoster(room)).get(columnKey(task));
+                const seats=pairPosts(room,cfg,this.pairRoster(room,task.roomName)).get(columnKey(task));
                 runGatePair(room,pair,cfg,seats);
             }
             return;

@@ -770,3 +770,46 @@ console.log("w31-dual-cohort.test.cjs: ok");
     dest.controller={owner:{username:"other"}};
     assert.equal(ctx.guardBypass(room,next,task,front),undefined);
 }
+
+// The flag may move to the final neutral approach. Keep the home mission,
+// scout route, replacement TTL and civilian gate attached to the home.
+{
+    const {ctx,spawnCalls}=load(),pro=ctx.CrossShardGarrison;
+    const cfg=configure(ctx,{singleSquad:true,keeper:{x:46,y:18,firstWave:1},entryGate:{x:0,y:18}});
+    ctx.Game.rooms.W31N55=makeRoom("W31N55");
+    pro.ensure(cfg);
+    Object.assign(ctx,{FIND_POWER_CREEPS:8,FIND_MY_CONSTRUCTION_SITES:9,FIND_SOURCES:10});
+    ctx.Game.shard.name="shard2";ctx.Memory.rooms={};
+    const home=ctx.Game.rooms.W31N51={name:"W31N51",controller:{my:true},find:()=>[],spawn:[]};
+    const name="W30N51",flag=ctx.Game.flags.crossShardGuard_W31N51={pos:new ctx.RoomPosition(33,3,name)};
+    assert.equal(ctx.guardPostRoom(cfg),name);
+    assert.equal(pro.keeperStatus(home).ready,false);
+    const moves=[];
+    ctx.Game.map.findExit=()=>3;
+    const actors=spawnCalls.map(({name},i)=>{
+        const c=ctx.Game.creeps[name];c.memory.tasks.pop();c.room=home;c.spawning=false;c.ticksToLive=870;
+        c.lastTask=()=>c.memory.tasks[0];c.pos=new ctx.RoomPosition(47-i,26,home.name);
+        c.pos.isNearTo=o=>ctx.garrisonRange(c,o)<=1;c.pos.isEqualTo=o=>ctx.garrisonRange(c,o)===0;
+        c.getActiveBodyparts=t=>c.body.filter(b=>b.type===t).length;
+        c.moveTo=p=>moves.push([p.x,p.y]);c.hits=c.hitsMax=5000;
+        return c;
+    });
+    delete ctx.Game._crossGarrisonUnits;
+    pro.defend(actors[0],pro.spec(actors[0]));
+    assert.deepEqual(moves,[[49,18]]);
+    const post=ctx.Game.rooms[name]={name,find:()=>[],getHostileCreeps:()=>[],
+        getTerrain:()=>({get:()=>0}),getStructures:()=>[]};
+    actors.forEach(c=>{c.room=post;c.pos.roomName=name});
+    const seats=ctx.pairPosts(post,cfg,pro.pairRoster(post,home.name)).get(cfg.wave);
+    assert.equal(ctx.garrisonRange(seats.front,flag),0);
+    Object.assign(actors[0].pos,seats.front);Object.assign(actors[1].pos,seats.medic);
+    assert.equal(pro.keeperStatus(home).ready,true);
+    const reports=[];ctx.ManagerCrossShard.addCrossShardRequest=(_,r)=>reports.push(r.data);
+    pro.audit(cfg);
+    assert.equal(reports.at(-1).aidReady,true);
+    assert.ok(reports.at(-1).members.every(m=>m[3]&&m[5]));
+    post.getHostileCreeps=()=>[{getActiveBodyparts:t=>t==="attack"?30:0}];
+    assert.equal(pro.keeperStatus(home).ready,false);
+    flag.pos.roomName="W30N50";
+    assert.equal(ctx.guardPostRoom(cfg),home.name);
+}
