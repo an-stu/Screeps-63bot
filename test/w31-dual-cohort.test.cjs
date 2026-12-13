@@ -799,6 +799,12 @@ console.log("w31-dual-cohort.test.cjs: ok");
     assert.deepEqual(moves,[[49,18]]);
     const post=ctx.Game.rooms[name]={name,find:()=>[],getHostileCreeps:()=>[],
         getTerrain:()=>({get:()=>0}),getStructures:()=>[]};
+    actors[0].room=post;
+    Object.assign(actors[0].pos,{roomName:name,x:1,y:20});
+    home.find=type=>type===3?[{x:49,y:18},{x:49,y:20}]:[];
+    actors[1].heal=()=>{};
+    pro.defend(actors[1],pro.spec(actors[1]));
+    assert.deepEqual(moves.at(-1),[49,20],"medic follows an unrecorded crossing out of the home");
     actors.forEach(c=>{c.room=post;c.pos.roomName=name});
     const seats=ctx.pairPosts(post,cfg,pro.pairRoster(post,home.name)).get(cfg.wave);
     assert.equal(ctx.garrisonRange(seats.front,flag),0);

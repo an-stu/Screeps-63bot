@@ -2620,6 +2620,21 @@ const garrisonPro = {
             creep.heal(patient || creep);
         }
         if (crew.length!==2 || crew.some(c=>c.room!==room)) {
+            // A broad exit may transfer the leader before roomExit is
+            // written. The home is the last room of the inbound route,
+            // so the normal forward rejoin cannot find this outward hop.
+            if (arrived && room.name===task.roomName && cfg) {
+                const next=guardPostRoom(cfg);
+                const partner=crew.find(c=>c.room.name===next);
+                if (next!==room.name && partner) {
+                    const dir=Game.map.findExit(room.name,next);
+                    if (dir>0) {
+                        const exit=room.find(dir).sort((a,b)=>
+                            garrisonRange(garrisonEntryTile(a),partner)-garrisonRange(garrisonEntryTile(b),partner))[0];
+                        if (exit) return garrisonTravel(creep,next,exit);
+                    }
+                }
+            }
             if (garrisonRejoinStep(creep,task,crew,arrived)) return;
             if (creep.pos.isBorder()) garrisonClearRail(creep);
             return;
