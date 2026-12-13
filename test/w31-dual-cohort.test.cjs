@@ -819,3 +819,19 @@ console.log("w31-dual-cohort.test.cjs: ok");
     flag.pos.roomName="W30N50";
     assert.equal(ctx.guardPostRoom(cfg),home.name);
 }
+
+// W30N51: wall, scout and point unit occupy the only three inward tiles.
+{
+    const {ctx}=load(),steps=[];
+    const tile=(x,y,free)=>({x,y,isBorder:()=>y===49,walkable:()=>free,getDirectionTo:p=>p.pos?.x||p.x});
+    const front={pos:tile(13,48,false),move:d=>steps.push(["front",d])};
+    const medic={pos:tile(12,49,false),move:d=>steps.push(["medic",d])};
+    medic.pos.nearPos=()=>[tile(11,48,false),tile(12,48,false),front.pos];
+    medic.pos.isNearTo=()=>true;
+    front.pos.nearPos=()=>[tile(14,47,true)];
+    ctx.garrisonClearRail(medic,front);
+    assert.deepEqual(steps,[["front",14],["medic",13]]);
+    front.fatigue=1;
+    ctx.garrisonClearRail(medic,front);
+    assert.equal(steps.length,2);
+}

@@ -561,11 +561,20 @@ function gatePair(cfg) {
     return cfg?.singleSquad === true;
 }
 
-function garrisonClearRail(creep) {
+function garrisonClearRail(creep,partner) {
     // moveOuterBorder can choose another exit tile on a broad edge. The
     // first arrival must vacate the landing lane while the other is crossing.
     const inside = creep.pos.nearPos(1).find(p => !p.isBorder() && p.walkable(true));
-    if (inside) creep.move(creep.pos.getDirectionTo(inside));
+    if (inside) return creep.move(creep.pos.getDirectionTo(inside));
+    // A scout or wall can leave just one lane, occupied by our lead.
+    // Move both together so the healer does not bounce back across.
+    if (!partner || partner.fatigue || creep.fatigue || !creep.pos.isNearTo(partner)
+        || partner.pos.isBorder()) return;
+    const step=partner.pos.nearPos(1).find(p=>!p.isBorder() && p.walkable(true)
+        && garrisonRange(p,creep)>1);
+    if (!step) return;
+    partner.move(partner.pos.getDirectionTo(step));
+    creep.move(creep.pos.getDirectionTo(partner));
 }
 
 // Keep the pair adjacent. When two melee units can close, prefer stepping
@@ -696,8 +705,11 @@ function pairPosts(room,cfg,groups) {
     const byAge=[...waves].map(wave=>{
         const lead=groups.get(wave), rear=groups.get(wave+":rear");
         const full=ready(lead) && (!lead[0].memory?.tasks?.some(t=>t.gateColumn) || ready(rear));
-        return {wave,full:!!full};
-    }).sort((a,b)=>Number(b.full)-Number(a.full)||a.wave-b.wave);
+        const near=full && lead.every(c=>garrisonRange(c,point)<=4)
+            && (!lead[0].memory?.tasks?.some(t=>t.gateColumn) || rear.every(c=>garrisonRange(c,point)<=4));
+        const retiring=near && [...lead,...(rear||[])].some(c=>c?.ticksToLive<=65);
+        return {wave,full:!!full,priority:near && !retiring};
+    }).sort((a,b)=>Number(b.full)-Number(a.full)||Number(!!b.priority)-Number(!!a.priority)||a.wave-b.wave);
     let assigned=false;
     for (const {wave:id} of byAge) for (const wave of [id,id+":rear"]) {
         const crew=groups.get(wave);
@@ -789,7 +801,7 @@ function runGatePair(room, crew, cfg, seats) {
         regroupLanding(medic,front,room);
         return;
     }
-    if (medic.pos.isBorder?.()) garrisonClearRail(medic);
+    if (medic.pos.isBorder?.()) garrisonClearRail(medic,front);
     const enemies = room.controller?.safeMode ? [] : garrisonHostiles(room).filter(c =>
         !c.spawning && !c.pos.coverRampart?.());
     const rank = c => c.getActiveBodyparts(ATTACK) ? 4 : c.getActiveBodyparts(WORK) ? 3
@@ -2588,6 +2600,12 @@ const garrisonPro = {
                 return garrisonTravel(creep,route[index-1]);
             }
             const {x,y}=creep.pos;
+            if (gatePair(this.config(task.roomName)) && crew.some(c=>c?.room===room)
+                && (x<=1 || x>=48 || y<=1 || y>=48)) {
+                // Clear the inner landing lane before the second member crosses.
+                const inner=creep.pos.nearPos(1).find(p=>p.x>1 && p.x<48 && p.y>1 && p.y<48 && p.walkable(true));
+                if (inner) return creep.move(creep.pos.getDirectionTo(inner));
+            }
             if(x===0||x===49||y===0||y===49){ // Keep vision without stepping back across the boundary.
                 const inside=new RoomPosition(Math.max(1,Math.min(48,x)),Math.max(1,Math.min(48,y)),room.name);
                 return creep.move(creep.pos.getDirectionTo(inside));

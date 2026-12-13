@@ -1202,6 +1202,12 @@ let pro = {
         // %14 后减半，bucket 回升到 5000+ 自动回到 7。生爬/派任务对 7→14 tick
         // 的延迟不敏感（爬寿命 1500 tick 量级）。
         let economyInterval = pro.economyInterval();
+        // Full, peaceful RCL8 rooms can defer a planning pass. Keep
+        // partially filled hives, boosts and emergency rooms responsive.
+        if (economyInterval===14 && Game.cpu.bucket<4000 && room.level===8
+            && room.energyAvailable===room.energyCapacityAvailable && !room._siege
+            && !room._boost_need?.length && room.creeps("carrier").length
+            && !room.spawn.some(s=>s.spawning)) economyInterval=28;
         // 经济 pass 按**房间序号**错峰，而不是按随机 hashCode。
         //
         // 原来 `(Game.time + room.hashCode()) % 7/10`：13 个房的随机哈希会互相撞车

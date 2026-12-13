@@ -76,3 +76,19 @@ pc.pro.exec();
 assert.equal(pc.calls,2);
 
 console.log("shard-specific optional cadence: OK");
+
+{
+    const ctx={Game:{time:11,shard:{name:"shard3"},cpu:{bucket:3300}}};
+    vm.runInNewContext(method(read("main.js"),"let shouldRunCreep = function (creep) {")+";this.run=shouldRunCreep",ctx);
+    const room={my:true,name:"R",memory:{},_siegeTick:11,hashCode:()=>0};
+    const c={room,memory:{roomName:"R",tasks:[],role:"carrier"}};
+    assert.equal(ctx.run(c),false);
+    room._siege={};
+    assert.equal(ctx.run(c),true);
+    delete room._siege;
+    c.memory.tasks.push({taskName:"fillHive"});
+    assert.equal(ctx.run(c),true);
+    c.memory.tasks=[];
+    ctx.Game.shard.name="shard2";
+    assert.equal(ctx.run(c),true);
+}

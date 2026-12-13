@@ -774,6 +774,10 @@ let pro={
         // if ((Game.time+room.hashCode()) % 30 != 0)return;
         if(!room.storage)return;
         room.memory[pro.stationName] = room.memory[pro.stationName]||{}
+        const idle=room.memory[pro.stationName];
+        if (Game.shard?.name==="shard3" && Game.cpu.bucket<4000 && global.taskDispatchThrottle!==false
+            && !room._boost_need?.length && !idle.reacting && !Object.keys(idle.boostLabMap||{}).length
+            && !room._siege && (Game.time+room.hashCode())%9!==0) return;
         if(!this.checkLabs(room))return;
         let obj =  room.memory[pro.stationName];
         let boostLabMap = (obj.boostLabMap = obj.boostLabMap||{} ); // 使用中的lab

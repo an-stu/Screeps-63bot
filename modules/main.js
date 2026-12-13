@@ -399,6 +399,14 @@ let getTickObjects = function () {
  * （bucket 极低时的 MIN_CPU 紧急路径仍走 `ROLE_PRIORITY` —— 那是 CPU 保命，与本条无关。）
  */
 let shouldRunCreep = function (creep) {
+    // Dispatch has already run. Skip only empty carrier stacks in quiet
+    // owned rooms. Preserve traffic clearance and all safety overrides.
+    if (Game.shard.name==="shard3" && Game.cpu.bucket<5000 && creep.memory.role==="carrier"
+        && creep.memory.tasks?.length===0 && !creep.memory.dontPullMe && !creep.memory._w31SafeZonePullState
+        && creep.room?.my && creep.room.name===creep.memory.roomName
+        && creep.room._siegeTick===Game.time && !creep.room._siege
+        && !creep.room.memory.stationUpgrade?.transitTiles && !creep.room.memory.stationUpgrade?.deliveryPosition
+        && (Game.time+creep.room.hashCode())%10!==0) return false;
     return true;
 }
 
