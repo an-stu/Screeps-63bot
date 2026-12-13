@@ -75,7 +75,38 @@ let pro = {
             return !ready;
         });
     },
+    rebuildStaff(room) {
+        const blocked=Memory.crossShardGarrisons?.[room.name]?.aidBlockedRooms?.length;
+        const target=blocked && room.getEnergyCapacityAvailable()<800 ? 6 : 3;
+        const count=room.creeps("worker",false).filter(c=>c.spawning || (c.ticksToLive??1500)>75).length;
+        if (count>=target) return false;
+        if (room.spawn.some(s=>!s.spawning) && !room.find(FIND_HOSTILE_CREEPS)
+            .some(c=>c.getActiveBodyparts(ATTACK)||c.getActiveBodyparts(RANGED_ATTACK))) {
+            const body=StationWork.getLowLevelWorkerBodyConfig(room);
+            if (body.length && Utils.getBodyEnergyNeed(body)<=(room.currentEnergyAvailable??room.getEnergyAvailable()))
+                StationHive.trySpawn(room,room.name,body,"worker",[]);
+        }
+        return true;
+    },
     assignDirectHarvest(room, sources, workers) {
+        if (rebuildingColony(room) && Memory.crossShardBuilds?.[room.name]) {
+            const orders=workers.map(c=>c.headTask?.()).filter(t=>t?.taskName==="harvestEnergy");
+            const mines=sources.filter(s=>s.energy>0).map(s=>({s,limit:s.pos.walkableAroundCnt(),
+                n:orders.filter(t=>t.id===s.id).length}));
+            for (const c of workers) {
+                if (!c.isFree() || !c.storeEmpty()) continue;
+                if (room.terminal?.my && room.terminal.store[RESOURCE_ENERGY]>=100) {
+                    c.addTask(UtilsTask.task(room.terminal,"carryRes",undefined,{resType:RESOURCE_ENERGY}));
+                    continue;
+                }
+                const score=m=>m.n*20+c.pos.getRangeTo(m.s);
+                const best=mines.filter(m=>m.n<m.limit).sort((a,b)=>score(a)-score(b))[0];
+                if (!best) continue;
+                best.n++;
+                c.addTask(StationSources.generatorReleaseAbleHarTask(room.memory[StationSources.stationName][best.s.id]));
+            }
+            return;
+        }
         if (!sources.length) return;
         const assigned = new Set();
         const available = [];
@@ -216,22 +247,17 @@ let pro = {
             // RCL<3 跨 shard 援建房：建设由跨 shard 建筑爬负责，本地 spawn 只产防守爬
             // （上面入侵分支已处理），不本地产 worker / 采集 / 升级（用户政策：一直援建、不自产）。
             if (Memory.crossShardBuilds && Memory.crossShardBuilds[room.name]) {
-                // 高 RCL 战损房本地恢复三名工人。普通低级援建房仍只调度已有工人。
-                let localWorkers = room.creeps("worker");
+                const localWorkers = room.creeps("worker");
                 const rebuilding = rebuildingColony(room);
-                if (rebuilding && room.spawn.some(s => !s.spawning) && room.creeps("worker",false).length < 3
-                    && !room.find(FIND_HOSTILE_CREEPS).some(c => c.getActiveBodyparts(ATTACK) || c.getActiveBodyparts(RANGED_ATTACK))) {
-                    const body = StationWork.getLowLevelWorkerBodyConfig(room);
-                    if (body.length && Utils.getBodyEnergyNeed(body) <= (room.currentEnergyAvailable ?? room.getEnergyAvailable()))
-                        StationHive.trySpawn(room,room.name,body,"worker",[]);
-                }
+                const hiring = rebuilding && pro.rebuildStaff(room);
+                let fillers = localWorkers.filter(c=>c.headTask?.()?.taskName==="fillHive").length;
                 pro.assignDirectHarvest(room, pro.directHarvestSources(room), localWorkers);
                 localWorkers.filter(e => e.isFree()).forEach(creep => {
                     if (creep.storeEmpty()) return;
                     if (rebuilding && StationWork.recoverySite(room) && !room.isDownGrade()
-                        && (localWorkers.length >= 3 || !StationHive.HiveNeedToFill(room)))
+                        && (!hiring || fillers>=2 || !StationHive.HiveNeedToFill(room)))
                         creep.addTask(StationWork.generatorBuildTask(creep));
-                    else if (StationHive.HiveNeedToFill(room)) creep.addTask(StationHive.generatorFillHiveTask(room, creep));
+                    else if (StationHive.HiveNeedToFill(room)) { fillers++; creep.addTask(StationHive.generatorFillHiveTask(room, creep)); }
                     else if (StationWork.constructionNeedBuild(room) && !room.isDownGrade()) creep.addTask(StationWork.generatorBuildTask(creep));
                     else creep.addTask(StationUpgrade.generatorUpgradeTask(room));
                 });
@@ -566,6 +592,9 @@ let pro = {
             workers.filter(e => !e.storeEmpty() && e.isFree()).forEach(creep => {
                 if (invaderThreat && fillTowerTasks.length) {
                     creep.addTask(fillTowerTasks.shift());
+                } else if (rebuildingColony(room) && !downgradeUrgent && StationWork.recoverySite?.(room)
+                    && (room.creeps("carrier").length || !StationHive.HiveNeedToFill(room))) {
+                    creep.addTask(StationWork.generatorBuildTask(creep));
                 } else if (StationHive.HiveNeedToFill(room)) {
                     creep.addTask(StationHive.generatorFillHiveTask(room, creep));
                 } else if (StationWork.constructionNeedBuild(creep.mainRoom()) && !room.isDownGrade()) {

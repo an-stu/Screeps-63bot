@@ -455,7 +455,7 @@ function loaded2() {
     assert.deepEqual(ordinaryMoves, [enemy], "negative control: ordinary low-level defense still pursues");
 }
 
-function runW31Rebuild({workerCount = 0, energy = 300, hiveNeedsFill = false} = {}) {
+function runW31Rebuild({blocked=false,workerCount = 0, energy = 300, hiveNeedsFill = false} = {}) {
     const spawned = [], workerTasks = [], fillTasks = [];
     const site = {id:"recovery-site", structureType:"extension", pos:{x:31,y:30,roomName:"W31N51"}};
     const workers = Array.from({length:workerCount}, (_, i) => ({
@@ -506,6 +506,7 @@ function runW31Rebuild({workerCount = 0, energy = 300, hiveNeedsFill = false} = 
     };
     sandbox.global=sandbox;
     vm.runInNewContext(lowSource,sandbox);
+    if (blocked) sandbox.Memory.crossShardGarrisons={W31N51:{aidBlockedRooms:["W30N51"]}};
     sandbox.StrategyLowLevel.exec(room);
     return {spawned,workerTasks,fillTasks};
 }
@@ -529,3 +530,10 @@ function runW31Rebuild({workerCount = 0, energy = 300, hiveNeedsFill = false} = 
 }
 
 console.log("lowlevel-local-bootstrap OK");
+
+{
+    const r=runW31Rebuild({blocked:true,workerCount:3,energy:300,hiveNeedsFill:true});
+    assert.equal(r.spawned.length,1);
+    assert.equal(r.fillTasks.length,2);
+    assert.equal(r.workerTasks[2][0].taskName,"buildConst");
+}

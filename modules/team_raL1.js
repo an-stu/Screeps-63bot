@@ -1040,6 +1040,34 @@ function garrisonCorridorAuthorized(roomName,task) {
         &&Number.isInteger(order.wave)&&order.wave===task.wave&&task.cohort!=="defense";
 }
 
+// Only fully boosted melee columns can take an alternate crossing.
+// Keep the civilian route closed until the armed camp actually clears.
+function guardBypass(room,next,task,front) {
+    const dest=Game.rooms[next];
+    if (!dest || dest.controller?.owner || !gateColumn(task) || Game.shard.name!==task.targetShard
+        || !task.landingRoute?.includes(next) || next===task.roomName
+        || dest.find(FIND_HOSTILE_POWER_CREEPS).length
+        || dest.find(FIND_HOSTILE_STRUCTURES,{filter:s=>s.structureType===STRUCTURE_TOWER}).length) return;
+    const enemies=garrisonHostiles(dest).filter(garrisonArmed);
+    if (!enemies.length) return;
+    const dir=Game.map.findExit(room.name,next);
+    if (!(dir>0)) return;
+    const terrain=dest.getTerrain();
+    const exits=room.find(dir).filter(exit=>{
+        const p=garrisonEntryTile(exit);
+        if (!p || enemies.some(c=>garrisonRange(c,p)<9)) return false;
+        const x=Math.min(48,Math.max(1,p.x)), y=Math.min(48,Math.max(1,p.y));
+        return !(terrain.get(x,y)&TERRAIN_MASK_WALL);
+    });
+    const order=front.memory.tasks.find(t=>t.taskName==="crossShardGarrison");
+    const last=order?.bypassExit;
+    const cached=last?.room===room.name && Game.time-last.tick<12 && exits.find(p=>p.x===last.x&&p.y===last.y);
+    if (cached) return cached;
+    const exit=exits.length ? front.pos.findClosestByPath(exits,{ignoreCreeps:true,maxRooms:1}) : undefined;
+    if (exit && order) order.bypassExit={room:room.name,x:exit.x,y:exit.y,tick:Game.time};
+    return exit;
+}
+
 function garrisonCanAdvance(next, task, arrived) {
     if(next===task.roomName)return true; // The owned room may need active defense.
     const room=Game.rooms[next];
@@ -2515,7 +2543,13 @@ const garrisonPro = {
         if(!atLanding){
             const threatened=garrisonHostiles(room).some(c=>garrisonArmed(c)&&garrisonRange(c,creep)<=5);
             if(threatened)task.scoutRetryAt=Game.time+25;
-            if(threatened||!full||crew.every(c=>!c||c.room.name===task.roomName))return garrisonTravel(creep,route[index-1]);
+            if(threatened||!full||crew.every(c=>!c||c.room.name===task.roomName)) {
+                if (!threatened && this.config(task.roomName)?.aidBlockedRooms?.includes(room.name)) {
+                    if (creep.pos.isBorder()) garrisonClearRail(creep);
+                    return;
+                }
+                return garrisonTravel(creep,route[index-1]);
+            }
             const {x,y}=creep.pos;
             if(x===0||x===49||y===0||y===49){ // Keep vision without stepping back across the boundary.
                 const inside=new RoomPosition(Math.max(1,Math.min(48,x)),Math.max(1,Math.min(48,y)),room.name);
@@ -2536,7 +2570,8 @@ const garrisonPro = {
             return regroupLanding(creep,crew.find(c=>c!==creep && c.room===room),room);
         }
         if (transit && crew.length===2 && crew.every(c=>c.room===room)
-            && garrisonHostiles(room).some(c=>garrisonArmed(c)&&crew.some(u=>garrisonRange(c,u)<=3))) {
+            && garrisonHostiles(room).some(c=>garrisonArmed(c)&&crew.some(u=>garrisonRange(c,u)<=
+                (room.name!==task.landingRoom && !c.getActiveBodyparts(RANGED_ATTACK) ? 12 : 3)))) {
             if (crew[0]._escortAction !== Game.time) {
                 crew[0]._escortAction = Game.time;
                 runGatePair(room,crew,cfg);
@@ -2599,13 +2634,22 @@ const garrisonPro = {
             else medic.move(medic.pos.getDirectionTo(front));
             return;
         }
-        if (!garrisonCanAdvance(next,task,arrived)) return;
+        let bypass;
+        if (!garrisonCanAdvance(next,task,arrived)) {
+            if (!arrived || !crew.every(c=>garrisonBodyReady(c,this.spec(c).slot))) return;
+            if (front._bypassTick!==Game.time) {
+                front._bypassTick=Game.time;
+                front._bypassExit=guardBypass(room,next,task,front);
+            }
+            bypass=front._bypassExit;
+            if (!bypass) return;
+        }
         const dir=Game.map.findExit(room.name,next);
         if (dir<0) return;
         const gate = arrived ? (next===task.roomName ? cfg.entryGate : cfg.landingExits?.[room.name]
             || (w31Garrison(cfg) && room.name==="W30N50" ? {x:12,y:0}:undefined))
             : cfg.originExits?.[room.name] || (w31Garrison(cfg) ? GARRISON_PAIR_EXITS[room.name] : undefined);
-        const exit=gate ? new RoomPosition(gate.x,gate.y,room.name) : front.pos.findClosestByPath(dir,{ignoreCreeps:true});
+        const exit=bypass || (gate ? new RoomPosition(gate.x,gate.y,room.name) : front.pos.findClosestByPath(dir,{ignoreCreeps:true}));
         if (!exit) return;
         if (front.pos.isNearTo(exit)) {
             const crossing={from:room.name,to:next,exit:{x:exit.x,y:exit.y},landing:garrisonEntryTile(exit)};
@@ -2648,6 +2692,13 @@ const garrisonPro = {
         if(s){
             if(creep.room.name===s.from){
                 if(!arrived||garrisonCanAdvance(s.to,task,true))return garrisonTravel(creep,s.to,s.exit);
+                if (gateColumn(task)) {
+                    // Never strand the second member after the lead crossed.
+                    if (crew.some(c=>c.room.name===s.to) && !Game.rooms[s.to]?.controller?.owner)
+                        return garrisonTravel(creep,s.to,s.exit);
+                    delete task.roomExit;
+                    return this.travelPair(creep,task,arrived,crew,waveCrew);
+                }
                 return;
             }
             if(creep.room.name===s.to){

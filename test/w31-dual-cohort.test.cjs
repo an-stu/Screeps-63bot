@@ -750,3 +750,23 @@ console.log("w31-dual-cohort.test.cjs: ok");
     ctx.regroupLanding(front,medic,room);
     assert.equal(log.at(-1),8,'the attacker also closes the gap');
 }
+
+// The adjacent gate is camped. Only the boosted escort can bypass it.
+{
+    const {ctx}=load();
+    ctx.Game.shard.name="shard2";ctx.Game.map.findExit=()=>1;
+    const room={name:"E20S20",find:()=>[12,19,21,24].map(x=>({x,y:0}))};
+    const next="E20S19";
+    const enemy={pos:{x:12,y:48},getActiveBodyparts:t=>t==="attack"?30:0};
+    const dest=ctx.Game.rooms[next]={getHostileCreeps:()=>[enemy],find:()=>[],
+        getTerrain:()=>({get:(x,y)=>x===21?1:0})};
+    const task={taskName:"crossShardGarrison",formation:"A1H1",targetShard:"shard2",
+        roomName:"E19S19",landingRoute:[room.name,next,"E19S19"]};
+    const front={memory:{tasks:[task]},pos:{findClosestByPath:exits=>exits[0]}};
+    assert.equal(ctx.guardBypass(room,next,task,front).x,24);
+    enemy.pos.x=20;
+    assert.equal(ctx.guardBypass(room,next,task,front),undefined);
+    enemy.pos.x=12;
+    dest.controller={owner:{username:"other"}};
+    assert.equal(ctx.guardBypass(room,next,task,front),undefined);
+}

@@ -84,10 +84,9 @@ let pro={
         const key = inside ? "_recoveryInside" : "_recoveryAny";
         if (Object.hasOwn(room,key)) return room[key];
         const hasSpawn = room.spawn?.length > 0;
-        const firstExtensions = (room.extension?.length || 0) < 2;
-        const priority = !hasSpawn ? ["spawn"] : firstExtensions
-            ? ["extension","terminal","storage","spawn","tower"]
-            : ["terminal","storage","spawn","tower","extension"];
+        // Restore production capacity before the terminal. After the
+        // first spawn, finish cheap extensions before a second spawn.
+        const priority = !hasSpawn ? ["spawn"] : ["extension","spawn","terminal","storage","tower"];
         let best, rank = Infinity, fraction = -1;
         for (const site of sites) {
             if (site.my === false || (inside && !inside(site.pos))) continue;

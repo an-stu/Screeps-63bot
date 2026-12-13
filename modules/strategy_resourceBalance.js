@@ -565,6 +565,17 @@ let pro = {
         else pro.balance(room);
     },
     balance(room) {
+        // A rebuilt terminal can receive energy before storage exists.
+        if (room.terminal?.my && !room.storage && room.level>=6 && room.spawn?.length) {
+            pro.roomRequireInit(room);
+            pro.resRoomBalanceCache[room.name]={};
+            const energy=room.terminal.store[RESOURCE_ENERGY]||0;
+            if (energy<5000 && room.terminal.isActive() && !room.find(FIND_HOSTILE_CREEPS).length) {
+                const need=Math.min(15000-energy,room.terminal.store.getFreeCapacity());
+                if (need>=100) pro.roomRequireCal(room,RESOURCE_ENERGY,-need);
+            }
+            return;
+        }
         if (!(room.storage && room.storage.my && room.terminal && room.terminal.my)) return;
         // 如果没更新过，或者30t跟新一次
         if (!pro.resRoomBalanceCache[room.name] || (Game.time + room.hashCode()) % 30 == 0) pro.update(room);

@@ -416,8 +416,15 @@ for (const role of ["worker","crossShardBuilder"]) {
     assert.equal(creep.repairCalls.length,0);
     room.extension=[{},{}];
     delete room._recoveryInside;
+    assert.equal(ctx.StationWork.recoverySite(room,p=>ctx.StationDefense.inSafeZone(room,p)),ext);
+    const spawn=structure("spawn",39,35,0,{my:true});
+    room.constructionSite=[storage,terminal,spawn];
+    delete room._recoveryInside;
+    assert.equal(ctx.StationWork.recoverySite(room,p=>ctx.StationDefense.inSafeZone(room,p)),spawn);
+    room.constructionSite=[storage,terminal];
+    delete room._recoveryInside;
     assert.equal(ctx.StationWork.recoverySite(room,p=>ctx.StationDefense.inSafeZone(room,p)),terminal);
-    room.constructionSite=[storage,ext];
+    room.constructionSite=[storage];
     delete room._recoveryInside;
     assert.equal(ctx.StationWork.recoverySite(room,p=>ctx.StationDefense.inSafeZone(room,p)),storage);
 }

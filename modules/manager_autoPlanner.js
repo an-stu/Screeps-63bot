@@ -536,8 +536,8 @@ let pro={
         const budget = Math.min((global.MAX_CONSTRUCTION_SITES || 100)-used,
             backlog ? 3 : 10-sites.length-start);
         if (budget <= 0) return {state:"queued", placed:0};
-        const priority = backlog ? ["spawn","terminal","storage","extension","tower"]
-            : recovery ? ["spawn","terminal","storage","extension","tower","container","link",
+        const priority = backlog ? ["spawn","extension","terminal","storage","tower"]
+            : recovery ? ["spawn","extension","terminal","storage","tower","container","link",
                 "extractor","lab","factory","observer","powerSpawn","nuker","road"]
             : ["spawn","extension","tower","storage","container","link","terminal","extractor",
                 "lab","factory","observer","powerSpawn","nuker","road"];
@@ -578,7 +578,7 @@ let pro={
                 if (missing <= 0) continue;
                 const before = room._construct_builed || 0;
                 if (before-start >= budget) { queued = true; break; }
-                const cap = backlog && type === "extension" ? 2 : backlog && type === "tower" ? 1 : limit;
+                const cap = backlog && type === "extension" ? Math.min(limit,(room.extension?.length||0)+5) : backlog && type === "tower" ? 1 : limit;
                 if (backlog && existing.length >= cap) continue;
                 pro.tryCreateStructs(room,map,type,cap);
                 const added = (room._construct_builed || 0)-before;
