@@ -645,7 +645,9 @@ function guardOrder(cfg) {
     ].filter(([suffix])=>valid(base+"_"+suffix));
     const conflict=new Set(orders.map(o=>o[1])).size>1;
     if (orders.length && !conflict) return {name:base+"_"+orders[0][0],formation:orders[0][1]};
-    return {name:base,formation:"A1H1",conflict};
+    const recovery=cfg.recoveryImpact;
+    const after=Number.isInteger(recovery) && Game.shard.name===cfg.targetShard && Game.time>recovery;
+    return {name:base,formation:after?"A2H2":"A1H1",conflict};
 }
 
 // Two melee pairs share one four-slot wave, but move through one-wide
@@ -707,7 +709,9 @@ function pairPosts(room,cfg,groups) {
         const full=ready(lead) && (!lead[0].memory?.tasks?.some(t=>t.gateColumn) || ready(rear));
         const near=full && lead.every(c=>garrisonRange(c,point)<=4)
             && (!lead[0].memory?.tasks?.some(t=>t.gateColumn) || rear.every(c=>garrisonRange(c,point)<=4));
-        const retiring=near && [...lead,...(rear||[])].some(c=>c?.ticksToLive<=65);
+        const superseded=Number.isInteger(cfg.recoveryImpact) && Game.time>cfg.recoveryImpact
+            && guardOrder(cfg).formation==="A2H2" && !lead?.[0]?.memory?.tasks?.some(t=>t.gateColumn);
+        const retiring=near && (superseded || [...lead,...(rear||[])].some(c=>c?.ticksToLive<=65));
         return {wave,full:!!full,priority:near && !retiring};
     }).sort((a,b)=>Number(b.full)-Number(a.full)||Number(!!b.priority)-Number(!!a.priority)||a.wave-b.wave);
     let assigned=false;
@@ -787,6 +791,28 @@ function regroupLanding(creep,partner,room) {
     } else if (creep.pos.isBorder()) garrisonClearRail(creep);
 }
 
+// Count only consecutive, successful melee intents against the same
+// healer. Even one point of net damage means the exchange is progressing.
+function stalledHealer(front,medic,enemies) {
+    const m=front.memory, last=m?.guardStrike;
+    if (!last) return;
+    const target=enemies.find(c=>c.id===last.id);
+    if (!target || target.getActiveBodyparts(ATTACK) || target.hits<last.hits
+        || last.attack!==front.getActiveBodyparts(ATTACK)
+        || last.ranged!==medic.getActiveBodyparts(RANGED_ATTACK)
+        || last.heal!==target.getActiveBodyparts(HEAL)
+        || last.support!==enemies.filter(c=>c!==target && garrisonRange(c,target)<=3 && c.getActiveBodyparts(HEAL)).length) {
+        delete m.guardStrike;
+        return;
+    }
+    if (last.until>Game.time) return target;
+    if (last.tick!==Game.time-1) { delete m.guardStrike; return; }
+    if (++last.flat>=5) {
+        last.until=Game.time+30;
+        return target;
+    }
+}
+
 function runGatePair(room, crew, cfg, seats) {
     const [front, medic] = crew;
     if (!front || !medic || front.room !== room || medic.room !== room) {
@@ -802,8 +828,10 @@ function runGatePair(room, crew, cfg, seats) {
         return;
     }
     if (medic.pos.isBorder?.()) garrisonClearRail(medic,front);
-    const enemies = room.controller?.safeMode ? [] : garrisonHostiles(room).filter(c =>
+    const visible = room.controller?.safeMode ? [] : garrisonHostiles(room).filter(c =>
         !c.spawning && !c.pos.coverRampart?.());
+    const stalled=stalledHealer(front,medic,visible);
+    const enemies=stalled ? visible.filter(c=>c!==stalled) : visible;
     const rank = c => c.getActiveBodyparts(ATTACK) ? 4 : c.getActiveBodyparts(WORK) ? 3
         : c.getActiveBodyparts(RANGED_ATTACK) ? 2 : c.getActiveBodyparts(HEAL) ? 1 : 0;
     const range = c => front.pos.getRangeTo(c);
@@ -860,7 +888,16 @@ function runGatePair(room, crew, cfg, seats) {
     // Two full 30A attacks plus retaliation would kill the front. Let
     // their own attacks trigger our counter without adding a third hit.
     const doubleContact = pressed.filter(c=>range(c)<=1).length>=2;
-    if (contact && (close || homeHunt && healer(enemy)) && !doubleContact && front.getActiveBodyparts(ATTACK)) front.attack(enemy);
+    if (contact && (close || homeHunt && healer(enemy)) && !doubleContact && front.getActiveBodyparts(ATTACK)) {
+        const rc=front.attack(enemy);
+        if (rc===OK && front.memory && enemy.id && healer(enemy) && !exchange && !stalled) {
+            const m=front.memory;
+            m.guardStrike={tick:Game.time,id:enemy.id,hits:enemy.hits,flat:m.guardStrike?.id===enemy.id?m.guardStrike.flat:0,
+                attack:front.getActiveBodyparts(ATTACK),ranged:medic.getActiveBodyparts(RANGED_ATTACK),
+                heal:enemy.getActiveBodyparts(HEAL),
+                support:visible.filter(c=>c!==enemy && garrisonRange(c,enemy)<=3 && c.getActiveBodyparts(HEAL)).length};
+        }
+    }
     if (medic.pos.isBorder?.()) return;
     if (!close) {
         const follow=medic.originMoveTo || medic.moveTo;
@@ -2221,6 +2258,8 @@ const garrisonPro = {
                 cfg.remote.formation=data.formation==="A2H2"?"A2H2":"A1H1";
                 cfg.remote.flagConflict=data.flagConflict===true;
                 cfg.remote.routeBlocked=data.routeBlocked===true;
+                cfg.remote.preserve=data.preserve===true;
+                cfg.remote.rebuild=data.rebuild===true;
             }
             cfg.dispatchEnabled=cfg.remote.open;
         }
@@ -2307,6 +2346,10 @@ const garrisonPro = {
         const routeClear=this.aidRouteClear(cfg);
         if(cfg.audit&&Game.time-cfg.audit.tick<20 && cfg.audit.routeClear===routeClear)return;
         const order=guardOrder(cfg);
+        const impact=cfg.recoveryImpact;
+        const staged=Number.isInteger(impact);
+        const after=staged && Game.time>impact && order.formation==="A2H2";
+        const evacuating=staged && Game.time>=impact-250 && Game.time<=impact+3;
         const safe=room.controller?.safeMode||0;
         const lead=Math.min(GARRISON_MAX_LEAD,Math.max(650,Number(cfg.leadTicks)||GARRISON_MAX_LEAD));
         const watch=garrisonWatchRooms(cfg);
@@ -2329,9 +2372,9 @@ const garrisonPro = {
         // 门卫房在 safe mode 期间也必须继续补员：safe mode 只是暂时的无敌窗，
         // 用它挡住补员会死锁——门卫不在岗 → 援建不放行，且 safe mode 一结束
         // 就是空的驻守位。
-        const open=keeper?true:w31Garrison(cfg) ? !safe&&(armedPlayer||tripwire)
+        const open=evacuating?false:keeper?true:w31Garrison(cfg) ? !safe&&(armedPlayer||tripwire)
             : safe<=lead&&(hostiles.length>0||tripwire);
-        const prepare=open||w31Garrison(cfg)&&!safe&&staging;
+        const prepare=!evacuating && (open||w31Garrison(cfg)&&!safe&&staging);
         const postRoom=guardPostRoom(cfg);
         const fighters=units.filter(c=>this.spec(c).taskName==="crossShardGarrison");
         const members=fighters.map(c=>{
@@ -2346,7 +2389,7 @@ const garrisonPro = {
         });
         const scoutTtl=Math.max(0,...units.filter(c=>this.spec(c).taskName==="crossShardGarrisonScout").map(c=>c.ticksToLive??1500));
         const inRoom=fighters.filter(c=>c.room.name===postRoom);
-        cfg.audit={tick:Game.time,postRoom,routeClear,flag:order.name,formation:order.formation,flagConflict:order.conflict||undefined,safeMode:safe,safeModeAvailable:room.controller?.safeModeAvailable||0,
+        cfg.audit={tick:Game.time,postRoom,phase:staged?(evacuating?"evacuate":after?"rebuild":"preserve"):undefined,routeClear,flag:order.name,formation:order.formation,flagConflict:order.conflict||undefined,safeMode:safe,safeModeAvailable:room.controller?.safeModeAvailable||0,
             hostiles:hostiles.length,hostileOwners:[...new Set(hostiles.map(c=>c.owner?.username))].slice(0,4),
             hostileHeal:hostiles.reduce((n,c)=>n+c.getActiveBodyparts(HEAL),0),
             hostileRangedAttack:hostiles.reduce((n,c)=>n+c.getActiveBodyparts(RANGED_ATTACK),0),
@@ -2368,7 +2411,10 @@ const garrisonPro = {
             func:"crossShardGarrisonPlan",data:{roomName:cfg.roomName,targetShard:cfg.targetShard,
                 observedAt:Date.now(),armedFor:cfg.armedFor,open,prepare,members,scoutTtl,
                 formation:order.formation,flagConflict:order.conflict,routeBlocked:!routeClear,
-                aidReady:!portal && !!keeperStatus?.ready && !hostiles.some(garrisonArmed)
+                preserve:staged && Game.time<impact-900,
+                rebuild:after && !evacuating,
+                aidReady:!evacuating && (!after || keeperStatus?.members?.length===4)
+                    && !portal && !!keeperStatus?.ready && !hostiles.some(garrisonArmed)
                     && routeClear,
                 aidWave:keeperStatus?.wave,aidSize:keeperStatus?.members?.length},
         },"garrison-plan:"+cfg.roomName+":"+Game.time);
@@ -2479,7 +2525,7 @@ const garrisonPro = {
             state.dispatchError="conflicting guard flags";
             return;
         }
-        if(!state.wave||((state.waveDeployed || tracked && state.arrivedWave===state.wave)
+        if(!state.wave || (upgrading && cfg.remote.rebuild) || ((state.waveDeployed || tracked && state.arrivedWave===state.wave)
             && (!stillComplete || (tracked ? members : atTarget).some(x=>x[2]<=lead)))) replace();
         state.roster=state.roster||{};
         let missing=Array.from({length:this.squad(state)},(_,i)=>i).filter(i=>!this.covered(cfg,i,units,state));

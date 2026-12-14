@@ -865,3 +865,20 @@ console.log("w31-dual-cohort.test.cjs: ok");
     ctx.garrisonClearRail(medic,front);
     assert.equal(steps.length,2);
 }
+
+{
+    const {ctx}=load();
+    const cfg=configure(ctx,{singleSquad:true,recoveryImpact:ctx.Game.time+10});
+    ctx.Game.shard.name="shard2";
+    assert.equal(ctx.guardOrder(cfg).formation,"A1H1");
+    ctx.Game.time+=15;
+    assert.equal(ctx.guardOrder(cfg).formation,"A2H2");
+    const front={memory:{},getActiveBodyparts:()=>32},medic={getActiveBodyparts:()=>0};
+    const target={id:"t",hits:5000,getActiveBodyparts:t=>t==="heal"?24:0};
+    front.memory.guardStrike={id:"t",hits:5000,tick:ctx.Game.time-1,flat:4,attack:32,ranged:0,heal:24,support:0};
+    assert.equal(ctx.stalledHealer(front,medic,[target]),target);
+    ctx.Game.time++;
+    assert.equal(ctx.stalledHealer(front,medic,[target]),target);
+    target.hits--;
+    assert.equal(ctx.stalledHealer(front,medic,[target]),undefined);
+}

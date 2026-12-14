@@ -223,8 +223,10 @@ let pro = {
         if (!cfg?.active || !cfg.targetShard || !cfg.originShard) return false;
         if (Game.shard.name === cfg.targetShard) {
             const target = Game.rooms[roomName];
+            const status=target && global.CrossShardGarrison?.keeperStatus?.(target);
             return !!target?.controller?.my && !cfg.aidBlockedRooms?.length
-                && global.CrossShardGarrison?.keeperStatus?.(target)?.ready === true
+                && (!cfg.recoveryImpact || Game.time<=cfg.recoveryImpact || cfg.audit?.formation==="A1H1" || status?.members?.length===4)
+                && status?.ready === true
                 && armedHostiles(target)?.length === 0;
         }
         if (Game.shard.name !== cfg.originShard) return false;
@@ -255,6 +257,14 @@ let pro = {
         const name=creep.memory.crossShardBuildRoom || creep.memory.roomName;
         const cfg=Memory.crossShardGarrisons?.[name];
         if (Game.shard.name===cfg?.targetShard && creep.pos.roomName===name) return false;
+        // A maintenance worker may approach the source portal but never
+        // enter it before the destination confirms an intact, safe post.
+        const hop=creep.lastTask?.();
+        if (Game.shard.name===cfg?.originShard && cfg.remote?.preserve && cfg.remote.open
+            && !cfg.remote.routeBlocked && now()-cfg.remote.observedAt>=0 && now()-cfg.remote.observedAt<=150000
+            && hop?.taskName==="moveCrossShardByPath" && hop.path?.length===1
+            && creep.memory.tasks?.some(t=>Number.isInteger(t.preserveUntil))
+            && creep.pos.roomName!==hop.path[0].roomName) return false;
         if (!pro.reliefReady(name)) {
             if (creep.pos.isBorder?.()) {
                 const inside = creep.pos.nearPos?.(1).find(p => !p.isBorder() && p.walkable(true));
@@ -273,6 +283,11 @@ let pro = {
         let room = Game.rooms[cfg.roomName];
         if (!room || !room.my || !room.controller) {
             pro.recordOperation(cfg, "WAITING_FOR_OWNERSHIP", {visible:!!room});
+            return;
+        }
+        if (Number.isInteger(Memory.crossShardGarrisons?.[room.name]?.recoveryImpact)
+            && Game.time<=Memory.crossShardGarrisons[room.name].recoveryImpact) {
+            pro.dispatchBuilders(cfg);
             return;
         }
         let spawns = room.find(FIND_MY_SPAWNS);
@@ -356,9 +371,15 @@ let pro = {
     /** Keep pending bounded by the configured concurrent-builder target. */
     dispatchBuilders(cfg) {
         let room = Game.rooms && Game.rooms[cfg.roomName];
-        if (cfg.requireKeeperPost === true) {
+        const guard=Memory.crossShardGarrisons?.[cfg.roomName];
+        const impact=guard?.recoveryImpact;
+        const staged=Number.isInteger(impact);
+        const preserve=staged && Game.time<=impact;
+        if (staged && Game.time>=impact-900 && Game.time<=impact+3) return;
+        if (preserve && room.controller.ticksToDowngrade>=CONTROLLER_DOWNGRADE[room.controller.level]-5000) return;
+        if (cfg.requireKeeperPost === true && !preserve) {
             let keeperStatus = global.CrossShardGarrison?.keeperStatus?.(room);
-            if (keeperStatus?.ready !== true) {
+            if (keeperStatus?.ready !== true || (staged && guard.audit?.formation!=="A1H1" && keeperStatus.members?.length!==4)) {
                 pro.recordOperation(cfg, "WAITING_FOR_KEEPER_POST", {
                     ready:keeperStatus?.ready === true,
                 });
@@ -371,7 +392,7 @@ let pro = {
         // WORK-only dismantlers cannot attack a worker; they're a target for
         // the defenders, not a reason to freeze recovery dispatch.
         let threat = armedHostiles(room);
-        if (threat && threat.length) {
+        if (!preserve && threat && threat.length) {
             pro.recordOperation(cfg, "BLOCKED_HOSTILES", {
                 hostiles:threat.length,
                 owners:[...new Set(threat.map(creep => creep.owner && creep.owner.username).filter(Boolean))].slice(0,4),
@@ -389,6 +410,7 @@ let pro = {
         // Retry expired requests with the same slotId (source deduplication
         // prevents double-spawning), but a fresh requestId and real deadline.
         let timestamp = now();
+        if (preserve) cfg.pending=cfg.pending.filter(p=>p.state!=="REQUESTED" || p.deadline>timestamp);
         for (let index = cfg.pending.length - 1; index >= 0; index--) {
             let pending = cfg.pending[index];
             if (pending.state == "REQUESTED" && pending.deadline <= timestamp) {
@@ -400,7 +422,7 @@ let pro = {
             }
         }
         let workers = pro.countLocalBuilders(cfg.roomName, BUILDER_REPLACEMENT_LEAD_TICKS);
-        let want = normalizeBuilderCount(cfg.builders, 2);
+        let want = preserve ? 1 : normalizeBuilderCount(cfg.builders, 2);
         if (workers + cfg.pending.length >= want) {
             pro.recordOperation(cfg, "BUILDERS_IN_FLIGHT", {
                 workers:pro.countLocalBuilders(cfg.roomName), coveringWorkers:workers,
@@ -481,6 +503,8 @@ let pro = {
         // replaces this with the largest affordable variant at spawn time.
         let body = pro.preferredBuilderBody();
         if (cfg.requireKeeperPost) tasks[0].requireKeeperPost=true;
+        const impact=Memory.crossShardGarrisons?.[cfg.roomName]?.recoveryImpact;
+        if (Number.isInteger(impact) && Game.time<impact) tasks[0].preserveUntil=impact;
         let mission = {
             func:"spawnCrossShardBuilder",
             data:{
@@ -521,7 +545,13 @@ let pro = {
             return pro.sendExpiredReceipt(data);
         }
         const guard=Memory.crossShardGarrisons?.[data.targetRoomName];
-        if ((guard?.singleSquad || guard?.keeper || guard?.remote?.aidWave || data.tasks.some(t=>t.requireKeeperPost))
+        // Stage one maintenance worker at home while combat is in progress.
+        // holdRelief and the portal check still require an actual safe post.
+        const preserve=Number.isInteger(data.tasks[0]?.preserveUntil) && guard?.remote?.preserve===true
+            && guard.active && guard.originShard===Game.shard.name && guard.targetShard===data.targetShard
+            && guard.remote.open && now()-guard.remote.observedAt>=0 && now()-guard.remote.observedAt<=150000;
+        if (Number.isInteger(data.tasks[0]?.preserveUntil) && !preserve) return false;
+        if (!preserve && (guard?.singleSquad || guard?.keeper || guard?.remote?.aidWave || data.tasks.some(t=>t.requireKeeperPost))
             && (guard?.targetShard!==data.targetShard || !pro.reliefReady(data.targetRoomName))) return false;
         let room = Game.rooms[data.spawnRoom];
         if (!room || room.name != data.spawnRoom || !room.my || !room.find(FIND_MY_SPAWNS).length) return false;
@@ -535,7 +565,8 @@ let pro = {
         // select against the source room's real remaining tick budget instead
         // of letting that stale request cap the reinforcement size.
         let energyBudget = pro.sourceSpawnEnergyBudget(room);
-        let fullCost = pro.bodyCost(pro.preferredBuilderBody());
+        const maintenance=preserve ? [WORK,WORK,...Array(10).fill(CARRY),...Array(12).fill(MOVE)] : null;
+        let fullCost = pro.bodyCost(maintenance || pro.preferredBuilderBody());
         let capacity = typeof room.getEnergyCapacityAvailable == "function"
             ? room.getEnergyCapacityAvailable() : room.energyCapacityAvailable;
         // Prefer the full 50-part worker. If the room could afford it at
@@ -547,7 +578,7 @@ let pro = {
             && data.expiresAt - now() > FULL_BODY_WAIT_MS) {
             return false;
         }
-        let spawnBody = pro.affordableBuilderBody(energyBudget);
+        let spawnBody = maintenance || pro.affordableBuilderBody(energyBudget);
         if (!spawnBody.length) return false;
         let spawnCost = pro.bodyCost(spawnBody);
         if (spawnCost > energyBudget) return false;
@@ -911,6 +942,14 @@ Creep.prototype.buildCrossShardRoom = function () {
         delete task.sourceId;
     }
 
+    const impact=Memory.crossShardGarrisons?.[roomName]?.recoveryImpact;
+    if (Number.isInteger(impact) && Game.time<=impact && energy>0) {
+        if (!room.controller?.my || room.controller.upgradeBlocked ||
+            room.controller.ticksToDowngrade>=CONTROLLER_DOWNGRADE[level]-1) return;
+        if (this.upgradeController(room.controller)===ERR_NOT_IN_RANGE)
+            builderStep(this,room.controller,3,task);
+        return;
+    }
     // 控制器濒危优先保级（不可逆）。
     if (nearDowngrade && energy > 0 && room.controller && !room.controller.upgradeBlocked) {
         let result = this.upgradeController(room.controller);

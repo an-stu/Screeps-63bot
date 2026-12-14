@@ -1208,3 +1208,48 @@ console.log("cross-shard build checks passed");
     small.ticksToDecay=30;
     assert.equal(pick(),'tiny','no working source, reachable salvage remains usable');
 }
+
+// The target clock controls the two stages. Only one maintenance order
+// may be staged before a post is ready. It must still wait to cross.
+{
+    const sb=makeWorld(),api=sb.StrategyBuildCrossShard;
+    sb.CONTROLLER_DOWNGRADE={7:150000};
+    const room=makeRoom(sb,"E51S29",{level:7,ticksToDowngrade:41000});
+    room.controller.my=true;
+    const cfg=api.start(room.name,{originShard:"shard3",spawnRoom:"E51S26",builders:4,path:world.legacyPath});
+    const guard={active:true,singleSquad:true,originShard:"shard3",targetShard:"shard2",recoveryImpact:5000};
+    sb.Memory.crossShardGarrisons={[room.name]:guard};
+    cfg.pending=Array.from({length:4},()=>({state:"REQUESTED",deadline:world.now-10}));
+    api.execRoom(cfg);api.execRoom(cfg);
+    assert.equal(world.missions.length,1);
+    const data=world.missions[0].mission.data;
+    assert.equal(data.tasks[0].preserveUntil,5000);
+    sb.Game.shard.name="shard3";
+    makeRoom(sb,"E51S26",{level:8,spawns:[{id:"spawn"}]});
+    guard.remote={open:true,preserve:true,observedAt:world.now,aidReady:false};
+    world.spawnResult="maintenance";
+    assert.ok(api.spawnCrossShardBuilder(data));
+    assert.equal(world.lastSpawn.body.length,24);
+    const staged={memory:{roomName:room.name,role:"crossShardBuilder",tasks:data.tasks},
+        lastTask:()=>data.tasks[1],pos:{roomName:"E51S26"}};
+    assert.equal(api.holdRelief(staged),false);
+    staged.pos.roomName=data.tasks[1].path[0].roomName;
+    assert.equal(api.holdRelief(staged),true);
+    assert.equal(api.reliefReady(room.name),false);
+    sb.Game.shard.name="shard2";
+    const c=makeBuilder(sb,room.name,{energy:300});
+    let upgrades=0;c.upgradeController=()=>{upgrades++;return OK};
+    room.controller.upgradeBlocked=20;c.buildCrossShardRoom();
+    assert.equal(upgrades,0);
+    room.controller.upgradeBlocked=0;c.buildCrossShardRoom();
+    assert.equal(upgrades,1);
+    cfg.pending=[];sb.Game.time=4800;api.dispatchBuilders(cfg);
+    assert.equal(cfg.pending.length,0);
+    sb.Game.time=5005;
+    let members=[1,2];
+    sb.CrossShardGarrison={keeperStatus:()=>({ready:true,members})};
+    api.dispatchBuilders(cfg);assert.equal(cfg.pending.length,0);
+    members=[1,2,3,4];
+    for(let i=0;i<5;i++)api.dispatchBuilders(cfg);
+    assert.equal(cfg.pending.length,4);
+}
