@@ -75,6 +75,21 @@ let pro={
         if (site.structureType == "road") return 2;
         return 1;
     },
+    /** 在途核弹 5x5 爆炸区（Chebyshev<=2）：未完成/无护盾的建筑会被摧毁。 */
+    nukesInRoom(room) {
+        if (!room || typeof room.find !== "function" || typeof FIND_NUKES === "undefined") return [];
+        if (room._stationWorkNukeTick !== Game.time) {
+            room._stationWorkNukeTick = Game.time;
+            let nukes = room.find(FIND_NUKES);
+            room._stationWorkNukes = Array.isArray(nukes) ? nukes : [];
+        }
+        return room._stationWorkNukes || [];
+    },
+    inNukeBlast(room, pos) {
+        if (!pos) return false;
+        return pro.nukesInRoom(room).some(nuke => nuke && nuke.pos
+            && Math.max(Math.abs(nuke.pos.x - pos.x), Math.abs(nuke.pos.y - pos.y)) <= 2);
+    },
     // A mature colony can lose all its buildings without losing RCL. Share one
     // order across local workers, the alerted core and cross-shard builders.
     recoverySite(room, inside) {
@@ -89,7 +104,7 @@ let pro={
         const priority = !hasSpawn ? ["spawn"] : ["extension","spawn","terminal","storage","tower"];
         let best, rank = Infinity, fraction = -1;
         for (const site of sites) {
-            if (site.my === false || (inside && !inside(site.pos))) continue;
+            if (site.my === false || (inside && !inside(site.pos)) || pro.inNukeBlast(room, site.pos)) continue;
             const i = priority.indexOf(site.structureType);
             if (i < 0) continue;
             const built = (site.progress || 0) / (site.progressTotal || 1);
@@ -114,7 +129,7 @@ let pro={
         if (recovery) return UtilsTask.task(recovery,"buildConst","registerStationBuild");
         if (room.level >= 4) {
             // 先按结构类型优先级，再按距离；跨房走位时距离无意义，同优先级按清单顺序。
-            let sites = room.find(FIND_CONSTRUCTION_SITES);
+            let sites = room.find(FIND_CONSTRUCTION_SITES).filter(s => !pro.inNukeBlast(room, s.pos));
             if (!sites.length) return [];
             let inRoom = creep.pos.roomName == room.name;
             let target = sites
@@ -124,7 +139,7 @@ let pro={
         }
         // 低 RCL：容器/spawn 是收入与产能基础设施，必须排在道路/其它工地前面。
         // 10 个工地/房的预算常被道路占满，源容器排在后面永远轮不到（E51S29 实测）。
-        let sites = room.find(FIND_CONSTRUCTION_SITES);
+        let sites = room.find(FIND_CONSTRUCTION_SITES).filter(s => !pro.inNukeBlast(room, s.pos));
         if (!sites.length) return [];
         let priority = s => (s.structureType == STRUCTURE_CONTAINER || s.structureType == STRUCTURE_SPAWN) ? 0
             : s.structureType == STRUCTURE_TOWER ? 1

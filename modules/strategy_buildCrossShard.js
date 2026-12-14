@@ -15,6 +15,20 @@ const SOURCE_RECEIPT_TTL_TICKS = 25000;
 const SOURCE_RECEIPT_LIMIT = 200;
 const MAX_BUILDERS = 4;
 const DOWNGRADE_PROTECTION_TICKS = 5000;
+const DOWNGRADE_UPGRADE_RATIO = 3 / 4;
+const FALLBACK_CONTROLLER_DOWNGRADE = {
+    1:20000, 2:10000, 3:20000, 4:40000, 5:80000, 6:120000, 7:150000, 8:200000,
+};
+function controllerDowngradeLimit(level) {
+    let table = typeof CONTROLLER_DOWNGRADE !== "undefined" && CONTROLLER_DOWNGRADE;
+    return table && table[level] || FALLBACK_CONTROLLER_DOWNGRADE[level] || 0;
+}
+function controllerUpgradeDue(controller, level) {
+    if (!controller || controller.ticksToDowngrade === undefined) return false;
+    let full = controllerDowngradeLimit(level);
+    if (!(full > 0)) return controller.ticksToDowngrade <= DOWNGRADE_PROTECTION_TICKS;
+    return controller.ticksToDowngrade < full * DOWNGRADE_UPGRADE_RATIO;
+}
 // A full body needs up to 150 spawn ticks, followed by the portal route. Old
 // workers keep building while the next pair is spawned and travels here.
 const BUILDER_REPLACEMENT_LEAD_TICKS = 350;
@@ -182,7 +196,8 @@ let pro = {
 
     exec() {
         pro.migrateLegacyConfig();
-        if (global.taskDispatchThrottle !== false && Game.time % BUILD_INTERVAL != 0) return;
+        if (global.isSaveCpu !== false && global.taskDispatchThrottle !== false
+            && Game.time % BUILD_INTERVAL != 0) return;
         let builds = ensureBuildMap();
         Object.keys(builds).forEach(roomName => {
             let cfg = builds[roomName];
@@ -912,15 +927,26 @@ Creep.prototype.buildCrossShardRoom = function () {
         return;
     }
 
-    let sites = room.find(FIND_MY_CONSTRUCTION_SITES);
+    let rawSites = room.find(FIND_MY_CONSTRUCTION_SITES);
+    let sites = rawSites.filter(site => !global.StationWork?.inNukeBlast?.(room, site.pos));
     let byRange = (left, right) => this.pos.getRangeTo(left) - this.pos.getRangeTo(right);
-    let spawnSite = sites.filter(site => site.structureType == STRUCTURE_SPAWN).sort(byRange)[0];
-    // Prefer the spawn site; after a spawn exists, aid any owned site while
-    // bootstrap/keeper-post policy keeps this creep in the building role.
+    // Prefer the spawn site; after a spawn exists, aid owned sites in normal
+    // build priority order while bootstrap/keeper-post policy keeps this
+    // creep in the building role. Sites inside an incoming nuke's 5x5 blast
+    // are deferred until it lands so progress is not wasted.
     const recovery=global.StationWork?.recoverySite?.(room);
-    let buildSite = recovery || spawnSite || (spawns.length ? sites.slice().sort(byRange)[0] : undefined);
-    let nearDowngrade = room.controller && room.controller.ticksToDowngrade !== undefined
-        && room.controller.ticksToDowngrade < DOWNGRADE_PROTECTION_TICKS;
+    let spawnSite = sites.filter(site => site.structureType == STRUCTURE_SPAWN).sort(byRange)[0];
+    const buildPriority = site => global.StationWork && typeof global.StationWork.buildSitePriority === "function"
+        ? global.StationWork.buildSitePriority(site)
+        : (site.structureType == STRUCTURE_SPAWN ? 0 : 1);
+    let buildSite = recovery;
+    if (!buildSite) {
+        buildSite = spawns.length
+            ? sites.slice().sort((left, right) => buildPriority(left) - buildPriority(right) || byRange(left, right))[0]
+            : spawnSite;
+    }
+    const controller = room.controller;
+    const controllerUrgent = controllerUpgradeDue(controller, level);
 
     // Once an empty builder starts gathering, fill a complete load before
     // walking back. One harvest intent is only 12 energy for this body, so
@@ -931,7 +957,7 @@ Creep.prototype.buildCrossShardRoom = function () {
     // Leave enough life for the return and at least one build action.
     if (energy>0 && task.gathering && recovery && this.ticksToLive<=this.pos.getRangeTo(recovery)*2+12)
         task.gathering=false;
-    if (task.gathering && !(nearDowngrade && energy > 0)) {
+    if (task.gathering && !(controllerUrgent && energy > 0)) {
         if (this.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
             let gathering = gatherBootstrapEnergy(this, room, task);
             if (gathering || energy == 0) return;
@@ -942,18 +968,10 @@ Creep.prototype.buildCrossShardRoom = function () {
         delete task.sourceId;
     }
 
-    const impact=Memory.crossShardGarrisons?.[roomName]?.recoveryImpact;
-    if (Number.isInteger(impact) && Game.time<=impact && energy>0) {
-        if (!room.controller?.my || room.controller.upgradeBlocked ||
-            room.controller.ticksToDowngrade>=CONTROLLER_DOWNGRADE[level]-1) return;
-        if (this.upgradeController(room.controller)===ERR_NOT_IN_RANGE)
-            builderStep(this,room.controller,3,task);
-        return;
-    }
-    // 控制器濒危优先保级（不可逆）。
-    if (nearDowngrade && energy > 0 && room.controller && !room.controller.upgradeBlocked) {
-        let result = this.upgradeController(room.controller);
-        if (result == ERR_NOT_IN_RANGE) this.moveTo(room.controller, {range:3, reusePath:20});
+    // 降级保护只在剩余降级时间低于满值的 3/4 时升级；其余时间正常修建。
+    if (controllerUrgent && energy > 0 && controller && !controller.upgradeBlocked) {
+        let result = this.upgradeController(controller);
+        if (result == ERR_NOT_IN_RANGE) this.moveTo(controller, {range:3, reusePath:20});
         return;
     }
     if (energy > 0) {
@@ -974,19 +992,19 @@ Creep.prototype.buildCrossShardRoom = function () {
         }
         // RCL1 的蓝图会持续补道路工地。关键工地完成后留一只援建爬升
         // RCL2，其余继续施工；不依赖本地有常规 worker 或改变孵化政策。
-        const roadUpgrade = level === 1 && spawns.length && room.controller && !room.controller.upgradeBlocked
+        const roadUpgrade = level === 1 && spawns.length && controller && !controller.upgradeBlocked
             && sites.length && sites.every(site => site.structureType === STRUCTURE_ROAD)
             && isRoadBootstrapUpgrader(this, room);
         if (buildSite && !roadUpgrade) {
             if (this.build(buildSite) == ERR_NOT_IN_RANGE) builderStep(this,buildSite,3,task);
             return;
         }
-        // 无工地，或为道路队列预留的升 2 级爬 → 升级控制器。
-        if (room.controller && !room.controller.upgradeBlocked) {
-            let result = this.upgradeController(room.controller);
-            if (result == ERR_NOT_IN_RANGE) this.moveTo(room.controller, {range:3, reusePath:20});
+        if (controller && !controller.upgradeBlocked && (controllerUrgent || roadUpgrade)) {
+            let result = this.upgradeController(controller);
+            if (result == ERR_NOT_IN_RANGE) this.moveTo(controller, {range:3, reusePath:20});
             return;
         }
+        return;
     }
     gatherBootstrapEnergy(this, room, task);
 };

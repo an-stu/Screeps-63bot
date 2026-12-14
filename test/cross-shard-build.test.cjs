@@ -569,14 +569,21 @@ function runExec(sb, time) {
     second.buildCrossShardRoom();
     assert.equal(harvested.id, "source2", "builders spread across the least-assigned active source");
 
-    // With no build sites, the bootstrap task remains useful by upgrading the
-    // controller rather than creating an off-blueprint road/site or idling.
+    // With no build sites, upgrade only once the downgrade timer is below
+    // 3/4 of its full value; otherwise stay idle rather than wasting the load.
     room.sources = [];
     creep.store[RESOURCE_ENERGY] = 100;
     upgraded = 0;
     creep.upgradeController = () => { upgraded++; return OK; };
+    room.controller.ticksToDowngrade = 20000;
     creep.buildCrossShardRoom();
-    assert.equal(upgraded, 1, "no-site builder helps upgrade the controller");
+    assert.equal(upgraded, 0, "full downgrade timer must not spend a no-site builder on upgrading");
+    room.controller.ticksToDowngrade = 15000;
+    creep.buildCrossShardRoom();
+    assert.equal(upgraded, 0, "exactly 3/4 downgrade timer still builds/idles, not upgrades");
+    room.controller.ticksToDowngrade = 14999;
+    creep.buildCrossShardRoom();
+    assert.equal(upgraded, 1, "below 3/4 downgrade timer a no-site builder helps upgrade the controller");
     assert.equal(world.created.length, 0, "creep logic never creates sites outside the blueprint");
 }
 
@@ -934,7 +941,7 @@ function runExec(sb, time) {
     const sb = makeWorld({ensureCreatesSite:true});
     const site = {id:"extension", structureType:STRUCTURE_EXTENSION,
         pos:new RoomPosition(31, 16, "W31N51")};
-    const room = makeRoom(sb, "W31N51", {level:7, spawns:[{id:"spawn1"}],
+    const room = makeRoom(sb, "W31N51", {level:7, spawns:[{id:"spawn1"}], ticksToDowngrade:150000,
         memory:{structMap:{spawn:"encoded",tower:"planned"}}, sites:[site]});
     const plannedRepairs=[];
     sb.STRUCTURE_TOWER="tower";
@@ -1165,7 +1172,7 @@ console.log("cross-shard build checks passed");
     const sb=makeWorld(), name='E19S22';
     const terminal={id:'term',structureType:'terminal',pos:new RoomPosition(39,38,name)};
     const sp={id:'spawn',structureType:'spawn',pos:new RoomPosition(41,35,name),store:{getFreeCapacity:()=>25}};
-    const room=makeRoom(sb,name,{level:7,sites:[terminal],spawns:[sp],structures:[sp]});
+    const room=makeRoom(sb,name,{level:7,ticksToDowngrade:150000,sites:[terminal],spawns:[sp],structures:[sp]});
     sb.Memory.crossShardBuilds={[name]:{requireKeeperPost:true}};
     sb.StationWork={recoverySite:()=>terminal};
     const c=makeBuilder(sb,name,{energy:300}),paths=[];

@@ -1,3 +1,11 @@
+## v0.78.674 — crossShardBuilder 只在降级低于 3/4 时升级，优先修建核弹区外工地
+
+- 2026-12-15，shard2/W31N51 的 crossShardBuilder 在控制器满降级计时附近每隔几 tick 才动作一次并长期停在控制器旁升级，27 个工地（含核弹 5x5 (38,37) 外的 spawn 41,35、extension/container）未推进。根因：`buildCrossShardRoom` 的 recoveryImpact 预备分支只做升级，且按 `ticksToDowngrade >= CONTROLLER_DOWNGRADE[level]-1` 判断，计时到顶后每 2 tick 才触发一次升级；`StrategyBuildCrossShard.exec` 又受通用 5-tick 节流开关约束。
+- `buildCrossShardRoom` 移除预备期只升级分支；只有 `ticksToDowngrade < CONTROLLER_DOWNGRADE[level] * 3/4` 才升级保级（RCL1 纯道路升 RCL2 的特殊分支保留），其余时间按 `StationWork.recoverySite` / `buildSitePriority` 正常修建（spawn > 普通建筑 > road > extension > lab）。无工地且高于阈值时待命，不再空烧能量升级。
+- `StationWork` 新增 `nukesInRoom/inNukeBlast`（在途核弹 5x5，Chebyshev≤2），`recoverySite`、`generatorBuildTask` 和 crossShardBuilder 均跳过核弹爆炸区内的工地，等核弹落地后再重建；核弹区外工地按原优先级推进。
+- shard2 不省 CPU：`StrategyBuildCrossShard.exec` 的 5-tick 派单节流只在 `isSaveCpu && taskDispatchThrottle` 生效，shard2 (`isSaveCpu=false`) 每 tick 执行。
+- 回归：新增 `test/cross-shard-builder-safe-build.test.cjs` 覆盖 3/4 阈值两侧、核弹区外优先级选点、落地后恢复选点、StationWork 核弹过滤、shard2 每 tick 派单与 shard3 节流负对照；更新 `cross-shard-build` 旧「无工地必升级」断言。全量 205 个测试通过。
+
 ## v0.78.673 — 外矿双强化 Invader 反制与 kiter 实战修复
 
 - 2026-12-14，shard2 E59S26/E52S29 外矿防守排查：E52S29 的 boosted hybrid(GO/KO/ZH/UH)+boosted ranger(GO/KO) 因 isTestedBoostedHybridRangerPair 只认单强化组合，dispatch 一直 hold(unverified-group) 不派兵；E59S26 的 13RA/2H/15M kiter 从西边界入房后在边格站桩输出，被同速 hybrid 逼近贴角后满血触发 no-safe-kite 收尾，operation 永久终止；中途敌人掉部件还会使 testedGroupPlan 误判 group-hold 回收。

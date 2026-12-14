@@ -1,0 +1,315 @@
+// crossShardBuilder: build outside incoming nuke blasts by priority, and only
+// upgrade when the controller downgrade timer drops below 3/4 of its maximum.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const root = path.join(__dirname, "..");
+const workSrc = fs.readFileSync(path.join(root, "modules/station_work.js"), "utf8");
+const buildSrc = fs.readFileSync(path.join(root, "modules/strategy_buildCrossShard.js"), "utf8");
+
+const OK = 0;
+const ERR_NOT_IN_RANGE = -9;
+const FIND_MY_SPAWNS = "mySpawns";
+const FIND_MY_CREEPS = "myCreeps";
+const FIND_MY_CONSTRUCTION_SITES = "mySites";
+const FIND_CONSTRUCTION_SITES = "sites";
+const FIND_SOURCES = "sources";
+const FIND_STRUCTURES = "structures";
+const FIND_DROPPED_RESOURCES = "drops";
+const FIND_TOMBSTONES = "tombstones";
+const FIND_RUINS = "ruins";
+const FIND_HOSTILE_CREEPS = "hostiles";
+const FIND_NUKES = "nukes";
+const ATTACK = "attack";
+const RANGED_ATTACK = "ranged_attack";
+const STRUCTURE_SPAWN = "spawn";
+const STRUCTURE_EXTENSION = "extension";
+const STRUCTURE_ROAD = "road";
+const STRUCTURE_CONTAINER = "container";
+const STRUCTURE_TOWER = "tower";
+const STRUCTURE_LAB = "lab";
+const STRUCTURE_TERMINAL = "terminal";
+const STRUCTURE_STORAGE = "storage";
+const STRUCTURE_RAMPART = "rampart";
+const RESOURCE_ENERGY = "energy";
+
+class RoomPosition {
+    constructor(x, y, roomName) { this.x = x; this.y = y; this.roomName = roomName; }
+    getRangeTo(target) {
+        const pos = target && target.pos ? target.pos : target;
+        return Math.max(Math.abs(this.x - pos.x), Math.abs(this.y - pos.y));
+    }
+}
+
+function loadRuntime() {
+    const world = {missions:[], upgrades:0, built:[], spawns:[]};
+    const sandbox = {
+        Creep: function () {},
+        RoomPosition,
+        Game: {time:1000, cpu:{bucket:9000}, creeps:{}, rooms:{}, shard:{name:"shard2"}},
+        Memory: {rooms:{}, crossShardBuilds:{}},
+        FIND_MY_SPAWNS, FIND_MY_CREEPS, FIND_MY_CONSTRUCTION_SITES, FIND_CONSTRUCTION_SITES,
+        FIND_SOURCES, FIND_STRUCTURES, FIND_DROPPED_RESOURCES, FIND_TOMBSTONES, FIND_RUINS,
+        FIND_HOSTILE_CREEPS, FIND_NUKES, ATTACK, RANGED_ATTACK,
+        STRUCTURE_SPAWN, STRUCTURE_EXTENSION, STRUCTURE_ROAD, STRUCTURE_CONTAINER, STRUCTURE_TOWER,
+        STRUCTURE_LAB, STRUCTURE_TERMINAL, STRUCTURE_STORAGE, STRUCTURE_RAMPART,
+        RESOURCE_ENERGY, OK, ERR_NOT_IN_RANGE, WORK:"work", CARRY:"carry", MOVE:"move",
+        CONTROLLER_DOWNGRADE: {1:20000, 2:10000, 3:20000, 4:40000, 5:80000, 6:120000, 7:150000, 8:200000},
+        Date: {now: () => 1000000},
+        Logger: {log() {}},
+        Utils: {getBodyEnergyNeed: body => body.length * 50},
+        UtilsTask: {task: (target, taskName, flag) => ({id:target.id, taskName, flag})},
+        ManagerCrossShard: {addCrossShardRequest(toShard, mission, id) {
+            world.missions.push({toShard, mission, id}); return id;
+        }},
+        StrategyClaim: {
+            recordOperation() {},
+            destroyForeignStructures() { return 0; },
+            ensureConstructionSites() {},
+        },
+        StationHive: {trySpawn() { return "newBuilder"; }},
+        console: {log() {}},
+    };
+    sandbox.global = sandbox;
+    sandbox.isSaveCpu = false;
+    sandbox.taskDispatchThrottle = true;
+    const ctx = vm.createContext(sandbox);
+    vm.runInContext(`(function(){\n${workSrc}\n})()`, ctx, {filename:"station_work.js"});
+    vm.runInContext(`(function(){\n${buildSrc}\n})()`, ctx, {filename:"strategy_buildCrossShard.js"});
+    return {sb:sandbox, world};
+}
+
+function makeRoom(sb, name, opts = {}) {
+    const spawns = opts.spawns || [];
+    const sites = opts.sites || [];
+    const nukes = opts.nukes || [];
+    const room = {
+        name, my:true, level:opts.level || 7,
+        memory:sb.Memory.rooms[name] = opts.memory || {},
+        controller:{id:"controller:" + name, level:opts.level || 7,
+            ticksToDowngrade:opts.ticksToDowngrade === undefined ? 150000 : opts.ticksToDowngrade,
+            upgradeBlocked:opts.upgradeBlocked || 0,
+            pos:new RoomPosition(44, 29, name)},
+        spawns, spawn:spawns, constructionSite:sites, sites, nukes,
+        storage:opts.storage || null, terminal:opts.terminal || null,
+        sources:opts.sources || [], structures:opts.structures || [], drops:[], tombstones:[], ruins:[], hostiles:[],
+        find(type) {
+            if (type === FIND_MY_SPAWNS) return this.spawns;
+            if (type === FIND_MY_CONSTRUCTION_SITES || type === FIND_CONSTRUCTION_SITES) return this.sites;
+            if (type === FIND_NUKES) return this.nukes;
+            if (type === FIND_SOURCES) return this.sources;
+            if (type === FIND_STRUCTURES) return this.structures;
+            if (type === FIND_MY_CREEPS) return Object.values(sb.Game.creeps).filter(c => c.pos?.roomName === name);
+            return [];
+        },
+    };
+    sb.Game.rooms[name] = room;
+    if (!sb.Memory.crossShardBuilds[name]) {
+        sb.Memory.crossShardBuilds[name] = {roomName:name, requireKeeperPost:true};
+    }
+    return room;
+}
+
+function site(id, type, x, y, progress = 0, progressTotal = 3000) {
+    return {id, structureType:type, x, y, pos:new RoomPosition(x, y, "W31N51"), progress, progressTotal};
+}
+
+function makeBuilder(sb, room, opts = {}) {
+    const creep = new sb.Creep();
+    creep.name = opts.name || "shard3_builder_1";
+    creep.room = room;
+    creep.pos = opts.pos || new RoomPosition(46, 32, room.name);
+    creep.store = {[RESOURCE_ENERGY]:opts.energy === undefined ? 300 : opts.energy,
+        getFreeCapacity() { return 600 - this[RESOURCE_ENERGY]; }};
+    creep.memory = {role:"crossShardBuilder", roomName:room.name, tasks:[
+        {taskName:"buildCrossShardRoom", roomName:room.name, requireKeeperPost:true},
+    ]};
+    creep.lastTask = function () { return this.memory.tasks[this.memory.tasks.length - 1]; };
+    creep.build = target => { opts.world.built.push(target.id); return OK; };
+    creep.upgradeController = () => { opts.world.upgrades++; return OK; };
+    creep.transfer = () => OK;
+    creep.moveTo = () => OK;
+    creep.originMoveTo = () => OK;
+    creep.ticksToLive = 1400;
+    creep.store[RESOURCE_ENERGY] = opts.energy === undefined ? 300 : opts.energy;
+    return creep;
+}
+
+function refreshRoom(room) {
+    delete room._recoveryAny;
+    delete room._recoveryInside;
+    delete room._stationWorkNukeTick;
+    delete room._stationWorkNukes;
+}
+
+// 1. Above 3/4 downgrade timer builds; inside the incoming nuke 5x5 blast is
+// skipped in favor of the same priority outside the blast.
+{
+    const {sb, world} = loadRuntime();
+    const insideSpawn = site("insideSpawn", STRUCTURE_SPAWN, 37, 35, 12000, 15000);
+    const outsideSpawn = site("outsideSpawn", STRUCTURE_SPAWN, 41, 35, 1000, 15000);
+    const outsideExt = site("outsideExt", STRUCTURE_EXTENSION, 46, 33);
+    const insideExt = site("insideExt", STRUCTURE_EXTENSION, 38, 35);
+    const room = makeRoom(sb, "W31N51", {
+        level:7, ticksToDowngrade:150000,
+        nukes:[{pos:new RoomPosition(38, 37, "W31N51")}],
+        sites:[insideExt, outsideExt, insideSpawn, outsideSpawn],
+    });
+    const creep = makeBuilder(sb, room, {world});
+    creep.buildCrossShardRoom();
+    assert.deepEqual(world.built, ["outsideSpawn"], "spawn priority outside nuke blast, not the in-blast spawn");
+    assert.equal(world.upgrades, 0, "above 3/4 downgrade timer does not upgrade");
+
+    // A safe extension still ranks before container only through recovery priority;
+    // with spawn present recovery prefers extension over the in-blast spawn.
+    room.spawns = [{id:"builtSpawn", structureType:STRUCTURE_SPAWN}]; room.spawn = room.spawns;
+    refreshRoom(room);
+    world.built.length = 0;
+    creep.buildCrossShardRoom();
+    assert.deepEqual(world.built, ["outsideExt"], "after first spawn, recovery builds extensions outside the blast");
+
+    // Once the nuke lands, all remaining sites are eligible again.
+    room.nukes = [];
+    refreshRoom(room);
+    world.built.length = 0;
+    room.spawns = []; room.spawn = room.spawns;
+    creep.buildCrossShardRoom();
+    assert.deepEqual(world.built, ["insideSpawn"], "after nuke impact, most-progressed spawn site is eligible again");
+}
+
+// 2. Normal StationWork build priority is used for safe sites when no recovery
+// site applies; nuke-covered sites are ignored at every rank.
+{
+    const {sb, world} = loadRuntime();
+    const room = makeRoom(sb, "W31N51", {
+        level:5, ticksToDowngrade:80000, spawns:[{id:"existingSpawn"}],
+        nukes:[{pos:new RoomPosition(38, 37, "W31N51")}],
+        sites:[
+            site("insideExt", STRUCTURE_EXTENSION, 38, 35),
+            site("lab", STRUCTURE_LAB, 46, 30),
+            site("ext", STRUCTURE_EXTENSION, 46, 33),
+            site("road", STRUCTURE_ROAD, 35, 34),
+            site("container", STRUCTURE_CONTAINER, 35, 40),
+            site("insideSpawn", STRUCTURE_SPAWN, 37, 35),
+        ],
+    });
+    const creep = makeBuilder(sb, room, {world});
+    for (const [expected, remaining] of [
+        ["container", ["lab","ext","road","container"]],
+        ["road", ["lab","ext","road"]],
+        ["ext", ["lab","ext"]],
+        ["lab", ["lab"]],
+    ]) {
+        room.sites = room.constructionSite = room.sites.filter(s => remaining.includes(s.id));
+        room.constructionSite = room.sites;
+        refreshRoom(room);
+        world.built.length = 0;
+        creep.buildCrossShardRoom();
+        assert.deepEqual(world.built, [expected], `safe-site priority picks ${expected}`);
+    }
+    assert.equal(world.upgrades, 0, "normal building does not upgrade above threshold");
+}
+
+// 3. Controller upkeep threshold is strict 3/4 of CONTROLLER_DOWNGRADE[level].
+{
+    const {sb, world} = loadRuntime();
+    const room = makeRoom(sb, "W31N51", {
+        level:7, ticksToDowngrade:112500,
+        sites:[site("ext", STRUCTURE_EXTENSION, 46, 33)],
+        spawns:[{id:"spawn"}],
+    });
+    const creep = makeBuilder(sb, room, {world});
+    creep.buildCrossShardRoom();
+    assert.deepEqual(world.built, ["ext"], "exactly 3/4 is not below threshold: build");
+    assert.equal(world.upgrades, 0);
+
+    world.built.length = 0;
+    room.controller.ticksToDowngrade = 112499;
+    refreshRoom(room);
+    creep.buildCrossShardRoom();
+    assert.equal(world.upgrades, 1, "below 3/4 upgrades before construction");
+    assert.deepEqual(world.built, [], "urgent controller upkeep pauses building");
+
+    // No safe sites above threshold: stay idle instead of upgrading.
+    world.upgrades = 0;
+    room.controller.ticksToDowngrade = 150000;
+    room.sites = room.constructionSite = [];
+    refreshRoom(room);
+    creep.buildCrossShardRoom();
+    assert.equal(world.upgrades, 0, "no-site builder above 3/4 must not upgrade");
+}
+
+// 4. StationWork.recoverySite and generatorBuildTask both skip nuke-covered sites.
+{
+    const {sb} = loadRuntime();
+    const outsideSpawn = site("outsideSpawn", STRUCTURE_SPAWN, 41, 35);
+    const insideSpawn = site("insideSpawn", STRUCTURE_SPAWN, 37, 35);
+    const outsideExt = site("outsideExt", STRUCTURE_EXTENSION, 46, 33);
+    const insideExt = site("insideExt", STRUCTURE_EXTENSION, 38, 35);
+    const room = makeRoom(sb, "W31N51", {
+        level:7, ticksToDowngrade:150000,
+        nukes:[{pos:new RoomPosition(38, 37, "W31N51")}],
+        sites:[insideSpawn, insideExt, outsideExt, outsideSpawn],
+    });
+    assert.equal(sb.StationWork.recoverySite(room), outsideSpawn, "recovery ignores the in-blast spawn");
+    room.spawns = [{id:"spawn"}]; room.spawn = room.spawns;
+    refreshRoom(room);
+    assert.equal(sb.StationWork.recoverySite(room), outsideExt, "recovery ignores in-blast extension");
+    const creep = {
+        room, pos:{roomName:"W31N51", x:30, y:30, getRangeTo: target => {
+            const p = target && target.pos ? target.pos : target;
+            return Math.max(Math.abs(30 - p.x), Math.abs(30 - p.y));
+        }},
+    };
+    // Without recovery (storage+terminal present), generatorBuildTask uses
+    // buildSitePriority and still drops nuke-covered sites.
+    room.memory={}; room.storage={id:"storage"}; room.terminal={id:"terminal"};
+    refreshRoom(room);
+    assert.equal(sb.StationWork.generatorBuildTask(creep).id, "outsideSpawn",
+        "generatorBuildTask skips in-blast spawn and picks the safe spawn");
+    room.sites = room.constructionSite = [insideSpawn, outsideExt, insideExt];
+    refreshRoom(room);
+    assert.equal(sb.StationWork.generatorBuildTask(creep).id, "outsideExt",
+        "generatorBuildTask skips in-blast sites and picks safe ext");
+    room.sites = room.constructionSite = [insideSpawn, insideExt];
+    refreshRoom(room);
+    assert.equal(sb.StationWork.generatorBuildTask(creep).length, 0, "only in-blast sites left -> no safe build task");
+}
+
+// 5. Cross-shard dispatch runs every tick on shard2 even if taskDispatchThrottle
+// is set; the 5-tick cadence is shard3-only CPU saving.
+{
+    const {sb, world} = loadRuntime();
+    sb.Game.shard.name = "shard2";
+    sb.isSaveCpu = false;
+    sb.taskDispatchThrottle = true;
+    const room = makeRoom(sb, "E51S29", {
+        level:1, ticksToDowngrade:20000, memory:{structMap:{spawn:"encoded"}},
+        sites:[{id:"spawnSite", structureType:STRUCTURE_SPAWN, pos:new RoomPosition(30, 15, "E51S29")}],
+    });
+    sb.Memory.crossShardBuilds = {};
+    const cfg = sb.StrategyBuildCrossShard.start("E51S29", {
+        originShard:"shard3", spawnRoom:"E49S31", builders:1,
+        path:{path:[{shard:"shard3", roomName:"E50S30", x:15, y:5}]},
+    });
+    sb.Game.time = 1001;
+    sb.StrategyBuildCrossShard.exec();
+    assert.equal(world.missions.length, 1, "shard2 dispatches on non-multiple ticks");
+
+    // shard3 still throttles the same non-multiple tick.
+    sb.Game.shard.name = "shard3";
+    sb.isSaveCpu = true;
+    sb.taskDispatchThrottle = true;
+    cfg.pending = [];
+    world.missions = [];
+    sb.Game.time = 1002;
+    sb.StrategyBuildCrossShard.exec();
+    assert.equal(world.missions.length, 0, "shard3 keeps the 5-tick dispatch throttle");
+    sb.Game.time = 1005;
+    sb.StrategyBuildCrossShard.exec();
+    assert.equal(world.missions.length, 1, "shard3 dispatches on its 5-tick slot");
+}
+
+console.log("cross-shard builder safe-build checks passed");
