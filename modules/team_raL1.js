@@ -813,8 +813,7 @@ function runGatePair(room, crew, cfg, seats) {
     // Do not chase a clustered second pair deep into the room. Let one
     // opponent separate first, while continuing to cover the entrance.
     const clustered = melee.length > 1 && garrisonRange(melee[0],melee[1]) <= 5;
-    // On a flagged post fight in place. Never follow a passing scout,
-    // healer or kiter off the requested tile.
+    // Approach posts retain their short intercept radius.
     const post = guardFlag(room,cfg);
     const pinned = !!post;
     const outside = pinned && room.name!==cfg.roomName;
@@ -828,24 +827,40 @@ function runGatePair(room, crew, cfg, seats) {
         && garrisonRange(c,cfg.portalPost)<=1 && garrisonRange(c,seats.front)<=2;
     let foe = enemies.find(c=>range(c)<=1 || blocking(c) || intercept(c) || !pinned && rank(c)>0 && (!seats || seats.primary
         && garrisonRange(c,seats.front)<=6));
-    // A pinned pair fights in place, so a heal-only creep (no attack parts,
-    // e.g. a 24-heal stomper) parks in the room for free. Armed targets keep
-    // priority; with none left, hunt the healer down instead of ignoring it.
-    if (!foe && pinned && !outside && !enemies.some(garrisonArmed))
-        foe = enemies.find(c=>!garrisonArmed(c) && c.getActiveBodyparts(HEAL)>0);
-    const enemy = clustered && foe && range(foe)>3 ? undefined : foe;
+    // A ranged healer can keep firing while self-healing. Engage it
+    // inside our own room, without luring approach guards off their flag.
+    const homeHunt=!outside && !portal && room.name===cfg?.roomName && room.controller?.my
+        && !melee.some(c=>range(c)<=3 || garrisonRange(c,medic)<=3);
+    const healer=c=>c.getActiveBodyparts(HEAL)>0;
+    if (homeHunt) {
+        const targets=enemies.filter(c=>healer(c) && !c.getActiveBodyparts(ATTACK));
+        // Keep following a ranged healer even when it backs away. Do not
+        // give up a point-blank strike on a more vulnerable support unit.
+        const target=targets.find(c=>range(c)<=1 && !c.getActiveBodyparts(RANGED_ATTACK))
+            || targets.find(c=>range(c)<=1)
+            || targets.find(c=>c.id && c.id===front.memory?.guardFocus)
+            || targets.find(c=>c.getActiveBodyparts(RANGED_ATTACK))
+            || (!melee.length && targets[0]);
+        if (target) foe=target;
+        if (front.memory && target?.id) front.memory.guardFocus=target.id;
+        else if (front.memory?.guardFocus) delete front.memory.guardFocus;
+    }
+    const enemy = clustered && foe && range(foe)>3 && !(homeHunt && healer(foe)) ? undefined : foe;
     // Preheal the point unit on contact. An unshielded melee exchange
     // includes retaliation even when the enemy has its own attack intent.
     const contact = enemy && range(enemy) <= 1;
-    const patient = contact || front.hits < medic.hits ? front : medic;
+    const exchange=contact && enemy.getActiveBodyparts(ATTACK)>0;
+    const patient = exchange || front.hits < medic.hits || (contact && front.hits===medic.hits) ? front : medic;
     if (medic.pos.isNearTo(patient) || patient===medic) medic.heal(patient);
     else if (medic.pos.inRangeTo(patient,3)) medic.rangedHeal(patient);
     else medic.heal(medic);
+    if (enemy && close && medic.getActiveBodyparts(RANGED_ATTACK) && garrisonRange(medic,enemy)<=3)
+        medic.rangedAttack(enemy);
     const pressed = melee.filter(c=>range(c)<=2);
     // Two full 30A attacks plus retaliation would kill the front. Let
     // their own attacks trigger our counter without adding a third hit.
     const doubleContact = pressed.filter(c=>range(c)<=1).length>=2;
-    if (contact && close && !doubleContact && front.getActiveBodyparts(ATTACK)) front.attack(enemy);
+    if (contact && (close || homeHunt && healer(enemy)) && !doubleContact && front.getActiveBodyparts(ATTACK)) front.attack(enemy);
     if (medic.pos.isBorder?.()) return;
     if (!close) {
         const follow=medic.originMoveTo || medic.moveTo;
@@ -853,8 +868,9 @@ function runGatePair(room, crew, cfg, seats) {
         return;
     }
     if (pressed.length>=2) return retreatGatePair(front,medic,pressed);
-    if (front.fatigue || medic.fatigue || contact || (pinned && !seats)) return;
-    if (front.hits<front.hitsMax || medic.hits<medic.hitsMax) return;
+    if (front.fatigue || medic.fatigue || contact || (pinned && !seats && !enemy)) return;
+    const chip=homeHunt && enemy && healer(enemy) && front.hits>=front.hitsMax*0.8 && medic.hits>=medic.hitsMax*0.8;
+    if (!chip && (front.hits<front.hitsMax || medic.hits<medic.hitsMax)) return;
     const goal = enemy?.pos || seats?.front || (cfg && defaultGuardPost(room,cfg));
     if (!goal) return;
     if (front.pos.isEqualTo(goal)) {
@@ -891,19 +907,19 @@ function garrisonRange(a,b) {
 }
 
 const garrisonBodySpecs = Object.create(null);
-function garrisonBodySpec(slot,formation) {
+function garrisonBodySpec(slot,formation,supportShot=true) {
     const healer=Number.isInteger(slot)&&slot%2===1;
     const melee=formation==="A2H2";
     const pair=formation==="A1H1";
-    const key=pair?(healer?"gate-heal":"gate-attack"):melee?(healer?"a2h2-heal":"a2h2-attack"):(healer?"heal":"ranged");
+    const key=pair?(healer?(supportShot?"gate-support":"gate-heal"):"gate-attack"):melee?(healer?"a2h2-heal":"a2h2-attack"):(healer?"heal":"ranged");
     if(garrisonBodySpecs[key])return garrisonBodySpecs[key];
     const preset=pair ? (healer
-        ? [...Array(2).fill(TOUGH),...Array(9).fill(MOVE),...Array(38).fill(HEAL),MOVE]
+        ? [...Array(2).fill(TOUGH),...Array(9).fill(MOVE),...Array(supportShot?37:38).fill(HEAL),...(supportShot?[RANGED_ATTACK]:[]),MOVE]
         : [...Array(8).fill(TOUGH),...Array(9).fill(MOVE),...Array(32).fill(ATTACK),MOVE])
         :melee?(healer?global.teamL2?.getBoostHeal?.():global.teamL2?.getBoostAttack?.())
         :(healer?global.teamL2?.getR2H2heal?.():global.teamL2?.getR2H2ra?.());
     if(!Array.isArray(preset)||preset.length!==50)return;
-    // 8 T3 TOUGH plus 38 T3 HEAL sustain a single 30A retaliation.
+    // 8 T3 TOUGH plus boosted healing sustain a single 30A retaliation.
     // Keep one MOVE at the end so the point unit can still move after a trade.
     const body=preset.filter(p=>p===TOUGH).concat(preset.filter(p=>p!==TOUGH));
     const parts=[[TOUGH,"XGHO2"],[RANGED_ATTACK,"XKHO2"],[ATTACK,"XUH2O"],[MOVE,"XZHO2"],[HEAL,"XLHO2"]]
@@ -913,7 +929,8 @@ function garrisonBodySpec(slot,formation) {
 }
 function garrisonBodyReady(creep,slot) {
     const formation=creep.memory?.tasks?.find(t=>t?.taskName==="crossShardGarrison")?.formation;
-    const design=garrisonBodySpec(slot,formation);
+    // In-flight medics can still have the previous 38 HEAL body.
+    const design=garrisonBodySpec(slot,formation,creep.body?.some(p=>p.type===RANGED_ATTACK)===true);
     return !!design&&design.parts.every(([type,boost,n])=>creep.body?.filter(p=>
         p.type===type&&p.boost===boost&&p.hits>0).length>=n);
 }

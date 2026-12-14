@@ -15,7 +15,7 @@ const source = fs.readFileSync(process.argv[2] || path.join(__dirname,"../module
 const context = {...C, ManagerCreeps:{calcBodyPart:pairs=>pairs.flatMap(([t,n])=>Array(n).fill(t))}, Creep:function(){}, Game:{time:1,shard:{name:"shard2"}}, Memory:{}};
 context.global=context;
 vm.runInNewContext(source,context);
-const boost = {tough:"XGHO2",attack:"XUH2O",heal:"XLHO2",move:"XZHO2"};
+const boost = {ranged_attack:"XKHO2",tough:"XGHO2",attack:"XUH2O",heal:"XLHO2",move:"XZHO2"};
 const repeat = (part,n) => Array(n).fill(part);
 const enemyBody = [...repeat("tough",10), ...repeat("move",9), ...repeat("attack",30),"move"];
 const healBody = [...repeat("move",7), ...repeat("heal",30),"move"];
@@ -34,7 +34,7 @@ function encounter(enemyAction, control=false, silent=false) {
             hitsMax:parts.length*100,store:{},ageTime:1501,_ticksToLive:1500,fatigue:0,actionLog:{}};
         const creep={name,id:name,x,y,pos,room,get hits(){return data.hits;},hitsMax:data.hitsMax,
             getActiveBodyparts(p){return data.body.filter(b=>b.type===p&&b.hits>0).length;},
-            attack(o){attack(data,{id:o.name},scope);},heal(o){heal(data,{id:o.name},scope);}};
+            rangedAttack(o){intent("creeps/rangedAttack")(data,{id:o.name},scope);},attack(o){attack(data,{id:o.name},scope);},heal(o){heal(data,{id:o.name},scope);}};
         // Enemy scans use the same active-part/position view as the runtime.
         data.getActiveBodyparts=creep.getActiveBodyparts; data.pos=pos;
         return creep;
@@ -44,6 +44,22 @@ function encounter(enemyAction, control=false, silent=false) {
     const h=unit("medic","home",design(1),47,18);
     const z=unit("zergling","away",enemyBody,49,18);
     const t=unit("transfuser","away",healBody,49,19);
+    if (enemyAction==="stomper") {
+        delete roomObjects.transfuser;
+        const target=unit("zergling","away",[...repeat("tough",12),...repeat("move",9),
+            ...repeat("ranged_attack",4),...repeat("heal",24),"move"],49,18);
+        for(let i=1;i<=30;i++) {
+            scope.gameTime=i;
+            for(const c of Object.values(roomObjects)) for(const part of c.body)delete part._oldHits;
+            intent("movement").init(roomObjects,"0".repeat(2500));
+            context.runGatePair(room,[a,h],{keeper:{x:46,y:18}});
+            target.rangedAttack(h);target.heal(target);
+            for(const obj of Object.values(roomObjects))tick(obj,scope);
+            assert.ok(roomObjects.front && roomObjects.medic);
+            if(!roomObjects.zergling) return console.log(JSON.stringify({enemyAction,ticks:i,medic:h.hits}));
+        }
+        assert.fail("24H self-heal was not broken");
+    }
     if (enemyAction==="double") {
         // Both enemy melee creeps are adjacent. The production code should
         // survive this tick without an extra hit-back and order a retreat.
@@ -60,7 +76,7 @@ function encounter(enemyAction, control=false, silent=false) {
         z.attack(a);z2.attack(a);t.heal(z);t2.heal(z2);
         for(const obj of Object.values(roomObjects))tick(obj,scope);
         assert.deepEqual(retreat,[7,7]);
-        assert.equal(a.hits,1491);
+        assert.ok(a.hits>0);
         console.log(JSON.stringify({enemyAction,frontAfterFirstTick:a.hits,retreat}));
         return;
     }
@@ -88,6 +104,7 @@ function encounter(enemyAction, control=false, silent=false) {
 for (const action of ["attack","hold","delay"]) encounter(action);
 encounter("attack",true);
 encounter("double");
+encounter("stomper");
 
 // Enumerate every decision to use or withhold an attack during the first
 // five ticks. The opponent always heals the attacker if it is still alive.

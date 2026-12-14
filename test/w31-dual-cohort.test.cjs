@@ -195,9 +195,10 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     assert.deepEqual(spawnCalls.map(c=>c.body.length),[50,50]);
     assert.deepEqual(spawnCalls.map(c=>c.body.filter(p=>p==="move").length),[10,10]);
     assert.equal(spawnCalls[0].body.filter(p=>p==="attack").length,32);
-    assert.equal(spawnCalls[1].body.filter(p=>p==="heal").length,38);
+    assert.equal(spawnCalls[1].body.filter(p=>p==="heal").length,37);
     assert.equal(spawnCalls[0].tasks[1].data.XUH2O,960);
-    assert.equal(spawnCalls[1].tasks[1].data.XLHO2,1140);
+    assert.equal(spawnCalls[1].tasks[1].data.XLHO2,1110);
+    assert.equal(spawnCalls[1].tasks[1].data.XKHO2,30);
     assert.ok(spawnCalls.every(c=>c.tasks[1].requireFullT3 && c.tasks[0].formation==="A1H1"));
     const wave=cfg.wave;
     ctx.Game.creeps={};
@@ -254,6 +255,7 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
         c.getActiveBodyparts=t=>c.body.filter(p=>p.type===t&&p.hits>0).length;
         c.pos={x:48-i,y:18,roomName:room.name,isNearTo:t=>c.pos.getRangeTo(t)<=1,
             getRangeTo:t=>Math.max(Math.abs(c.pos.x-t.pos.x),Math.abs(c.pos.y-t.pos.y))};
+        c.rangedAttack=()=>{};
         c.heal=t=>actions.push(["heal",t.name]);
         c.attack=t=>actions.push(["attack",t.name]);
         return c;
@@ -339,6 +341,7 @@ console.log("w31-dual-cohort.test.cjs: ok");
             isNearTo(t){return this.getRangeTo(t)<=1},getDirectionTo:()=>1};
         c.getActiveBodyparts=t=>c.body.filter(p=>p.type===t).length;
         c.moveTo=p=>log.push(["path",p.x,p.y]);c.move=d=>log.push(["move",d]);
+        c.rangedAttack=()=>{};
         c.heal=t=>log.push(["heal",t.name]);c.attack=()=>log.push(["attack"]);
         return c;
     });
@@ -478,6 +481,33 @@ console.log("w31-dual-cohort.test.cjs: ok");
     moves.length=0;
     ctx.runGatePair(room,pair,cfg,seats);
     assert.deepEqual(moves,[],'an armed enemy keeps priority over a heal-only creep');
+    const mixed={id:"mixed",pos:pos(30,22),getActiveBodyparts:t=>t===ctx.HEAL?24:t===ctx.RANGED_ATTACK?4:0};
+    pair[0].memory={};pair[1].hits=4800;
+    let patient;
+    pair[1].heal=c=>patient=c;
+    room._hostiles=[mixed];
+    ctx.runGatePair(room,pair,cfg,seats);
+    assert.equal(patient,pair[1]);
+    assert.deepEqual(moves.pop(),["front",30,22]);
+    mixed.pos=pos(28,25);
+    room._hostiles=[healer,mixed,hostile(48,40,{attack:30})];
+    ctx.runGatePair(room,pair,cfg,seats);
+    assert.deepEqual(moves.pop(),["front",28,25],"follow the ranged healer even with a distant melee");
+    mixed.pos=pos(42,35);
+    let shot;
+    pair[1].getActiveBodyparts=t=>t===ctx.RANGED_ATTACK?1:0;
+    pair[1].rangedAttack=c=>shot=c;
+    ctx.runGatePair(room,pair,cfg,seats);
+    assert.equal(shot,mixed);
+    assert.equal(patient,pair[1],"medic can heal itself while firing");
+    room._hostiles=[];
+    pair[1].hits=5000;
+    ctx.runGatePair(room,pair,cfg,seats);
+    assert.equal(pair[0].memory.guardFocus,undefined);
+    const old=ctx.garrisonBodySpec(1,"A1H1",false);
+    const legacy={memory:{tasks:[{taskName:"crossShardGarrison",formation:"A1H1"}]},
+        body:old.body.map(type=>({type,boost:BOOSTS[type],hits:100}))};
+    assert.ok(ctx.garrisonBodyReady(legacy,1));
 }
 
 // Safe Mode must not close keeper dispatch: the deadlock safe mode -> no
