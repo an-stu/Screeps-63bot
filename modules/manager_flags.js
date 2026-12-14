@@ -46,7 +46,7 @@ let pro={
             if (Game.flags[name]) {
                 // Drop the transient handoff marker as soon as the engine
                 // exposes the Flag normally.
-                if (flagMemory) delete flagMemory._flagPendingAt;
+                if (flagMemory && flagMemory._flagPendingAt !== undefined) delete flagMemory._flagPendingAt;
                 continue;
             }
             // createFlag can be visible a tick later on this shard. Keep all
@@ -70,6 +70,13 @@ let pro={
             let prefix = flag.getPrefix()
             let roomName = flag.pos.roomName
             let room = Game.rooms[roomName]
+            // nextPos is rare; avoid the memory getter on almost every flag.
+            if (flag.memory && flag.memory.nextPos) {
+                let nextPos = flag.memory.nextPos;
+                let rp = new RoomPosition(nextPos.x,nextPos.y,nextPos.roomName);
+                if(flag.pos.isEqualTo(rp))delete flag.memory.nextPos;
+                else flag.setPosition(rp)
+            }
 
             if(prefixMap[prefix]) prefixMap[prefix].push(flag)
             else prefixMap[prefix] = [flag]
@@ -84,12 +91,6 @@ let pro={
             if(room){
                 flagRoomMap[roomName] = flagRoomMap[roomName]||[]
                 flagRoomMap[roomName].push(flag)
-            }
-            let nextPos = flag.memory.nextPos;
-            if (nextPos) {
-                let rp = new RoomPosition(nextPos.x,nextPos.y,nextPos.roomName);
-                if(flag.pos.isEqualTo(rp))delete flag.memory.nextPos;
-                else flag.setPosition(rp)
             }
         }
 

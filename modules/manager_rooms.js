@@ -74,8 +74,14 @@ const managerRooms = {
 
     exec(room) {
         // 每 tick 推进一次 power 烧制（用户 2026-10-21：一 tick 一次，别等 8 tick 的批量循环）。
-        // tryProcessPower 内部会先判断「是不是试点房」，别的房零成本返回。
-        if (global.StationCarry && global.StationCarry.tryProcessPower) global.StationCarry.tryProcessPower(room);
+        // shard3 低桶/MIN_CPU 时整段跳过，省掉每房每 tick 的 powerSpawn 检查。
+        if (global.StationCarry && global.StationCarry.tryProcessPower) {
+            const powerPaused = typeof isSaveCpu !== "undefined" && isSaveCpu
+                && Game.shard?.name === "shard3"
+                && ((typeof MIN_CPU !== "undefined" && MIN_CPU)
+                    || (Game.cpu && typeof Game.cpu.bucket === "number" && Game.cpu.bucket < 6000));
+            if (!powerPaused) global.StationCarry.tryProcessPower(room);
+        }
         if (!MIN_CPU && global.StationObserver && isCpuFeatureEnabled("observer")) {
             StationObserver.update(room);
         }

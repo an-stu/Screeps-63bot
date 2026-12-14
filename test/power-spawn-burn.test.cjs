@@ -177,8 +177,25 @@ function makeRoom(power, energy, effects) {
     const room = makeRoom(5000, 500000);
     const ms = {};
     const ctx = load(ms, room);
-    for (let i = 0; i < 3; i++) ctx.StationCarry.tryProcessPower(room);
+    for (let i = 0; i < 3; i++) {
+        ctx.Game.time++;
+        ctx.StationCarry.tryProcessPower(room);
+    }
     assert.equal(ctx.__burn, 3, "预算充足 ⇒ 每 tick 都烧");
+}
+
+// ⑩-b 同一 tick 内重复调用（ManagerRooms 与 generatorFillPowerSpawnTask 两个入口）
+//      不能对同一个 powerSpawn 烧两次；下一 tick 恢复。
+{
+    const room = makeRoom(5000, 500000);
+    const ms = {};
+    const ctx = load(ms, room);
+    ctx.StationCarry.tryProcessPower(room);
+    ctx.StationCarry.tryProcessPower(room);
+    assert.equal(ctx.__burn, 1, "同一 tick 重复调用只烧一次");
+    ctx.Game.time++;
+    ctx.StationCarry.tryProcessPower(room);
+    assert.equal(ctx.__burn, 2, "下一 tick 恢复正常燃烧");
 }
 
 // ⑪ 0.78.238：**没有 OPERATE_POWER 效果 ⇒ 窗口状态必须复位**

@@ -411,6 +411,8 @@ let pro = {
     exec(room) {
         // 外矿优先级低于本房核心：没有正常 keeper/carrier 时暂停一切外矿派发。
         if (!pro.homeCoreReady(room)) return;
+        const harFlags = ManagerFlags.getFlagsByPrefix("har");
+        if (!harFlags.length) return;
         // **不要再加一层 `(Game.time + hashCode) % N` 的节流**（2026-11-05 拆掉）。
         //
         // 调用方本来就有节流：`StrategyHighLevel.exec` 每 economyInterval（7，低桶时 14）
@@ -434,7 +436,6 @@ let pro = {
         // （实测整条 `trySpawnOuterHarCarrier` 0.168 CPU，每 pass 一次 ≈ 0.01 CPU/tick）。
         if (room._outerPassTick === Game.time) return;
         room._outerPassTick = Game.time;
-        const harFlags = ManagerFlags.getFlagsByPrefix("har");
         const rows = pro.orderOuterMines(room, harFlags);
         // 拆核专队不受经济闸门影响（用户 2026-12-02：外矿遇到 invader core
         // 及时打掉，ATTACK 近战即可）。invaderCoreBlocks 会把整行矿从 rows 里

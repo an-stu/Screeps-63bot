@@ -2173,7 +2173,9 @@ Creep.prototype.harvestEnergyOuterCarry = function () {
  * standard energy keepers cap at 6 WORK (12 energy/tick before repairs).
  */
 const LARGE_OUTER_KEEPER_GROUPS = 5;
-const LARGE_HOME_KEEPER_GROUPS = 13;
+// 14 组 = 28 WORK + 14 MOVE + 8 CARRY = 50 部件：单次采集 56 能量/tick，
+// 足以在 PWR_REGEN_SOURCE 等级 5（26.67/tick）下隔 tick 采集仍覆盖再生。
+const LARGE_HOME_KEEPER_GROUPS = 14;
 
 
 let pro = {
@@ -2270,11 +2272,23 @@ let pro = {
         return num ? ManagerCreeps.calcBodyPart({ [MOVE]: num, [WORK]: num * 2, [CARRY]: carry }) : [];
     },
     skipKeeperHarvestForCpu(creep, source, station) {
-        if (!pro.usesLargeEnergyKeeper() || Game.cpu.bucket >= 5000 || creep.ticksToLive % 2 === 0) return false;
+        if (!pro.usesLargeEnergyKeeper()) return false;
         const regen = (source.energyCapacity || 3000) / SOURCE_REGEN_TICKS
-            + (station.lastPowerTime + 3000 > Game.time ? (station.lastPowerLevel || 0) * 50 / 15 : 0);
-        // On every other tick, each active WORK only yields 1 energy/tick on average.
-        return (creep.getActiveBodyparts?.(WORK) ?? creep.getPartCnt(WORK)) >= regen;
+            + (station && station.lastPowerTime + 3000 > Game.time ? (station.lastPowerLevel || 0) * 50 / 15 : 0);
+        const work = creep.getActiveBodyparts?.(WORK) ?? creep.getPartCnt(WORK);
+        if (!work || !(regen > 0)) return false;
+        // One harvest call yields HARVEST_POWER * WORK (2 * WORK) energy.
+        // On shard3 keepers are oversized relative to source regeneration, so
+        // spread their harvest intents over several ticks instead of paying
+        // the ~0.2 CPU first-intent cost every tick. Keep a small margin so
+        // skipped phases never reduce source output. This is unconditional on
+        // shard3 (not bucket-gated): recovering the bucket above 5000 used to
+        // immediately re-enable every-tick harvest and drain it again.
+        const yieldPerCall = work * (typeof HARVEST_POWER === "number" ? HARVEST_POWER : 2);
+        let step = Math.floor(yieldPerCall / regen);
+        while (step > 1 && yieldPerCall / step < regen * 1.03) step--;
+        if (step <= 1) return false;
+        return ((creep.ticksToLive || 0) % step) !== 0;
     },
     recordKeeperArrival(creep, task, data) {
         if (!Number.isFinite(creep.ticksToLive) || creep.ticksToLive <= 0) return;

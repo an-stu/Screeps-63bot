@@ -174,7 +174,10 @@ Creep.prototype.execRegFun = function () {
     //     log(this.memory.tasks)
     //     this.memory.tasks = []
     // }
-    for (let task of this.memory.tasks) {
+    let memory = this.memory;
+    let tasks = memory && memory.tasks;
+    if (!tasks || !tasks.length) return;
+    for (let task of tasks) {
         if (task && task.regFun && typeof this[task.regFun] == "function") {
             // log(head.regFun)
             this[task.regFun]();
@@ -252,20 +255,21 @@ Creep.prototype.addTaskAndExec = function (task) {
 const TASK_EXEC_MAX_DEPTH = 10;
 
 Creep.prototype.execLastTask = function () {
+    let memory = this.memory;
     let depth = (this._taskExecDepth || 0) + 1;
     if (depth > TASK_EXEC_MAX_DEPTH) {
         this._taskExecDepth = 0;
         // 先记录现场再做全局节流：过去这里是每只爬每次溢出都打一行，
         // 一个卡死的循环能把控制台刷满；现在每 100 tick 最多一条，同时把
         // role/任务链写进 Memory._taskChainDeep 供定位。
-        const tasks = this.memory.tasks || [];
+        const tasks = memory.tasks || [];
         const chain = tasks.map(t => t.taskName).join(">");
         let rec = Memory._taskChainDeep;
         if (!rec || !rec.samples) rec = Memory._taskChainDeep = {samples:{}};
         if (rec.tick !== Game.time) { rec.tick = Game.time; rec.tickCount = 0; }
         rec.count = (rec.count || 0) + 1;
         if (rec.tickCount++ < 50) {
-            const role = this.memory.role || "?";
+            const role = memory.role || "?";
             rec.roles = rec.roles || {};
             rec.roles[role] = (rec.roles[role] || 0) + 1;
             const key = role + "|" + chain;
@@ -287,20 +291,20 @@ Creep.prototype.execLastTask = function () {
         }
         if (!rec.lastLog || Game.time - rec.lastLog >= 100) {
             rec.lastLog = Game.time;
-            if (global.log) log("task chain too deep", this.name, this.memory.role,
+            if (global.log) log("task chain too deep", this.name, memory.role,
                 chain);
         }
         // 通用断环：能在一 tick 里递归超过 10 层的任务链已经是病态循环，
         // 直接弹掉栈顶打断它；连续 3 tick 还在超深说明每次都会重新长出来，
         // 清空该爬的任务链，交给 station/strategy 下个 pass 重新派活。
-        const prev = this.memory._taskDeep;
+        const prev = memory._taskDeep;
         const streak = prev && prev.tick === Game.time - 1 ? (prev.streak || 0) + 1 : 1;
         if (streak >= 3) {
-            this.memory.tasks = [];
-            this.memory._taskDeep = {tick: Game.time, streak: 0, cleared: chain.slice(0, 200)};
+            memory.tasks = [];
+            memory._taskDeep = {tick: Game.time, streak: 0, cleared: chain.slice(0, 200)};
         } else {
-            if (this.memory.tasks && this.memory.tasks.length) this.memory.tasks.pop();
-            this.memory._taskDeep = {tick: Game.time, streak};
+            if (memory.tasks && memory.tasks.length) memory.tasks.pop();
+            memory._taskDeep = {tick: Game.time, streak};
         }
         return this;
     }
@@ -314,13 +318,15 @@ Creep.prototype.execLastTask = function () {
         // One nearby creep re-signs each owned controller after a sign-set update.
         // StationUpgrade caches the selected signer per room, so the other creeps
         // only pay for a couple of property checks after the room is signed.
-        if (global.StationUpgrade && this.room.my && this.room.controller
+        let room = this.room;
+        if (global.StationUpgrade && room.my && room.controller
+            && room._controllerSignSettledTick !== Game.time
             && StationUpgrade.trySignController(this)) return this;
         // this.memory.tasks = this.memory.tasks.flat()
-        if (this.memory.tasks.length) {
+        if (memory.tasks.length) {
             // if(!this.memory.tasks.last().taskName)
             //     log(this.memory.tasks)
-            let taskName = this.memory.tasks.last().taskName;
+            let taskName = memory.tasks.last().taskName;
             // A bootstrap deployment can deliberately omit optional task modules.
             // Leave such a task intact for a later module restore, but never turn it
             // into an exception on every tick.
@@ -335,11 +341,12 @@ Creep.prototype.execLastTask = function () {
             // creep's BetterMove pass can try to push/pull this one.
             if (global.StationDefense && StationDefense.safeZoneForCreep)
                 StationDefense.safeZoneForCreep(this);
-            const idle = this.memory.tasks.length === 0;
-            if ((idle || this.memory.dontPullMe)
-                && (this.memory.role === "carrier" || this.memory.role === "outerHarvestEnergyCarrier")
+            let current = this.memory;
+            const idle = current.tasks.length === 0;
+            if ((idle || current.dontPullMe)
+                && (current.role === "carrier" || current.role === "outerHarvestEnergyCarrier")
                 && global.StationUpgrade) StationUpgrade.clearCarrierTraffic?.(this);
-            if (idle && this.memory.dontPullMe) this.memory.dontPullMe = false;
+            if (idle && current.dontPullMe) current.dontPullMe = false;
         }
     } finally {
         this._taskExecDepth = depth - 1;

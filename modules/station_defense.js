@@ -81,6 +81,9 @@ function specialDefense(room) {
     let roomName = typeof room === "string" ? room : room && room.name;
     return roomName && SPECIAL_DEFENSE[Game.shard.name] && SPECIAL_DEFENSE[Game.shard.name][roomName];
 }
+function shardHasSpecialDefense() {
+    return !!(Game.shard && SPECIAL_DEFENSE[Game.shard.name]);
+}
 
 // 引擎在 landTime-1 清除整房 creep/PC。留出慢爬、绕路和排队出门的时间。
 const NUKE_EVAC_LEAD = 250;
@@ -346,6 +349,10 @@ function safeZoneForCreep(creep) {
         setPullProtection(creep, false);
         return null;
     }
+    if (!shardHasSpecialDefense() && !global.StationSiege?.get(creep.room)) {
+        if (creep.memory[SAFE_ZONE_PULL_MEMORY]) setPullProtection(creep, false);
+        return null;
+    }
     let currentName = creep.room && creep.room.name || creep.pos && creep.pos.roomName;
     let homeName = creep.memory.roomName;
     let currentRoom = currentName && (Game.rooms && Game.rooms[currentName]
@@ -370,6 +377,7 @@ function safeZoneForCreep(creep) {
 function civilianMoveRestricted(creep) {
     if (!isCivilian(creep)) return false;
     if (global.StationSiege?.get(creep.room)) return true;
+    if (!shardHasSpecialDefense()) return false;
     let currentName = creep.room && creep.room.name || creep.pos && creep.pos.roomName;
     let homeName = creep.memory.roomName;
     let roomName = specialDefense(currentName) ? currentName
@@ -565,6 +573,10 @@ let pro = {
      */
     safeZoneTick(creep) {
         if (!creep || !creep.room || creep.spawning) return false;
+        if (!shardHasSpecialDefense() && !global.StationSiege?.get(creep.room)) {
+            if (creep.memory?.role === "crossShardBuilder" && global.StrategyBuildCrossShard?.holdRelief?.(creep)) return true;
+            return false;
+        }
         if (creep.memory?.role === "crossShardBuilder" && global.StrategyBuildCrossShard?.holdRelief?.(creep)) return true;
         let info = safeZoneForCreep(creep);
         if (!info || !info.cfg || !info.cfg.safeZone) return false;
@@ -679,8 +691,17 @@ let pro = {
     prepareNukeEvacuation(rooms) {
         let active = Memory.nukeEvacuation;
         const hadEvacuation = !!active;
+        // Incoming nukes have a 250-tick warning; on shard3 save-cpu mode a
+        // staggered 5-tick scan per room avoids 14 room.find(FIND_NUKES)
+        // calls every tick while keeping the same evacuation lead.
+        const staggered = typeof isSaveCpu !== "undefined" && isSaveCpu;
         for (const room of rooms) {
-            const until = nukeEvacUntil(room);
+            let until;
+            if (staggered && (Game.time + (room.hashCode ? room.hashCode() : 0)) % 5 !== 0) {
+                until = active ? active[room.name] || 0 : 0;
+            } else {
+                until = nukeEvacUntil(room);
+            }
             if (until > Game.time) {
                 if (!active) active = Memory.nukeEvacuation = {};
                 active[room.name] = until;
@@ -1056,8 +1077,24 @@ let pro = {
             return;
         }
 
+        // Index existing structures once so per-tile checks don't create a
+        // RoomPosition + lookFor call for every wall/rampart blueprint tile.
+        let structureIndex;
+        if (typeof room.getStructures === "function") {
+            structureIndex = Object.create(null);
+            for (let s of room.getStructures()) {
+                if (!s.pos) continue;
+                let key = s.pos.x + "," + s.pos.y + ":" + s.structureType;
+                if (!structureIndex[key]) structureIndex[key] = s;
+            }
+        }
         function createWallOrRampart(pos, structType, force) {
-            let needRepair = pos.lookFor(LOOK_STRUCTURES).filter(e => e.structureType == structType).head();
+            let needRepair;
+            if (structureIndex) {
+                needRepair = structureIndex[pos.x + "," + pos.y + ":" + structType];
+            } else {
+                needRepair = pos.lookFor(LOOK_STRUCTURES).filter(e => e.structureType == structType).head();
+            }
             if (!needRepair && (force || !hasConSite) && !created) {
                 if (OK == pos.createConstructionSite(structType))
                     created = true

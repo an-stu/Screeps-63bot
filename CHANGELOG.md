@@ -1,3 +1,10 @@
+## v0.78.672 — shard3 CPU 减负：常驻节流、房间通道与每 tick 固定开销
+
+- 2026-12-14，官服 shard3（20 CPU）v0.78.671 实测 `averageCpu` 16.9~18.9、bucket 2312~2390 并进入 MIN_CPU；长样本 phases 为 rooms ~4.3~6.1、unitTasks ~10.5（carrier ~4.7、harvestEnergyKeeper ~3.4、power:OPF ~1.1），init ~0.5。逐函数插桩显示大量开销来自每房每 tick 的 power/link/tower 通道与每只活跃 creep 的首个动作 intent（约 0.2 CPU/次）。
+- shard3 空闲 carrier 跳过改为常驻（不再只在 bucket<5000 生效）；bucket 回到 5000 以上时不再让二十多只空闲 carrier 每 tick 白跑。Keeper 采集改为按「单次采集量 / 源再生速率」分频并在所有 bucket 生效：主房大体型 keeper 升到 14 组（28W/14M/8C=50 部件），PWR_REGEN_SOURCE 4~5 级源下隔 tick 采集仍覆盖再生，直接砍半 harvest intent。`execLastTask`/`execRegFun` 缓存 memory 引用；控制器签名按房间每 tick 结算缓存；安全区路径在 shard3 无特殊防区/围城时快速返回。
+- 每个房间每 tick 的固定通道减负：power 烧制同 tick 去重（ManagerRooms + 生成任务两入口只调一次 processPower），shard3 低桶（<6000 或 MIN_CPU）整段跳过并在 ManagerRooms 入口拦掉；`transformLink` 改用原始 store 数值、延迟 link2/container 查询；塔在无敌人/无近战窗口时走和平快路径并跳过战斗闭包，和平修墙间隔 3→8 tick（shard3）；`StationDefense.update` 用一次结构索引替代逐格 lookFor；核弹扫描在 shard3 按房间错峰 5 tick；终端资源平衡 cadence 10→20 tick 并预排序目标房能量；无 har 旗时外矿 pass 直接返回。
+- 回归：power-spawn-burn 增加同 tick 去重断言，keeper-shard-sizing 覆盖 28W 大体型与高桶常驻节流，shard-cadence 覆盖高桶空闲 carrier 跳过；全量 test/*.test.cjs 通过。
+
 ## v0.78.671 — 分阶段保级援建与治疗目标切换
 
 - 2026-12-14，目标分片驻守配置可用 recoveryImpact 指定本片落地 tick。落地前预备一名保级工人，驻守到位且路线安全再出发。控制器解除封锁后优先升级。最后 900 tick 暂停新援建，沿用撤离窗口。落地后普通驻守旗默认切换为两攻两疗，四人到岗后按原配置全面援建。显式体型旗仍优先。

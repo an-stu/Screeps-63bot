@@ -399,9 +399,12 @@ let getTickObjects = function () {
  * （bucket 极低时的 MIN_CPU 紧急路径仍走 `ROLE_PRIORITY` —— 那是 CPU 保命，与本条无关。）
  */
 let shouldRunCreep = function (creep) {
-    // Dispatch has already run. Skip only empty carrier stacks in quiet
-    // owned rooms. Preserve traffic clearance and all safety overrides.
-    if (Game.shard.name==="shard3" && Game.cpu.bucket<5000 && creep.memory.role==="carrier"
+    // Dispatch has already run. Skip empty carrier stacks in quiet owned
+    // rooms on every shard3 bucket level: when the bucket recovers above 5000
+    // (~24 idle carriers) each first action still costs ~0.2 CPU/tick, which
+    // used to immediately drain the bucket again. Preserve traffic clearance
+    // and all safety overrides.
+    if (Game.shard.name==="shard3" && creep.memory.role==="carrier"
         && creep.memory.tasks?.length===0 && !creep.memory.dontPullMe && !creep.memory._w31SafeZonePullState
         && creep.room?.my && creep.room.name===creep.memory.roomName
         && creep.room._siegeTick===Game.time && !creep.room._siege

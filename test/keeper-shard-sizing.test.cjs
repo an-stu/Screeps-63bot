@@ -135,12 +135,12 @@ for (const isOutRoom of [false, true]) {
 }
 
 // The large profile is exclusive to shard3 CPU-saving mode. At RCL8 it keeps
-// the 26W home / 10W remote configurations; below RCL8 it is capped at 8W.
+// the 28W home / 10W remote configurations; below RCL8 it is capped at 8W.
 const largeHome = bodyFor({shard: "shard3", saveCpu: true}, 12900, false, 8);
 const largeRemote = bodyFor({shard: "shard3", saveCpu: true}, 12900, true, 8);
 const lowLevelHome = bodyFor({shard: "shard3", saveCpu: true}, 1200, false, 7);
 const lowLevelRemote = bodyFor({shard: "shard3", saveCpu: true}, 1200, true, 7);
-assert.deepEqual(counts(largeHome), {work: 26, move: 13, carry: 8});
+assert.deepEqual(counts(largeHome), {work: 28, move: 14, carry: 8});
 assert.deepEqual(counts(largeRemote), {work: 10, move: 5, carry: 1});
 assert.deepEqual(counts(lowLevelHome), {work: 8, move: 4, carry: 1});
 assert.deepEqual(counts(lowLevelRemote), {work: 8, move: 4, carry: 1});
@@ -184,6 +184,14 @@ assert.equal(shard3Context.StationSources.skipKeeperHarvestForCpu(makeCpuCreep(6
     "a 6W keeper must not be throttled below the source's 13.33/tick regeneration rate");
 assert.equal(shard3Context.StationSources.skipKeeperHarvestForCpu(makeCpuCreep(26), energySource, station), true,
     "a large shard3 keeper may skip when its WORK rate exceeds regeneration");
+// The harvest throttle must stay active when the bucket recovers (otherwise
+// every keeper resumes every-tick harvest above bucket 5000 and drains it).
+const fullBucketContext = loadStation({shard: "shard3", saveCpu: true, bucket: 10000});
+assert.equal(fullBucketContext.StationSources.skipKeeperHarvestForCpu(makeCpuCreep(26), energySource, station), true,
+    "shard3 harvest pacing must not depend on the CPU bucket");
+assert.equal(fullBucketContext.StationSources.skipKeeperHarvestForCpu({...makeCpuCreep(28), ticksToLive: 3},
+    {energyCapacity: 3000}, {lastPowerTime: 100000, lastPowerLevel: 5}), true,
+    "a 28W keeper covers level-5 regeneration while harvesting every other tick");
 
 // 用户 2026-12-07（E34S29）：PWR_REGEN_SOURCE 强化后 keeper 体型按等级扩 WORK。
 // 等级 3：自然 10 + 50*3/15 = 20/tick ⇒ 需 5 组（10 WORK）；等级 5 ⇒ 7 组。

@@ -31,6 +31,9 @@ const TOWER_PROBE_ENERGY_FLOOR=300;
 const MELEE_PROBE_INTERVAL=25;
 const MELEE_PROBE_RESERVE=400;
 const MELEE_FOLLOW_RESERVE=100;
+// shard3 节能：和平房间的塔修间隔从 3 拉到 8 tick，减少塔的
+// repair intent（每只塔首个 intent 约 0.2 CPU）与维护扫描频率。
+const PEACEFUL_REPAIR_EXTRA = (typeof isSaveCpu !== "undefined" && isSaveCpu) ? 5 : 0;
 const meleeDefenseVolley = {};
 
 function towerHealAt(tower, patient) {
@@ -65,13 +68,18 @@ let pro={
         // 记录要修理的 东西
         // getStructures() 复用 prototype_room 的每 tick 扫描缓存：同一个
         // refreshRoom tick 里 Defense.update 也要全房结构，省一次重复扫描。
-        pro.needRepairsRoomMap[room.name] = room.getStructures()
-            .filter(e => e.structureType != STRUCTURE_WALL && e.structureType != STRUCTURE_RAMPART)
-            .filter(e => !(noRoadRepair && e.structureType == STRUCTURE_ROAD))
-            .filter(e => e.hits / e.hitsMax < 0.8 && e.hits < 10000000)
-            .filter(e => (!roadNeedRepair||roadNeedRepair[e.pos.x*50+e.pos.y])||e.structureType != STRUCTURE_ROAD)
-            .sort((a, b) => a.hits / a.hitsMax - b.hits / b.hitsMax)
-            .map(e => e.id)
+        let repairs = [];
+        for (let e of room.getStructures()) {
+            if (e.structureType == STRUCTURE_WALL || e.structureType == STRUCTURE_RAMPART) continue;
+            if (noRoadRepair && e.structureType == STRUCTURE_ROAD) continue;
+            if (e.hits >= 10000000) continue;
+            if (roadNeedRepair && e.structureType == STRUCTURE_ROAD
+                && !roadNeedRepair[e.pos.x * 50 + e.pos.y]) continue;
+            let ratio = e.hits / e.hitsMax;
+            if (ratio < 0.8) repairs.push({id: e.id, ratio});
+        }
+        repairs.sort((a, b) => a.ratio - b.ratio);
+        pro.needRepairsRoomMap[room.name] = repairs.map(e => e.id);
     },
     priorityMeleeSentry(room) {
         // Team combat runs before StationTower. Use the same tick-local patient for both
@@ -125,6 +133,40 @@ let pro={
                 room._meleeDefenseHealTick = Game.time;
                 for (const tower of room.tower) if (towerReady(tower)) tower.heal(localSentry);
                 pro.lastUpdateMap[room.name] = 0; // Recheck immediately, even after a full heal.
+                return;
+            }
+            // Peaceful fast path: no hostiles and no melee-defense/siege window.
+            // Skip all combat targeting closures and maps; only heal injured
+            // creeps on the existing cadence and service maintenance repairs.
+            if (!hostiles.length && !strictMeleeTowerWindow) {
+                let injured = undefined;
+                let injuredMark = Game._injuredRoomTick && Game._injuredRoomTick[room.name];
+                if (injuredMark == Game.time || (pro.lastHostileTimeMap[room.name]||0) + PEACEFUL_HEAL_WINDOW > Game.time) {
+                    let damaged = room.find(FIND_MY_CREEPS, {filter:e=>e.hits < e.hitsMax})
+                        .concat(room.find(FIND_MY_POWER_CREEPS, {filter:e=>e.hits < e.hitsMax}));
+                    injured = damaged.minBy(e=>e.hits/e.hitsMax);
+                }
+                for (const tower of room.tower) {
+                    if (tower._used) continue;
+                    if (injured) {
+                        if (towerReady(tower)) tower.heal(injured);
+                        pro.lastUpdateMap[room.name] = 1;
+                        continue;
+                    }
+                    if (!maintenanceTick) continue;
+                    if (!pro.needRepairsRoomMap[room.name]) pro.needRepairsRoomMap[room.name] = [];
+                    let id = this.towerRepairMap[tower.id] = this.towerRepairMap[tower.id] || pro.needRepairsRoomMap[room.name].shift();
+                    let target = Game.getObjectById(id);
+                    if (!target || target.hits / target.hitsMax > 0.9) {
+                        id = this.towerRepairMap[tower.id] = pro.needRepairsRoomMap[room.name].shift();
+                        target = Game.getObjectById(id);
+                    }
+                    if (target) {
+                        tower.repair(target);
+                        pro.lastUpdateMap[room.name]=3 + PEACEFUL_REPAIR_EXTRA;
+                    }
+                }
+                pro.lastUpdateMap[room.name] -= 1;
                 return;
             }
             if(hostiles.length){
@@ -436,7 +478,7 @@ let pro={
                     // HelperVisual.commonText(tower.room.name,target.hits/target.hitsMax,target)
                     // Peaceful repairs do not need to run every tick. Hostile
                     // rooms set the interval back to zero above.
-                    pro.lastUpdateMap[room.name]=3
+                    pro.lastUpdateMap[room.name]=3 + PEACEFUL_REPAIR_EXTRA
                 }
             })
             if(probeMode&&measuredShots>0){

@@ -355,15 +355,17 @@ let pro = {
          */
         if (!room.terminal.cooldown && !room.terminal._send) {
             // let t = Game.cpu.getUsed()
-            let targetRooms = ManagerRooms.getNormalRoom().filter(e => e.my && e.name != room.name && e.terminal)
+            let targetInfo = ManagerRooms.getNormalRoom().filter(e => e.my && e.name != room.name && e.terminal)
                 .map(e => [e, Game.map.getRoomLinearDistance(e.name, room.name, true)])
                 // 存量能量见底的房间优先（E53S21 停摆时不应被更近的普通需求挤掉）。
+                // Precompute each room's energy once: calling roomMassStoreCnt in
+                // the comparator performed ~N log N storage/terminal store reads.
+                .map(([e, dist]) => [e, dist, StationCarry.roomMassStoreCnt(e, RESOURCE_ENERGY)])
                 .sort((a, b) => {
-                    let aSt = StationCarry.roomMassStoreCnt(a[0], RESOURCE_ENERGY);
-                    let bSt = StationCarry.roomMassStoreCnt(b[0], RESOURCE_ENERGY);
-                    if (aSt < 20000 || bSt < 20000) return aSt - bSt;
+                    if (a[2] < 20000 || b[2] < 20000) return a[2] - b[2];
                     return a[1] - b[1];
                 }).map(e => e[0])
+            let targetRooms = targetInfo;
 
             let sendAble = {} // 计算哪些可以发送
             for (let resType of _.keys(RES_BALANCE_ROOM)) {
@@ -516,7 +518,8 @@ let pro = {
     terminalEvacuate(room) {
         const terminal = room.terminal;
         if (!terminal || !terminal.my || terminal.cooldown > 0) return;
-        if (!room.find(FIND_HOSTILE_CREEPS).length) return;
+        const hostiles = room.getHostileCreeps ? room.getHostileCreeps() : room.find(FIND_HOSTILE_CREEPS);
+        if (!hostiles.length) return;
         const rampart = room.lookForAt(LOOK_STRUCTURES, terminal.pos.x, terminal.pos.y)
             .find(s => s.structureType === STRUCTURE_RAMPART && s.my);
         if (rampart && rampart.hits >= TERMINAL_EVAC_RAMPART_HITS) return;
@@ -548,7 +551,10 @@ let pro = {
         return best;
     },
     exec(room) {
-        if ((Game.time + room.hashCode()) % 10 != 0) return;
+        // shard3 节能：房间间终端平衡放慢到 20 tick 一次（发送对 20 tick
+        // 延迟不敏感），减少 processRoom/targetRooms 扫描的固定开销。
+        const interval = (typeof isSaveCpu !== "undefined" && isSaveCpu) ? 20 : 10;
+        if ((Game.time + room.hashCode()) % interval != 0) return;
         pro.terminalEvacuate(room);
         // ManagerFlags.init 每 tick 已按可见房间缓存 flag 列表，直接复用，
         // 省掉两次 room.find(FIND_FLAGS) 扫描。

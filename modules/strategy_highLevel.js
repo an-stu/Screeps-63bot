@@ -1116,14 +1116,22 @@ let pro = {
         let target = ms.powerSpawnRoom === undefined ? "W32N56" : ms.powerSpawnRoom;
         if (target && room.name == target) return;
         if (ms.powerSpawnOtherRooms === false) return;
+        if (Game.shard?.name === "shard3") {
+            if (typeof MIN_CPU !== "undefined" && MIN_CPU) return;
+            let bucket = Game.cpu && typeof Game.cpu.bucket === "number" ? Game.cpu.bucket : 10000;
+            if (bucket < 6000) return;
+        }
+        // 同一 tick 内 tryProcessPower 已经烧过这个 powerSpawn 就不再烧第二次。
+        if (room._powerProcessedTick === Game.time) return;
         // 50 energy/tick 换 ops 的优先级低于保能量，所以两道闸都要过：
-        //   1. 账号级充裕（StationHive.isEnergyAbundant，自带滞回）
-        //   2. **本房**有余力（roomEnergyAbundant）
-        // 原来只有第 1 道，于是「账号充裕」就能让一个 storage 见底的房一直烧。
-        if (!StationHive.isEnergyAbundant()) return;
+        //   1. **本房**有余力（roomEnergyAbundant，先做便宜的 storage 判断）
+        //   2. 账号级充裕（StationHive.isEnergyAbundant，自带滞回）
+        // 原来只有第 2 道，于是「账号充裕」就能让一个 storage 见底的房一直烧。
         if (!pro.roomEnergyAbundant(room)) return;
+        if (!StationHive.isEnergyAbundant()) return;
         if (room.powerSpawn) {
             if (room.powerSpawn.store[RESOURCE_ENERGY] >= 50 && room.powerSpawn.store[RESOURCE_POWER] >= 1) {
+                room._powerProcessedTick = Game.time;
                 room.powerSpawn.processPower()
             }
         }
