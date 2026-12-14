@@ -654,3 +654,45 @@ test("serialized profiles remain selectable, while empty and expired records do 
     assert.equal(plan.choose([expired], 1300), null,
         "a profile that expired before the current tick is not a usable combat record");
 });
+
+test("double-boosted hybrid + ranger pair (E52S29 live) is whitelisted and gets the heavy kiter", () => {
+    const {plan} = loadPlan();
+    const hybrid = profile(plan, "e52b-hybrid", {attack: 1, ranged: 1}, {
+        tough: 2, move: 5, work: 1,
+        toughBoost: "GO", attackBoost: "UH", rangedBoost: "KO",
+    });
+    const ranger = profile(plan, "e52b-ranger", {ranged: 3}, {
+        tough: 2, move: 5, toughBoost: "GO", rangedBoost: "KO",
+    });
+    assert.ok(hybrid.boosts.includes("UH") && hybrid.boosts.includes("KO"));
+    assert.ok(ranger.boosts.includes("GO") && ranger.boosts.includes("KO"));
+    assert.equal(plan.isTestedBoostedHybridRangerPair([hybrid, ranger]), true,
+        "双 T1 强化 hybrid + ranger 是 E52S29 现场组合");
+    assert.equal(plan.isTestedBoostedHybridRangerPair([ranger, hybrid]), true);
+    const choice = plan.choose([hybrid, ranger], 12900);
+    assert.ok(choice, "双强化组合必须有反制方案");
+    assert.equal(choice.key, "boosted-hybrid-pair-kiter");
+    assert.equal(choice.kind, "ranged");
+    assert.equal(choice.allowContact, false);
+    assert.ok(choice.rounds > 0 && choice.rounds <= 30);
+    assert.deepEqual(bodyCounts(choice.bodies[0]), {ranged_attack: 13, heal: 2, move: 15});
+    assert.equal(plan.cost(choice.bodies[0]), 3200);
+    assert.equal(choice.bodies[0][0], "ranged_attack");
+    assert.equal(choice.bodies[0][choice.bodies[0].length - 1], "heal");
+    assertBodySafety(plan, choice, 12900);
+
+    // 受损后的残编仍属于同一已验证组合（用于 liveGroupStillCovered，不触发 group-hold）。
+    const damagedHybrid = {...hybrid, hp: 400, r: 0, ranged: 0, boosts: ["UH"]};
+    assert.equal(plan.isTestedBoostedHybridRangerPair([damagedHybrid, ranger]), true);
+
+    // 负对照：两只强化 hybrid / 两只强化 ranger / T3 强化都不放行。
+    assert.equal(plan.isTestedBoostedHybridRangerPair([hybrid, hybrid]), false);
+    const ranger2 = profile(plan, "e52b-ranger-2", {ranged: 3}, {
+        tough: 2, move: 5, toughBoost: "GO", rangedBoost: "KO",
+    });
+    assert.equal(plan.isTestedBoostedHybridRangerPair([ranger, ranger2]), false);
+    const t3 = profile(plan, "e52b-t3", {attack: 1, ranged: 1}, {
+        tough: 2, move: 5, toughBoost: "XGHO2", attackBoost: "XUH2O", rangedBoost: "XKHO2",
+    });
+    assert.equal(plan.isTestedBoostedHybridRangerPair([t3, ranger]), false);
+});

@@ -1,6 +1,6 @@
 # Invader 形态与防守方案对照
 
-更新时间：2026-12-05（v0.78.557）。来源按可信度排序：
+更新时间：2026-12-14（v0.78.673）。来源按可信度排序：
 
 1. 游戏内 `BOOSTS` / 运行时常量（本文件所有倍率均已用 console 核对）；
 2. 官方文档 `docs.screeps.com/invaders.html` 及六张官方 body 图（逐像素点数）；
@@ -119,6 +119,8 @@ Stronghold 防守会用 T2/T3（不是普通 raid 的常见档，但必须认识
 - 当前仍不派未验证的双混编或 3~5 只小队。可见只剩单只可以重新选型；缓存方案不能绕过闸门。`OuterInvaderPlan.choose` 中的其他双怪分析型候选仅供模拟，不接入真实出兵。
 - 线上 E48S29 的 4 只小队（3 healer + hybrid）当前正确 hold；不要用一只小 defenser 接小队。
 - 若必须清小队：优先外矿爬撤退等 TTL；或从有 lab 的高 RCL 房派 T3 强化小队。不要让普通 defenser 进入多只 3 格交集。
+- 2026-12-14（v0.78.673）E52S29 现场：`GO/KO/UH/ZH` 强化 hybrid + `GO/KO` 强化 3RA ranger 两只都带 T1 强化；已验证白名单现已同时放行「单强化」与「一纯 ranger + 一带近战 hybrid 双强化」，RCL8 容量下 planner 给 `13RA/2H/15M`（3,200E，16 回合），双 hybrid 与 T3 仍拒绝。
+- 2026-12-14 E59S26 复盘：kiter 从边格入房后原地站桩输出，被同速 hybrid 逼到边界死角后满血触发 `no-safe-kite` 并终结 operation；同时敌人被打掉部件/强化后 `testedGroupPlan` 会用受损画像重验而误判 `group-hold`。现改为：入房前按最后目击坐标/无视野兜底选择远离敌人的边界入口；贴边先收拢到内圈；melee 接近 3 格即主动风筝（评分含远离近战、保持目标 3 格、边距与沼泽）；被贴身时按当前部件与最坏 DPS 估算可站桩则继续打；受损敌人按初始 `rated` 判定覆盖。
 
 ## 6. Stronghold 防守 body（engine 精确表）
 
@@ -168,5 +170,5 @@ Stronghold 按 bunker 等级的 population：
 
 待办：
 
-- [ ] 线上复验 7RA/2H/8M kiter 对 KO+GO 3RA 的实战（当前只在 E52S29 的 boosted hybrid 上验证了近战方案）。
+- [ ] 线上复验 13RA/2H/15M kiter 对双强化 hybrid+ranger 的实战（v0.78.673 本地精确地形引擎模拟已过，线上待部署后观察 E52S29/E59S26）。
 - [x] 两只纯 RA / KO+GO、Light 三模板和单只 kiter 的离线引擎对照：`sim/audit/invader-threat-matrix.mjs`。

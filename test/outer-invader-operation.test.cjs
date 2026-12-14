@@ -1338,4 +1338,222 @@ assert.ok(/plan\.key==="boosted-hybrid-pair-kiter"/.test(source),
     "testedGroupPlan 必须放行 boosted-hybrid-pair-kiter");
 assert.ok(/plan\.rounds <= 30/.test(source),
     "kiter 方案必须有回合上限（排除 68/95 回合马拉松组合）");
+
+// ---------------------------------------------------------------------------
+// 2026-12-14 外矿 kiter 实战失败回归（E59S26/E52S29）：
+// 1) 敌人受损后 liveGroupStillCovered 仍用初始 rated 判定方案，不能 mid-fight group-hold；
+// 2) kiter 进房先在边缘内收（staging），再主动保持距离，避免贴边被 hybrid 逼角；
+// 3) 强 kiter 被贴身且模型可站桩取胜时继续输出，不立刻 melee-reached 放弃；
+// 4) 进房前按最后目击位置/边框中点避开从敌占门口进入；
+// 5) observe 持久化敌人坐标供安全入口选择。
+// ---------------------------------------------------------------------------
+{
+    // observe 记录并刷新 Invader 坐标（同 tick 缓存清理后立即可见）。
+    const world = load();
+    const {ctx} = world;
+    const roomName = "E20S21";
+    const hostile = invader("pos-mover", 10, 10,
+        {a:1, r:1, h:0, m:5, attack:30, ranged:10, hp:1000, boosts:[], until:ctx.Game.time + 500},
+        roomName);
+    const room = makeRoom(roomName, [hostile]);
+    ctx.Game.rooms[roomName] = room;
+    ctx.OuterInvaderDefense.observe(room);
+    assert.deepEqual({...ctx.Memory.rooms[roomName].outerInvaderIntel.units[0].pos},
+        {x:10, y:10}, "observe 必须记录敌人坐标");
+    nextTick(ctx);
+    hostile.pos = makePos(11, 10, roomName);
+    ctx.OuterInvaderDefense.observe(room);
+    assert.deepEqual({...ctx.Memory.rooms[roomName].outerInvaderIntel.units[0].pos},
+        {x:11, y:10}, "敌人移动后坐标必须刷新");
+}
+
+{
+    // 敌人受损/掉部件后，已接战订单继续覆盖，不得以 group-hold 回收 kiter。
+    const world = load();
+    const {ctx} = world;
+    const home = makeHome(ctx);
+    const roomName = "E31S40";
+    addSourceMemory(ctx, roomName, home.name);
+    const hybrid = invader("deg-hybrid", 13, 10,
+        {a:1, r:1, h:0, m:5, attack:60, ranged:20, hp:1000, boosts:["GO","KO","ZH","UH"], until:ctx.Game.time + 2000},
+        roomName);
+    const ranger = invader("deg-ranger", 13, 12,
+        {a:0, r:3, h:0, m:5, attack:0, ranged:60, hp:1000, boosts:["GO","KO"], until:ctx.Game.time + 2000},
+        roomName);
+    const room = makeRoom(roomName, [hybrid, ranger]);
+    ctx.Game.rooms[roomName] = room;
+    ctx.OuterInvaderPlan.isTestedBoostedHybridRangerPair = units => Array.isArray(units)
+        && units.length === 2 && units.some(u => u && u.a === 0 && u.r >= 1)
+        && units.some(u => u && u.a >= 1);
+    const kiterBody = [
+        ...Array(13).fill(C.RANGED_ATTACK), ...Array(15).fill(C.MOVE), ...Array(2).fill(C.HEAL),
+    ];
+    ctx.OuterInvaderPlan.choose = () => ({key:"boosted-hybrid-pair-kiter", kind:"ranged",
+        rounds:16, allowContact:false, bodies:[kiterBody.slice()]});
+    const makeTasks = (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
+        roomName, outerInvaderOrder:ops.outerInvaderOrder}];
+    const spawned = ctx.OuterInvaderDefense.dispatch(roomName, home, room, makeTasks);
+    assert.ok(spawned && spawned.name, "双强化组合必须出兵");
+    const creep = ctx.Game.creeps[spawned.name];
+    creep.spawning = false;
+    creep.room = room;
+    creep.pos = makePos(10, 10, roomName);
+
+    // hybrid 丢 tough/RA/远程，只剩 UH 近战与少量移动部件；ranger 仍满编。
+    hybrid.profile = {...hybrid.profile, a:1, r:0, h:0, m:2, attack:30, ranged:0, heal:0,
+        hp:400, boosts:["UH"]};
+    nextTick(ctx);
+    const before = creep.calls.length;
+    ctx.OuterInvaderDefense.run(creep, makeDefenseTask(world.spawnCalls[0]));
+    const op = ctx.Memory.rooms[roomName].outerInvaderOperation;
+    assert.equal(op.result, undefined, "受损敌人仍被初始 rated 覆盖，不得 group-hold");
+    assert.equal(world.retreatCalls.length, 0, "不得中途回收/撤退");
+    const calls = creep.calls.slice(before).map(c => c[0]);
+    assert.ok(calls.some(a => a === "rangedAttack" || a === "move" || a === "heal"),
+        "kiter 应继续战斗：" + JSON.stringify(calls));
+}
+
+{
+    // 边缘接战前先向房内收拢，而不是站在边格原地开火。
+    const world = load();
+    const {ctx} = world;
+    const home = makeHome(ctx);
+    const roomName = "E31S41";
+    addSourceMemory(ctx, roomName, home.name);
+    const room = makeRoom(roomName, [invader("far-hybrid", 10, 29,
+        {a:1, r:1, h:0, m:5, attack:30, ranged:10, hp:1000, boosts:[], until:ctx.Game.time + 2000},
+        roomName)]);
+    ctx.Game.rooms[roomName] = room;
+    const body = [C.RANGED_ATTACK, C.RANGED_ATTACK, C.HEAL, C.MOVE, C.MOVE, C.MOVE];
+    ctx.OuterInvaderPlan.choose = () => ({key:"edge-stager", kind:"ranged",
+        rounds:8, allowContact:false, bodies:[body.slice()]});
+    const makeTasks = (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
+        roomName, outerInvaderOrder:ops.outerInvaderOrder}];
+    const spawned = ctx.OuterInvaderDefense.dispatch(roomName, home, room, makeTasks);
+    const creep = ctx.Game.creeps[spawned.name];
+    creep.spawning = false;
+    creep.room = room;
+    creep.pos = makePos(1, 30, roomName);
+    ctx.OuterInvaderDefense.run(creep, makeDefenseTask(world.spawnCalls[0]));
+    const move = creep.calls.find(c => c[0] === "moveTo");
+    assert.ok(move, "边缘 kiter 必须先移动到内圈");
+    assert.equal(move[1], 25);
+    assert.equal(move[2], 25);
+    assert.equal(move[3].range, 6, "staging 目标为房中心 range 6");
+}
+
+{
+    // 与 hybrid 同距 3 且在其射程内时，kiter 也要主动保持距离（旧逻辑原地站桩）。
+    const world = load();
+    const {ctx} = world;
+    const home = makeHome(ctx);
+    const roomName = "E31S42";
+    addSourceMemory(ctx, roomName, home.name);
+    const hostile = invader("near-hybrid", 13, 34,
+        {a:1, r:1, h:0, m:5, attack:30, ranged:10, hp:1000, boosts:[], until:ctx.Game.time + 2000},
+        roomName);
+    const room = makeRoom(roomName, [hostile]);
+    ctx.Game.rooms[roomName] = room;
+    const body = [C.RANGED_ATTACK, C.RANGED_ATTACK, C.HEAL, C.MOVE, C.MOVE, C.MOVE];
+    ctx.OuterInvaderPlan.choose = () => ({key:"proactive-kite", kind:"ranged",
+        rounds:8, allowContact:false, bodies:[body.slice()]});
+    const makeTasks = (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
+        roomName, outerInvaderOrder:ops.outerInvaderOrder}];
+    const spawned = ctx.OuterInvaderDefense.dispatch(roomName, home, room, makeTasks);
+    const creep = ctx.Game.creeps[spawned.name];
+    creep.spawning = false;
+    creep.room = room;
+    creep.pos = makePos(16, 36, roomName);
+    ctx.OuterInvaderDefense.run(creep, makeDefenseTask(world.spawnCalls[0]));
+    const move = creep.calls.find(c => c[0] === "move");
+    assert.ok(move, "melee 敌人距离 3 时也必须主动风筝移动");
+    const step = {1:[0,-1],2:[1,-1],3:[1,0],4:[1,1],5:[0,1],6:[-1,1],7:[-1,0],8:[-1,-1]}[move[1]];
+    const nextGap = Math.max(Math.abs(16 + step[0] - 13), Math.abs(36 + step[1] - 34));
+    assert.ok(nextGap >= 3, "移动后与 hybrid 至少保持 3 格（预判其下一步）");
+}
+
+{
+    // 强 kiter 被贴身时按最坏 DPS 仍可站桩打死：继续输出，而不是满血 melee-reached。
+    const world = load();
+    const {ctx} = world;
+    const home = makeHome(ctx);
+    const roomName = "E31S43";
+    addSourceMemory(ctx, roomName, home.name);
+    const room = makeRoom(roomName, [invader("adj-hybrid", 10, 10,
+        {a:1, r:1, h:0, m:5, attack:30, ranged:10, hp:1000, boosts:[], until:ctx.Game.time + 2000},
+        roomName)]);
+    ctx.Game.rooms[roomName] = room;
+    const body = [
+        ...Array(13).fill(C.RANGED_ATTACK), ...Array(15).fill(C.MOVE), ...Array(2).fill(C.HEAL),
+    ];
+    ctx.OuterInvaderPlan.choose = () => ({key:"tank-capable-kiter", kind:"ranged",
+        rounds:16, allowContact:false, bodies:[body.slice()]});
+    const makeTasks = (data, ops) => [{taskName:"outerInvaderDefense", id:data.id,
+        roomName, outerInvaderOrder:ops.outerInvaderOrder}];
+    const spawned = ctx.OuterInvaderDefense.dispatch(roomName, home, room, makeTasks);
+    const creep = ctx.Game.creeps[spawned.name];
+    creep.spawning = false;
+    creep.room = room;
+    creep.pos = makePos(11, 10, roomName); // 与 hybrid 相邻
+    ctx.OuterInvaderDefense.run(creep, makeDefenseTask(world.spawnCalls[0]));
+    assert.equal(ctx.Memory.rooms[roomName].outerInvaderOperation.result, undefined,
+        "可站桩取胜的强 kiter 不应立刻标记 melee-reached");
+    assert.equal(world.retreatCalls.length, 0, "不应立刻撤离");
+    assert.ok(creep.calls.some(c => c[0] === "rangedAttack"), "贴身时仍要输出");
+    assert.ok(creep.calls.some(c => c[0] === "heal"), "贴身时仍要自愈");
+}
+
+{
+    // 进房前从边框中坐标选择远离最后目击敌人的入口，先走到本房出口格再跨房。
+    const world = load();
+    const {ctx} = world;
+    const homeName = "E51S29";
+    const targetName = "E52S29";
+    const homeRoom = {name: homeName, my: true, memory: {}, energyCapacityAvailable: 12900,
+        energyAvailable: 12900, currentEnergyAvailable: 12900, getEnergyCapacityAvailable: () => 12900};
+    ctx.Game.rooms[homeName] = homeRoom;
+    ctx.Game.map.describeExits = name => name === homeName ? {3: targetName} : {};
+    ctx.Game.map.getRoomTerrain = () => ({get: () => 0});
+    const enemy = invader("door-camper", 1, 23,
+        {a:1, r:1, h:0, m:5, attack:60, ranged:20, hp:1000, boosts:["GO","KO","UH","ZH"],
+            until:ctx.Game.time + 2000}, targetName);
+    const enemyProfile = {...enemy.profile, id: enemy.id, pos: {x: 1, y: 23}};
+    const op = {
+        id: targetName + ":1", roster: [enemy.id], until: ctx.Game.time + 2000,
+        names: ["entry-kiter"], attempt: 1, home: homeName, lastSpawn: ctx.Game.time - 10,
+        choice: {plan: {key:"entry", kind:"ranged", rounds:8, allowContact:false,
+            bodies:[[C.RANGED_ATTACK, C.HEAL, C.MOVE]]}, rated:[enemyProfile], travel:20},
+    };
+    ctx.Memory.rooms[targetName] = {
+        outerInvaderIntel: {at: ctx.Game.time, signature: "door", mixed: false, unknown: false,
+            until: ctx.Game.time + 2000, units: [enemyProfile]},
+        outerInvaderOperation: op,
+    };
+    const creep = makeCreep(ctx, "entry-kiter", homeRoom, 25, 25,
+        [C.RANGED_ATTACK, C.HEAL, C.MOVE]);
+    ctx.Game.creeps[creep.name] = creep;
+    const task = {taskName:"outerInvaderDefense", roomName:targetName, home:homeName,
+        outerInvaderOrder:{id:op.id, home:homeName, slot:0, size:1}};
+    ctx.OuterInvaderDefense.run(creep, task);
+    const exitCall = creep.calls.find(c => c[0] === "moveTo");
+    assert.ok(exitCall, "应先走到本房安全出口");
+    assert.equal(exitCall[1], 49, "home 在东侧出口列");
+    assert.equal(exitCall[2], 48, "选择远离 y=23 敌人的边缘行");
+    // 到达出口格后下一步直接朝东跨房（dir=3）。
+    creep.pos = makePos(49, 48, homeName);
+    creep.calls.length = 0;
+    ctx.OuterInvaderDefense.run(creep, task);
+    assert.ok(creep.calls.some(c => c[0] === "move" && c[1] === 3),
+        "到达出口格后必须朝目标房方向跨房：" + JSON.stringify(creep.calls));
+    // 无坐标情报时也不能盲走中段入口。
+    delete enemyProfile.pos;
+    nextTick(ctx);
+    creep.pos = makePos(25, 25, homeName);
+    creep.calls.length = 0;
+    ctx.OuterInvaderDefense.run(creep, task);
+    const fallback = creep.calls.find(c => c[0] === "moveTo");
+    assert.ok(fallback && fallback[1] === 49, "无坐标时仍走本房出口格");
+    assert.notEqual(fallback[2], 25, "无坐标兜底也应避开边框中段");
+}
+
 console.log("outer Invader operation regressions passed");

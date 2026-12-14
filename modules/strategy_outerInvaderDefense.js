@@ -43,11 +43,14 @@ const testedGroupPlan = (plan, intel) => plan?.bodies?.length===1
         || (plan.key==="melee-plus-healer" && !!OuterInvaderPlan.isTestedFighterHealerPair?.(intel?.units))
         || (plan.key==="ranged-plus-hybrid" && !!OuterInvaderPlan.isTestedRangedHybridPair?.(intel?.units))
         || (plan.key==="ranged-plus-healer" && !!OuterInvaderPlan.isTestedRangedHealerPair?.(intel?.units)));
-const liveGroupStillCovered = (op, intel) => op?.names?.length>0 && testedGroupPlan(op.choice?.plan, intel)
-    && !intel.mixed && !intel.unknown && Array.isArray(op.choice.rated)
-    && intel.units.every(u=>u && op.choice.rated.some(r=>r.id===u.id && u.attack<=r.attack
-        && u.ranged<=r.ranged && u.heal<=r.heal && u.m<=r.m
-        && u.boosts.every(b=>r.boosts.includes(b))));
+const liveGroupStillCovered = (op, intel) => {
+    if (!op?.names?.length || intel.mixed || intel.unknown || !Array.isArray(op.choice?.rated)) return false;
+    const intelRated = {units: op.choice.rated};
+    return testedGroupPlan(op.choice?.plan, intelRated)
+        && intel.units.every(u=>u && op.choice.rated.some(r=>r.id===u.id && u.attack<=r.attack
+            && u.ranged<=r.ranged && u.heal<=r.heal && u.m<=r.m
+            && u.boosts.every(b=>r.boosts.includes(b))));
+};
 
 function history(room, intel) {
     const id = room + ":" + Game.time;
@@ -117,7 +120,11 @@ function observe(room, hostiles = hostileCreeps(room)) {
     const op = mem.outerInvaderOperation;
     if (!hostiles.length && !mem.outerInvaderIntel?.units?.length && (!op || op.result)) return cache[room.name] = null;
     if (!invaders.length && !mem.outerInvaderIntel && !op) return cache[room.name] = null;
-    const units = invaders.map(OuterInvaderPlan.profile).sort((a,b) => (a?.id || "").localeCompare(b?.id || ""));
+    const units = invaders.map(c => {
+        const unit = OuterInvaderPlan.profile(c);
+        if (unit && c.pos) unit.pos = {x: c.pos.x, y: c.pos.y};
+        return unit;
+    }).sort((a,b) => (a?.id || "").localeCompare(b?.id || ""));
     const active = invaders.length > 0;
     const unknown = units.some(u => !u);
     let mixed = hostiles.some(c=>!isInvader(c)
@@ -133,7 +140,12 @@ function observe(room, hostiles = hostileCreeps(room)) {
     const intel = {at:Game.time, signature, units, mixed, unknown, raidUntil};
     intel.until = confirmedDeadline(intel);
     const old = mem.outerInvaderIntel;
+    const positionsChanged = !!old && Array.isArray(old.units) && units.some((u,i) => {
+        const prev = old.units[i];
+        return !prev || prev.id !== u?.id || prev.pos?.x !== u?.pos?.x || prev.pos?.y !== u?.pos?.y;
+    });
     if (!old || old.signature !== signature || old.mixed !== mixed || old.raidUntil !== raidUntil || Game.time - old.at >= INTEL_REFRESH
+        || positionsChanged
         || units.some((u,i) => u && Math.abs(u.hp - (old.units[i]?.hp ?? u.hp)) >= 100)) {
         mem.outerInvaderIntel = intel;
     }
@@ -344,6 +356,69 @@ const sameRoom = (a,b) => a.room.name === b.room.name;
 
 function moveRoom(creep, room) {
     return creep.moveTo(new RoomPosition(25,25,room), {range:20, reusePath:10});
+}
+
+function borderEntryCandidates(fromRoom, targetRoom) {
+    const exits = Game.map?.describeExits?.(fromRoom);
+    if (!exits) return null;
+    let dir = null;
+    for (const key of Object.keys(exits)) if (exits[key] === targetRoom) dir = Number(key);
+    if (!dir) return null;
+    const targetTerrain = Game.map?.getRoomTerrain?.(targetRoom);
+    const homeTerrain = Game.map?.getRoomTerrain?.(fromRoom);
+    if (!targetTerrain || typeof targetTerrain.get !== "function") return null;
+    const walk = (terrain, x, y) => !terrain || typeof terrain.get !== "function" || terrain.get(x, y) !== 1;
+    const list = [];
+    if (dir === 3 || dir === 7) {
+        const x = dir === 3 ? 0 : 49;
+        const inner = dir === 3 ? 1 : 48;
+        const exitX = dir === 3 ? 49 : 0;
+        for (let y = 1; y <= 48; y++) {
+            if (!walk(targetTerrain, x, y) || !walk(targetTerrain, inner, y)
+                || !walk(homeTerrain, exitX, y)) continue;
+            list.push({x, y, exit: {x: exitX, y}});
+        }
+    } else if (dir === 1 || dir === 5) {
+        const y = dir === 1 ? 49 : 0;
+        const inner = dir === 1 ? 48 : 1;
+        const exitY = dir === 1 ? 0 : 49;
+        for (let x = 1; x <= 48; x++) {
+            if (!walk(targetTerrain, x, y) || !walk(targetTerrain, x, inner)
+                || !walk(homeTerrain, x, exitY)) continue;
+            list.push({x, y, exit: {x, y: exitY}});
+        }
+    }
+    return list.length ? {dir, candidates: list} : null;
+}
+
+function safeEntryPos(creep, targetRoom) {
+    const border = borderEntryCandidates(creep.room?.name, targetRoom);
+    if (!border) return null;
+    const intel = Memory.rooms[targetRoom]?.outerInvaderIntel;
+    const known = (Array.isArray(intel?.units) ? intel.units : [])
+        .filter(u => u?.pos && Number.isFinite(u.pos.x) && Number.isFinite(u.pos.y))
+        .map(u => u.pos);
+    const terrain = Game.map?.getRoomTerrain?.(targetRoom);
+    let best = null, bestScore = -Infinity;
+    for (const p of border.candidates) {
+        let score = 0;
+        if (known.length) {
+            let nearest = Infinity;
+            for (const e of known) nearest = Math.min(nearest, range(p, e));
+            score += Math.min(nearest, 25) * 10;
+        } else {
+            // 无视野时避开边框中段（外矿道路/交战通常集中在门户中部）。
+            score += Math.abs((p.x === 0 || p.x === 49 ? p.y : p.x) - 25) * 2;
+        }
+        if (terrain.get(p.x, p.y) === 2) score -= 5;
+        if (score > bestScore) { bestScore = score; best = p; }
+    }
+    if (!best) return null;
+    return {
+        dir: border.dir,
+        entry: new RoomPosition(best.x, best.y, targetRoom),
+        exit: new RoomPosition(best.exit.x, best.exit.y, creep.room.name),
+    };
 }
 
 function recycle(creep, task, retreat) {
@@ -587,9 +662,74 @@ function noContactRangedStep(creep, enemies, target) {
     return best;
 }
 
+const KITER_STAGE_EDGE = 8;
+const KITER_STAGE_CENTER_RANGE = 6;
+
+function edgeDistance(pos) {
+    return Math.min(pos.x, pos.y, 49 - pos.x, 49 - pos.y);
+}
+
+// 仅用于「被贴身/无路可退时」判断：按最坏输出和 1.1x 回合余量估算能否站桩打死。
+// 强 kiter 被边界/墙逼到角落时不应立刻放弃整场战斗（旧逻辑满血就 no-safe-kite）。
+function canStandFight(creep, enemies, plan) {
+    if (!creep || !plan || !(creep.hits > 0)) return false;
+    const melee = plan.kind === "melee";
+    const parts = melee ? creep.getActiveBodyparts?.(ATTACK) ?? 0 : creep.getActiveBodyparts?.(RANGED_ATTACK) ?? 0;
+    if (!parts) return false;
+    const dps = parts * (melee ? 30 : 10);
+    let enemyHp = 0, enemyHeal = 0, incoming = 0;
+    for (const e of enemies) {
+        if (!e?.unit) continue;
+        enemyHp += Number.isFinite(e.unit.hp) ? e.unit.hp : 1000;
+        enemyHeal += Number.isFinite(e.unit.heal) ? e.unit.heal : 0;
+        incoming += (Number.isFinite(e.unit.attack) ? e.unit.attack : 0)
+            + (Number.isFinite(e.unit.ranged) ? e.unit.ranged : 0);
+    }
+    const netDps = dps - enemyHeal;
+    if (!(netDps > 0) || !(enemyHp > 0)) return false;
+    const rounds = Math.ceil(enemyHp / netDps * 1.1);
+    const heal = (creep.getActiveBodyparts?.(HEAL) ?? 0) * 12;
+    return Math.max(0, incoming - heal) * rounds < creep.hits * 0.8;
+}
+
+function isSafeKiteStep(pos, enemies) {
+    return enemies.every(e => !e.unit.a || range(pos, e.creep.pos) > (e.unit.m ? 2 : 1));
+}
+
+function kiteStep(creep, enemies, target) {
+    if (!creep || creep.fatigue || !target) return null;
+    const melee = enemies.filter(e => e.unit.a > 0);
+    if (!melee.length) return null;
+    const terrain = Game.map?.getRoomTerrain?.(creep.room.name);
+    let best = null, bestScore = -Infinity;
+    for (const pos of nearbyTiles(creep)) {
+        if (pos.x === creep.pos.x && pos.y === creep.pos.y) continue;
+        let minMelee = Infinity, unsafe = 0;
+        for (const e of melee) {
+            const gap = range(pos, e.creep.pos);
+            if (gap < minMelee) minMelee = gap;
+            const reach = e.unit.m ? 2 : 1;
+            if (gap <= reach) unsafe += reach + 1 - gap;
+        }
+        if (!Number.isFinite(minMelee)) minMelee = 8;
+        const targetGap = range(pos, target.pos);
+        const edge = edgeDistance(pos);
+        const swamp = terrain && terrain.get ? terrain.get(pos.x, pos.y) === 2 : false;
+        let score = 0;
+        if (unsafe) score -= 10000 * unsafe;
+        score += Math.min(minMelee, 5) * 100;
+        score += targetGap <= 3 ? 200 : -100 - targetGap * 10;
+        score += Math.min(edge, 8) * 25;
+        if (swamp) score -= 60;
+        if (score > bestScore) { bestScore = score; best = pos; }
+    }
+    return best;
+}
+
 function fightSingle(creep, task, op, plan, enemies) {
     if(plan.kind==="ranged" && plan.allowContact===false
-        && enemies.some(e=>e.unit.a && range(creep.pos,e.creep.pos)<=1)) {
+        && enemies.some(e=>e.unit.a && range(creep.pos,e.creep.pos)<=1)
+        && !canStandFight(creep, enemies, plan)) {
         // At actual melee contact, taking one lateral step doesn't buy
         // distance if the hostile follows us on the same tick.
         finish(op,"melee-reached");
@@ -631,11 +771,38 @@ function fightSingle(creep, task, op, plan, enemies) {
         creep.moveTo(target, {range:1, maxRooms:1, reusePath:4});
         return;
     }
+    const melee = plan.allowContact === false ? enemies.filter(e => e.unit.a > 0) : [];
+    const nearestMelee = melee.length ? Math.min(...melee.map(e => range(creep.pos, e.creep.pos))) : Infinity;
+    if (melee.length && nearestMelee > 3 && !creep.fatigue
+        && edgeDistance(creep.pos) < KITER_STAGE_EDGE) {
+        // 不从房间边格/死角接战：先在边缘安全距离外走进内圈，再开始风筝。
+        if (healParts(creep)) creep.heal(creep);
+        if (d <= maxRange && creep.rangedAttack(target) === OK) contact(op,target);
+        if (creep.moveTo(new RoomPosition(25,25,creep.room.name),
+            {range:KITER_STAGE_CENTER_RANGE, maxRooms:1, reusePath:4}) !== -2) return;
+    }
     if (healParts(creep)) creep.heal(creep); // RA and direct HEAL are independent.
     if (d <= maxRange && creep.rangedAttack(target) === OK) contact(op,target);
+    if (plan.allowContact === false && melee.length) {
+        const shouldKite = nearestMelee <= 3 || edgeDistance(creep.pos) < KITER_STAGE_EDGE;
+        if (shouldKite) {
+            const safer = creep.fatigue ? null : kiteStep(creep, enemies, target);
+            if (safer && isSafeKiteStep(safer, enemies)) return moveOne(creep, safer);
+            if (canStandFight(creep, enemies, plan)) {
+                if (d > maxRange) creep.moveTo(target,{range:3,maxRooms:1,reusePath:4});
+                return;
+            }
+            finish(op,"no-safe-kite");
+            return retreatNoContact(creep,task,op,enemies);
+        }
+    }
     let meleeNear = enemies.some(e => e.unit.a && range(creep.pos,e.creep.pos) <= 2);
     if (meleeNear) {
         if (!plan.allowContact) {
+            if (canStandFight(creep, enemies, plan)) {
+                if (d > maxRange) creep.moveTo(target,{range:3,maxRooms:1,reusePath:4});
+                return;
+            }
             const safer = noContactRangedStep(creep,enemies,target);
             if (safer) return moveOne(creep,safer);
             finish(op,"no-safe-kite");
@@ -721,8 +888,20 @@ function fightPair(creep, task, op, mates, enemies) {
     moveOne(creep,order[creep === front ? 0 : 1]);
 }
 
-function approach(creep, task, mates) {
-    if (mates.length < 2) return moveRoom(creep,task.roomName);
+function approach(creep, task, mates, plan) {
+    if (mates.length < 2) {
+        if (plan?.kind === "ranged" && plan.allowContact === false) {
+            const route = safeEntryPos(creep, task.roomName);
+            if (route) {
+                if (creep.pos.x === route.exit.x && creep.pos.y === route.exit.y) {
+                    creep.move(route.dir);
+                    return;
+                }
+                if (creep.moveTo(route.exit, {range:0, maxRooms:1, reusePath:4}) !== -2) return;
+            }
+        }
+        return moveRoom(creep,task.roomName);
+    }
     const [front,rear] = mates;
     if (!sameRoom(front,rear)) {
         if (creep === rear) return moveRoom(rear,front.room.name);
@@ -751,8 +930,9 @@ function run(creep,task) {
     if (!op || op.id !== order.id) {
         return backToGarrisonOrRecycle(creep,task);
     }
-    if (hasUnclearedGroup(intel, atMine) && !(testedGroupPlan(op.choice?.plan, intel)
-        && (testedGroup(intel) || liveGroupStillCovered(op,intel)))) {
+    if (hasUnclearedGroup(intel, atMine)
+        && !((testedGroup(intel) && testedGroupPlan(op.choice?.plan, intel))
+            || liveGroupStillCovered(op, intel))) {
         finish(op,"group-hold");
         return recycle(creep,task,true);
     }
@@ -791,14 +971,14 @@ function run(creep,task) {
         return backToGarrisonOrRecycle(creep,task);
     }
     if (mates.length < order.size || mates.some(c => c.spawning)) return;
-    if (!atMine) return approach(creep,task,mates);
+    if (!atMine) return approach(creep,task,mates,plan);
     if (mates.some(c => c.room.name !== task.roomName)) {
         if (incomingAt(creep.pos,hostileCreeps(creep.room).filter(isInvader).map(c => ({creep:c,unit:OuterInvaderPlan.profile(c)}))
             .filter(e => dangerous(e.unit)))) {
             finish(op,"contact-before-assembly");
             return recycle(creep,task,true);
         }
-        return approach(creep,task,mates);
+        return approach(creep,task,mates,plan);
     }
     op.arrived ??= Game.time;
     op.lowest = Math.min(op.lowest ?? 1,...mates.map(c => c.hits / c.hitsMax));

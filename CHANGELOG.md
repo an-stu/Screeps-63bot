@@ -1,3 +1,10 @@
+## v0.78.673 — 外矿双强化 Invader 反制与 kiter 实战修复
+
+- 2026-12-14，shard2 E59S26/E52S29 外矿防守排查：E52S29 的 boosted hybrid(GO/KO/ZH/UH)+boosted ranger(GO/KO) 因 isTestedBoostedHybridRangerPair 只认单强化组合，dispatch 一直 hold(unverified-group) 不派兵；E59S26 的 13RA/2H/15M kiter 从西边界入房后在边格站桩输出，被同速 hybrid 逼近贴角后满血触发 no-safe-kite 收尾，operation 永久终止；中途敌人掉部件还会使 testedGroupPlan 误判 group-hold 回收。
+- 扩展白名单：双 T1 强化的「纯 ranger + 带近战/远程 hybrid」纳入已验证组合，仍排除双 hybrid、T3 强化、>30 回合方案。
+- 战斗逻辑：kiter 进房前按最后目击坐标选择远离敌人的边界入口（无坐标时避开边框中段），入房后在边缘安全距离外先收拢到内圈再开战；melee 敌人接近到 3 格即主动选择「远离近战 + 留在目标射程 + 不贴边/不踩沼泽」的落点；被贴身/无安全落点时按敌人实际输出与当前部件估算站桩胜负，可赢则继续输出+自愈，避免满血 no-safe-kite/melee-reached；敌人掉强化/部件后 liveGroupStillCovered 按初始 rated 档案判定，不再 mid-fight group-hold。
+- observe 将 Invader 当前坐标写入 outerInvaderIntel.units[].pos 供安全入口选择。回归：outer-invader-plan 双强化白名单/负对照，outer-invader-operation 新增坐标记录、受损继续战斗、边格 staging、距离 3 主动风筝、贴身站桩、安全入口与无坐标兜底测试；本地 Screeps-Simulation 精确地形/站位引擎模拟 E59S26（0,43/0,22/1,30）与 E52S29（0,45/0,9/10,30）均 clear-after-contact，含敌方同时近战+远程的最坏动作模拟，最低剩余 78% 血。
+
 ## v0.78.672 — shard3 CPU 减负：常驻节流、房间通道与每 tick 固定开销
 
 - 2026-12-14，官服 shard3（20 CPU）v0.78.671 实测 `averageCpu` 16.9~18.9、bucket 2312~2390 并进入 MIN_CPU；长样本 phases 为 rooms ~4.3~6.1、unitTasks ~10.5（carrier ~4.7、harvestEnergyKeeper ~3.4、power:OPF ~1.1），init ~0.5。逐函数插桩显示大量开销来自每房每 tick 的 power/link/tower 通道与每只活跃 creep 的首个动作 intent（约 0.2 CPU/次）。
