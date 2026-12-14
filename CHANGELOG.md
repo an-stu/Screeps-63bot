@@ -1,3 +1,11 @@
+## v0.78.675 — shard2 实验室持续补料快反与空闲 lab 预充能量
+
+- 2026-12-15，shard2 10 个带 lab 房间排查：E41S29/E47S29/E58S26/E48S19 整房 lab 空转（无 reacting），其余房间也有大量 lab 只存少量产物/零能量。根因：`needReaction` 与反应状态机要求两种原料库存都 ≥3000 才选配方/开反应，差几百就整房停摆；center labs 只在 `fill` 阶段补料，`reacting` 期间断粮后立即清空产物；`generatorFillReactionTask` 的 resCount 固定 3000 未按库存/载量封顶；`needReaction` 在 shard2 也按 30 tick 复查。能量只在已登记 boost 时才补。
+- `station_lab`（仅非 shard3；shard3 维持 3000 门槛、30 tick 复查与 fill-only 补料保护 20 CPU）：shard2 每 tick 选反应，原料够一次反应（5）即开工；`needReaction` 输出仍以 3000 为目标（高价值化合物沿用 `BOOST_RES_HOLD`）。
+- 反应补料：`generatorFillReactionTask(room, capacity)` 同时服务 `fill` 与 `reacting`，按实际库存与 carrier 容量封顶、扣减在途 fillRes 预定量，优先补更空的 center；center labs 在反应期间持续补满，临时断粮时保持 `reacting` 等补料，不再清空产物；单只产物 lab 满（ERR_FULL）只跳过该 lab，全部产物 lab 满才进入 clear 回收。
+- 空闲 lab 预充能量：新增 `generatorFillLabEnergyTask`，在 storage+terminal 能量保留 2 万地板之上，用空闲 carrier 把 lab 能量补到 2000，boost 请求到达可直接施放；`carrierOperatorBoost` 按 boost 需求 → 清残液/反应补料 → 预充能量顺序派车。
+- 回归：新增 `test/lab-reaction-refill.test.cjs` 覆盖次 3000 原料开局、shard2 每 tick vs shard3 30 tick、5+5 即进入 reacting、按库存/容量/在途封顶、reacting 断粮等待与清空、ERR_FULL 跳过与全满清空、预充能量与 shard3 保护；全量 206 个测试通过。
+
 ## v0.78.674 — crossShardBuilder 只在降级低于 3/4 时升级，优先修建核弹区外工地
 
 - 2026-12-15，shard2/W31N51 的 crossShardBuilder 在控制器满降级计时附近每隔几 tick 才动作一次并长期停在控制器旁升级，27 个工地（含核弹 5x5 (38,37) 外的 spawn 41,35、extension/container）未推进。根因：`buildCrossShardRoom` 的 recoveryImpact 预备分支只做升级，且按 `ticksToDowngrade >= CONTROLLER_DOWNGRADE[level]-1` 判断，计时到顶后每 2 tick 才触发一次升级；`StrategyBuildCrossShard.exec` 又受通用 5-tick 节流开关约束。
