@@ -833,6 +833,27 @@ function gateTradeSafe(front,medic,target,enemies) {
     return dealt*front.hits>loss*target.hits;
 }
 
+// With no hostiles, let the medic lead so the point unit cannot block
+// direct healing. Only the primary home pair may leave its post for aid.
+function gateFieldAid(room,front,medic) {
+    const patients=room.find(FIND_CREEPS).filter(c=>c!==front && c!==medic && !c.spawning
+        && c.hits>0 && c.hits<c.hitsMax && !c.pos.isBorder?.());
+    if (!patients.length || (typeof FIND_HOSTILE_POWER_CREEPS!=="undefined" && room.find(FIND_HOSTILE_POWER_CREEPS).length)) return false;
+    // Room.getHostileCreeps has already excluded whitelisted allies.
+    // The caller checks that list before entering this branch.
+    patients.sort((a,b)=>a.hits/a.hitsMax-b.hits/b.hitsMax || garrisonRange(medic,a)-garrisonRange(medic,b));
+    const patient=patients[0], range=garrisonRange(medic,patient);
+    if (range<=1) medic.heal(patient);
+    else if (range<=3) medic.rangedHeal(patient);
+    if (range>1 && !front.fatigue && !medic.fatigue) {
+        const move=medic.originMoveTo || medic.moveTo;
+        const rc=move.call(medic,patient.pos,{range:1,maxRooms:1,reusePath:2,ignoreCreeps:false,
+            costCallback:(name,matrix)=>avoidPortalTiles(room,name,matrix)});
+        if (rc===OK) front.move(front.pos.getDirectionTo(medic.pos));
+    }
+    return true;
+}
+
 function runGatePair(room, crew, cfg, seats) {
     const [front, medic] = crew;
     if (!front || !medic || front.room !== room || medic.room !== room) {
@@ -848,7 +869,12 @@ function runGatePair(room, crew, cfg, seats) {
         return;
     }
     if (medic.pos.isBorder?.()) garrisonClearRail(medic,front);
-    const visible = room.controller?.safeMode ? [] : garrisonHostiles(room).filter(c =>
+    const hostiles=garrisonHostiles(room);
+    if (close && !hostiles.length && seats?.primary && room.controller?.my && room.name===cfg?.roomName
+        && gatePair(cfg) && !portalPost(cfg) && !front.memory?.tasks?.some(t=>t.gateColumn)
+        && front.hits===front.hitsMax && medic.hits===medic.hitsMax && medic.getActiveBodyparts(HEAL)
+        && !front.pos.isBorder?.() && !medic.pos.isBorder?.() && gateFieldAid(room,front,medic)) return;
+    const visible = room.controller?.safeMode ? [] : hostiles.filter(c =>
         !c.spawning && !c.pos.coverRampart?.());
     const stalled=stalledHealer(front,medic,visible);
     const enemies=stalled ? visible.filter(c=>c!==stalled) : visible;

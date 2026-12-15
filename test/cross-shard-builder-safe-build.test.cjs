@@ -328,3 +328,25 @@ console.log("cross-shard builder safe-build checks passed");
     c.buildCrossShardRoom();
     assert.deepEqual(world.built,["safe","newSpawn"]);
 }
+
+{
+    const {sb,world}=loadRuntime();
+    const tower=site("tower",STRUCTURE_TOWER,45,39);
+    const spawn=site("spawn",STRUCTURE_SPAWN,36,33,14000,15000);
+    const danger=site("unsafe",STRUCTURE_TOWER,39,37,4000,5000);
+    const room=makeRoom(sb,"W31N51",{level:7,sites:[spawn,danger,tower],
+        nukes:[{pos:new RoomPosition(39,37,"W31N51")}]});
+    const c=makeBuilder(sb,room,{world});
+    c.buildCrossShardRoom();
+    assert.deepEqual(world.built,["tower"]);
+    assert.equal(sb.StationWork.generatorBuildTask(c).id,"tower");
+    room.sites.pop();refreshRoom(room);
+    room.tower=[{my:true,store:{energy:0}}];
+    let supplied=0;
+    c.transfer=target=>{assert.equal(target,room.tower[0]);supplied++;return OK;};
+    c.buildCrossShardRoom();
+    assert.equal(supplied,1);
+    room.tower[0]={my:true,store:{energy:300}};
+    c.buildCrossShardRoom();
+    assert.deepEqual(world.built,["tower","spawn"]);
+}

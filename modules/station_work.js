@@ -55,20 +55,10 @@ let pro={
         return body
     },
     stationName:"stationWork",
-    /**
-     * 工地建造优先级（用户 2026-11-30）：
-     *   terminal / extension 同级最高（0）；
-     *   其它建筑（container/spawn/tower/extractor/...）次之（1）；
-     *   road（2）；
-     *   lab 最低（3）—— E47S29 一直在修 lab，terminal/extension 永远排不上。
-     */
+    // Build towers before the hive; preserve ordinary non-recovery ordering.
     buildSitePriority(site) {
         if (!site) return 9;
-        // 用户 2026-12-04：建造时 **spawn 优先级最高，extension 排后面**。
-        // 原来 extension 与 terminal 并列最前（0）——大批 ex 工地时 worker 全去
-        // 铺 extension，被拆/新建的 spawn 工地干等（spawn 是产线命脉）。
-        // 现序：spawn(0) < terminal/tower/container/rampart 等(1) < road(2)
-        //       < extension(3) < lab(4)。
+        if (site.structureType == "tower") return -1;
         if (site.structureType == "spawn") return 0;
         if (site.structureType == "lab") return 4;
         if (site.structureType == "extension") return 3;
@@ -101,7 +91,7 @@ let pro={
         const hasSpawn = room.spawn?.length > 0;
         // Restore production capacity before the terminal. After the
         // first spawn, finish cheap extensions before a second spawn.
-        const priority = !hasSpawn ? ["spawn"] : ["extension","spawn","terminal","storage","tower"];
+        const priority = !hasSpawn ? ["tower","spawn"] : ["tower","extension","spawn","terminal","storage"];
         let best, rank = Infinity, fraction = -1;
         for (const site of sites) {
             if (site.my === false || (inside && !inside(site.pos)) || pro.inNukeBlast(room, site.pos)) continue;
@@ -137,12 +127,12 @@ let pro={
                 .sort((a, b) => a[1] - b[1] || a[2] - b[2])[0][0];
             return UtilsTask.task(target,"buildConst","registerStationBuild")
         }
-        // 低 RCL：容器/spawn 是收入与产能基础设施，必须排在道路/其它工地前面。
+        // 低 RCL：先塔，再容器与 Spawn。
         // 10 个工地/房的预算常被道路占满，源容器排在后面永远轮不到（E51S29 实测）。
         let sites = room.find(FIND_CONSTRUCTION_SITES).filter(s => !pro.inNukeBlast(room, s.pos));
         if (!sites.length) return [];
-        let priority = s => (s.structureType == STRUCTURE_CONTAINER || s.structureType == STRUCTURE_SPAWN) ? 0
-            : s.structureType == STRUCTURE_TOWER ? 1
+        let priority = s => s.structureType == STRUCTURE_TOWER ? -1
+            : (s.structureType == STRUCTURE_CONTAINER || s.structureType == STRUCTURE_SPAWN) ? 0
             : s.structureType == STRUCTURE_EXTENSION ? 2
             : 3;
         let target = sites

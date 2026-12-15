@@ -134,11 +134,15 @@ assert.match(lowSrc, /localWorkers\.filter\(e => e\.isFree\(\)\)[\s\S]{0,400}gen
         },
     };
     const S = sandbox.StationWork;
-    assert.equal(S.buildSitePriority(site("x", "spawn")), 0, "spawn 优先级最高");
+    assert.equal(S.buildSitePriority(site("x", "spawn")), 0);
+    assert.ok(S.buildSitePriority(site("t","tower"))<0);
     assert.equal(S.buildSitePriority(site("x", "terminal")), 1, "terminal 次之");
     assert.equal(S.buildSitePriority(site("x", "extension")), 3, "extension 往后");
     assert.equal(S.buildSitePriority(site("x", "lab")), 4, "lab 最低");
-    assert.equal(S.generatorBuildTask(creep).id, "spawn", "spawn 工地最优先，哪怕最远");
+    sites.push(site("tower","tower",47,46));
+    assert.equal(S.generatorBuildTask(creep).id,"tower");
+    sites.pop();
+    assert.equal(S.generatorBuildTask(creep).id, "spawn", "tower 之后优先 spawn");
     sites = sites.filter(s => s.id !== "spawn");
     assert.equal(S.generatorBuildTask(creep).id, "container", "然后普通建筑按距离");
     sites = sites.filter(s => s.id !== "container");

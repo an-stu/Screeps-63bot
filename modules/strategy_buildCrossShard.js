@@ -969,11 +969,11 @@ Creep.prototype.buildCrossShardRoom = function () {
     if (!buildSite) {
         buildSite = spawns.length
             ? sites.slice().sort((left, right) => buildPriority(left) - buildPriority(right) || byRange(left, right))[0]
-            : spawnSite;
+            : sites.find(s=>s.structureType==="tower") || spawnSite;
         // A single incoming nuke can cover every planned spawn. Keep
         // building useful safe infrastructure until a safe spawn is available.
         if (!buildSite && !spawns.length && rawSites.some(s=>s.structureType===STRUCTURE_SPAWN)) {
-            const order=[STRUCTURE_EXTENSION,STRUCTURE_TERMINAL,STRUCTURE_STORAGE,STRUCTURE_TOWER];
+            const order=[STRUCTURE_EXTENSION,STRUCTURE_TERMINAL,STRUCTURE_STORAGE];
             for (const type of order) {
                 buildSite=sites.filter(s=>s.structureType===type).sort((a,b)=>
                     b.progress-a.progress || byRange(a,b))[0];
@@ -1011,6 +1011,16 @@ Creep.prototype.buildCrossShardRoom = function () {
         return;
     }
     if (energy > 0) {
+        // A new tower needs a firing reserve before ordinary hive logistics exist.
+        if (!spawns.length || !room.storage) {
+            const tower=room.tower?.find(t=>t.my!==false && t.isActive?.()!==false
+                && (t.store?.[RESOURCE_ENERGY]||0)<300 && !t._reliefDelivery);
+            if (tower) {
+                tower._reliefDelivery=true;
+                if (this.transfer(tower,RESOURCE_ENERGY)===ERR_NOT_IN_RANGE) builderStep(this,tower,1,task);
+                return;
+            }
+        }
         if (recovery) {
             delete task.sourceId;
             if (this.build(recovery)===ERR_NOT_IN_RANGE) builderStep(this,recovery,3,task);
