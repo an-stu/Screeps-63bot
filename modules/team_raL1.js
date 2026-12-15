@@ -2722,8 +2722,9 @@ const garrisonPro = {
         }
         const [front,medic]=crew;
         if (front.fatigue || medic.fatigue) return;
+        const approach=task.gateColumn ? 6 : 4;
         if (!front.pos.isNearTo(medic) && (arrived || room.name!==task.portalPath?.[0]?.roomName
-            || crew.some(c=>garrisonRange(c,task.portalPath[0])>4))) {
+            || crew.some(c=>garrisonRange(c,task.portalPath[0])>approach))) {
             if (creep===medic) medic.moveTo(front,{range:1,maxRooms:1,reusePath:3});
             else if (front.pos.isBorder()) garrisonClearRail(front);
             return;
@@ -2743,7 +2744,9 @@ const garrisonPro = {
             if (arrived) return;
             const p=task.portalPath[0];
             if (task.gateColumn && waveCrew.length!==4) return;
-            if (waveCrew.every(c=>c.room===room && garrisonRange(c,p)<=4)) {
+            // A waiting front can block the other medic five tiles out.
+            // Let all four close independently without relaxing the release radius.
+            if (waveCrew.every(c=>c.room===room && garrisonRange(c,p)<=approach)) {
                 if(!garrisonFresh(cfg?.remote,GARRISON_PLAN_MAX_AGE)||!cfg.remote.open)return;
                 // Approach the ring independently before granting any hop.
                 // On a narrow ring a trailing slot can queue one tile back.

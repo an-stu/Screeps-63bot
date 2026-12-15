@@ -36,7 +36,7 @@ function passage(room) {
 
 function claimCorridor(flag,home) {
     const target=flag.pos.roomName, avoid=BetterMove.getAvoidRoomsMap();
-    if (avoid[target]) return {};
+    if (avoid[target] && !Game.rooms[target]?.my) return {};
     const observed=flag.memory.claimPassages ||= {};
     let pending;
     const route=Game.map.findRoute(home.name,target,{routeCallback(name) {
@@ -102,14 +102,48 @@ function routeStep(creep,task,goal) {
     return creep.move(p.getDirectionTo(Math.floor(next/50),next%50))===OK;
 }
 
+// Ownership ends the claim task but the first spawn still needs the same corridor.
+function aidPlan(room) {
+    if (!room.my || room.spawn.length || !room.controller?.my) return;
+    const flag=global.ManagerFlags?.getFlagsByPrefix?.("claim")?.find(f=>f.pos.roomName===room.name);
+    if (!flag || flag.memory.aidRetry>Game.time) return;
+    const survey=flag.memory.claimSurvey;
+    const pin=flag.memory.spawnRoom || flag.getRoomName?.();
+    const homes=Object.values(Game.rooms).filter(r=>r.my && r.level>=5 && r.spawn?.length
+        && (!pin || r.name===pin) && (r.creeps("worker",false).length || r.creeps("carrier",false).length)
+        && Game.map.getRoomLinearDistance(r.name,room.name)<=13);
+    homes.sort((a,b)=>Number(b.name===survey?.route[0])-Number(a.name===survey?.route[0])
+        || Game.map.getRoomLinearDistance(a.name,room.name)-Game.map.getRoomLinearDistance(b.name,room.name));
+    for (const home of homes) {
+        const {rooms,pending}=claimCorridor(flag,home);
+        if (pending) {
+            flag.memory.claimWatch=pending;
+            return;
+        }
+        if (!rooms) continue;
+        const site=room.find(FIND_MY_CONSTRUCTION_SITES).find(s=>s.structureType===STRUCTURE_SPAWN);
+        const goal=site?.pos || room.controller.pos;
+        return {home,tasks:[{taskName:"claimRoute",aid:true,id:flag.name,roomName:room.name,
+            route:rooms,x:goal.x,y:goal.y}]};
+    }
+}
+
 function travelClaim(creep) {
     const t=creep.lastTask(), flag=Game.flags[t.id];
+    if (t.aid && creep.room.name===t.roomName && creep.room.controller?.my) {
+        creep.popTask();
+        return;
+    }
     if (!flag || flag.pos.roomName!==t.roomName) return creep.suicide();
     const room=creep.room, ctrl=room.controller, name=room.name;
     const atTarget=name===t.roomName, state=passage(room);
     if (!atTarget && !room.my && state==="reserved")
         (flag.memory.claimPassages ||= {})[name]={tick:Game.time,state};
     const fail=reason=>{
+        if (t.aid) {
+            flag.memory.aidRetry=Game.time+150;
+            return creep.suicide();
+        }
         delete flag.memory.claimRouteActive;
         flag.memory.claimRetry=Game.time+250;
         delete flag.memory.claimSurvey;
@@ -119,7 +153,6 @@ function travelClaim(creep) {
     if (!t.route.includes(name)) return fail("BLOCKED_OFF_ROUTE");
     if (atTarget && ctrl?.my) {
         delete flag.memory.claimRouteActive;
-        delete flag.memory.claimSurvey;
         return creep.suicide();
     }
     if (state==="owned" || state==="armed" || (atTarget && (!ctrl || ctrl.reservation))) {
@@ -230,7 +263,7 @@ function longClaim(flag,normal) {
 }
 
 let pro = {
-    longClaim, travelClaim,
+    longClaim, travelClaim, aidPlan,
     ensureClaimBlueprint(room, minBucket = global.isSaveCpu !== false && Game.shard?.name === "shard3" ? 9500 : 6000) {
         if (!room?.controller?.pos || !room.memory) return {state:"WAITING_FOR_VISION"};
         const memory = room.memory;
@@ -362,6 +395,10 @@ let pro = {
             let priorityVisionTick = targetRoom && watch
                 && watch.p == Game.time;
             const passageVision=flag.memory.claimWatch && Game.rooms[flag.memory.claimWatch];
+            if (passageVision) {
+                (flag.memory.claimPassages ||= {})[passageVision.name]={tick:Game.time,state:passage(passageVision)};
+                delete flag.memory.claimWatch;
+            }
             if (global.taskDispatchThrottle !== false && Game.time % 3 != 0 && !priorityVisionTick && !passageVision) return;
             if (!targetRoom && global.StationObserver && isCpuFeatureEnabled("observer")) {
                 flag.memory.observerRoom = StationObserver.requestRoom(flag.pos.roomName, flag.memory.observerRoom)

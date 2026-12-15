@@ -648,6 +648,19 @@ console.log("w31-dual-cohort.test.cjs: ok");
         Object.assign(c.pos,{roomName:outbound.name,x:29+i%2,y:9+Math.floor(i/2)});
     }
     const first=actors[0], t=pro.spec(first);
+    const stalled=[[27,7],[25,5],[28,7],[26,6]];
+    const saved=actors.map(c=>[c.pos.x,c.pos.y,c.originMoveTo]);
+    const closing=[];
+    actors.forEach((c,i)=>{
+        [c.pos.x,c.pos.y]=stalled[i];
+        c.heal=()=>0;
+        c.originMoveTo=(p,o)=>closing.push([i,p.x,p.y,o.range]);
+    });
+    actors.forEach(c=>pro.travel(c,pro.spec(c),false));
+    assert.equal(closing.length,4,"both columns close independently when a trailing medic is five tiles out");
+    assert.ok(closing.every(a=>a[1]===30 && a[2]===8 && a[3]===1));
+    assert.equal(cfg.portalCrew,undefined,"approach does not release a separated squad");
+    actors.forEach((c,i)=>{[c.pos.x,c.pos.y,c.originMoveTo]=saved[i];});
     actors[3].pos.x=36;
     pro.travel(first,t,false);
     assert.equal(cfg.portalCrew,undefined,'wait for the other column');

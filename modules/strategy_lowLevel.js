@@ -310,9 +310,14 @@ let pro = {
                                 return;
                             }
                             let spawnRoom = StationHive.getClosestSpawnRoom(room, 7, 5, 15, { requireSelfSustaining: true })
-                            if (!spawnRoom) {
-                                return;
+                            let aid;
+                            if (!spawnRoom && !room.spawn.length && !room._workerAidChecked
+                                && room.creeps("worker", false).length<4 && global.StrategyClaim?.aidPlan) {
+                                room._workerAidChecked=true;
+                                aid=StrategyClaim.aidPlan(room);
+                                spawnRoom=aid?.home;
                             }
+                            if (!spawnRoom) return;
                             // 用户政策（2026-11-18）：出兵房按容量对应的 RCL<5 一律禁止
                             // 本地援建（小房出兵只能产小体型，援建统一走跨 shard）。
                             if (spawnRoom.name != room.name && (spawnRoom.level || 0) < 5) return;
@@ -323,7 +328,7 @@ let pro = {
                                 room._workerAidQueued = true;
                                 StationHive.deferSpawn("aid", () => {
                                     if (room.creeps("worker", false).length >= 4) return;
-                                    StationHive.trySpawn(spawnRoom, room.name, StationWork.getLowLevelWorkerBodyConfig(spawnRoom), "worker", []);
+                                    StationHive.trySpawn(spawnRoom, room.name, StationWork.getLowLevelWorkerBodyConfig(spawnRoom), "worker", aid?.tasks || []);
                                 });
                             }
                         }

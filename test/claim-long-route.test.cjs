@@ -119,3 +119,26 @@ console.log("Long claim route checks passed");
     assert.equal(moves,2,"sudden threat blocks even a cached step");
     assert.equal(w.state(),"BLOCKED_CLAIM_PASSAGE");
 }
+{
+    const w=fixture();
+    w.ctx.ManagerFlags={getFlagsByPrefix:()=>[w.flag]};
+    Object.assign(w.ctx,{FIND_MY_CONSTRUCTION_SITES:2,STRUCTURE_SPAWN:"spawn"});
+    Object.assign(w.home,{level:7,creeps:()=>[{}]});
+    Object.assign(w.dest,{my:true,spawn:[],find:type=>type===2?[{structureType:"spawn",pos:{x:6,y:21}}]:[]});
+    w.dest.controller.my=true;
+    w.Game.rooms[w.to]=w.dest;
+    w.flag.memory.claimSurvey={tick:1,route:[w.from,w.via,w.to]};
+    const plan=w.api.aidPlan(w.dest);
+    assert.equal(plan.home,w.home);
+    const task=plan.tasks[0];
+    assert.deepEqual([task.aid,task.x,task.y],[true,6,21]);
+    assert.deepEqual([...task.route],[w.from,w.via,w.to]);
+    const c={lastTask:()=>task,room:w.dest,popTask(){this.ready=true;}};
+    w.api.travelClaim(c);
+    assert.equal(c.ready,true);
+    w.mine.find=()=>[{getActiveBodyparts:()=>1}];
+    assert.equal(w.api.aidPlan(w.dest),undefined);
+    w.home.creeps=()=>[];
+    w.mine.find=()=>[];
+    assert.equal(w.api.aidPlan(w.dest),undefined);
+}
