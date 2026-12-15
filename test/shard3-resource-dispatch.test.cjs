@@ -83,3 +83,18 @@ for (const [bucket,d,p] of [[0,0,0],[3000,0,0],[3001,0,2],[4999,0,2],[5000,1,2],
     assert.equal(returned,1);
 }
 console.log('shard3 resource dispatch passed');
+{
+    const {ctx,objects,add}=fixture(4100);
+    const f=add('deposit',2);
+    const task={flagName:f.name,id:f.memory.id,roomName:f.pos.roomName};
+    objects.id2={lastCooldown:21,cooldown:14};
+    let attempts=0;
+    const unit={headTask:()=>task,room:{name:task.roomName},memory:{concated:true},pos:{isNearTo:()=>true},
+        hits:100,hitsMax:100,freeCapacity:()=>300,getPartCnt:()=>22,storeUsed:()=>0,harvest:()=>++attempts};
+    ctx.ERR_NOT_IN_RANGE=-9;
+    ctx.Creep.prototype.harvestDeposit.call(unit);
+    assert.equal(attempts,0);
+    objects.id2.cooldown=0;
+    ctx.Creep.prototype.harvestDeposit.call(unit);
+    assert.equal(attempts,1);
+}

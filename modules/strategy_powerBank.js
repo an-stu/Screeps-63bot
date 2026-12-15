@@ -799,7 +799,7 @@ let pro = {
                 return;
             }
 
-            if (limited && finishing) {
+            if (limited && finishing && !memory.needCarry) {
                 // A boosted pair can break the bank before a full fleet leaves home.
                 // Include travel and the finite number of parallel spawn lanes.
                 const lanes=Math.max(1,room.spawn?.length||1);

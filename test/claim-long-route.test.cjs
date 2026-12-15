@@ -142,3 +142,23 @@ console.log("Long claim route checks passed");
     w.mine.find=()=>[];
     assert.equal(w.api.aidPlan(w.dest),undefined);
 }
+{
+    const w=fixture();
+    w.ctx.UtilsTask={taskData:taskName=>({taskName})};
+    w.dest.controller.my=true;
+    w.Game.rooms[w.to]=w.dest;
+    const t={taskName:"claimRoute",id:w.flag.name,aid:true,roomName:w.to,route:[w.from,w.via,w.to]};
+    const c={room:w.home,memory:{tasks:[t]},lastTask:()=>t,ticksToLive:900,
+        suicide(){throw Error("aid worker must never suicide on a blocked route")}};
+    w.mine.find=()=>[{getActiveBodyparts:()=>1}];
+    w.Game.map.findRoute=(a,b,o)=>{
+        assert.equal(o.routeCallback(w.via),Infinity);
+        return [{room:"E20S20"},{room:w.to}];
+    };
+    w.api.travelClaim(c);
+    assert.equal(t.route[1],"E20S20");
+    w.Game.rooms.E20S20=w.mine;
+    w.api.travelClaim(c);
+    assert.equal(c.memory.tasks[0].taskName,"recycleCreep");
+    assert.equal(c.memory.roomName,w.from);
+}

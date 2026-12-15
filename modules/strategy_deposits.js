@@ -241,6 +241,10 @@ Creep.prototype.harvestDeposit = function () {
         if ((this.room.name===task.roomName && !target) || (noHauler && this.storeUsed()>0
             && (this.freeCapacity()<this.getPartCnt(WORK) || this.ticksToLive<=trip+50)))
             return pro.sendDepositCreepHome(this);
+        // Stay available for carrier transfers while the node cools down.
+        // The registration pass runs separately and still tracks this creep.
+        if (target?.cooldown>0 && this.pos.isNearTo(target) && this.memory.concated
+            && this.hits===this.hitsMax) return;
     }
     if (this.hits < this.hitsMax - 1000 && this.lastTask().flagName) {
         let flag = Game.flags[this.lastTask().flagName];
