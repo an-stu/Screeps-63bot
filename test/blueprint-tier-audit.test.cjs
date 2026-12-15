@@ -219,8 +219,8 @@ const structMap = {extension: enc(EXT), link: enc([[20, 20]])};
 console.log("blueprint-tier-audit.test.cjs: ok");
 
 // War losses can leave dozens of extension sites and no place in the room quota.
-for (const [shard,used,expected] of [["shard2",69,["terminal:39:38","storage:38:37","tower:43:33"]],
-    ["shard2",99,["terminal:39:38"]],["shard2",100,[]],["shard3",69,["terminal:39:38","storage:38:37","tower:43:33"]]]) {
+for (const [shard,used,expected] of [["shard2",69,["tower:43:33","terminal:39:38","storage:38:37"]],
+    ["shard2",99,["tower:43:33"]],["shard2",100,[]],["shard3",69,["tower:43:33","terminal:39:38","storage:38:37"]]]) {
     const h=makeHarness(source,{structMap:{storage:enc([[38,37]]),terminal:enc([[39,38]]),
         tower:enc([[43,33],[45,35]]),spawn:enc([[37,35],[41,35]])},
         built:{spawn:[{x:37,y:35}]},
@@ -247,4 +247,13 @@ for(const [used,expected] of [[96,3],[99,1],[100,0]]) {
     assert.ok(h.created.every(name=>name.startsWith("extension:")));
     assert.equal(h.context.Game._blueprintTierSiteCount,used+expected);
     assert.equal(h.room._recoveryPlacement,undefined);
+}
+
+{
+    const h=makeHarness(source,{structMap:{tower:enc([[43,33]]),spawn:enc([[36,33],[41,35]])},
+        sites:[{structureType:"spawn",pos:{x:36,y:33}},{structureType:"spawn",pos:{x:41,y:35}},
+            ...Array.from({length:24},(_,x)=>({structureType:"extension",pos:{x,y:11}}))]});
+    h.context.Game._blueprintTierSiteCount=99;
+    h.pro.tryCurrentBlueprintTier(h.room);
+    assert.deepEqual(h.created,["tower:43:33"],"a lost tower site can be replaced before the first spawn completes");
 }

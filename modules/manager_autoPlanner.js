@@ -541,8 +541,8 @@ let pro={
         const budget = Math.min((global.MAX_CONSTRUCTION_SITES || 100)-used,
             backlog ? 3 : 10-sites.length-start);
         if (budget <= 0) return {state:"queued", placed:0};
-        const priority = bootstrap ? ["tower","extension"] : backlog ? ["spawn","extension","terminal","storage","tower"]
-            : recovery ? ["spawn","extension","terminal","storage","tower","container","link",
+        const priority = bootstrap ? ["tower","extension"] : backlog ? ["tower","spawn","extension","terminal","storage"]
+            : recovery ? ["tower","spawn","extension","terminal","storage","container","link",
                 "extractor","lab","factory","observer","powerSpawn","nuker","road"]
             : ["spawn","extension","tower","storage","container","link","terminal","extractor",
                 "lab","factory","observer","powerSpawn","nuker","road"];
@@ -551,7 +551,7 @@ let pro={
         room._blueprintTierSiteCeiling = start+budget;
         try {
             for (const type of priority) {
-                if (recovery && type !== "spawn" && !room.find(FIND_MY_SPAWNS).length) {
+                if (recovery && type !== "tower" && type !== "spawn" && !room.find(FIND_MY_SPAWNS).length) {
                     queued = true;
                     break;
                 }
