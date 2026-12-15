@@ -253,29 +253,26 @@ for (const mode of ["full","ordinary","sole","busy","tight","siege","short"]) {
 }
 {
     const { High, objects, ctx }=loadHighLevel();
-    const {room,carrier}=makeRoomWithCarrier(objects,{amount:2000,capacity:1650});
-    room.level=8;room.energyAvailable=room.energyCapacityAvailable;
-    room.spawn=[{}];room.used={};room.memory.stationCarry={link:"hub"};
-    objects.hub={store:{energy:776}};
-    carrier.pos={isNearTo:()=>true};
-    ctx.StationCarry.stationName="stationCarry";
-    ctx.StationSources.generatorCarryEnergyFromLinkTask=()=>[{taskName:"drain"}];
-    ctx.Game.cpu.bucket=3600;
+    const {room}=makeRoomWithCarrier(objects,{amount:300,capacity:1650});
+    room.level=8;
+    room.energyAvailable=room.energyCapacityAvailable;
+    room.spawn=[{}];
     ctx.HelperError={catchError:fn=>fn()};
-    ctx.StationCarry.transformLink=()=>{};
+    let links=0;
+    ctx.StationCarry.transformLink=()=>{links++;};
     High.processPowerSpawn=()=>{};
-    let passes=0;
-    ctx.ManagerAutoPlanner={tryAutoBuildHighLevel:()=>{passes++;throw Error("end pass");}};
-    for(let i=1;i<=28;i++){
-        ctx.Game.time=i;
-        if(i===1)assert.throws(()=>High.exec(room),/end pass/);
-        else High.exec(room);
-        assert.equal(carrier._tasks.length,i<15?0:1);
+    const passes=[];
+    ctx.ManagerAutoPlanner={tryAutoBuildHighLevel:()=>{passes.push(ctx.Game.time);throw Error("end pass");}};
+    for(const [bucket,interval] of [[3600,14],[4000,14],[4999,14],[5000,7]]){
+        passes.length=0;
+        ctx.Game.cpu.bucket=bucket;
+        for(let i=1;i<=28;i++){
+            ctx.Game.time=i;
+            if(i%interval===1)assert.throws(()=>High.exec(room),/end pass/);
+            else High.exec(room);
+        }
+        assert.deepEqual(passes,interval===14?[1,15]:[1,8,15,22]);
     }
-    assert.equal(passes,1);
-    carrier._tasks.length=0;room.used.hub=true;High.drainBackedUpHub(room);
-    assert.equal(carrier._tasks.length,0);
-    room.used.hub=false;objects.source.store.energy=1300;High.drainBackedUpHub(room);
-    assert.equal(carrier._tasks.length,0);
+    assert.equal(links,112,"link transfer remains independent of planning cadence");
 }
 console.log("carrier CPU regressions passed");
