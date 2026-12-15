@@ -1,6 +1,6 @@
 // Run with SCREEPS_ENGINE set to the installed @screeps/engine directory.
 // Resolve simultaneous melee + retaliation + healing with the actual server
-// processors. No server state or database is loaded. Movement isn't scored.
+// processors. No server state or database is loaded. The moving healer case also resolves movement.
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const vm = require("node:vm");
@@ -32,9 +32,9 @@ function encounter(enemyAction, control=false, silent=false) {
         const data=roomObjects[name]={_id:name,name,user,type:"creep",room:room.name,x,y,
             body:Array.from(parts,type=>({type,hits:100,boost:boost[type]})),hits:parts.length*100,
             hitsMax:parts.length*100,store:{},ageTime:1501,_ticksToLive:1500,fatigue:0,actionLog:{}};
-        const creep={name,id:name,x,y,pos,room,get hits(){return data.hits;},hitsMax:data.hitsMax,
+        const creep={name,id:name,x,y,pos,room,body:data.body,memory:{},get hits(){return data.hits;},hitsMax:data.hitsMax,
             getActiveBodyparts(p){return data.body.filter(b=>b.type===p&&b.hits>0).length;},
-            rangedAttack(o){intent("creeps/rangedAttack")(data,{id:o.name},scope);},attack(o){attack(data,{id:o.name},scope);},heal(o){heal(data,{id:o.name},scope);}};
+            rangedAttack(o){intent("creeps/rangedAttack")(data,{id:o.name},scope);},attack(o){attack(data,{id:o.name},scope);return C.OK;},heal(o){heal(data,{id:o.name},scope);}};
         // Enemy scans use the same active-part/position view as the runtime.
         data.getActiveBodyparts=creep.getActiveBodyparts; data.pos=pos;
         return creep;
@@ -44,6 +44,62 @@ function encounter(enemyAction, control=false, silent=false) {
     const h=unit("medic","home",design(1),47,18);
     const z=unit("zergling","away",enemyBody,49,18);
     const t=unit("transfuser","away",healBody,49,19);
+    if (enemyAction==="outmatched") {
+        const threats=room.getHostileCreeps();
+        assert.ok(context.gateTradeSafe(a,h,roomObjects.zergling,threats));
+        // A damaged front cannot survive both the enemy attack and hit-back.
+        roomObjects.front.hits=1800;
+        for (const part of roomObjects.front.body.slice(0,32)) part.hits=0;
+        assert.ok(!context.gateTradeSafe(a,h,roomObjects.zergling,threats));
+        const moves=[];
+        for(const c of [a,h]){
+            c.move=dir=>moves.push(dir);
+            c.pos.getDirectionTo=p=>(p.pos||p).x<c.pos.x?7:3;
+        }
+        h.pos.nearPos=()=>[{x:46,y:18,isBorder:()=>false,walkable:()=>true}];
+        context.runGatePair(room,[a,h],{keeper:{x:46,y:18}});
+        assert.ok(!roomObjects.front._attack);
+        assert.deepEqual(moves,[7,7],"retreat together instead of swapping");
+        console.log(JSON.stringify({enemyAction,moves}));
+        return;
+    }
+    if (enemyAction==="runner") {
+        delete roomObjects.transfuser;
+        const runner=unit("zergling","away",[...repeat("tough",12),...repeat("move",9),
+            ...repeat("ranged_attack",4),...repeat("heal",24),"move"],38,29);
+        room.controller.my=true;
+        const movement=intent("movement");
+        const group=[a,h,runner];
+        for (const [i,c] of group.entries()) {
+            const obj=roomObjects[c.name];
+            obj.x=[37,36,38][i];obj.y=29;
+            c.pos.getRangeTo=o=>context.garrisonRange(c,o);
+            c.pos.getDirectionTo=o=>o.x>c.pos.x?3:7;
+            c.move=direction=>{intent("creeps/move")(obj,{direction},scope);return C.OK;};
+        }
+        scope.bulk.update=(obj,delta)=>{if(delta.x!=null){obj.x=delta.x;obj.y=delta.y;}};
+        for(let i=1;i<=15;i++) {
+            context.Game.time=scope.gameTime=i;
+            for(const c of group) {
+                const obj=roomObjects[c.name];
+                c.pos.x=c.x=obj.x;c.pos.y=c.y=obj.y;c.fatigue=obj.fatigue;
+                for(const part of obj.body)delete part._oldHits;
+            }
+            movement.init(roomObjects,"0".repeat(2500));
+            assert.equal(context.garrisonRange(a,runner),1);
+            assert.equal(context.garrisonRange(a,h),1);
+            context.runGatePair(room,[a,h],{roomName:room.name});
+            runner.rangedAttack(h);runner.heal(runner);
+            if(i!==3)runner.move(3);
+            movement.check(false);
+            for(const obj of Object.values(roomObjects))tick(obj,scope);
+            if(!roomObjects.zergling) {
+                assert.ok(roomObjects.front.x>40);
+                return console.log(JSON.stringify({enemyAction,ticks:i,x:roomObjects.front.x}));
+            }
+        }
+        assert.fail("moving 24H runner escaped");
+    }
     if (enemyAction==="stomper") {
         delete roomObjects.transfuser;
         const target=unit("zergling","away",[...repeat("tough",12),...repeat("move",9),
@@ -105,6 +161,8 @@ for (const action of ["attack","hold","delay"]) encounter(action);
 encounter("attack",true);
 encounter("double");
 encounter("stomper");
+encounter("runner");
+encounter("outmatched");
 
 // Enumerate every decision to use or withhold an attack during the first
 // five ticks. The opponent always heals the attacker if it is still alive.

@@ -268,7 +268,7 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     assert.equal(reports[0].aidReady,true);
     assert.equal(reports[0].aidSize,2);
     assert.ok(reports[0].members.every(m=>m[3]&&m[5]));
-    const enemy=(name,part)=>({name,pos:{x:49,y:18},owner:{username:"opponent"},
+    const enemy=(name,part)=>({name,hits:5000,body:Array.from({length:30},()=>({type:part,hits:100})),pos:{x:49,y:18},owner:{username:"opponent"},
         getActiveBodyparts:t=>t===part?30:0});
     room.getHostileCreeps=()=>[enemy("healer","heal"),enemy("attacker","attack")];
     ctx.Game.time+=20;pro.audit(cfg);
@@ -328,7 +328,7 @@ console.log("w31-dual-cohort.test.cjs: ok");
     ctx.Game.rooms.W31N55=makeRoom("W31N55");
     pro.ensure(cfg);
     ctx.Game.shard.name="shard2";ctx.Memory.rooms={};
-    const enemy={pos:{x:11,y:44},getActiveBodyparts:t=>t==="attack"?30:0};
+    const enemy={pos:{x:11,y:44},hits:5000,body:Array.from({length:30},()=>({type:"attack",hits:100})),getActiveBodyparts:t=>t==="attack"?30:0};
     const room=ctx.Game.rooms.W30N50={name:"W30N50",find:()=>[],getHostileCreeps:()=>[enemy]};
     ctx.Game.rooms.W30N51={name:"W30N51",find:()=>[],getHostileCreeps:()=>[]};
     ctx.Game.map.findExit=()=>1;
@@ -499,7 +499,38 @@ console.log("w31-dual-cohort.test.cjs: ok");
     pair[1].rangedAttack=c=>shot=c;
     ctx.runGatePair(room,pair,cfg,seats);
     assert.equal(shot,mixed);
+    const orders=[];
+    pair[0].attack=c=>{orders.push(["attack",c.id]);return ctx.OK;};
+    for(const c of pair) {
+        c.pos.getDirectionTo=p=>[p.x,p.y];
+        c.move=d=>{orders.push([c.name,...d]);return ctx.OK;};
+    }
+    ctx.runGatePair(room,pair,cfg,seats);
+    assert.deepEqual(orders,[["attack","mixed"],["front",42,35],["medic",41,35]]);
+    for (const blocked of ["edge","fatigue","blocked","hurt"]) {
+        orders.length=0;
+        mixed.pos.isBorder=()=>blocked==="edge";
+        mixed.pos.walkable=()=>blocked!=="blocked";
+        pair[1].fatigue=blocked==="fatigue"?1:0;
+        pair[1].hits=blocked==="hurt"?3300:4800;
+        ctx.runGatePair(room,pair,cfg,seats);
+        assert.deepEqual(orders,[["attack","mixed"]],blocked);
+    }
+    pair[1].hits=4800;
     assert.equal(patient,pair[1],"medic can heal itself while firing");
+    mixed.pos=pos(42,35);
+    mixed.getActiveBodyparts=t=>t===ctx.RANGED_ATTACK?4:0;
+    orders.length=0;
+    ctx.runGatePair(room,pair,cfg,seats);
+    assert.deepEqual(orders,[["attack","mixed"],["front",42,35],["medic",41,35]]);
+    mixed.getActiveBodyparts=t=>t===ctx.ATTACK?40:1;
+    mixed.body=Array.from({length:40},()=>({type:ctx.ATTACK,hits:100}));
+    mixed.hits=5000;
+    pair[0].body=[{type:ctx.ATTACK,hits:100}];
+    orders.length=0;
+    ctx.runGatePair(room,pair,cfg,seats);
+    assert.deepEqual(orders,[],"a losing melee exchange must not attack or swap");
+
     room._hostiles=[];
     pair[1].hits=5000;
     ctx.runGatePair(room,pair,cfg,seats);

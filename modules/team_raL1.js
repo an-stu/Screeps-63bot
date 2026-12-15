@@ -582,7 +582,7 @@ function garrisonClearRail(creep,partner) {
 function retreatGatePair(front, medic, attackers) {
     if (front.fatigue || medic.fatigue) return;
     const safety = pos => Math.min(...attackers.map(c => garrisonRange(pos,c)));
-    const choices = medic.pos.nearPos(1).filter(p => !p.isBorder() && p.walkable(true));
+    const choices = (medic.pos.nearPos?.(1)||[]).filter(p => !p.isBorder() && p.walkable(true));
     choices.sort((a,b)=>safety(b)-safety(a));
     const next=choices[0];
     if (!next || safety(next) < safety(medic) || safety(medic) < safety(front)) return;
@@ -813,6 +813,26 @@ function stalledHealer(front,medic,enemies) {
     }
 }
 
+// Compare the worst simultaneous melee exchange, including both hit-backs.
+// A losing front can still retaliate passively without initiating a second hit.
+function gateTradeSafe(front,medic,target,enemies) {
+    if (!target.body?.length || !front.body?.length) return false;
+    const own=garrisonPower(front,ATTACK,"attack",30);
+    const counter=garrisonPower(target,ATTACK,"attack",30);
+    const incoming=garrisonIncoming(front,enemies)+counter;
+    const heal=garrisonPower(medic,HEAL,"heal",12);
+    const loss=Math.max(0,Math.ceil(garrisonDamageAfterTough(front,incoming))-heal);
+    if (loss>=front.hits) return false;
+    if (!loss) return true;
+    const support=enemies.reduce((n,c)=>{
+        const d=garrisonRange(target,c);
+        return n+(d<=3?garrisonPower(c,HEAL,d<=1?"heal":"rangedHeal",d<=1?12:4):0);
+    },0);
+    const shot=garrisonPower(medic,RANGED_ATTACK,"rangedAttack",10);
+    const dealt=Math.floor(garrisonDamageAfterTough(target,2*own+shot))-support;
+    return dealt*front.hits>loss*target.hits;
+}
+
 function runGatePair(room, crew, cfg, seats) {
     const [front, medic] = crew;
     if (!front || !medic || front.room !== room || medic.room !== room) {
@@ -860,8 +880,9 @@ function runGatePair(room, crew, cfg, seats) {
     const homeHunt=!outside && !portal && room.name===cfg?.roomName && room.controller?.my
         && !melee.some(c=>range(c)<=3 || garrisonRange(c,medic)<=3);
     const healer=c=>c.getActiveBodyparts(HEAL)>0;
+    const runner=c=>!c.getActiveBodyparts(ATTACK) && (healer(c) || c.getActiveBodyparts(RANGED_ATTACK)>0);
     if (homeHunt) {
-        const targets=enemies.filter(c=>healer(c) && !c.getActiveBodyparts(ATTACK));
+        const targets=enemies.filter(runner);
         // Keep following a ranged healer even when it backs away. Do not
         // give up a point-blank strike on a more vulnerable support unit.
         const target=targets.find(c=>range(c)<=1 && !c.getActiveBodyparts(RANGED_ATTACK))
@@ -873,7 +894,7 @@ function runGatePair(room, crew, cfg, seats) {
         if (front.memory && target?.id) front.memory.guardFocus=target.id;
         else if (front.memory?.guardFocus) delete front.memory.guardFocus;
     }
-    const enemy = clustered && foe && range(foe)>3 && !(homeHunt && healer(foe)) ? undefined : foe;
+    const enemy = clustered && foe && range(foe)>3 && !(homeHunt && runner(foe)) ? undefined : foe;
     // Preheal the point unit on contact. An unshielded melee exchange
     // includes retaliation even when the enemy has its own attack intent.
     const contact = enemy && range(enemy) <= 1;
@@ -888,7 +909,8 @@ function runGatePair(room, crew, cfg, seats) {
     // Two full 30A attacks plus retaliation would kill the front. Let
     // their own attacks trigger our counter without adding a third hit.
     const doubleContact = pressed.filter(c=>range(c)<=1).length>=2;
-    if (contact && (close || homeHunt && healer(enemy)) && !doubleContact && front.getActiveBodyparts(ATTACK)) {
+    const losing=exchange && close && !doubleContact && !gateTradeSafe(front,medic,enemy,visible);
+    if (contact && (close || homeHunt && runner(enemy)) && !doubleContact && !losing && front.getActiveBodyparts(ATTACK)) {
         const rc=front.attack(enemy);
         if (rc===OK && front.memory && enemy.id && healer(enemy) && !exchange && !stalled) {
             const m=front.memory;
@@ -904,9 +926,19 @@ function runGatePair(room, crew, cfg, seats) {
         follow.call(medic,front,{range:1,maxRooms:1,ignoreCreeps:false,reusePath:0,...pathOptions});
         return;
     }
-    if (pressed.length>=2) return retreatGatePair(front,medic,pressed);
-    if (front.fatigue || medic.fatigue || contact || (pinned && !seats && !enemy)) return;
-    const chip=homeHunt && enemy && healer(enemy) && front.hits>=front.hitsMax*0.8 && medic.hits>=medic.hitsMax*0.8;
+    if (pressed.length>=2 || losing) return retreatGatePair(front,medic,pressed);
+    if (front.fatigue || medic.fatigue || (pinned && !seats && !enemy)) return;
+    const chip=homeHunt && enemy && runner(enemy) && front.hits>=front.hitsMax*0.8 && medic.hits>=medic.hitsMax*0.8;
+    if (contact) {
+        // Attack resolves against the current position. Request that same
+        // square for movement: if the runner leaves we follow it immediately;
+        // if it stays the engine blocks both steps and preserves adjacency.
+        if (chip && !exchange && front.getActiveBodyparts(ATTACK)
+            && !enemy.pos.isBorder?.() && enemy.pos.walkable?.(false)!==false
+            && front.move(front.pos.getDirectionTo(enemy.pos))===OK)
+            medic.move(medic.pos.getDirectionTo(front.pos));
+        return;
+    }
     if (!chip && (front.hits<front.hitsMax || medic.hits<medic.hitsMax)) return;
     const goal = enemy?.pos || seats?.front || (cfg && defaultGuardPost(room,cfg));
     if (!goal) return;
@@ -918,7 +950,7 @@ function runGatePair(room, crew, cfg, seats) {
         return;
     }
     // A medic standing on the desired point swaps with the front in one tick.
-    if (!enemy && medic.pos.isEqualTo(goal)) {
+    if (!enemy && medic.pos.isEqualTo(goal) && !pressed.length) {
         front.move(front.pos.getDirectionTo(medic));
         medic.move(medic.pos.getDirectionTo(front));
         return;
