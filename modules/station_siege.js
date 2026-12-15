@@ -69,7 +69,7 @@ function build(room) {
     }
     const hazards=[];
     for(let k=0;k<danger.length;k++) if (danger[k] || gates.has(k)) hazards.push(k);
-    return {room,anchor,zone,danger,gates,safe,targets,source,forbidden,hazards,blocked};
+    return {room,anchor,zone,danger,gates,safe,targets,source,forbidden,hazards,blocked,threats};
 }
 
 function get(room) {
@@ -186,7 +186,35 @@ function prepare(room) {
     if (StationHive.trySpawn(room,room.name,body,"worker",[])) room._wallRecruit=true;
 }
 
+// A colony without a spawn or tower cannot cover a retreat. Leave a
+// buffer before contact and avoid the swamp/edge traps of a one-step flee.
+function evadeBootstrap(c,s) {
+    const r=c.room;
+    if (r.spawn?.length || r.tower?.length || r.storage || r.controller?.level>3
+        || !["worker","crossShardBuilder"].includes(c.memory.role)) return false;
+    const margin=p=>Math.min(...s.threats.map(t=>distance(p,t.pos)-t.reach));
+    const here=margin(c.pos);
+    if (here>4) return false;
+    if (c.fatigue) return true;
+    const terrain=r.getTerrain();
+    let best,score=-Infinity;
+    for (let x=Math.max(1,c.pos.x-1);x<=Math.min(48,c.pos.x+1);x++)
+        for (let y=Math.max(1,c.pos.y-1);y<=Math.min(48,c.pos.y+1);y++) {
+            const p={x,y,roomName:r.name}, ground=terrain.get(x,y);
+            if ((x===c.pos.x && y===c.pos.y) || ground&TERRAIN_MASK_WALL || s.blocked.has(tile(p))
+                || !allowed(s,c.pos,p) || r.lookForAt(LOOK_CREEPS,x,y).length) continue;
+            const gap=margin(p);
+            if (gap<here) continue;
+            const edge=Math.min(x,y,49-x,49-y,8);
+            const rank=gap*20+edge*2-(ground&TERRAIN_MASK_SWAMP?30:0)-distance(p,s.anchor)*0.01;
+            if (rank>score) {score=rank;best=p;}
+        }
+    if (best) c.move(c.pos.getDirectionTo(best.x,best.y));
+    return true;
+}
+
 function civilian(c,s) {
+    if (evadeBootstrap(c,s)) return true;
     const {anchor,safe,source,repairs}=s;
     if (!safe(c.pos)) {
         // Flee a moving enemy even when the normal refuge is under fire.
