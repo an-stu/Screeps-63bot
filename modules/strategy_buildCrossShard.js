@@ -970,6 +970,16 @@ Creep.prototype.buildCrossShardRoom = function () {
         buildSite = spawns.length
             ? sites.slice().sort((left, right) => buildPriority(left) - buildPriority(right) || byRange(left, right))[0]
             : spawnSite;
+        // A single incoming nuke can cover every planned spawn. Keep
+        // building useful safe infrastructure until a safe spawn is available.
+        if (!buildSite && !spawns.length && rawSites.some(s=>s.structureType===STRUCTURE_SPAWN)) {
+            const order=[STRUCTURE_EXTENSION,STRUCTURE_TERMINAL,STRUCTURE_STORAGE,STRUCTURE_TOWER];
+            for (const type of order) {
+                buildSite=sites.filter(s=>s.structureType===type).sort((a,b)=>
+                    b.progress-a.progress || byRange(a,b))[0];
+                if (buildSite) break;
+            }
+        }
     }
     const controller = room.controller;
     const controllerUrgent = controllerUpgradeDue(controller, level);

@@ -313,3 +313,18 @@ function refreshRoom(room) {
 }
 
 console.log("cross-shard builder safe-build checks passed");
+
+// Every spawn lies under the same impact. Do not leave a loaded worker idle.
+{
+    const {sb,world}=loadRuntime();
+    const room=makeRoom(sb,"W31N51",{level:7,nukes:[{pos:new RoomPosition(39,37,"W31N51")}],
+        sites:[site("a",STRUCTURE_SPAWN,37,35),site("b",STRUCTURE_SPAWN,41,35),
+            site("unsafe",STRUCTURE_EXTENSION,40,36),site("safe",STRUCTURE_EXTENSION,36,33),
+            site("terminal",STRUCTURE_TERMINAL,35,33)]});
+    const c=makeBuilder(sb,room,{world});
+    c.buildCrossShardRoom();
+    room.sites.push(site("newSpawn",STRUCTURE_SPAWN,36,32));
+    refreshRoom(room);
+    c.buildCrossShardRoom();
+    assert.deepEqual(world.built,["safe","newSpawn"]);
+}
