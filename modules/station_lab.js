@@ -841,8 +841,11 @@ let pro={
         if(!room.storage)return;
         room.memory[pro.stationName] = room.memory[pro.stationName]||{}
         const idle=room.memory[pro.stationName];
-        if (Game.shard?.name==="shard3" && Game.cpu.bucket<4000 && global.taskDispatchThrottle!==false
-            && !room._boost_need?.length && !idle.reacting && !Object.keys(idle.boostLabMap||{}).length
+        // Reactions are disabled below 8000. Avoid resolving the full lab
+        // layout every other tick for a paused recipe; never delay boosts.
+        if (Game.shard?.name==="shard3" && Game.cpu.bucket<8000 && global.taskDispatchThrottle!==false
+            && !room._boost_need?.length && (!idle.reacting || idle.stat==="reacting")
+            && !Object.keys(idle.boostLabMap||{}).length
             && !room._siege && (Game.time+room.hashCode())%9!==0) return;
         if(!this.checkLabs(room))return;
         let obj =  room.memory[pro.stationName];

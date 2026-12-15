@@ -128,33 +128,32 @@ let pro = {
         // 按「上次发送时刻」升序轮转（从没发过的 lastLinkSend 视为 0，排最前），
         // 谁都不会被饿死；仍是「一个 pass 只发一个」，吞吐上限没变，改的只是
         // 谁拿到这一次机会。写 Memory 的是一个 tick 数，每 pass 一次，代价可忽略。
+        // Most ticks both receivers are occupied. No source can send then.
+        if ((!upgradeLink || upgradeLink.store[RESOURCE_ENERGY]) &&
+            (!centerLink || centerLink.store[RESOURCE_ENERGY])) return;
         let mines = _.values(room.memory[StationSources.stationName])
             .filter(e => e && typeof e == "object" && e.id);
         mines.sort((a, b) => (a.lastLinkSend || 0) - (b.lastLinkSend || 0));
+        const ready = l => l && !l.cooldown && l.store[RESOURCE_ENERGY] >= 700;
         for (let e of mines) {
-            let link = Game.getObjectById(e["link"]);
-            let link2;
-            let minFreeSend = 100
-            if (link && e["link2"]) {
-                link2 = Game.getObjectById(e["link2"]);
-                if ((link.store[RESOURCE_ENERGY] || 0) < 800 - minFreeSend || link.cooldown)
-                    link = link2
-            }
+            const primary = Game.getObjectById(e.link);
+            const secondary = e.link2 && Game.getObjectById(e.link2);
+            const link = ready(primary) ? primary : ready(secondary) ? secondary : null;
             if (!link) continue;
-            let sendAble = (link.store[RESOURCE_ENERGY] || 0) >= 800 - minFreeSend
-            if (!sendAble) continue;
             if (upgradeLink && (upgradeLink.store[RESOURCE_ENERGY] || 0) === 0) {
-                link.transferEnergy(upgradeLink);
-                upgradeLink = null
+                if (link.transferEnergy(upgradeLink) === 0) {
+                    upgradeLink = null;
+                    e.lastLinkSend = Game.time;
+                }
                 continue;
             }
 
             if (centerLink && (centerLink.store[RESOURCE_ENERGY] || 0) === 0) {
                 let container = Game.getObjectById(e[STRUCTURE_CONTAINER]);
-                let threshold = (link && link2 && (link.store[RESOURCE_ENERGY] || 0) >= 800
-                    && (link2.store[RESOURCE_ENERGY] || 0) >= 800) ? 0 : 800;
-                if (container && (container.store[RESOURCE_ENERGY] || 0) > threshold) {
-                    link.transferEnergy(centerLink);
+                const threshold = primary?.store[RESOURCE_ENERGY] >= 800
+                    && secondary?.store[RESOURCE_ENERGY] >= 800 ? 0 : 800;
+                if (container && (container.store[RESOURCE_ENERGY] || 0) > threshold
+                    && link.transferEnergy(centerLink) === 0) {
                     centerLink = null
                     e.lastLinkSend = Game.time;
                 }
@@ -162,7 +161,7 @@ let pro = {
         }
 
         if (upgradeLink && (upgradeLink.store[RESOURCE_ENERGY] || 0) === 0
-            && centerLink && (centerLink.store[RESOURCE_ENERGY] || 0) > 0) {
+            && centerLink && !centerLink.cooldown && (centerLink.store[RESOURCE_ENERGY] || 0) > 0) {
             centerLink.transferEnergy(upgradeLink);
         }
         // room.

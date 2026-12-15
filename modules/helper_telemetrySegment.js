@@ -86,11 +86,25 @@ function exec() {
         let h = Memory.codeHealth || {};
         let s = Memory.stats || {};
         let phases = h.phases || {};
+        // Health snapshots arrive every 20 ticks, the segment every 10.
+        // Sample the current balance directly. A full or empty bucket clips
+        // the measured delta, so omit the estimate across either boundary.
+        const bucket=Game.cpu?.bucket ?? h.bucket;
+        const limit=Game.cpu?.limit;
+        let netCpu100=null;
+        if (Game.shard?.name==="shard3" && Number.isFinite(limit)) {
+            if (!st.window || st.window.limit!==limit || st.window.tick!==Game.time-INTERVAL
+                || !(bucket>0 && bucket<10000)) st.window={limit,values:[]};
+            st.window.tick=Game.time;
+            const values=st.window.values;
+            if (bucket>0 && bucket<10000) values.push(bucket);
+            if (values.length>10) netCpu100=round(limit+(values.shift()-bucket)/100,2);
+        }
         let latest = {
             t: Game.time,
             ver: RUNTIME_PROFILE.version,
-            cpu: round(h.cpu, 2), avg: round(h.averageCpu, 2),
-            bucket: h.bucket, creeps: h.creeps, pc: h.powerCreeps,
+            cpu: round(Game.cpu?.getUsed?.() ?? h.cpu, 2), avg: round(h.averageCpu, 2),
+            bucket, netCpu100, creeps: h.creeps, pc: h.powerCreeps,
             err: h.errorCount || 0,
             gcl: round(s.gcl, 2), gclL: s.gclLevel,
             gpl: round(s.gpl, 2), gplL: s.gplLevel,

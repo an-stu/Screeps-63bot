@@ -277,4 +277,20 @@ function runTicks(setupResult) {
     assert.deepEqual(Object.keys(room.memory.stationLab.boostLabMap), [], "finished demand releases the Lab");
 }
 
+{
+    const {ctx,room}=setup("G");
+    ctx.Game.cpu.bucket=4500;
+    let calls=0;
+    ctx.StationLab.checkLabs=()=>{calls++;return false;};
+    for(let i=1;i<=18;i++){ctx.Game.time=i;ctx.StationLab.exec(room);}
+    assert.equal(calls,2,"a paused recipe need not resolve its layout each tick");
+    room._boost_need=[{XUH2O:600}];ctx.StationLab.exec(room);
+    assert.equal(calls,3,"new boost demand bypasses idle throttling");
+    room._boost_need=[];room._siege={};ctx.StationLab.exec(room);
+    assert.equal(calls,4);
+    delete room._siege;room.memory.stationLab.stat="fill";ctx.StationLab.exec(room);
+    assert.equal(calls,5,"an active refill cannot be deferred");
+    ctx.Game.shard.name="shard2";room.memory.stationLab.stat="reacting";ctx.StationLab.exec(room);
+    assert.equal(calls,6,"shard2 cadence unchanged");
+}
 console.log("lab reaction cooldown and shard cadence checks passed");

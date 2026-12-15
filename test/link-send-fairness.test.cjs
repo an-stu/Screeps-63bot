@@ -100,6 +100,26 @@ function makeCtx(byId, sourceOverride) {
 }
 
 function run() {
+    for (const mode of ["cooldown","rejected","secondary","occupied"]) {
+        const {room,byId,sends,world}=buildRoom();
+        const ctx=makeCtx(byId);
+        if (mode==="cooldown") world.A.link.cooldown=world.A.link2.cooldown=5;
+        if (mode==="secondary") world.A.link.cooldown=5;
+        if (mode==="rejected") world.A.link.transferEnergy=()=>-11;
+        if (mode==="occupied") {
+            world.hub.store.energy=776;
+            ctx._.values=()=>{throw Error("unneeded mine scan");};
+        }
+        ctx.transformLink(room);
+        if (mode==="occupied") assert.equal(sends.length,0);
+        else if (mode==="secondary") assert.deepEqual(sends,[["A_link2","hub"]]);
+        else {
+            assert.deepEqual(sends,[["B_link","hub"]]);
+            assert.equal(room.memory.stationSources.A.lastLinkSend,undefined);
+            assert.equal(room.memory.stationSources.B.lastLinkSend,ctx.Game.time);
+        }
+    }
+
     {
         const { room, byId, sends } = buildRoom();
         const ctx = makeCtx(byId);

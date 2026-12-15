@@ -114,7 +114,7 @@ function loadHighLevel() {
     // cleanup/boost helpers masking the assignment under test.
     ctx.StrategyHighLevel.carrierOperatorBoost = () => {};
     ctx.StrategyHighLevel.cleanDirtyContainers = () => {};
-    return { High: ctx.StrategyHighLevel, objects };
+    return { High: ctx.StrategyHighLevel, objects, ctx };
 }
 
 function makeRoomWithCarrier(objects, { amount, capacity }) {
@@ -232,4 +232,50 @@ for (const [amount, capacity, expectedTasks] of [
         `amount=${amount}, capacity=${capacity}: source task assignment must match executable load policy`);
 }
 
+// Six-link rooms keep the hub staffed and allow only one overflow shuttle.
+for (const mode of ["full","ordinary","sole","busy","tight","siege","short"]) {
+    const {High,objects}=loadHighLevel();
+    const {room,carrier}=makeRoomWithCarrier(objects,{amount:mode==="ordinary"?1900:2000,capacity:1650});
+    room.link=Array(6);room.level=8;
+    const second={...carrier,memory:{tasks:mode==="busy"?[{sourceOverflow:true}]:[]},
+        ticksToLive:mode==="short"?30:900,isFree:()=>false};
+    const list=room.creeps;
+    room.creeps=role=>role==="carrier" && mode!=="sole"?[carrier,second]:list(role);
+    if(mode==="tight") room.storage.store.getFreeCapacity=()=>100;
+    if(mode==="siege") room._siege={};
+    High.carrierManager(room);
+    assert.equal(carrier._tasks.length,mode==="full"?2:0,mode);
+    if(mode==="full"){
+        assert.deepEqual(carrier._tasks.map(t=>t.taskName),["fillRes","carryEnergyAuto"]);
+        assert.equal(carrier._tasks[1].sourceId,"source");
+        assert.equal(carrier._tasks[0].sourceOverflow,true);
+    }
+}
+{
+    const { High, objects, ctx }=loadHighLevel();
+    const {room,carrier}=makeRoomWithCarrier(objects,{amount:2000,capacity:1650});
+    room.level=8;room.energyAvailable=room.energyCapacityAvailable;
+    room.spawn=[{}];room.used={};room.memory.stationCarry={link:"hub"};
+    objects.hub={store:{energy:776}};
+    carrier.pos={isNearTo:()=>true};
+    ctx.StationCarry.stationName="stationCarry";
+    ctx.StationSources.generatorCarryEnergyFromLinkTask=()=>[{taskName:"drain"}];
+    ctx.Game.cpu.bucket=3600;
+    ctx.HelperError={catchError:fn=>fn()};
+    ctx.StationCarry.transformLink=()=>{};
+    High.processPowerSpawn=()=>{};
+    let passes=0;
+    ctx.ManagerAutoPlanner={tryAutoBuildHighLevel:()=>{passes++;throw Error("end pass");}};
+    for(let i=1;i<=28;i++){
+        ctx.Game.time=i;
+        if(i===1)assert.throws(()=>High.exec(room),/end pass/);
+        else High.exec(room);
+        assert.equal(carrier._tasks.length,i<15?0:1);
+    }
+    assert.equal(passes,1);
+    carrier._tasks.length=0;room.used.hub=true;High.drainBackedUpHub(room);
+    assert.equal(carrier._tasks.length,0);
+    room.used.hub=false;objects.source.store.energy=1300;High.drainBackedUpHub(room);
+    assert.equal(carrier._tasks.length,0);
+}
 console.log("carrier CPU regressions passed");

@@ -668,6 +668,41 @@ let pro = {
         if (storageCarryTasks && storageCarryTasks.length) creep.addTask(storageCarryTasks);
         else creep.addTask(UtilsTask.task(creep, "carryEnergyAuto"));
     },
+    drainBackedUpHub(room) {
+        const hub=room.memory[StationCarry.stationName]?.[STRUCTURE_LINK];
+        if (!hub || room.used?.[hub] || !Game.getObjectById(hub)?.store[RESOURCE_ENERGY]
+            || room.storage.store.getFreeCapacity()<800) return;
+        const carrier=room.creeps("carrier").find(c=>c.ticksToLive>30 && c.isFree() && c.storeEmpty()
+            && c.pos.isNearTo(room.storage));
+        if (!carrier) return;
+        const backedUp=Object.values(room.memory[StationSources.stationName] || {}).some(data=>
+            data?.container && Game.getObjectById(data.container)?.store[RESOURCE_ENERGY]>=1800);
+        if (!backedUp) return;
+        const tasks=StationSources.generatorCarryEnergyFromLinkTask(room);
+        if (tasks.length) carrier.addTask(tasks);
+    },
+    // Only peel off one spare when a source is about to overflow.
+    relieveSourceOverflow(room, pool) {
+        if (Game.shard?.name!=="shard3" || room.level!==8 || room.link.length<6
+            || room._siege || !pool.length || room.storage.store.getFreeCapacity()<5000) return;
+        const carriers=room.creeps("carrier");
+        if (carriers.filter(c=>c.ticksToLive>80).length<2 ||
+            carriers.some(c=>c.memory.tasks?.some(t=>t.sourceOverflow))) return;
+        const carrier=pool.find(c=>c.ticksToLive>120 && c.store.getCapacity(RESOURCE_ENERGY)>0);
+        if (!carrier) return;
+        let best;
+        for (const data of Object.values(room.memory[StationSources.stationName] || {})) {
+            const container=data?.container && Game.getObjectById(data.container);
+            if (!container || room.used?.[container.id] || container.store[RESOURCE_ENERGY]<1950
+                || container.store[RESOURCE_ENERGY]<=carrier.store.getCapacity(RESOURCE_ENERGY)) continue;
+            if (!best || container.store[RESOURCE_ENERGY]>best.store[RESOURCE_ENERGY]) best=container;
+        }
+        if (!best) return;
+        carrier.addTask([
+            UtilsTask.task(room.storage,"fillRes",undefined,{resType:RESOURCE_ENERGY,sourceOverflow:true}),
+            UtilsTask.task(carrier,"carryEnergyAuto",undefined,{sourceId:best.id,sourceType:"container"})
+        ]);
+    },
     carrierManager(room) {
         // 先把「载着非能量货的空转搬运」放出去（见 dumpNonEnergyCargo）。
         // 必须放在 hive 分支**之前**：hive 缺能时该分支会 `return`，错过就再也轮不到。
@@ -813,6 +848,8 @@ let pro = {
 
         // container 能量：按需派发——有多少个有能量的源容器 + terminal 超额，派多少只
         let emptyPool = room.creeps("carrier").filter(e => e.isFree() && e.ticksToLive > 50 && e.storeEmpty());
+        if (!fillTowerTasks.length && !invaderThreat && !room._boost_need?.length)
+            pro.relieveSourceOverflow(room,emptyPool);
         if (room.creeps("harvestEnergyKeeper").length && room.link.length < 6 || room.level < 8) {// 必须要有挖矿的 和 6个 link才会不去搬运能量
             let availableLoads = [];
             if (room.memory[StationSources.stationName]) {
@@ -1227,7 +1264,16 @@ let pro = {
         if (economyInterval===14 && Game.cpu.bucket<4000 && room.level===8
             && room.energyAvailable===room.energyCapacityAvailable && !room._siege
             && !room._boost_need?.length && room.creeps("carrier").length
-            && !room.spawn.some(s=>s.spawning)) economyInterval=28;
+            && !room.spawn.some(s=>s.spawning)) {
+            // A 776-energy hub emptied every 28 ticks handles only 27.7/tick.
+            // Only service the hub on the skipped half-cycle.
+            const slot=pro.economySlot(room,28);
+            if (Game.time%28!==slot) {
+                if (Game.time%14===slot%14) pro.drainBackedUpHub(room);
+                return;
+            }
+            economyInterval=28;
+        }
         // 经济 pass 按**房间序号**错峰，而不是按随机 hashCode。
         //
         // 原来 `(Game.time + room.hashCode()) % 7/10`：13 个房的随机哈希会互相撞车

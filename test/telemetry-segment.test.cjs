@@ -139,3 +139,23 @@ const baseStats = { gcl: 26.88, gclLevel: 25, gpl: 13.15, gplLevel: 295 };
 }
 
 console.log("telemetry segment checks passed");
+
+{
+    const ctx = makeContext({health:baseHealth});
+    ctx.Game.cpu={limit:20,bucket:3980,getUsed:()=>18.2};
+    const sample=(t,b)=>{
+        ctx.Game.time=t;ctx.Game.cpu.bucket=b;
+        ctx.HelperTelemetrySegment.exec();
+        return JSON.parse(ctx.RawMemory.segments[90]).latest;
+    };
+    for(let t=100;t<200;t+=10) assert.equal(sample(t,3980-(t-100)).netCpu100,null);
+    const result=sample(200,3832);
+    assert.equal(result.netCpu100,21.48);
+    assert.equal(result.bucket,3832);
+    assert.equal(result.cpu,18.2);
+    assert.equal(sample(210,3850).netCpu100,21.2);
+    assert.equal(sample(230,3880).netCpu100,null,"missing samples reset the window");
+    for(let t=240;t<330;t+=10) sample(t,3950);
+    assert.equal(sample(330,10000).netCpu100,null,"saturation masks savings");
+    assert.equal(sample(340,9990).netCpu100,null);
+}
