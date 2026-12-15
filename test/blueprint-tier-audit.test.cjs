@@ -235,3 +235,16 @@ for (const [shard,used,expected] of [["shard2",69,["terminal:39:38","storage:38:
     assert.equal(h.context.Game._blueprintTierSiteCount,used+expected.length);
     assert.equal(h.room._recoveryPlacement,undefined);
 }
+
+// A new room may inherit dozens of road intents from its first tier.
+for(const [used,expected] of [[96,3],[99,1],[100,0]]) {
+    const h=makeHarness(source,{level:2,structMap:{extension:enc([[1,1],[2,1],[3,1],[4,1],[5,1]])},
+        built:{spawn:[{x:6,y:21}]},sites:Array.from({length:48},(_,i)=>({structureType:"road",pos:{x:i,y:20}}))});
+    h.context.CONTROLLER_STRUCTURES.extension[2]=5;
+    h.context.Game._blueprintTierSiteCount=used;
+    h.pro.tryCurrentBlueprintTier(h.room);
+    assert.equal(h.created.length,expected);
+    assert.ok(h.created.every(name=>name.startsWith("extension:")));
+    assert.equal(h.context.Game._blueprintTierSiteCount,used+expected);
+    assert.equal(h.room._recoveryPlacement,undefined);
+}

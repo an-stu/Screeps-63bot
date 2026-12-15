@@ -530,13 +530,18 @@ let pro={
         const start = room._construct_builed || 0;
         const used = Game._blueprintTierSiteCount ?? (Game._blueprintTierSiteCount = Object.keys(Game.constructionSites || {}).length);
         const recovery = room.level >= 6 && (!room.spawn?.length || !room.storage || !room.terminal);
-        const backlog = recovery && sites.length + start >= 10;
+        // Roads queued at RCL1 can still occupy every room slot after upgrade.
+        // Admit the first hive extensions without expanding the road budget.
+        const bootstrap = room.level>=2 && room.level<6 && room.spawn?.length
+            && sites.length+start>=10 && map.extension && sites.some(s=>s.structureType==="road")
+            && (room.extension?.length||0)+sites.filter(s=>s.structureType==="extension").length<5;
+        const backlog = (recovery || bootstrap) && sites.length + start >= 10;
         // A full queue of extensions must never exclude the first storage
         // or terminal. Only missing core sites can exceed this room's quota.
         const budget = Math.min((global.MAX_CONSTRUCTION_SITES || 100)-used,
             backlog ? 3 : 10-sites.length-start);
         if (budget <= 0) return {state:"queued", placed:0};
-        const priority = backlog ? ["spawn","extension","terminal","storage","tower"]
+        const priority = bootstrap ? ["tower","extension"] : backlog ? ["spawn","extension","terminal","storage","tower"]
             : recovery ? ["spawn","extension","terminal","storage","tower","container","link",
                 "extractor","lab","factory","observer","powerSpawn","nuker","road"]
             : ["spawn","extension","tower","storage","container","link","terminal","extractor",
