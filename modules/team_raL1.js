@@ -1002,13 +1002,17 @@ function garrisonRange(a,b) {
 }
 
 const garrisonBodySpecs = Object.create(null);
-function garrisonBodySpec(slot,formation,supportShot=true) {
+function garrisonBodySpec(slot,formation,supportShot=true,heavyHeal=false) {
     const healer=Number.isInteger(slot)&&slot%2===1;
     const melee=formation==="A2H2";
     const pair=formation==="A1H1";
-    const key=pair?(healer?(supportShot?"gate-support":"gate-heal"):"gate-attack"):melee?(healer?"a2h2-heal":"a2h2-attack"):(healer?"heal":"ranged");
+    const key=pair && healer && heavyHeal ? "gate-breaker" : pair?(healer?(supportShot?"gate-support":"gate-heal"):"gate-attack"):melee?(healer?"a2h2-heal":"a2h2-attack"):(healer?"heal":"ranged");
     if(garrisonBodySpecs[key])return garrisonBodySpecs[key];
-    const preset=pair ? (healer
+    // A fully boosted 25H runner restores 1200. 32A + 5RA deals
+    // 1212 through intact XGHO2. Keep the armored medic for normal waves.
+    const preset=pair && healer && heavyHeal
+        ? [...Array(9).fill(MOVE),...Array(35).fill(HEAL),...Array(5).fill(RANGED_ATTACK),MOVE]
+        : pair ? (healer
         ? [...Array(2).fill(TOUGH),...Array(9).fill(MOVE),...Array(supportShot?37:38).fill(HEAL),...(supportShot?[RANGED_ATTACK]:[]),MOVE]
         : [...Array(8).fill(TOUGH),...Array(9).fill(MOVE),...Array(32).fill(ATTACK),MOVE])
         :melee?(healer?global.teamL2?.getBoostHeal?.():global.teamL2?.getBoostAttack?.())
@@ -1025,7 +1029,8 @@ function garrisonBodySpec(slot,formation,supportShot=true) {
 function garrisonBodyReady(creep,slot) {
     const formation=creep.memory?.tasks?.find(t=>t?.taskName==="crossShardGarrison")?.formation;
     // In-flight medics can still have the previous 38 HEAL body.
-    const design=garrisonBodySpec(slot,formation,creep.body?.some(p=>p.type===RANGED_ATTACK)===true);
+    const shots=creep.body?.filter(p=>p.type===RANGED_ATTACK).length||0;
+    const design=garrisonBodySpec(slot,formation,shots>0,shots===5);
     return !!design&&design.parts.every(([type,boost,n])=>creep.body?.filter(p=>
         p.type===type&&p.boost===boost&&p.hits>0).length>=n);
 }
@@ -2318,6 +2323,7 @@ const garrisonPro = {
                 cfg.remote.routeBlocked=data.routeBlocked===true;
                 cfg.remote.preserve=data.preserve===true;
                 cfg.remote.rebuild=data.rebuild===true;
+                if (data.heavyHeal===true) cfg.heavyHealUntil=Game.time+1500;
             }
             cfg.dispatchEnabled=cfg.remote.open;
         }
@@ -2469,6 +2475,7 @@ const garrisonPro = {
             func:"crossShardGarrisonPlan",data:{roomName:cfg.roomName,targetShard:cfg.targetShard,
                 observedAt:Date.now(),armedFor:cfg.armedFor,open,prepare,members,scoutTtl,
                 formation:order.formation,flagConflict:order.conflict,routeBlocked:!routeClear,
+                heavyHeal:hostiles.some(c=>!c.getActiveBodyparts(ATTACK) && garrisonPower(c,HEAL,"heal",12)>=1200),
                 preserve:staged && Game.time<impact-900,
                 rebuild:after && !evacuating,
                 aidReady:!evacuating && (!after || keeperStatus?.members?.length===4)
@@ -2646,7 +2653,8 @@ const garrisonPro = {
             if(scout)cfg.scoutSentAt=Game.time;
         }
         for(const slot of missing){
-            const spec=garrisonBodySpec(slot,state.formation);
+            const spec=garrisonBodySpec(slot,state.formation,true,tracked && !portalPost(cfg)
+                && cfg.heavyHealUntil>Game.time && room.energyCapacityAvailable>=10000);
             if(!spec){state.dispatchError="missing requested team body";return;}
             const {body,boosts}=spec,cost=Utils.getBodyEnergyNeed(body);
             if(!free()||available()<cost) {state.dispatchError="waiting spawn capacity";return;}

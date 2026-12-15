@@ -478,6 +478,7 @@ let main = function () {
         let objects = getTickObjects();
         evacuateNukeRooms(objects);
         if (!MIN_CPU && shouldRunPowerCreeps()) HelperError.runEach(objects.powerCreeps, e => e._nukeEvacHandled === Game.time || e.spawning || (e.ticksToLive && e.execLastTask()));
+        if (global.StrategyFactoryPowerCreep) HelperError.catchError(() => StrategyFactoryPowerCreep.exec());
         // The emergency loop skips ordinary room dispatch. Existing resource
         // missions still need registration, replacements and collection.
         if (Game.shard.name==="shard3") {

@@ -118,6 +118,15 @@ let pro = {
             else queueRenewal(pc);
             return;
         }
+        // MIN_CPU pauses the PC task executor. Maintain storage directly
+        // without replacing suspended source/boost tasks or evacuation orders.
+        if (global.MIN_CPU && Game.shard?.name==="shard3" && !evacuating
+            && mainRoom.storage && pc.needOpStorage?.(mainRoom.storage)) {
+            const storage=mainRoom.storage;
+            if (pc.pos.inRangeTo(storage,3)) pc.usePower(PWR_OPERATE_STORAGE,storage);
+            else pc.moveTo(storage,{range:3,reusePath:15,maxRooms:pc.room.name===mainRoom.name?1:2});
+            return;
+        }
         // **先把免费的 ops 生成用了**（瞬时、不占任务栈）：ops 归零的 PC 多半
         // 就是因为所在房 ops < 200、needGetOps 永远轮不到，而 GENERATE_OPS 本可白产。
         if (pc.needGenerateOps()) pc.generateOps();

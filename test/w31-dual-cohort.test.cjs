@@ -955,3 +955,18 @@ console.log("w31-dual-cohort.test.cjs: ok");
     target.hits--;
     assert.equal(ctx.stalledHealer(front,medic,[target]),undefined);
 }
+
+{
+    const {ctx,spawnCalls}=load();
+    const cfg=configure(ctx,{singleSquad:true,keeper:{x:46,y:18,firstWave:1}});
+    ctx.Game.rooms.W31N55={...makeRoom("W31N55"),energyCapacityAvailable:12900};
+    const api=ctx.CrossShardGarrison;
+    api.receivePlan({roomName:cfg.roomName,targetShard:cfg.targetShard,observedAt:Date.now(),open:true,
+        members:[],formation:"A1H1",heavyHeal:true,scoutTtl:500});
+    api.ensure(cfg);
+    const medic=spawnCalls.find(x=>x.tasks[0].slot===1);
+    assert.equal(medic.body.filter(p=>p==="ranged_attack").length,5);
+    assert.equal(medic.body.filter(p=>p==="heal").length,35);
+    assert.ok(ctx.garrisonBodyReady(ctx.Game.creeps[medic.name],1));
+    assert.equal(medic.tasks[1].data.XKHO2,150);
+}

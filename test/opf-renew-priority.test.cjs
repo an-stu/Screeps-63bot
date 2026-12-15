@@ -216,3 +216,16 @@ for (const options of [
 }
 
 console.log("OPF renewal priority checks passed");
+
+for (const near of [true,false]) {
+    const {ctx,pc,room,flag,calls}=make({ttl:1800,minCpu:true,taskNames:["OpSource"]});
+    ctx.PWR_OPERATE_STORAGE=4;
+    pc.needOpStorage=()=>room.storage;
+    pc.pos.inRangeTo=()=>near;
+    const actions=[];
+    pc.usePower=(p,s)=>actions.push([p,s.id]);
+    ctx.StrategyFactoryPowerCreep.execRoom(flag);
+    assert.deepEqual(actions,near?[[4,"storage"]]:[]);
+    assert.equal(calls.move.length,near?0:1);
+    assert.equal(pc.memory.tasks[0].taskName,"OpSource");
+}

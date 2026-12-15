@@ -39,7 +39,8 @@ function encounter(enemyAction, control=false, silent=false) {
         data.getActiveBodyparts=creep.getActiveBodyparts; data.pos=pos;
         return creep;
     }
-    const design = i=>context.garrisonBodySpec(i,"A1H1").body;
+    const heavy=enemyAction==="heavy";
+    const design = i=>context.garrisonBodySpec(i,"A1H1",true,heavy).body;
     const a=unit("front","home",design(0),48,18);
     const h=unit("medic","home",design(1),47,18);
     const z=unit("zergling","away",enemyBody,49,18);
@@ -63,10 +64,10 @@ function encounter(enemyAction, control=false, silent=false) {
         console.log(JSON.stringify({enemyAction,moves}));
         return;
     }
-    if (enemyAction==="runner") {
+    if (enemyAction==="runner" || heavy) {
         delete roomObjects.transfuser;
         const runner=unit("zergling","away",[...repeat("tough",12),...repeat("move",9),
-            ...repeat("ranged_attack",4),...repeat("heal",24),"move"],38,29);
+            ...repeat("ranged_attack",heavy?2:4),...repeat("heal",heavy?25:24),...repeat("move",heavy?2:1)],38,29);
         room.controller.my=true;
         const movement=intent("movement");
         const group=[a,h,runner];
@@ -162,6 +163,7 @@ encounter("attack",true);
 encounter("double");
 encounter("stomper");
 encounter("runner");
+encounter("heavy");
 encounter("outmatched");
 
 // Enumerate every decision to use or withhold an attack during the first
