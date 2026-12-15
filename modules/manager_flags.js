@@ -121,3 +121,69 @@ let pro={
 
 
 global.ManagerFlags = pro;
+
+// Flags represent sightings, not necessarily active missions. Count live
+// assignments (including boosting/spawning), then rank the remaining slots.
+const levels=[0,5000,6500,8000];
+const quotas={deposit:[0,1,2,4],powerBank:[0,0,1,2]};
+function resourceTier() {
+    if (Game._resourceTier!==undefined) return Game._resourceTier;
+    const bucket=Game.cpu.bucket;
+    let tier=Memory.resourceDispatchTier;
+    if (!Number.isInteger(tier) || tier<0 || tier>=levels.length)
+        tier=levels.filter(n=>bucket>=n).length-1;
+    while (tier && bucket<levels[tier]) tier--;
+    while (tier<levels.length-1 && bucket>=levels[tier+1]+300) tier++;
+    if (global.MIN_CPU) tier=0;
+    if (Memory.resourceDispatchTier!==tier) Memory.resourceDispatchTier=tier;
+    return Game._resourceTier=tier;
+}
+function dispatchLimit(kind) {
+    if (Game.shard?.name!=="shard3") return Infinity;
+    if (global.MIN_CPU) return 0;
+    const bonus=kind==="deposit" ? (Game.cpu.bucket>5000 ? 1 : 0) : (Game.cpu.bucket>3000 ? 2 : 0);
+    return quotas[kind][resourceTier()]+bonus;
+}
+
+function selection(kind) {
+    const cache=Game._resourceSelection ||= {};
+    if (cache[kind]) return cache[kind];
+    const limit=dispatchLimit(kind);
+    const chosen=cache[kind]=new Set();
+    if (!limit) return chosen;
+    if (!Game._resourceAssignments) {
+        const active=Game._resourceAssignments=new Set();
+        for (const c of Object.values(Game.creeps)) {
+            const name=c.memory.tasks?.[0]?.flagName;
+            if (name) active.add(name);
+        }
+    }
+    const active=Game._resourceAssignments, pb=kind==="powerBank";
+    const live=[], idle=[];
+    for (const flag of ManagerFlags.getFlagsByPrefix(kind)) {
+        const m=flag.memory, left=m.disappearTime-Game.time;
+        if (!m.id || !(left>0) || !Game.rooms[flag.getRoomName()]?.my) continue;
+
+        const inUse=active.has(flag.name) || (pb && m.directSpawnQueue?.spawnList?.length===1);
+        if (!inUse && pb && global.StrategyPowerBank?.canStartWave?.(flag)===false) continue;
+        const distance=m.pathTime || 50*Game.map.getRoomLinearDistance(flag.getRoomName(),flag.pos.roomName);
+        if (!inUse && (left<=distance+200 || (pb && (m.power<6000 || (!m.index && left<=4200))))) continue;
+        if (!pb && !inUse && m.beAttackTime+1200>Game.time) continue;
+        // Never issue a market query in the spawn loop.
+        const value=Math.max(1,global.StrategyMarketPrice?._depoMaxProfit?.[m.depositType] || 1);
+        const hits=pb && Game.getObjectById(m.id)?.hits;
+        const score=pb ? (m.competitorUntil>Game.time ? 0 : m.power/(150+distance+(hits??2000000)/1800)) : value/((10+(m.lastCooldown||0))*(100+distance));
+        (inUse?live:idle).push({name:flag.name,score});
+    }
+    const byYield=(a,b)=>b.score-a.score || a.name.localeCompare(b.name);
+    for (const f of live.sort(byYield).concat(idle.sort(byYield))) {
+        if (chosen.size>=limit) break;
+        chosen.add(f.name);
+    }
+    return chosen;
+}
+global.ResourceDispatch={
+    limit:dispatchLimit,
+    discover:kind=>dispatchLimit(kind)>0,
+    allows:(kind,flag)=>Game.shard?.name!=="shard3" || selection(kind).has(flag.name)
+};

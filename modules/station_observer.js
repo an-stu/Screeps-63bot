@@ -178,13 +178,13 @@ let pro={
                 };
             }
         }
-        let deposits = global.StrategyDeposits && isCpuFeatureEnabled("deposits") ? room.find(FIND_DEPOSITS) : [];
-        let powerBanks = global.StrategyPowerBank && isCpuFeatureEnabled("powerBank")
+        let deposits = global.StrategyDeposits && isCpuFeatureEnabled("deposits") && global.ResourceDispatch?.discover("deposit")!==false ? room.find(FIND_DEPOSITS) : [];
+        let powerBanks = global.StrategyPowerBank && isCpuFeatureEnabled("powerBank") && global.ResourceDispatch?.discover("powerBank")!==false
             ? room.find(FIND_STRUCTURES,{filter:e=>e.structureType==STRUCTURE_POWER_BANK}) : [];
         deposits.filter(e=>!pro.inNovice(room,e)).map(e=>{return {id:e.id,x:e.pos.x,y:e.pos.y,disappearTime:Game.time+e.ticksToDecay,depositType:e.depositType,lastCooldown:e.lastCooldown}})
             .forEach(data=> StrategyDeposits.createOrUpdateDepositMission(room.name,data));
         // if(Game.shard.name == "shard3")return;
-        powerBanks.filter(e=>!pro.inNovice(room,e)).map(e=>{return {id:e.id,x:e.pos.x,y:e.pos.y,disappearTime:Game.time+e.ticksToDecay,power:e.power}})
+        powerBanks.filter(e=>!pro.inNovice(room,e)).map(e=>{return {id:e.id,x:e.pos.x,y:e.pos.y,disappearTime:Game.time+e.ticksToDecay,power:e.power,observedHits:e.hits}})
             .forEach(data=> StrategyPowerBank.createOrUpdatePowerBankMission(room.name,data));
 
         // sm.powerBanks = powerBanks.map(e=>{return {x:e.pos.x,y:e.pos.y,disappearTime:Game.time+e.ticksToDecay}});

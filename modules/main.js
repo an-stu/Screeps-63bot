@@ -47,47 +47,16 @@ function isShard3OptionalCpuPauseActive() {
     return Game.shard?.name === "shard3" && (MIN_CPU || Game.cpu.bucket < 5000);
 }
 
-function isOptionalMissionReturner(creep) {
-    const role = creep.memory && creep.memory.role;
-    return isShard3OptionalCpuPauseActive()
-        && (role === "carrierDeposits" || role === "PBCarrier")
-        && creep.storeUsed() > 0;
+function runningResourceMission(creep) {
+    if (Game.shard?.name!=="shard3") return false;
+    const role=creep.memory?.role;
+    return role==="harDeposits" || role==="carrierDeposits" || role==="depositDefender"
+        || role==="depositRangedGuard" || role==="PBer" || role==="PBCarrier";
 }
 
-function shouldPauseOptionalMissionCreep(creep) {
-    if (Game.shard?.name !== "shard3") return false;
-    const role = creep.memory && creep.memory.role;
-    const depositRole = role === "harDeposits" || role === "carrierDeposits"
-        || role === "depositDefender" || role === "depositRangedGuard";
-    const powerBankRole = role === "PBer" || role === "PBCarrier";
-    if (!depositRole && !powerBankRole) return false;
-
-    const paused = isShard3OptionalCpuPauseActive();
-    const returning = paused && isOptionalMissionReturner(creep);
-    if (powerBankRole) {
-        if (paused && !returning) return true;
-        const task = creep.lastTask?.();
-        if (task?.taskName === "doNothing" && task.waitForOptionalCpu === true) creep.popTask();
-        return false;
-    }
-    if (depositRole) {
-        if (!paused || !returning) {
-            if (creep.memory._shard3OptionalDepositReturn) delete creep.memory._shard3OptionalDepositReturn;
-            return paused;
-        }
-        // A carrier already on its delivery stack must not pop that stack
-        // a second time on another low-bucket transition.
-        if (creep.memory._shard3OptionalDepositReturn || creep.lastTask?.()?.taskName !== "carryDeposit")
-            return false;
-        if (global.StrategyDeposits?.sendDepositCreepHome) {
-            HelperError.catchError(() => {
-                StrategyDeposits.sendDepositCreepHome(creep);
-                creep.memory._shard3OptionalDepositReturn = true;
-            }, "depositCpuReturn");
-            return true; // sendDepositCreepHome has already executed this tick.
-        }
-    }
-    return false;
+function resumeResourceMission(creep) {
+    const task=creep.lastTask?.();
+    if (task?.taskName==="doNothing" && task.waitForOptionalCpu===true) creep.popTask();
 }
 
 function shouldRunShard3AutoBuy() {
@@ -247,12 +216,12 @@ let pro = {
         // `undefined > 0 === false`，会把 reserver / harvestMineralKeeper /
         // outerHarvestEnergyCarrier / minRoomWorker / pillager 等一起静默冻死
         // （没有任何日志），而 ROLE_PRIORITY 里只有 worker(-5)/upgrader(-10) 是
-        // 基本规则是未列出的角色照常运行。shard3 另停 PB 和 deposit，
-        // 已经装货的车允许回程。
+        // shard3 限制新开工，已出勤的资源爬继续执行原任务。
         let activeCreeps = objects.creeps.filter(e => {
             if (e._nukeEvacHandled === Game.time) return false;
-            if (shouldPauseOptionalMissionCreep(e)) return false;
-            if (MIN_CPU && !ROLE_PRIORITY_ALLOWED(e.memory.role) && !isOptionalMissionReturner(e)) {
+            const mission=runningResourceMission(e);
+            if (mission) resumeResourceMission(e);
+            if (MIN_CPU && !ROLE_PRIORITY_ALLOWED(e.memory.role) && !mission) {
                 // Do not count repairs or retreat intents that the CPU filter would discard.
                 const siege = e.room?._siege;
                 if (!siege || (!siege.repairs?.jobs.has(e) && siege.safe(e.pos))) return false;
@@ -508,9 +477,14 @@ let main = function () {
         let objects = getTickObjects();
         evacuateNukeRooms(objects);
         if (!MIN_CPU && shouldRunPowerCreeps()) HelperError.runEach(objects.powerCreeps, e => e._nukeEvacHandled === Game.time || e.spawning || (e.ticksToLive && e.execLastTask()));
-        // 桶见底（bucket<=40）极限分支刻意保留严格白名单：只保战斗与核心搬运。
+        // Core roles run first. Field operations still move and deliver cargo.
         HelperError.runEach(objects.creeps.filter(e => ROLE_PRIORITY[e.memory.role] > 0),
-            e => e._nukeEvacHandled === Game.time || e.spawning || shouldPauseOptionalMissionCreep(e) || e.execLastTask());
+            e => e._nukeEvacHandled === Game.time || e.spawning || e.execLastTask());
+        HelperError.runEach(objects.creeps.filter(e => runningResourceMission(e) && !(ROLE_PRIORITY[e.memory.role]>0)), e=>{
+            if (e._nukeEvacHandled===Game.time || e.spawning) return;
+            resumeResourceMission(e);
+            e.execLastTask();
+        });
     }
     let afterWorkStart = Game._coreCpuProfile ? Game.cpu.getUsed() : 0;
     pro.afterWork();

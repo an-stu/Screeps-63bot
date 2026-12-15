@@ -133,7 +133,7 @@ const managerRooms = {
         // A live Power Bank attacker is unsafe without its healer. Dispatch
         // its queue before background worker/upgrader management can consume
         // the only newly-idle Spawn this tick.
-        let powerBankActive = !MIN_CPU && global.StrategyPowerBank
+        let powerBankActive = (!MIN_CPU || Game.shard?.name==="shard3") && global.StrategyPowerBank
             && isCpuFeatureEnabled("powerBank") && ManagerFlags.hasPrefix("powerBank");
         if (powerBankActive) HelperError.catchError(() => StrategyPowerBank.exec(room), room.name);
 
@@ -162,7 +162,7 @@ const managerRooms = {
         if (!MIN_CPU && global.StationObserver && isCpuFeatureEnabled("observer") && Game.shard.name != "shard1") {
             HelperError.catchError(() => StationObserver.obOverRooms(room), room.name);
         }
-        if (!MIN_CPU && global.StrategyDeposits && isCpuFeatureEnabled("deposits") && ManagerFlags.hasPrefix("deposit")) {
+        if ((!MIN_CPU || Game.shard?.name==="shard3") && global.StrategyDeposits && isCpuFeatureEnabled("deposits") && ManagerFlags.hasPrefix("deposit")) {
             HelperError.catchError(() => StrategyDeposits.exec(room), room.name);
         }
         if (global.StrategyDefenserHighWay && isCpuFeatureEnabled("combat") && room.flags("defenserHighWay").length) {

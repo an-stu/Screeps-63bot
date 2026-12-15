@@ -23,8 +23,8 @@ function block(source, header) {
 const featureGate = block(mount, "global.isCpuFeatureEnabled = name =>");
 const mainHelpers = [
     block(main, "function isShard3OptionalCpuPauseActive()"),
-    block(main, "function isOptionalMissionReturner(creep)"),
-    block(main, "function shouldPauseOptionalMissionCreep(creep)"),
+    block(main, "function runningResourceMission(creep)"),
+    block(main, "function resumeResourceMission(creep)"),
     block(main, "function shouldRunShard3AutoBuy()"),
 ];
 const marketGate = block(market, "shouldRunMarketRoom() {");
@@ -75,93 +75,26 @@ function creep(role, used = 0, topTask) {
     };
 }
 
-// Feature gates use shard3's local bucket / MIN_CPU only. Other shards and combat stay as configured.
-{
-    const low = makeFeatureContext("shard3", 4999);
-    assert.equal(low.isCpuFeatureEnabled("deposits"), false);
-    assert.equal(low.isCpuFeatureEnabled("powerBank"), false);
-    assert.equal(low.isCpuFeatureEnabled("combat"), true);
-
-    const minCpu = makeFeatureContext("shard3", 8000, true);
-    assert.equal(minCpu.isCpuFeatureEnabled("deposits"), false);
-    assert.equal(minCpu.isCpuFeatureEnabled("powerBank"), false);
-    assert.equal(makeFeatureContext("shard3", 5000).isCpuFeatureEnabled("deposits"), true);
-    assert.equal(makeFeatureContext("shard2", 100, true).isCpuFeatureEnabled("deposits"), true);
-}
-
-// The old gate returns true at low bucket; removing the new guard is a behavioral negative control.
-{
-    const low = makeFeatureContext("shard3", 4999);
-    const guard = /    if \(\(name === "deposits" \|\| name === "powerBank"\)[\s\S]*?return false;\r?\n/.exec(mount)?.[0];
-    assert.ok(guard, "feature-gate negative control could not find the guard");
-    const legacyMount = mount.replace(guard, "");
-    assert.notEqual(legacyMount, mount, "feature-gate negative control did not alter source");
-    const legacy = { ...low, isCpuFeatureEnabled: undefined };
-    legacy.global = legacy;
-    vm.runInNewContext(block(legacyMount, "global.isCpuFeatureEnabled = name =>"), legacy);
-    assert.equal(legacy.isCpuFeatureEnabled("deposits"), true);
-    assert.equal(low.isCpuFeatureEnabled("deposits"), false);
-}
-
-// Existing deposit / power bank tasks pause on shard3, while loaded carriers get a return path.
-{
-    const ctx = makeMainContext("shard3", 4500);
-    for (const role of ["harDeposits", "carrierDeposits", "depositDefender", "depositRangedGuard", "PBer", "PBCarrier"]) {
-        assert.equal(ctx.shouldPauseOptionalMissionCreep(creep(role)), true, `${role} should pause`);
+// Opt-in controls configuration. Admission and live tasks are independent.
+for(const bucket of [0,40,1500,3000,4999,8000]){
+    const ctx=makeFeatureContext("shard3",bucket,bucket<2000);
+    assert.equal(ctx.isCpuFeatureEnabled("deposits"),true);
+    ctx.Memory.cpuFeatures.deposits=false;
+    assert.equal(ctx.isCpuFeatureEnabled("deposits"),false);
+    const loop=makeMainContext("shard3",bucket,bucket<2000);
+    for(const role of ["harDeposits","carrierDeposits","depositDefender","depositRangedGuard","PBer","PBCarrier"]){
+        const unit=creep(role,50,{taskName:"doNothing",waitForOptionalCpu:true});
+        assert.ok(loop.runningResourceMission(unit));
+        loop.resumeResourceMission(unit);
+        assert.equal(unit.popped,1);
+        loop.resumeResourceMission(unit);
+        assert.equal(unit.popped,1);
     }
-    assert.equal(ctx.shouldPauseOptionalMissionCreep(creep("team")), false, "combat roles remain active");
-
-    const loaded = creep("carrierDeposits", 350, {taskName:"fillAllTask"});
-    assert.equal(ctx.shouldPauseOptionalMissionCreep(loaded),false);
-    assert.equal(ctx.returnCalls,0,"a delivery in progress must not be popped or rebuilt");
-    const depositCarrier = creep("carrierDeposits", 500, {taskName:"carryDeposit"});
-    assert.equal(ctx.shouldPauseOptionalMissionCreep(depositCarrier), true, "home dispatch already runs this tick");
-    assert.equal(ctx.returnCalls, 1);
-    assert.equal(depositCarrier.memory.sentHome, true);
-    assert.equal(ctx.isOptionalMissionReturner(depositCarrier), true);
-    assert.equal(ctx.shouldPauseOptionalMissionCreep(depositCarrier), false, "the marked return task continues next tick");
-    assert.equal(ctx.returnCalls, 1, "do not rebuild the return stack every tick");
-    depositCarrier.used = 0;
-    assert.equal(ctx.shouldPauseOptionalMissionCreep(depositCarrier), true, "pause again after cargo is delivered");
-    assert.equal(ctx.isOptionalMissionReturner(depositCarrier), false);
-
-    const waitTask = { taskName: "doNothing", waitForOptionalCpu: true };
-    const loadedPBCarrier = creep("PBCarrier", 200, waitTask);
-    assert.equal(ctx.shouldPauseOptionalMissionCreep(loadedPBCarrier), false, "loaded PB carrier may return");
-    assert.equal(ctx.isOptionalMissionReturner(loadedPBCarrier), true);
-    assert.equal(loadedPBCarrier.popped, 1, "loaded PB carrier can clear only its CPU wait task");
-
-    const parkedPBer = creep("PBer", 0, waitTask);
-    assert.equal(ctx.shouldPauseOptionalMissionCreep(parkedPBer), true);
-    assert.equal(parkedPBer.popped, 0, "do not resume a parked attacker before recovery");
-
-    ctx.Game.cpu.bucket = 5000;
-    const resumed = makeMainContext("shard3", 5000);
-    const resumedPBer = creep("PBer", 0, waitTask);
-    assert.equal(resumed.shouldPauseOptionalMissionCreep(resumedPBer), false);
-    assert.equal(resumedPBer.popped, 1, "recovery pops exactly the waitForOptionalCpu doNothing task");
-    const ordinaryDoNothing = creep("PBer", 0, { taskName: "doNothing", waitForOptionalCpu: false });
-    resumed.shouldPauseOptionalMissionCreep(ordinaryDoNothing);
-    assert.equal(ordinaryDoNothing.popped, 0, "ordinary doNothing tasks are left alone");
-    const nonPbDoNothing = creep("team", 0, waitTask);
-    resumed.shouldPauseOptionalMissionCreep(nonPbDoNothing);
-    assert.equal(nonPbDoNothing.popped, 0, "other roles are left alone");
-
-    const otherShard = makeMainContext("shard2", 100);
-    assert.equal(otherShard.shouldPauseOptionalMissionCreep(creep("harDeposits")), false);
-    assert.equal(otherShard.shouldPauseOptionalMissionCreep(creep("PBer", 0, waitTask)), false);
+    assert.equal(loop.runningResourceMission(creep("worker")),false);
+    assert.equal(makeMainContext("shard2",bucket).runningResourceMission(creep("PBer")),false);
 }
-
-// Reverting the pause branches lets a low-bucket deposit worker continue: behavior negative control.
-{
-    const originalPause = mainHelpers[2];
-    const brokenPause = originalPause.replace("if (depositRole) {", "if (false && depositRole) {");
-    assert.notEqual(brokenPause, originalPause, "pause negative control did not alter source");
-    const brokenContext = makeMainContext("shard3", 4500, false, brokenPause);
-    assert.equal(brokenContext.shouldPauseOptionalMissionCreep(creep("harDeposits")), false);
-    const realContext = makeMainContext("shard3", 4500);
-    assert.equal(realContext.shouldPauseOptionalMissionCreep(creep("harDeposits")), true);
-}
+assert.match(main,/MIN_CPU && !ROLE_PRIORITY_ALLOWED\(e.memory.role\) && !mission/);
+assert.match(main,/runningResourceMission\(e\) && !\(ROLE_PRIORITY/);
 
 // Room-market cadence: one of every three old 870-tick rounds, retaining its phase and all batches.
 {
@@ -212,8 +145,4 @@ function creep(role, used = 0, topTask) {
     assert.equal(ctx.shouldRunShard3AutoBuy(), false);
 }
 
-// The bucket<=40 emergency path stays strict; no optional freight exception enters its whitelist.
-assert.match(main, /objects\.creeps\.filter\(e => ROLE_PRIORITY\[e\.memory\.role\] > 0\)/);
-assert.doesNotMatch(main, /objects\.creeps\.filter\(e => ROLE_PRIORITY\[e\.memory\.role\] > 0 \|\| isOptionalMissionReturner/);
-
-console.log("shard3 optional CPU pause and cadence: OK");
+console.log("shard3 active resource tasks and cadence: OK");

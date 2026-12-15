@@ -228,10 +228,20 @@ Creep.prototype.concatDeposit = function () {
 };
 
 Creep.prototype.harvestDeposit = function () {
-    // **bucket < 3500 时存款采集暂停**：比 MIN_CPU(2000) 的阈值高出一档，
-    // 让 deposit 爬先歇，别把 bucket 压穿 2000 触发全局降载殃及核心房间。
-    if (global.isSaveCpu !== false && (Game.cpu ? Game.cpu.bucket : 10000) < 3500) return;
     let task = this.headTask();
+    if (Game.shard?.name==="shard3" && task?.flagName) {
+        const flag=Game.flags[task.flagName];
+        if (!flag) return pro.sendDepositCreepHome(this);
+        const target=Game.getObjectById(task.id);
+        if (target) flag.memory.lastCooldown=target.lastCooldown;
+        const noHauler=!flag.memory.carriers?.some(id=>Game.getObjectById(id));
+        const trip=flag.memory.pathTime || 50*Game.map.getRoomLinearDistance(this.memory.roomName,task.roomName);
+        if (this.room.name!==task.roomName && this.ticksToLive<trip+30 && !this.memory.concated)
+            return pro.sendDepositCreepHome(this);
+        if ((this.room.name===task.roomName && !target) || (noHauler && this.storeUsed()>0
+            && (this.freeCapacity()<this.getPartCnt(WORK) || this.ticksToLive<=trip+50)))
+            return pro.sendDepositCreepHome(this);
+    }
     if (this.hits < this.hitsMax - 1000 && this.lastTask().flagName) {
         let flag = Game.flags[this.lastTask().flagName];
         if (flag && !this.memory.attacked) {
@@ -260,7 +270,6 @@ Creep.prototype.harvestDeposit = function () {
 };
 
 Creep.prototype.carryDeposit = function () {
-    if (global.isSaveCpu !== false && (Game.cpu ? Game.cpu.bucket : 10000) < 3500) return;
     let task = this.headTask();
     // ⚠️ 旗子没了就**无论在哪都直接回家**。原来只在「已经到了目标房」那一支里查旗，
     // 于是**在途**的爬会一直朝一个已经没有任务的目标房赶（`goTo(task)` 那一支
@@ -283,6 +292,10 @@ Creep.prototype.carryDeposit = function () {
         if (deposit) flag.memory.lastCooldown = deposit.lastCooldown;
         // Give the last carrier a bounded pickup window once all harvesters
         // leave, including at MIST's lower threshold or after deposit decay.
+        if (Game.shard?.name==="shard3" && !flag.memory.harvesters.some(id=>Game.getObjectById(id))
+            && global.ResourceDispatch?.allows("deposit",flag)===false) {
+            return pro.sendDepositCreepHome(this);
+        }
         if (flag.memory.harvesters.length) flag.memory.waitTime = 0;
         else if (!deposit || !canHarvestDeposit(flag.memory)) flag.memory.waitTime = (flag.memory.waitTime || 0) + 1;
         if (this.ticksToLive < (flag.memory.pathTime || 600) * 1.2 || this.storeFull() || flag.memory.waitTime > 100) {// 回家
@@ -595,9 +608,11 @@ let pro = {
         // **bucket 节流**（用户 2026-11-05：不要让 CPU 影响房间正常运行）：
         // 存款采掘是奖励性产出，房间核心循环（升级/防御/孵化）才是刚需。
         // Low bucket only defers dispatch. Ended/idle flags were handled above.
-        if (global.isSaveCpu !== false && (Game.cpu ? Game.cpu.bucket : 10000) < 5000) return;
+        if (global.isSaveCpu !== false && Game.shard?.name!=="shard3" && Game.cpu?.bucket<5000) return;
+        if (global.ResourceDispatch?.limit("deposit")===0) return;
         if (global.taskDispatchThrottle !== false && (Game.time + room.hashCode()) % 3 != 0) return;
         ManagerFlags.getFlagsByPrefixAndRoom("deposit", room.name).forEach(flag => {
+            if (global.ResourceDispatch?.allows("deposit",flag)===false) return;
             flag.memory.flagName = flag.name
             if (!flag.memory.harvesters) flag.memory.harvesters = []
             else flag.memory.harvesters = flag.memory.harvesters.filter(id => Game.getObjectById(id))

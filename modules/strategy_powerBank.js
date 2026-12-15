@@ -83,7 +83,14 @@ Creep.prototype.AttackerPB = function () {
     let healer = flag.memory.healer && flag.memory.healer[this.headTask().index]
     healer = Game.getObjectById(healer)
     // this.say(healer&&!this.pos.isCrossRoomNearTo(healer))
-    if (flag && !healer && this.room.my) return;
+    if (flag && !healer && this.room.my) {
+        if (Game.shard?.name==="shard3" && !flag.memory.directSpawnQueue && !this.memory.pbPartnerSince)
+            this.memory.pbPartnerSince=Game.time;
+        if (Game.shard?.name==="shard3" && !flag.memory.directSpawnQueue && Game.time-this.memory.pbPartnerSince>180)
+            return this.popTask().addTask(UtilsTask.taskData("recycleCreep")).execLastTask();
+        return;
+    }
+    if (this.memory.pbPartnerSince) delete this.memory.pbPartnerSince;
     if (healer && !this.pos.isCrossRoomNearTo(healer)) {
         this.memory.dontPullMe = true;
         if (!this.pos.inRangeTo(healer, 2)) this.moveTo(healer)
@@ -172,7 +179,12 @@ Creep.prototype.HealerPB = function () {
     if (attacker) this.memory.attacker = attacker
     else attacker = this.memory.attacker
     attacker = Game.getObjectById(attacker)
-    if (flag && !attacker && this.room.my) return;
+    if (flag && !attacker && this.room.my) {
+        if (Game.shard?.name==="shard3" && Game.time-(this.memory.pbPartnerSince??=Game.time)>180)
+            return this.popTask().addTask(UtilsTask.taskData("recycleCreep")).execLastTask();
+        return;
+    }
+    if (this.memory.pbPartnerSince) delete this.memory.pbPartnerSince;
     if (attacker && flag && !attacker.pos.isCrossRoomNearTo(flag)) {
         this.moveTo(attacker)
         if (this.hitsMax != this.hits || this.heal(attacker) != OK) this.heal(this);
@@ -421,6 +433,11 @@ let pro = {
             .forEach(flag => SpawnTeam.exec(flag));
     },
     createOrUpdatePowerBankMission(targetRoomName, powerBankData) {
+        if (Game.shard?.name==="shard3" && Game.rooms[targetRoomName]?.getHostileCreeps?.().some(c=>
+            c.owner?.username!=="Invader" && c.pos.getRangeTo(powerBankData.x,powerBankData.y)<=1
+            && c.getActiveBodyparts(ATTACK)>0)) {
+            powerBankData.competitorUntil=Game.time+300;
+        }
         if (avoidRoom.contains(targetRoomName)) {
             pro.recordMissionDecision(targetRoomName, powerBankData, "skip:avoid-room");
             return;
@@ -602,9 +619,55 @@ let pro = {
                 pro.PBHealSpawnData(room, memory, boostLevel)];
         flag.memory.directSpawnQueue = {
             createdAt: Game.time,
-            spawnList,
+            boostLevel, spawnList,
         };
         return true;
+    },
+    // Use observed travel when available. The 150 ticks cover a full spawn.
+    // No vision is not evidence that a bank has disappeared.
+    canStartWave(flag,boostLevel) {
+        if (Game.shard?.name!=="shard3") return true;
+        const m=flag.memory, room=Game.rooms[flag.pos.roomName];
+        const bank=Game.getObjectById(m.id);
+        if (room && !bank) return false;
+        const travel=m.pathTime || 50*Game.map.getRoomLinearDistance(flag.getRoomName(),flag.pos.roomName);
+        const remaining=m.disappearTime-Game.time;
+        if (!m.index && remaining<=MIN_DECAY) return false;
+        if (m.competitorUntil>Game.time && !room) return false;
+        if (remaining<=150+travel+50) return false;
+        if (!bank && !m.observedHits) return remaining>travel+350;
+        if (bank) m.observedHits=bank.hits;
+        // Do not launch into a bank already being mined by another player.
+        if (bank && room?.getHostileCreeps?.().some(c=>c.owner?.username!=="Invader"
+            && c.pos.isNearTo(bank) && c.getActiveBodyparts(ATTACK)>0)) {
+            m.competitorUntil=Game.time+100;
+            return false;
+        }
+        const output=isZorteaSpecialRoom(flag.pos.roomName) ? 690 :
+            boostLevel===NO_BOOST ? 600 : boostLevel===BOOST_DAMAGE ? 630 : 1800;
+        const available=remaining-150-travel-50;
+        const uptime=Math.max(1,1500-travel-50);
+        const waves=Math.max(1,Math.min(4-(m.index||0),Math.ceil(available/uptime)));
+        const capacity=Math.min(available,uptime*waves)*output;
+        return (bank?.hits??m.observedHits)<=pro.waveDamage(flag,bank)+capacity;
+    },
+    // Estimate whether the current wave still needs reinforcement. Include
+    // actual boosts and time left on both members, not stale roster IDs.
+    waveDamage(flag,bank) {
+        if (!bank) return 0;
+        const m=flag.memory;
+        let damage=0;
+        for (const [index,id] of Object.entries(m.attacker||{})) {
+            const a=Game.getObjectById(id), h=Game.getObjectById(m.healer?.[index]);
+            if (!a || !h || a.spawning || h.spawning) continue;
+            const travel=a.pos.isNearTo(bank)?0:(m.pathTime||150);
+            const ticks=Math.min(a.ticksToLive,h.ticksToLive,m.disappearTime-Game.time)-travel;
+            if (ticks<=0) continue;
+            const power=a.body.reduce((sum,p)=>sum+(p.hits && p.type===ATTACK
+                ? ATTACK_POWER*(BOOSTS[ATTACK][p.boost]?.attack||1):0),0);
+            damage+=ticks*power;
+        }
+        return damage;
     },
     dispatchPBSpawnQueue(room, flag) {
         let queue = flag.memory.directSpawnQueue;
@@ -616,6 +679,13 @@ let pro = {
         // 出兵房自己的矿点无人 ⇒ 队列**原地等**（不删队列），把 spawn 让给 keeper。
         // 这条路径每 tick 跑、且跑在 exec 的 `%3` 闸门之前，是抢 spawn 的主力：
         // 只闸住「新建波次」拦不住已经排好的队列（见 spawnRoomMiningBroken 的实测）。
+        if (Game.shard?.name==="shard3") {
+            // A partially dispatched pair owns its healer even after a downgrade.
+            const partial=queue.spawnList.length===1 && queue.spawnList[0].tasks?.some(t=>t.taskName==="HealerPB");
+            if (Game.rooms[flag.pos.roomName] && !Game.getObjectById(flag.memory.id)) return false;
+            if (!partial && (!global.ResourceDispatch.allows("powerBank",flag)
+                || !pro.canStartWave(flag,queue.boostLevel))) return false;
+        }
         if (pro.spawnRoomMiningBroken(room)) return false;
         // Spawn both halves in the same tick when the room has two idle
         // spawns. With only one spawn, retry on the very next tick instead of
@@ -680,7 +750,17 @@ let pro = {
             memory.index = memory.index || 0;
             let respawnTime = 1450 - (memory.pathTime || 0);
             let needSpawn = !queueActive && (underAttack || (memory.lastSpawnTime || 0) + respawnTime < Game.time);
-            if (needSpawn && pro.pbWaveBlocked(flag, underAttack)) needSpawn = false;
+            const bank=Game.getObjectById(memory.id);
+            const limited=Game.shard?.name==="shard3";
+            const admitted=!limited || global.ResourceDispatch.allows("powerBank",flag);
+            const finishing=limited && bank && pro.waveDamage(flag,bank)>=bank.hits;
+            const reinforce=limited && bank && !finishing && memory.index<4 && !queueActive
+                && Game.time-(memory.lastSpawnTime||0)>500 && pro.pbFightersAlive(flag);
+            if (limited) {
+                needSpawn=admitted && !finishing && !memory.directSpawnQueue
+                    && (reinforce || (needSpawn && !pro.pbFightersAlive(flag))) && pro.canStartWave(flag);
+            }
+            if (needSpawn && !reinforce && pro.pbWaveBlocked(flag, underAttack)) needSpawn = false;
             // 出兵房自己的矿点无人 ⇒ 这一波让位（被打时也一样：先把矿挖回来）。
             // **不删旗、不动波次上限、不动任何优先级**，只是在「本房有矿点没人挖」
             // 这一种状态下不生新队伍；keeper 一到岗，下一 pass 照常恢复（见
@@ -699,6 +779,7 @@ let pro = {
                     if (!pro.pbTeamAlive(flag)) return flag.remove();
                     return;
                 }
+                if (limited && !pro.canStartWave(flag,boostLevel)) return;
                 if (!pro.spawnPBTeam(room, flag, boostLevel)) return;
                 if (boostLevel == BOOST_L1) memory.L1Boosted = true;
                 if (boostLevel == BOOST_L2) memory.L2Boosted = true;
@@ -707,7 +788,7 @@ let pro = {
                 memory.index++;
                 memory.lastSpawnTime = Game.time;
             }
-            let powerBank = Game.getObjectById(flag.memory.id);
+            let powerBank = bank;
             if (pbFlagRoom) {
                 if (!powerBank) {
                     flag.remove();
@@ -718,11 +799,25 @@ let pro = {
                 return;
             }
 
+            if (limited && finishing) {
+                // A boosted pair can break the bank before a full fleet leaves home.
+                // Include travel and the finite number of parallel spawn lanes.
+                const lanes=Math.max(1,room.spawn?.length||1);
+                const lead=(memory.pathTime||150)+150*Math.ceil(Math.ceil(memory.power/1650)/lanes);
+                const dps=Object.values(memory.attacker||{}).reduce((n,id)=>{
+                    const a=Game.getObjectById(id);
+                    if (!a?.pos.isNearTo(bank)) return n;
+                    return n+a.body.reduce((sum,p)=>sum+(p.hits && p.type===ATTACK
+                        ? ATTACK_POWER*(BOOSTS[ATTACK][p.boost]?.attack||1):0),0);
+                },0);
+                if (dps && bank.hits<=lead*dps) memory.needCarry=true;
+            }
             if (!flag.memory.needCarry) {
                 flag.memory.needCarry = powerBank && powerBank.hits < (CARRY_WAIT_HITS * (BOOST_L1 == flag.memory.boostModel ? 3 : 1))
                 flag.memory.carrierCnt = flag.memory.carrierCnt || 0
             }
 
+            if (limited && (!finishing || pro.spawnRoomMiningBroken(room))) return;
             if (flag.memory.needCarry && _.values(flag.memory.attacker || {}).map(id => Game.getObjectById(id)).find(e => e)) {
                 // log(flag.memory.carrierCnt)
                 let carrierCnt = Math.ceil(flag.memory.power / 1650)

@@ -31,9 +31,6 @@ global.CPU_FEATURES = {
 }
 global.CPU_OPT_IN_FEATURES = new Set(["market","autoPlanner","visual","crossShard","crossShardTrade","claimCrossShard","deposits","powerBank","npcConvoy","GCLRoom","combat"])
 global.isCpuFeatureEnabled = name => {
-    if ((name === "deposits" || name === "powerBank")
-        && Game.shard.name === "shard3"
-        && ((Game.cpu ? Game.cpu.bucket : 10000) < 5000 || MIN_CPU)) return false;
     let value = (Memory.cpuFeatures || {})[name];
     if(CPU_OPT_IN_FEATURES.has(name))return value === true && CPU_FEATURES[name] !== false;
     return value !== false && CPU_FEATURES[name] !== false;
@@ -42,7 +39,7 @@ global.isCpuFeatureEnabled = name => {
 // the online cross-shard feature gate is temporarily disabled.
 global.LOCAL_SHARD_NAME = Game.shard.name
 global.RUNTIME_PROFILE = {
-    version: "0.78.679",
+    version: "0.78.680",
     uploadedModules: 85,
     restoredSnapshotModules: 69,
     intentionallyExcluded: []

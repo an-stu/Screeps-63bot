@@ -86,6 +86,14 @@ global.SpawnTeam = {
             this.removeQueue(flag);
             return;
         }
+        if (Game.shard?.name==="shard3" && global.ResourceDispatch) {
+            const task=memory.spawnList[0]?.tasks?.find(t=>t.taskName==="AttackerPB" || t.taskName==="HealerPB");
+            if (task) {
+                const mission=Game.flags[task.flagName];
+                if (!mission) return this.removeQueue(flag);
+                if (task.taskName==="AttackerPB" && !ResourceDispatch.allows("powerBank",mission)) return;
+            }
+        }
         if (memory.requiredT3Flag && Game.flags[memory.requiredT3Flag]?.memory?.boostFailedAt) {
             this.removeQueue(flag);
             return;
