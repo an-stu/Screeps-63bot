@@ -1260,3 +1260,45 @@ console.log("cross-shard build checks passed");
     for(let i=0;i<5;i++)api.dispatchBuilders(cfg);
     assert.equal(cfg.pending.length,4);
 }
+
+{
+    const sb=makeWorld(),api=sb.StrategyBuildCrossShard;
+    const room=makeRoom(sb,"E51S29",{level:7,spawns:[{}],ticksToDowngrade:140000});
+    const cfg=api.start(room.name,{originShard:"shard3",spawnRoom:"E51S26",builders:4,path:world.legacyPath});
+    const guard={active:true,singleSquad:true,originShard:"shard3",targetShard:"shard2",recoveryImpact:900,
+        audit:{tick:1000,phase:"rebuild",routeClear:true,open:true,formation:"A2H2"}};
+    sb.Memory.crossShardGarrisons={[room.name]:guard};
+    api.execRoom(cfg);
+    assert.equal(cfg.pending.length,1,"empty site list cannot end an economic recovery");
+    const data=world.missions[0].mission.data;
+    sb.Game.shard.name="shard3";
+    makeRoom(sb,"E51S26",{level:8,spawns:[{}]});
+    guard.remote={open:true,rebuild:true,observedAt:world.now,aidReady:false};
+    guard.wave=105; guard.roster={};
+    world.spawnResult="aid";
+    for(let slot=0;slot<4;slot++){
+        assert.equal(api.spawnCrossShardBuilder(data),false);
+        guard.roster[slot]={name:"g"+slot};
+        sb.Game.creeps["g"+slot]={ticksToLive:1100,lastTask:()=>({taskName:"crossShardGarrison",
+            roomName:room.name,wave:105,gateColumn:true,slot})};
+    }
+    guard.remote.routeBlocked=true;
+    assert.equal(api.spawnCrossShardBuilder(data),false);
+    guard.remote.routeBlocked=false;
+    assert.ok(api.spawnCrossShardBuilder(data));
+    const staged={memory:{roomName:room.name,role:"crossShardBuilder",tasks:data.tasks},
+        lastTask:()=>data.tasks[1],pos:{roomName:"E51S26"}};
+    assert.equal(api.holdRelief(staged),false);
+    staged.pos.roomName=data.tasks[1].path[0].roomName;
+    assert.equal(api.holdRelief(staged),true);
+    sb.Game.shard.name="shard2";
+    room.sites=[{structureType:"road"}];
+    const worker={pos:{roomName:room.name},ticksToLive:900,getActiveBodyparts:()=>1};
+    room.creeps=role=>role==="carrier"?[]:[worker];
+    api.execRoom(cfg);
+    assert.ok(sb.Memory.crossShardBuilds[room.name]);
+    room.creeps=()=>[worker];
+    api.execRoom(cfg);
+    assert.equal(sb.Memory.crossShardBuilds[room.name],undefined);
+    assert.equal(guard.active,true);
+}

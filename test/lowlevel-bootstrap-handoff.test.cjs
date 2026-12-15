@@ -67,7 +67,7 @@ function makeRoom({workers = [], carriers = [creep()], roomEnergy = 200, downgra
     };
     ctx.global = ctx;
     vm.runInNewContext("Array.prototype.head = function () { return this[0]; };\n" + script, ctx);
-    return {room, objects, spawns, run: () => ctx.StrategyLowLevel.exec(room), get carryScans() { return carryScans; }};
+    return {ctx, room, objects, spawns, run: () => ctx.StrategyLowLevel.exec(room), get carryScans() { return carryScans; }};
 }
 
 test("one direct worker per source until the keeper is on a built source container", () => {
@@ -148,4 +148,16 @@ test("hive refill and remaining upgrade/storage destinations are preserved", () 
     makeRoom({roomEnergy: 800, upgradeNeedsFill: true, carriers: [first, second], storage: {id: "storage"}}).run();
     assert.equal(first.lastTask()?.id, "upgradeContainer");
     assert.equal(second.lastTask()?.id, "storage");
+});
+
+test("an empty hauler cannot suppress direct harvesting after loss of all miners", () => {
+    const w=makeRoom({roomEnergy:450});
+    w.room.controller.level=7;
+    const roles=w.room.creeps;
+    w.room.creeps=k=>k==="harvestEnergyKeeper"?[]:roles(k);
+    Object.assign(w.ctx,{WORK:"work",MOVE:"move",ManagerCreeps:{calcBodyPart:x=>Object.values(x)}});
+    w.ctx.StationWork.getMiddleLevelWorkerBodyConfig=()=>Array(12).fill("work");
+    w.run();
+    assert.equal(w.spawns[0].role,"worker");
+    assert.deepEqual([...w.spawns[0].body],[2,2,2]);
 });
