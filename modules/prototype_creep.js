@@ -442,6 +442,8 @@ Creep.prototype.scouterToRoom = function () {
     return this.goTo(new RoomPosition(25, 25, target));
 };
 
+Creep.prototype.claimRoute = function () { return StrategyClaim.travelClaim(this); };
+
 Creep.prototype.claimRoom = function () {
     let task = this.lastTask();
     let obj = task;
