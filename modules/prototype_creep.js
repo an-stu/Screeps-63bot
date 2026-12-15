@@ -517,6 +517,12 @@ Creep.prototype.goToNearPop = function () {
         this.popTask();
         this.execLastTask();
     }
+    // A cached route to a crowded source can keep swapping workers two
+    // tiles away. Resolve the last few steps against actual occupancy.
+    else if (this.memory.role==="worker" && this.memory.tasks.at(-2)?.taskName==="harvestEnergy"
+        && this.room.name===obj.roomName && this.pos.inRangeTo(position,3) && this.originMoveTo) {
+        if (!this.fatigue) this.originMoveTo(position,{range:1,maxRooms:1,ignoreCreeps:false,reusePath:0});
+    }
     // `reusePath` 必须给：这个目标的坐标是静态结构（storage/terminal/powerSpawn），
     // 不给就会**每 tick 重新寻路**。实测 5 只 power creep 停在 goToNearPop 上时
     // 1.105 CPU/tick，加 reusePath:25 后 0.109（省 ~1.0 CPU，占预算 5%）。

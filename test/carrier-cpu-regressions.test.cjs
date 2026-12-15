@@ -276,3 +276,17 @@ for (const mode of ["full","ordinary","sole","busy","tight","siege","short"]) {
     assert.equal(links,112,"link transfer remains independent of planning cadence");
 }
 console.log("carrier CPU regressions passed");
+
+{
+    const {Creep}=loadCreep();
+    const tasks=[{taskName:"harvestEnergy"},{taskName:"goToNearPop",roomName:"E11N12"}];
+    tasks.last=()=>tasks.at(-1);
+    const moves=[];
+    const worker={memory:{role:"worker",tasks},room:{name:"E11N12"},
+        pos:{isNearTo:()=>false,inRangeTo:()=>true},
+        moveTo:()=>moves.push("cached"),originMoveTo:(p,o)=>moves.push([o.range,o.ignoreCreeps,o.reusePath])};
+    Creep.prototype.goToNearPop.call(worker);
+    tasks[0].taskName="carryRes";
+    Creep.prototype.goToNearPop.call(worker);
+    assert.deepEqual(moves,[[1,false,0],"cached"]);
+}
