@@ -19,10 +19,13 @@ function fixture(bucket=5000){
 }
 for (const [bucket,d,p] of [[0,0,0],[3000,0,0],[3001,0,2],[4999,0,2],[5000,1,2],
     [5001,2,2],[6500,3,3],[8000,5,4],[10000,5,4]]){
-    const {api,add}=fixture(bucket);
+    const {api}=fixture(bucket);
     for(const [kind,max] of [['deposit',d],['powerBank',p]]){
-        const flags=Array.from({length:9},(_,i)=>add(kind,i));
-        assert.equal(flags.filter(f=>api.allows(kind,f)).length,max,kind+bucket);
+        let created=0;
+        for (let i=0;i<9;i++) api.offer(kind,kind+i,"home",{id:String(i),disappearTime:12000,power:7000},
+            ()=>{created++;return true;});
+        api.admitSightings();
+        assert.equal(created,max,kind+bucket);
     }
 }
 {
@@ -34,11 +37,60 @@ for (const [bucket,d,p] of [[0,0,0],[3000,0,0],[3001,0,2],[4999,0,2],[5000,1,2],
     ctx.Game.shard.name='shard2';assert.equal(api.limit('powerBank'),Infinity);
 }
 {
-    const {api,ctx,add}=fixture(5000);
-    const old=add('deposit',1,{lastCooldown:55}), fresh=add('deposit',2);
-    ctx.Game.creeps.a={memory:{tasks:[{flagName:old.name},{taskName:'boostCreepBodyPart'}]}};
-    assert.equal(api.allows('deposit',fresh),false);
-    assert.equal(api.allows('deposit',old),true);
+    const {api,ctx,add,home}=fixture(5000);
+    const existing=add('deposit',1,{walkableAroundCnt:1});
+    const created=[];
+    const offer=()=>api.offer('deposit','deposit_2',home.name,{id:'id2',disappearTime:12000},()=>created.push('new'));
+    offer();api.admitSightings();
+    assert.equal(created.length,0,'even an unstaffed existing flag owns the last slot');
+    ctx.Game._flagPerfixMap.deposit=[];
+    offer();api.admitSightings();
+    assert.equal(created.length,1,'slot opens after completion');
+    ctx.Game.cpu.bucket=0;ctx.MIN_CPU=true;
+    const dep=ctx.StrategyDeposits;
+    ctx.ManagerFlags.getFlagsByPrefixAndRoom=()=>[existing];
+    dep.trySpawnDepositGuardFirst=()=>false;
+    dep.trySpawnDepositDefender=()=>{};
+    dep.trySpawnHarDeposits=()=>created.push('harvest');
+    dep.trySpawnCarryDeposits=()=>created.push('haul');
+    home.creeps=()=>[];
+    dep.exec(home);
+    home.creeps=role=>role==='harDeposits'?[{headTask:()=>({id:existing.memory.id})}]:[];
+    dep.exec(home);
+    assert.deepEqual(created,['new','harvest','haul']);
+}
+{
+    const {ctx,api,home,pb}=fixture(5000);
+    const made=[];
+    ctx.Memory.flags={};
+    ctx.StationObserver={getClosedMyRoomName:()=>home.name,watchRoom:()=>({})};
+    ctx.RoomPosition=class {createFlag(n){made.push(n);return n;}};
+    home.storage={store:{power:0}};
+    ctx.RESOURCE_POWER='power';
+    vm.runInNewContext('Array.prototype.contains=Array.prototype.includes',ctx);
+    const data=(i,cd=0)=>({x:i,y:10,id:'node'+i,lastCooldown:cd,disappearTime:11000,power:7500});
+    const deposit=i=>ctx.StrategyDeposits.createOrUpdateDepositMission('E1S10',data(i,i));
+    deposit(6);deposit(1);deposit(1);
+    api.admitSightings();
+    assert.deepEqual(made,['deposit_E1S1_E1S10_1_10'],'rank before creating a flag');
+    ctx.Game.time++;
+    deposit(3);api.admitSightings();
+    assert.equal(made.length,1,'accepted but invisible deposit occupies a slot');
+    const bank=i=>pb.createOrUpdatePowerBankMission('E2S10',data(i));
+    bank(2);bank(3);bank(4);api.admitSightings();
+    assert.equal(made.length,3);
+    ctx.Game.time++;
+    bank(4);api.admitSightings();
+    assert.equal(made.length,3,'pending banks count only once');
+    ctx.MIN_CPU=true;
+    const old=ctx.Game.flags[made[1]]={memory:{index:2}};
+    pb.createOrUpdatePowerBankMission('E2S10',{...data(2),observedHits:123,disappearTime:9000});
+    assert.equal(old.memory.observedHits,123);
+    assert.equal(old.memory.index,2);
+    const d=ctx.Game.flags[made[0]]={memory:ctx.Memory.flags[made[0]]};
+    ctx.StrategyDeposits.createOrUpdateDepositMission('E1S10',data(1,63));
+    assert.equal(d.memory.lastCooldown,63);
+    assert.equal(made.length,3);
 }
 {
     const {ctx,objects,add,pb,home}=fixture(200);
@@ -50,17 +102,16 @@ for (const [bucket,d,p] of [[0,0,0],[3000,0,0],[3001,0,2],[4999,0,2],[5000,1,2],
     const spawned=[];
     ctx.StationHive={trySpawn:(r,n,body,role)=>spawned.push(role)};
     const queue=f.memory.directSpawnQueue={createdAt:6000,spawnList:[{tasks:[{taskName:'AttackerPB'}]},{tasks:[{taskName:'HealerPB'}]}]};
-    assert.equal(pb.dispatchPBSpawnQueue(home,f),false);
-    queue.spawnList.shift();
+    ctx.MIN_CPU=true;
     assert.equal(pb.dispatchPBSpawnQueue(home,f),true);
-    assert.deepEqual(spawned,['PBer']);
+    assert.deepEqual(spawned,['PBer','PBer']);
     ctx.ManagerFlags.getFlagsByPrefixAndRoom=()=>[f];
     pb.trySpawnPBCarrier=()=>spawned.push('haul');
     pb.exec(home);
-    assert.deepEqual(spawned,['PBer','haul']);
+    assert.deepEqual(spawned,['PBer','PBer','haul']);
     objects.h.ticksToLive=1;
     pb.exec(home);
-    assert.equal(spawned.length,2);
+    assert.equal(spawned.length,3);
     f.memory.disappearTime=6100;
     assert.equal(pb.canStartWave(f),false);
     f.memory.disappearTime=11000;
@@ -82,7 +133,6 @@ for (const [bucket,d,p] of [[0,0,0],[3000,0,0],[3001,0,2],[4999,0,2],[5000,1,2],
     ctx.Creep.prototype.harvestDeposit.call(unit);
     assert.equal(returned,1);
 }
-console.log('shard3 resource dispatch passed');
 {
     const {ctx,objects,add}=fixture(4100);
     const f=add('deposit',2);
@@ -98,3 +148,50 @@ console.log('shard3 resource dispatch passed');
     ctx.Creep.prototype.harvestDeposit.call(unit);
     assert.equal(attempts,1);
 }
+{
+    const {ctx,api,home}=fixture(5000);
+    ctx.Memory.flags={};
+    ctx.StationObserver={getClosedMyRoomName:()=>home.name};
+    const calls=[];
+    ctx.RoomPosition=class {createFlag(n){calls.push(n);return calls.length===1?-8:n;}};
+    for (const i of [1,2,3]) ctx.StrategyDeposits.createOrUpdateDepositMission('E1S10',
+        {id:'candidate'+i,x:i,y:10,lastCooldown:i,disappearTime:12000});
+    api.admitSightings();
+    assert.equal(calls.length,2,'failed creation leaves the slot open for the next sighting');
+    assert.deepEqual(Object.keys(ctx.Memory.flags),[calls[1]]);
+}
+{
+    const {ctx,api,pb,add,home,objects}=fixture(0);
+    ctx.MIN_CPU=true;
+    const flags=[1,2,3].map(i=>add('powerBank',i,{disappearTime:9800,observedHits:1200000}));
+    ctx.ManagerFlags.getFlagsByPrefixAndRoom=()=>flags;
+    ctx.StationHive={spawnAble:()=>true};
+    pb.getPBBoostLevel=()=>2;
+    const waves=[];
+    pb.spawnPBTeam=(_,f)=>waves.push(f.name);
+    assert.equal(api.limit('powerBank'),0);
+    pb.exec(home);
+    assert.deepEqual(waves,flags.map(f=>f.name),'all previously admitted missions can start below the discovery TTL');
+    ctx.Game.time+=1500;
+    pb.exec(home);
+    assert.equal(waves.length,6,'existing flags can also replace a lost wave with no new slots');
+    ctx.Game.time+=1500;
+    for (const f of flags) objects[f.memory.id]={hits:2000000};
+    pb.exec(home);
+    assert.equal(waves.length,6,'the deadline still blocks a wave that cannot finish');
+}
+{
+    const {ctx,home,add}=fixture(0);
+    const main=fs.readFileSync(path.resolve(__dirname,'../modules/main.js'),'utf8');
+    const start=main.indexOf('if (Game.shard.name==="shard3") {',main.indexOf('// The emergency loop'));
+    const calls=[];
+    for (const kind of ['deposit','powerBank']) add(kind,1);
+    Object.assign(ctx,{objects:{creeps:[{execRegFun:()=>calls.push('register')}]},
+        runningResourceMission:()=>true,isCpuFeatureEnabled:()=>true,
+        HelperError:{catchError:fn=>fn(),runEach:(a,fn)=>a.forEach(fn)}});
+    ctx.StrategyPowerBank.exec=r=>calls.push('pb:'+r.name);
+    ctx.StrategyDeposits.exec=r=>calls.push('dep:'+r.name);
+    vm.runInNewContext(main.slice(start,main.indexOf('// Core roles run first.',start)),ctx);
+    assert.deepEqual(calls,['register','pb:'+home.name,'dep:'+home.name]);
+}
+console.log('shard3 resource dispatch passed');

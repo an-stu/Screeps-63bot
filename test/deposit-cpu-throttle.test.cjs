@@ -9,7 +9,7 @@ const strip = t => t.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm
 {
     const dep=strip(fs.readFileSync(path.join(root,"modules","strategy_deposits.js"),"utf8"));
     assert.doesNotMatch(dep,/bucket\s*<\s*3500/);
-    assert.match(dep,/ResourceDispatch\?\.allows\("deposit",flag\)/);
+    assert.doesNotMatch(dep,/ResourceDispatch.*(?:allows|limit)\(/);
     // 市场买入目标降档（用户：能量不要买太多）
     const mkt = strip(fs.readFileSync(path.join(root, "modules", "strategy_market.js"), "utf8"));
     assert.ok(/let target = activelyUpgrading \? 120000 :/.test(mkt),

@@ -163,6 +163,7 @@ let pro = {
             cpuProfile.roomDetails = {};
             HelperError.runEachProfiled(objects.rooms, room => ManagerRooms.exec(room), room => room.name, cpuProfile.roomDetails);
         } else HelperError.runEach(objects.rooms, room => ManagerRooms.exec(room));
+        if (global.ResourceDispatch) HelperError.catchError(() => ResourceDispatch.admitSightings(), "resourceAdmission");
         if (cpuProfile) {
             cpuProfile.rooms = Game.cpu.getUsed() - phaseStart;
             phaseStart = Game.cpu.getUsed();
@@ -477,6 +478,20 @@ let main = function () {
         let objects = getTickObjects();
         evacuateNukeRooms(objects);
         if (!MIN_CPU && shouldRunPowerCreeps()) HelperError.runEach(objects.powerCreeps, e => e._nukeEvacHandled === Game.time || e.spawning || (e.ticksToLive && e.execLastTask()));
+        // The emergency loop skips ordinary room dispatch. Existing resource
+        // missions still need registration, replacements and collection.
+        if (Game.shard.name==="shard3") {
+            HelperError.runEach(objects.creeps.filter(runningResourceMission),c=>c.execRegFun());
+            const pb=global.StrategyPowerBank && isCpuFeatureEnabled("powerBank");
+            if (pb && ManagerFlags.hasPrefix("spawnTeam")) HelperError.catchError(()=>StrategyPowerBank.execSpawnTeams());
+            for (const [kind,strategy] of [["powerBank",pb && StrategyPowerBank],
+                ["deposit",isCpuFeatureEnabled("deposits") && global.StrategyDeposits]]) {
+                if (!strategy || !ManagerFlags.hasPrefix(kind)) continue;
+                const homes=new Set(ManagerFlags.getFlagsByPrefix(kind).map(f=>f.getRoomName()));
+                for (const name of homes) if (Game.rooms[name]?.my)
+                    HelperError.catchError(()=>strategy.exec(Game.rooms[name]),kind);
+            }
+        }
         // Core roles run first. Field operations still move and deliver cargo.
         HelperError.runEach(objects.creeps.filter(e => ROLE_PRIORITY[e.memory.role] > 0),
             e => e._nukeEvacHandled === Game.time || e.spawning || e.execLastTask());

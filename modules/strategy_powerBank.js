@@ -468,42 +468,31 @@ let pro = {
             pro.recordMissionDecision(targetRoomName, powerBankData, "skip:low-power", spawnRoomName);
             return;
         }
-        if (powerBankData.disappearTime - Game.time <= MIN_DECAY) {
+        let flagName = "powerBank_" + spawnRoomName + "_" + targetRoomName + "_" + powerBankData.x + "_" + powerBankData.y;
+        if ((Game.shard?.name!=="shard3" || !Game.flags[flagName]) && powerBankData.disappearTime - Game.time <= MIN_DECAY) {
             pro.recordMissionDecision(targetRoomName, powerBankData, "skip:insufficient-decay", spawnRoomName);
             return;
         }
-        let flagName = "powerBank_" + spawnRoomName + "_" + targetRoomName + "_" + powerBankData.x + "_" + powerBankData.y;
         powerBankData.flagName = flagName;
         powerBankData.roomName = targetRoomName;
-        // Do not put a newly-created Flag directly into Memory.flags. The
-        // generic orphan cleanup runs before the Flag becomes visible on some
-        // ticks and would delete its mission data. ManagerFlags promotes this
-        // compact pending record once Game.flags exposes the Flag.
-        let pending = Memory.pendingPowerBanks = Memory.pendingPowerBanks || {};
-        let flagMemory = Game.flags[flagName] && Game.flags[flagName].memory
-            || pending[flagName] || (pending[flagName] = {createdAt: Game.time});
-        for (let k in powerBankData) {
-            flagMemory[k] = powerBankData[k];
-        }
-        if (!Game.flags[flagName]) {
-            let result = (new RoomPosition(powerBankData.x, powerBankData.y, powerBankData.roomName)).createFlag(flagName);
-            // Some shard runtimes create the Flag immediately but return
-            // undefined instead of its name. Game.flags is authoritative;
-            // otherwise leave the pending record intact for the next tick.
-            if (typeof result != "string" && !Game.flags[flagName]) {
-                pro.recordMissionDecision(targetRoomName, powerBankData, "mission-pending", spawnRoomName);
-                return;
+        const create=()=>{
+            const flag=Game.flags[flagName];
+            if (flag) Object.assign(flag.memory,powerBankData);
+            else {
+                const result=new RoomPosition(powerBankData.x,powerBankData.y,targetRoomName).createFlag(flagName);
+                if (typeof result==="number" && result<0 && !Game.flags[flagName]) {
+                    pro.recordMissionDecision(targetRoomName,powerBankData,"skip:create-failed",spawnRoomName);
+                    return false;
+                }
+                // Preserve mission data until ManagerFlags promotes the flag.
+                (Memory.pendingPowerBanks ||= {})[flagName]={...powerBankData,createdAt:Game.time};
             }
-        }
-        if (Game.flags[flagName]) {
-            // 不要把 pending 记录在创建 tick 删除：旗子自身内存此刻还是空的，
-            // 立即删除会让 exec 的 hasValidMissionData 校验在下一 tick 移除旗子。
-            // 数据保留在 pending，下一 tick ManagerFlags.init 会把它提升进
-            // Memory.flags[flagName] 并顺手删除 pending。
-            // delete pending[flagName];
-            // if (!Object.keys(pending).length) delete Memory.pendingPowerBanks;
-        }
-        pro.recordMissionDecision(targetRoomName, powerBankData, "mission-created", spawnRoomName);
+            pro.recordMissionDecision(targetRoomName,powerBankData,"mission-created",spawnRoomName);
+            return true;
+        };
+        if (!Game.flags[flagName] && global.ResourceDispatch)
+            return ResourceDispatch.offer("powerBank",flagName,spawnRoomName,powerBankData,create);
+        return create();
     },
     taskData(flag, index) {
         // Do not copy the Flag Memory proxy into a creep task. Its enumerable
@@ -632,7 +621,6 @@ let pro = {
         if (room && !bank) return false;
         const travel=m.pathTime || 50*Game.map.getRoomLinearDistance(flag.getRoomName(),flag.pos.roomName);
         const remaining=m.disappearTime-Game.time;
-        if (!m.index && remaining<=MIN_DECAY) return false;
         if (m.competitorUntil>Game.time && !room) return false;
         if (remaining<=150+travel+50) return false;
         if (!bank && !m.observedHits) return remaining>travel+350;
@@ -683,8 +671,7 @@ let pro = {
             // A partially dispatched pair owns its healer even after a downgrade.
             const partial=queue.spawnList.length===1 && queue.spawnList[0].tasks?.some(t=>t.taskName==="HealerPB");
             if (Game.rooms[flag.pos.roomName] && !Game.getObjectById(flag.memory.id)) return false;
-            if (!partial && (!global.ResourceDispatch.allows("powerBank",flag)
-                || !pro.canStartWave(flag,queue.boostLevel))) return false;
+            if (!partial && !pro.canStartWave(flag,queue.boostLevel)) return false;
         }
         if (pro.spawnRoomMiningBroken(room)) return false;
         // Spawn both halves in the same tick when the room has two idle
@@ -752,12 +739,11 @@ let pro = {
             let needSpawn = !queueActive && (underAttack || (memory.lastSpawnTime || 0) + respawnTime < Game.time);
             const bank=Game.getObjectById(memory.id);
             const limited=Game.shard?.name==="shard3";
-            const admitted=!limited || global.ResourceDispatch.allows("powerBank",flag);
             const finishing=limited && bank && pro.waveDamage(flag,bank)>=bank.hits;
             const reinforce=limited && bank && !finishing && memory.index<4 && !queueActive
                 && Game.time-(memory.lastSpawnTime||0)>500 && pro.pbFightersAlive(flag);
             if (limited) {
-                needSpawn=admitted && !finishing && !memory.directSpawnQueue
+                needSpawn=!finishing && !memory.directSpawnQueue
                     && (reinforce || (needSpawn && !pro.pbFightersAlive(flag))) && pro.canStartWave(flag);
             }
             if (needSpawn && !reinforce && pro.pbWaveBlocked(flag, underAttack)) needSpawn = false;

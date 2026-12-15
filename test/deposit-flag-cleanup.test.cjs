@@ -179,12 +179,12 @@ test("cleanup runs before low-bucket and dispatch-phase returns", () => {
     const lowRemoved = [];
     const lowFlag = makeFlag("deposit_E41S32_E40S30_7_7",
         {...depositData({lastCooldown: 100, x: 7, y: 7}), harvesters: [], carriers: []}, lowRemoved);
-    const low = load({flags: [lowFlag], bucket: 4000});
+    const low = load({shard:"shard3", flags: [lowFlag], bucket: 4000});
     low.ctx.isSaveCpu = true;
     low.ctx.taskDispatchThrottle = false;
     low.ctx.StrategyDeposits.exec(low.home);
     assert.deepEqual(lowRemoved, [lowFlag.name]);
-    assert.equal(low.roomDispatches.length, 0, "low bucket still blocks dispatch after cleanup");
+    assert.equal(low.roomDispatches.length, 1, "low bucket still runs the dispatch pass");
 
     const phaseRemoved = [];
     const phaseFlag = makeFlag("deposit_E41S32_E40S30_8_8",

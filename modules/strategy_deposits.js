@@ -296,10 +296,6 @@ Creep.prototype.carryDeposit = function () {
         if (deposit) flag.memory.lastCooldown = deposit.lastCooldown;
         // Give the last carrier a bounded pickup window once all harvesters
         // leave, including at MIST's lower threshold or after deposit decay.
-        if (Game.shard?.name==="shard3" && !flag.memory.harvesters.some(id=>Game.getObjectById(id))
-            && global.ResourceDispatch?.allows("deposit",flag)===false) {
-            return pro.sendDepositCreepHome(this);
-        }
         if (flag.memory.harvesters.length) flag.memory.waitTime = 0;
         else if (!deposit || !canHarvestDeposit(flag.memory)) flag.memory.waitTime = (flag.memory.waitTime || 0) + 1;
         if (this.ticksToLive < (flag.memory.pathTime || 600) * 1.2 || this.storeFull() || flag.memory.waitTime > 100) {// 回家
@@ -461,12 +457,19 @@ let pro = {
         // An observer can retire an existing assignment without ever
         // recreating an already closed flag (including equality at the cap).
         if (!existing && !canHarvestDeposit(depositData)) return;
-        if (!Memory.flags[flagName]) Memory.flags[flagName] = {}
-        let flagMemory = Memory.flags[flagName];
-        Object.assign(flagMemory,depositData,{flagName,roomName:targetRoomName});
-        if (!existing) {
-            (new RoomPosition(depositData.x, depositData.y, targetRoomName)).createFlag(flagName)
-        }
+        const data={...depositData,flagName,roomName:targetRoomName};
+        const create=()=>{
+            if (!existing) {
+                const result=new RoomPosition(data.x,data.y,targetRoomName).createFlag(flagName);
+                if (typeof result==="number" && result<0 && !Game.flags[flagName]) return false;
+                if (!Game.flags[flagName]) data.depositCreatedAt=Game.time;
+            }
+            Object.assign(Memory.flags[flagName] ||= {},data);
+            return true;
+        };
+        if (!existing && global.ResourceDispatch)
+            return ResourceDispatch.offer("deposit",flagName,spawnRoomName,data,create);
+        return create();
     },
     trySpawnHarDeposits(room, memory, needBoost) {
         let body = ManagerCreeps.calcBodyPart({ [WORK]: 22, [CARRY]: 6, [MOVE]: 22 })
@@ -609,14 +612,8 @@ let pro = {
     },
     exec(room) {
         pro.cleanFlag();
-        // **bucket 节流**（用户 2026-11-05：不要让 CPU 影响房间正常运行）：
-        // 存款采掘是奖励性产出，房间核心循环（升级/防御/孵化）才是刚需。
-        // Low bucket only defers dispatch. Ended/idle flags were handled above.
-        if (global.isSaveCpu !== false && Game.shard?.name!=="shard3" && Game.cpu?.bucket<5000) return;
-        if (global.ResourceDispatch?.limit("deposit")===0) return;
         if (global.taskDispatchThrottle !== false && (Game.time + room.hashCode()) % 3 != 0) return;
         ManagerFlags.getFlagsByPrefixAndRoom("deposit", room.name).forEach(flag => {
-            if (global.ResourceDispatch?.allows("deposit",flag)===false) return;
             flag.memory.flagName = flag.name
             if (!flag.memory.harvesters) flag.memory.harvesters = []
             else flag.memory.harvesters = flag.memory.harvesters.filter(id => Game.getObjectById(id))
