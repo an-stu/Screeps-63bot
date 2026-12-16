@@ -195,10 +195,10 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     assert.deepEqual(spawnCalls.map(c=>c.body.length),[50,50]);
     assert.deepEqual(spawnCalls.map(c=>c.body.filter(p=>p==="move").length),[10,10]);
     assert.equal(spawnCalls[0].body.filter(p=>p==="attack").length,32);
-    assert.equal(spawnCalls[1].body.filter(p=>p==="heal").length,37);
+    assert.equal(spawnCalls[1].body.filter(p=>p==="heal").length,34);
     assert.equal(spawnCalls[0].tasks[1].data.XUH2O,960);
-    assert.equal(spawnCalls[1].tasks[1].data.XLHO2,1110);
-    assert.equal(spawnCalls[1].tasks[1].data.XKHO2,30);
+    assert.equal(spawnCalls[1].tasks[1].data.XLHO2,1020);
+    assert.equal(spawnCalls[1].tasks[1].data.XKHO2,180);
     assert.ok(spawnCalls.every(c=>c.tasks[1].requireFullT3 && c.tasks[0].formation==="A1H1"));
     const wave=cfg.wave;
     ctx.Game.creeps={};
@@ -564,7 +564,7 @@ console.log("w31-dual-cohort.test.cjs: ok");
     ctx.runGatePair(room,pair,cfg,seats);
     assert.notEqual(aid.at(-1)[1],"builder");
 
-    const old=ctx.garrisonBodySpec(1,"A1H1",false);
+    const old=ctx.garrisonBodySpec(1,"A1H1",0);
     const legacy={memory:{tasks:[{taskName:"crossShardGarrison",formation:"A1H1"}]},
         body:old.body.map(type=>({type,boost:BOOSTS[type],hits:100}))};
     assert.ok(ctx.garrisonBodyReady(legacy,1));
@@ -965,8 +965,45 @@ console.log("w31-dual-cohort.test.cjs: ok");
         members:[],formation:"A1H1",heavyHeal:true,scoutTtl:500});
     api.ensure(cfg);
     const medic=spawnCalls.find(x=>x.tasks[0].slot===1);
-    assert.equal(medic.body.filter(p=>p==="ranged_attack").length,5);
-    assert.equal(medic.body.filter(p=>p==="heal").length,35);
+    assert.equal(medic.body.filter(p=>p==="ranged_attack").length,6);
+    assert.equal(medic.body.filter(p=>p==="heal").length,34);
     assert.ok(ctx.garrisonBodyReady(ctx.Game.creeps[medic.name],1));
-    assert.equal(medic.tasks[1].data.XKHO2,150);
+    assert.equal(medic.tasks[1].data.XKHO2,180);
+}
+
+// Handover: the second healthy pair makes a previous stall actionable.
+{
+    const {ctx}=load(),cfg=configure(ctx,{singleSquad:true});
+    const room={name:cfg.roomName,controller:{my:true}},hits=[];
+    const pos=(x,y)=>({x,y,roomName:room.name,isNearTo(o){return ctx.garrisonRange(this,o)<=1;},
+        getRangeTo(o){return ctx.garrisonRange(this,o);},getDirectionTo:()=>3});
+    const unit=(x,y,parts)=>({room,pos:pos(x,y),hits:5000,hitsMax:5000,memory:{},
+        getActiveBodyparts:type=>parts[type]||0,attack:t=>{hits.push(t.id);return ctx.OK;},
+        heal(){},rangedAttack(){},move(){return ctx.OK;}});
+    const enemy=Object.assign(unit(15,15,{heal:25,ranged_attack:2}),{id:"runner"});
+    const decoy=Object.assign(unit(14,13,{heal:10}),{id:"decoy"});
+    const a=[unit(14,15,{attack:32}),unit(13,15,{heal:37,ranged_attack:1})];
+    const b=[unit(15,14,{attack:32}),unit(15,13,{heal:37,ranged_attack:1})];
+    room._gatePairs=new Map([[1,a],[2,b]]);
+    room.getHostileCreeps=()=>[decoy,enemy];
+    for(const pair of [a,b]) {
+        pair[0].memory.guardStrike={id:enemy.id,hits:5000,until:ctx.Game.time+30,
+            flat:5,attack:32,ranged:1,heal:25,support:1};
+        ctx.runGatePair(room,pair,cfg);
+        assert.equal(pair[0].memory.guardStrike,undefined);
+    }
+    assert.deepEqual(hits,["runner","runner"]);
+    delete room._jointGateFocus;
+    assert.equal(ctx.jointGateTarget(room,cfg,[enemy,unit(16,15,{attack:30})]),undefined);
+    room._gatePairs.delete(2);
+    assert.equal(ctx.jointGateTarget(room,cfg,[enemy]),undefined);
+    for(const shots of [0,1,5,6]){
+        const spec=ctx.garrisonBodySpec(1,"A1H1",shots);
+        const medic={memory:{tasks:[{taskName:"crossShardGarrison",formation:"A1H1"}]},
+            body:spec.body.map(type=>({type,hits:100,boost:BOOSTS[type]}))};
+        assert.equal(medic.body.length,50);
+        assert.ok(ctx.garrisonBodyReady(medic,1));
+        delete medic.body[0].boost;
+        assert.equal(ctx.garrisonBodyReady(medic,1),false);
+    }
 }

@@ -854,6 +854,29 @@ function gateFieldAid(room,front,medic) {
     return true;
 }
 
+// During handover, both adjacent pairs can break a healer neither can
+// dent alone. Restrict joint pursuit to the defended home, never a portal.
+function jointGateTarget(room,cfg,visible) {
+    if (!room.controller?.my || room.name!==cfg?.roomName || !gatePair(cfg) || portalPost(cfg)
+        || !visible.length || !room._gatePairs || room._gatePairs.size<2) return;
+    if (room._jointGateFocus!==undefined && room._jointGateFocus!==null) return room._jointGateFocus || undefined;
+    const pairs=[...room._gatePairs.values()].filter(([a,h])=>a && h && a.pos.isNearTo(h)
+        && a.getActiveBodyparts(ATTACK) && h.getActiveBodyparts(HEAL)
+        && a.hits>=a.hitsMax*0.8 && h.hits>=h.hitsMax*0.8);
+    if (pairs.length<2 || visible.some(c=>c.getActiveBodyparts(ATTACK))) return;
+    let target, best=Infinity;
+    for (const c of visible) {
+        if (!c.getActiveBodyparts(HEAL) && !c.getActiveBodyparts(RANGED_ATTACK)) continue;
+        const distances=pairs.map(([a])=>garrisonRange(a,c)).sort((a,b)=>a-b);
+        const score=distances[1]*2+distances[0]+c.hits/c.hitsMax
+            -(c.getActiveBodyparts(RANGED_ATTACK)?5:0)
+            -(pairs.some(([a])=>a.memory?.guardFocus===c.id)?3:0);
+        if (score<best) { target=c;best=score; }
+    }
+    room._jointGateFocus=target || false;
+    return target;
+}
+
 function runGatePair(room, crew, cfg, seats) {
     const [front, medic] = crew;
     if (!front || !medic || front.room !== room || medic.room !== room) {
@@ -876,7 +899,9 @@ function runGatePair(room, crew, cfg, seats) {
         && !front.pos.isBorder?.() && !medic.pos.isBorder?.() && gateFieldAid(room,front,medic)) return;
     const visible = room.controller?.safeMode ? [] : hostiles.filter(c =>
         !c.spawning && !c.pos.coverRampart?.());
-    const stalled=stalledHealer(front,medic,visible);
+    const joint=close && jointGateTarget(room,cfg,visible);
+    if (joint && front.memory) delete front.memory.guardStrike;
+    const stalled=joint ? undefined : stalledHealer(front,medic,visible);
     const enemies=stalled ? visible.filter(c=>c!==stalled) : visible;
     const rank = c => c.getActiveBodyparts(ATTACK) ? 4 : c.getActiveBodyparts(WORK) ? 3
         : c.getActiveBodyparts(RANGED_ATTACK) ? 2 : c.getActiveBodyparts(HEAL) ? 1 : 0;
@@ -911,7 +936,7 @@ function runGatePair(room, crew, cfg, seats) {
         const targets=enemies.filter(runner);
         // Keep following a ranged healer even when it backs away. Do not
         // give up a point-blank strike on a more vulnerable support unit.
-        const target=targets.find(c=>range(c)<=1 && !c.getActiveBodyparts(RANGED_ATTACK))
+        const target=joint || targets.find(c=>range(c)<=1 && !c.getActiveBodyparts(RANGED_ATTACK))
             || targets.find(c=>range(c)<=1)
             || targets.find(c=>c.id && c.id===front.memory?.guardFocus)
             || targets.find(c=>c.getActiveBodyparts(RANGED_ATTACK))
@@ -938,7 +963,7 @@ function runGatePair(room, crew, cfg, seats) {
     const losing=exchange && close && !doubleContact && !gateTradeSafe(front,medic,enemy,visible);
     if (contact && (close || homeHunt && runner(enemy)) && !doubleContact && !losing && front.getActiveBodyparts(ATTACK)) {
         const rc=front.attack(enemy);
-        if (rc===OK && front.memory && enemy.id && healer(enemy) && !exchange && !stalled) {
+        if (rc===OK && !joint && front.memory && enemy.id && healer(enemy) && !exchange && !stalled) {
             const m=front.memory;
             m.guardStrike={tick:Game.time,id:enemy.id,hits:enemy.hits,flat:m.guardStrike?.id===enemy.id?m.guardStrike.flat:0,
                 attack:front.getActiveBodyparts(ATTACK),ranged:medic.getActiveBodyparts(RANGED_ATTACK),
@@ -1002,18 +1027,17 @@ function garrisonRange(a,b) {
 }
 
 const garrisonBodySpecs = Object.create(null);
-function garrisonBodySpec(slot,formation,supportShot=true,heavyHeal=false) {
+function garrisonBodySpec(slot,formation,shots=6) {
     const healer=Number.isInteger(slot)&&slot%2===1;
     const melee=formation==="A2H2";
     const pair=formation==="A1H1";
-    const key=pair && healer && heavyHeal ? "gate-breaker" : pair?(healer?(supportShot?"gate-support":"gate-heal"):"gate-attack"):melee?(healer?"a2h2-heal":"a2h2-attack"):(healer?"heal":"ranged");
+    const key=pair?(healer?"gate-heal-"+shots:"gate-attack"):melee?(healer?"a2h2-heal":"a2h2-attack"):(healer?"heal":"ranged");
     if(garrisonBodySpecs[key])return garrisonBodySpecs[key];
-    // A fully boosted 25H runner restores 1200. 32A + 5RA deals
-    // 1212 through intact XGHO2. Keep the armored medic for normal waves.
-    const preset=pair && healer && heavyHeal
-        ? [...Array(9).fill(MOVE),...Array(35).fill(HEAL),...Array(5).fill(RANGED_ATTACK),MOVE]
-        : pair ? (healer
-        ? [...Array(2).fill(TOUGH),...Array(9).fill(MOVE),...Array(supportShot?37:38).fill(HEAL),...(supportShot?[RANGED_ATTACK]:[]),MOVE]
+    // 6RA breaks 25 boosted HEAL through 12 TOUGH and still survives
+    // the tested 30A/30H exchanges. Recognize legacy medics in transit.
+    const preset=pair ? (healer
+        ? [...Array(shots<=1?2:0).fill(TOUGH),...Array(9).fill(MOVE),
+            ...Array((shots<=1?38:40)-shots).fill(HEAL),...Array(shots).fill(RANGED_ATTACK),MOVE]
         : [...Array(8).fill(TOUGH),...Array(9).fill(MOVE),...Array(32).fill(ATTACK),MOVE])
         :melee?(healer?global.teamL2?.getBoostHeal?.():global.teamL2?.getBoostAttack?.())
         :(healer?global.teamL2?.getR2H2heal?.():global.teamL2?.getR2H2ra?.());
@@ -1030,7 +1054,8 @@ function garrisonBodyReady(creep,slot) {
     const formation=creep.memory?.tasks?.find(t=>t?.taskName==="crossShardGarrison")?.formation;
     // In-flight medics can still have the previous 38 HEAL body.
     const shots=creep.body?.filter(p=>p.type===RANGED_ATTACK).length||0;
-    const design=garrisonBodySpec(slot,formation,shots>0,shots===5);
+    if (formation==="A1H1" && slot%2===1 && ![0,1,5,6].includes(shots)) return false;
+    const design=garrisonBodySpec(slot,formation,shots);
     return !!design&&design.parts.every(([type,boost,n])=>creep.body?.filter(p=>
         p.type===type&&p.boost===boost&&p.hits>0).length>=n);
 }
@@ -2323,7 +2348,6 @@ const garrisonPro = {
                 cfg.remote.routeBlocked=data.routeBlocked===true;
                 cfg.remote.preserve=data.preserve===true;
                 cfg.remote.rebuild=data.rebuild===true;
-                if (data.heavyHeal===true) cfg.heavyHealUntil=Game.time+1500;
             }
             cfg.dispatchEnabled=cfg.remote.open;
         }
@@ -2475,7 +2499,6 @@ const garrisonPro = {
             func:"crossShardGarrisonPlan",data:{roomName:cfg.roomName,targetShard:cfg.targetShard,
                 observedAt:Date.now(),armedFor:cfg.armedFor,open,prepare,members,scoutTtl,
                 formation:order.formation,flagConflict:order.conflict,routeBlocked:!routeClear,
-                heavyHeal:hostiles.some(c=>!c.getActiveBodyparts(ATTACK) && garrisonPower(c,HEAL,"heal",12)>=1200),
                 preserve:staged && Game.time<impact-900,
                 rebuild:after && !evacuating,
                 aidReady:!evacuating && (!after || keeperStatus?.members?.length===4)
@@ -2653,8 +2676,7 @@ const garrisonPro = {
             if(scout)cfg.scoutSentAt=Game.time;
         }
         for(const slot of missing){
-            const spec=garrisonBodySpec(slot,state.formation,true,tracked && !portalPost(cfg)
-                && cfg.heavyHealUntil>Game.time && room.energyCapacityAvailable>=10000);
+            const spec=garrisonBodySpec(slot,state.formation);
             if(!spec){state.dispatchError="missing requested team body";return;}
             const {body,boosts}=spec,cost=Utils.getBodyEnergyNeed(body);
             if(!free()||available()<cost) {state.dispatchError="waiting spawn capacity";return;}

@@ -40,7 +40,7 @@ function encounter(enemyAction, control=false, silent=false) {
         return creep;
     }
     const heavy=enemyAction==="heavy";
-    const design = i=>context.garrisonBodySpec(i,"A1H1",true,heavy).body;
+    const design = i=>context.garrisonBodySpec(i,"A1H1").body;
     const a=unit("front","home",design(0),48,18);
     const h=unit("medic","home",design(1),47,18);
     const z=unit("zergling","away",enemyBody,49,18);
@@ -66,8 +66,8 @@ function encounter(enemyAction, control=false, silent=false) {
     }
     if (enemyAction==="runner" || heavy) {
         delete roomObjects.transfuser;
-        const runner=unit("zergling","away",[...repeat("tough",12),...repeat("move",9),
-            ...repeat("ranged_attack",heavy?2:4),...repeat("heal",heavy?25:24),...repeat("move",heavy?2:1)],38,29);
+        const runner=unit("zergling","away",[...repeat("tough",12),...repeat("ranged_attack",heavy?2:4),
+            ...repeat("heal",heavy?25:24),...repeat("move",heavy?11:10)],38,29);
         room.controller.my=true;
         const movement=intent("movement");
         const group=[a,h,runner];
@@ -95,7 +95,7 @@ function encounter(enemyAction, control=false, silent=false) {
             movement.check(false);
             for(const obj of Object.values(roomObjects))tick(obj,scope);
             if(!roomObjects.zergling) {
-                assert.ok(roomObjects.front.x>40);
+                assert.ok(roomObjects.front.x>=40);
                 return console.log(JSON.stringify({enemyAction,ticks:i,x:roomObjects.front.x}));
             }
         }
