@@ -82,8 +82,15 @@ let pro = {
         if (count>=target) return false;
         if (room.spawn.some(s=>!s.spawning) && !room.find(FIND_HOSTILE_CREEPS)
             .some(c=>c.getActiveBodyparts(ATTACK)||c.getActiveBodyparts(RANGED_ATTACK))) {
+            const budget=room.currentEnergyAvailable??room.getEnergyAvailable();
             const body=StationWork.getLowLevelWorkerBodyConfig(room);
-            if (body.length && Utils.getBodyEnergyNeed(body)<=(room.currentEnergyAvailable??room.getEnergyAvailable()))
+            // With one worker left, don't wait for full extensions while
+            // a complete WORK/CARRY/MOVE/MOVE group is already affordable.
+            if (count<=1 && body.length>4 && Utils.getBodyEnergyNeed(body)>budget) {
+                const groupCost=Utils.getBodyEnergyNeed(body.slice(0,4));
+                body.length=Math.max(0,Math.floor(budget/groupCost))*4;
+            }
+            if (body.length && Utils.getBodyEnergyNeed(body)<=budget)
                 StationHive.trySpawn(room,room.name,body,"worker",[]);
         }
         return true;

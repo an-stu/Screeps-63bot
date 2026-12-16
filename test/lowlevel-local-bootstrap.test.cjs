@@ -537,3 +537,16 @@ console.log("lowlevel-local-bootstrap OK");
     assert.equal(r.fillTasks.length,2);
     assert.equal(r.workerTasks[2][0].taskName,"buildConst");
 }
+
+{
+    const {pro,spawned}=loadLow({Utils:{getBodyEnergyNeed:b=>b.length*62.5},
+        StationWork:{getLowLevelWorkerBodyConfig:()=>Array(8).fill("part")}});
+    let count=1;
+    const room={name:"E1S1",spawn:[{}],creeps:()=>Array(count).fill({ticksToLive:500}),
+        currentEnergyAvailable:300,getEnergyCapacityAvailable:()=>700,find:()=>[]};
+    pro.rebuildStaff(room);
+    assert.equal(spawned[0]?.body.length,4,"recover with one affordable complete work group");
+    count=2;pro.rebuildStaff(room);
+    count=1;room.currentEnergyAvailable=249;pro.rebuildStaff(room);
+    assert.equal(spawned.length,1);
+}
