@@ -1071,7 +1071,7 @@ function escortStep(api,cfg,task) {
         }
         const ready=!!landing && pair.every((c,i)=>c.room===landing && garrisonBodyReady(c,i))
             && garrisonRange(a,h)<=2 && garrisonLandingClear(landing);
-        const onPost=api.units(cfg.roomName).filter(c=>c.room===home && !c.spawning && api.spec(c).wave!==m.wave
+        const onPost=api.units(cfg.roomName).filter(c=>c.room===home && !c.spawning && !c.pos.isBorder?.() && api.spec(c).wave!==m.wave
             && api.spec(c).taskName==="crossShardGarrison" && api.spec(c).formation==="A1H1");
         const life=postedPairLife({wave:m.wave,remote:{members:onPost.map(c=>{
             const t=api.spec(c);return [t.slot,c.name,c.ticksToLive,true,t.wave,true];
@@ -1267,6 +1267,12 @@ function runGatePair(room, crew, cfg, seats) {
                 heal:enemy.getActiveBodyparts(HEAL),
                 support:visible.filter(c=>c!==enemy && garrisonRange(c,enemy)<=3 && c.getActiveBodyparts(HEAL)).length};
         }
+    }
+    // Never follow the front onto its just-vacated exit. When the
+    // interior is occupied the medic must yield, not swap onto the rail.
+    if (front.pos.isBorder?.() && room.controller?.my && room.name===cfg?.roomName) {
+        garrisonClearRail(front,medic);
+        return;
     }
     if (medic.pos.isBorder?.()) return;
     if (!close) {
@@ -2775,7 +2781,8 @@ const garrisonPro = {
         const postRoom=guardPostRoom(cfg);
         const fighters=units.filter(c=>this.spec(c).taskName==="crossShardGarrison");
         const members=fighters.map(c=>{
-            const t=this.spec(c),landed=c.room.name===postRoom;
+            const t=this.spec(c),landed=c.room.name===postRoom
+                && !(t.formation==="A1H1" && c.pos?.isBorder?.());
             // A keeper wave isn't a deployment until it owns a real firing
             // square; arrival in a room alone must not start its replacement.
             const onDuty=landed&&(!garrisonKeeperWave(keeper,t.wave,t.cohort)
@@ -3495,6 +3502,10 @@ const garrisonPro = {
             // Fan the four out by slot: a single shared tile would make the
             // second arrival block the door again.
             const [dx,dy]=GARRISON_OFFSETS[task.slot]||[0,0];
+            if (task.formation==="A1H1" && creep.pos.nearPos) {
+                if (creep.getActiveBodyparts(HEAL)) creep.heal(creep);
+                return garrisonClearRail(creep);
+            }
             const x=(creep.pos.x===49?47:creep.pos.x===0?2:creep.pos.x)+dx;
             const y=(creep.pos.y===49?47:creep.pos.y===0?2:creep.pos.y)+dy;
             return creep.moveTo(new RoomPosition(x,y,postRoom),{range:0,maxRooms:1,reusePath:3});

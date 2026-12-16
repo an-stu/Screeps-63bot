@@ -1086,6 +1086,15 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     assert.ok(!moves.some(([x])=>x===49));
     assert.equal(ctx.patrolPair,undefined);
     const place=(c,r,x,y)=>{c.room=r;Object.assign(c.pos,{x,y,roomName:r.name});};
+    const steps=[];
+    place(actors[0],home,49,19);place(actors[1],home,48,19);
+    actors[0].pos.isBorder=()=>true;
+    actors[0].pos.nearPos=()=>[];
+    actors[1].pos.nearPos=()=>[{x:47,y:20,walkable:()=>true,isBorder:()=>false}];
+    actors.forEach(c=>{c.move=()=>{steps.push(c.name);return 0;};});
+    ctx.runGatePair(home,actors,cfg,{front:flag.pos,medic:actors[1].pos});
+    assert.deepEqual(steps,[actors[1].name,actors[0].name],'medic clears an occupied landing instead of swapping onto the exit');
+    actors[0].pos.isBorder=()=>false;
     const first=ctx.Game.rooms.W30N50={name:'W30N50',find:()=>[],getHostileCreeps:()=>[]};
     const portal=cfg.path.path[0];
     cfg.portalStage={};cfg.remote.escort=true;
