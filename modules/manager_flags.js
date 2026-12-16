@@ -127,6 +127,7 @@ global.ManagerFlags = pro;
 // affect admission only, including when the current count exceeds the limit.
 const levels=[0,5000,6500,8000];
 const quotas={deposit:[0,1,2,4],powerBank:[0,0,1,2]};
+const RESOURCE_CPU_MARGIN={deposit:1,powerBank:4};
 function resourceTier() {
     if (Game._resourceTier!==undefined) return Game._resourceTier;
     const bucket=Game.cpu.bucket;
@@ -142,7 +143,11 @@ function resourceTier() {
 function dispatchLimit(kind) {
     if (Game.shard?.name!=="shard3") return Infinity;
     if (global.MIN_CPU) return 0;
-    const bonus=kind==="deposit" ? (Game.cpu.bucket>5000 ? 1 : 0) : (Game.cpu.bucket>3000 ? 2 : 0);
+    const bucket=Game.cpu.bucket;
+    // New power banks are only admitted once the bucket is back in the 5000
+    // band; the old >3000 bonus opened two slots while CPU was still fragile.
+    if (kind==="powerBank" && bucket<5000) return 0;
+    const bonus=kind==="deposit" ? (bucket>5000 ? 1 : 0) : (bucket>=5000 ? 1 : 0);
     return quotas[kind][resourceTier()]+bonus;
 }
 
@@ -154,8 +159,9 @@ function offer(kind,name,home,data,create) {
     // Only gate discovery. Existing flags, replacement waves and cargo
     // returns never consult this window.
     const sample=Memory.resourceCpuWindow;
+    const margin=RESOURCE_CPU_MARGIN[kind] ?? 1;
     if (sample && sample.tick<=Game.time && Game.time-sample.tick<=30 &&
-        (sample.net>sample.limit-(kind==="powerBank"?2:1) ||
+        (sample.net>sample.limit-margin ||
             Game.time-(Memory.lastResourceAdmission??-Infinity)<150)) return;
     const candidates=Game._resourceCandidates ||= {deposit:new Map(),powerBank:new Map()};
     const distance=data.pathTime || 50*Game.map.getRoomLinearDistance(home,data.roomName);

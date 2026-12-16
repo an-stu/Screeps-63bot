@@ -17,8 +17,8 @@ function fixture(bucket=5000){
     };
     return {ctx,home,objects,add,api:ctx.ResourceDispatch,pb:ctx.StrategyPowerBank};
 }
-for (const [bucket,d,p] of [[0,0,0],[3000,0,0],[3001,0,2],[4999,0,2],[5000,1,2],
-    [5001,2,2],[6500,3,3],[8000,5,4],[10000,5,4]]){
+for (const [bucket,d,p] of [[0,0,0],[3000,0,0],[3001,0,0],[4999,0,0],[5000,1,1],
+    [5001,2,1],[6500,3,2],[8000,5,3],[10000,5,3]]){
     const {api}=fixture(bucket);
     for(const [kind,max] of [['deposit',d],['powerBank',p]]){
         let created=0;
@@ -78,10 +78,10 @@ for (const [bucket,d,p] of [[0,0,0],[3000,0,0],[3001,0,2],[4999,0,2],[5000,1,2],
     assert.equal(made.length,1,'accepted but invisible deposit occupies a slot');
     const bank=i=>pb.createOrUpdatePowerBankMission('E2S10',data(i));
     bank(2);bank(3);bank(4);api.admitSightings();
-    assert.equal(made.length,3);
+    assert.equal(made.length,2,'only one new bank at the 5000 bucket band');
     ctx.Game.time++;
     bank(4);api.admitSightings();
-    assert.equal(made.length,3,'pending banks count only once');
+    assert.equal(made.length,2,'pending banks count only once');
     ctx.MIN_CPU=true;
     const old=ctx.Game.flags[made[1]]={memory:{index:2}};
     pb.createOrUpdatePowerBankMission('E2S10',{...data(2),observedHits:123,disappearTime:9000});
@@ -90,7 +90,7 @@ for (const [bucket,d,p] of [[0,0,0],[3000,0,0],[3001,0,2],[4999,0,2],[5000,1,2],
     const d=ctx.Game.flags[made[0]]={memory:ctx.Memory.flags[made[0]]};
     ctx.StrategyDeposits.createOrUpdateDepositMission('E1S10',data(1,63));
     assert.equal(d.memory.lastCooldown,63);
-    assert.equal(made.length,3);
+    assert.equal(made.length,2);
 }
 {
     const {ctx,objects,add,pb,home}=fixture(200);
@@ -196,7 +196,7 @@ for (const [bucket,d,p] of [[0,0,0],[3000,0,0],[3001,0,2],[4999,0,2],[5000,1,2],
 }
 console.log('shard3 resource dispatch passed');
 {
-    const {ctx,api,add,home}=fixture(6200);
+    const {ctx,api,add,home}=fixture(6500);
     const f=add('powerBank',1);
     let created=0;
     const candidate=()=>api.offer('powerBank','next',home.name,{id:'other',power:7000,disappearTime:12000},()=>++created);
@@ -205,6 +205,12 @@ console.log('shard3 resource dispatch passed');
     assert.equal(created,0,'no new orders when the rolling budget is negative');
     assert.equal(api.offer('powerBank',f.name,home.name,{},()=>true),true,'existing flags stay active');
     ctx.Memory.resourceCpuWindow.net=17;
+    candidate();api.admitSightings();
+    assert.equal(created,0,'power banks need CPU headroom below limit-3');
+    ctx.Memory.resourceCpuWindow.net=16.5;
+    candidate();api.admitSightings();
+    assert.equal(created,0,'the live 16.5 net CPU reading still blocks a new bank');
+    ctx.Memory.resourceCpuWindow.net=15;
     candidate();api.admitSightings();
     assert.equal(created,1);
     ctx.Game.time+=25;
