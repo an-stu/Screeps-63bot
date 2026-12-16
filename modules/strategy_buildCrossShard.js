@@ -255,6 +255,28 @@ let pro = {
             && Array.from({length:count}, (_,i) => i).every(i => posted.some(m => m[0] === i));
     },
 
+    escortSource(cfg) {
+        const r=cfg?.remote;
+        return cfg?.active && cfg.singleSquad && cfg.originShard===Game.shard.name && r?.escort
+            && r.open && !r.flagConflict && r.formation==="A1H1" && cfg.formation==="A1H1"
+            && now()-r.observedAt>=0 && now()-r.observedAt<=150000;
+    },
+
+    // An escort clearance is narrower than aidReady: it applies only to
+    // listed workers, in order, at the same portal after both guards landed.
+    reliefPortal(creep,portal) {
+        const name=creep.memory.crossShardBuildRoom||creep.memory.roomName;
+        const cfg=Memory.crossShardGarrisons?.[name], release=cfg?.portalCrew;
+        if (!cfg?.remote?.escort && !release?.manifest?.workers.includes(creep.name)) return pro.reliefReady(name);
+        const names=release?.manifest?.workers, slot=names?.indexOf(creep.name)??-1;
+        const p=cfg.path?.path?.[0],age=now()-release?.observedAt;
+        return !!(pro.escortSource(cfg) && release?.wave===cfg.wave && release.accepting
+            && age>=0 && age<=45000 && slot>=0 && !names.slice(0,slot).some(n=>Game.creeps[n])
+            && release.names.every(n=>!Game.creeps[n]) && portal.pos.roomName===p?.roomName
+            && portal.pos.x===p.x && portal.pos.y===p.y && portal.destination.shard===cfg.targetShard
+            && portal.destination.room===cfg.landingRoute?.[0]);
+    },
+
     isRelief(creep) {
         const m = creep?.memory;
         if (m?.role !== "crossShardBuilder") return false;
@@ -272,6 +294,8 @@ let pro = {
         const name=creep.memory.crossShardBuildRoom || creep.memory.roomName;
         const cfg=Memory.crossShardGarrisons?.[name];
         if (Game.shard.name===cfg?.targetShard && creep.pos.roomName===name) return false;
+        if (Game.shard.name===cfg?.targetShard && cfg.escort?.workers.includes(creep.name)
+            && Game.time-cfg.escort.start<=300 && cfg.escort.guards.every(n=>Game.creeps[n])) return true;
         // Check the actual transit room before the cached post report. A
         // builder entering a camp must step back across the same exit, not
         // move inward with the ordinary paused-border handling.
@@ -301,6 +325,16 @@ let pro = {
         // A maintenance worker may approach the source portal but never
         // enter it before the destination confirms an intact, safe post.
         const hop=creep.lastTask?.();
+        if (cfg?.remote?.escort && Game.shard.name===cfg.originShard) {
+            const p=cfg.path?.path?.[0],way=hop?.path?.[0];
+            if (!pro.escortSource(cfg) || !p || hop?.taskName!=="moveCrossShardByPath" || hop.path?.length!==1
+                || way.roomName!==p.roomName || way.x!==p.x || way.y!==p.y) return true;
+            if (creep.pos.roomName===p.roomName && creep.pos.getRangeTo(p.x,p.y)<=5) {
+                const order=cfg.portalCrew?.manifest?.workers,slot=order?.indexOf(creep.name)??-1;
+                if (slot<0 || !cfg.portalCrew.accepting || order.slice(0,slot).some(n=>Game.creeps[n])) return true;
+            }
+            return false;
+        }
         if (Game.shard.name===cfg?.originShard && cfg.remote?.open && !cfg.remote.flagConflict
             && !cfg.remote.routeBlocked && now()-cfg.remote.observedAt>=0 && now()-cfg.remote.observedAt<=150000
             && hop?.taskName==="moveCrossShardByPath" && hop.path?.length===1
@@ -601,7 +635,7 @@ let pro = {
         }
         const guard=Memory.crossShardGarrisons?.[data.targetRoomName];
         // Stage one maintenance worker at home while combat is in progress.
-        // holdRelief and the portal check still require an actual safe post.
+        // The maintenance route still requires a safe post before crossing.
         const preserve=Number.isInteger(data.tasks[0]?.preserveUntil) && guard?.remote?.preserve===true
             && guard.active && guard.originShard===Game.shard.name && guard.targetShard===data.targetShard
             && guard.remote.open && now()-guard.remote.observedAt>=0 && now()-guard.remote.observedAt<=150000;
@@ -617,7 +651,14 @@ let pro = {
                 return c?.ticksToLive>500 && t?.taskName==="crossShardGarrison" && t.gateColumn
                     && t.roomName===data.targetRoomName && t.wave===guard.wave && t.slot===slot;
             });
-        if (!preserve && !stage && (guard?.singleSquad || guard?.keeper || guard?.remote?.aidWave || data.tasks.some(t=>t.requireKeeperPost))
+        const escort=pro.escortSource(guard) && guard.targetShard===data.targetShard
+            && guard.wave && [0,1].every(slot=>{
+                const c=Game.creeps[guard.roster?.[slot]?.name];
+                const t=c?.memory?.tasks?.find(t=>t.taskName==="crossShardGarrison");
+                return t?.roomName===data.targetRoomName && t.wave===guard.wave && t.slot===slot
+                    && t.formation==="A1H1" && !t.portalReleased;
+            });
+        if (!preserve && !stage && !escort && (guard?.singleSquad || guard?.keeper || guard?.remote?.aidWave || data.tasks.some(t=>t.requireKeeperPost))
             && (guard?.targetShard!==data.targetShard || !pro.reliefReady(data.targetRoomName))) return false;
         let room = Game.rooms[data.spawnRoom];
         if (!room || room.name != data.spawnRoom || !room.my || !room.find(FIND_MY_SPAWNS).length) return false;

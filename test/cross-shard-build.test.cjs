@@ -1327,3 +1327,36 @@ console.log("cross-shard build checks passed");
     assert.equal(sb.Memory.crossShardBuilds[room.name],undefined);
     assert.equal(guard.active,true);
 }
+
+// An escort signal never opens the ordinary aid gate.
+{
+    const sb=makeWorld(), api=sb.StrategyBuildCrossShard;
+    sb.Game.shard.name='shard3';
+    const portal={pos:new RoomPosition(30,8,'E10S10'),destination:{room:'E10S10',shard:'shard2'}};
+    const cfg={active:true,singleSquad:true,formation:'A1H1',wave:17,originShard:'shard3',targetShard:'shard2',
+        landingRoute:['E10S10','E10S11','E11S11'],path:{path:[{...portal.pos,shard:'shard3'}]},
+        remote:{open:true,escort:true,formation:'A1H1',routeBlocked:true,observedAt:world.now},
+        portalCrew:{wave:17,names:['a','h'],manifest:{workers:['one','two']},observedAt:world.now}};
+    sb.Memory.crossShardGarrisons={E11S11:cfg};
+    const c=makeBuilder(sb,'E11S11',{name:'one',pos:new RoomPosition(29,8,'E10S10')});
+    c.memory.tasks.push({taskName:'moveCrossShardByPath',path:cfg.path.path});
+    assert.equal(api.reliefReady('E11S11'),false);
+    assert.equal(api.reliefPortal(c,portal),false);
+    cfg.portalCrew.accepting=true;
+    assert.equal(api.reliefPortal(c,portal),true);
+    sb.Game.creeps.one=c;
+    assert.equal(api.reliefPortal({...c,name:'two'},portal),false);
+    assert.equal(api.reliefPortal({...c,name:'unknown'},portal),false);
+    assert.equal(api.reliefPortal(c,{...portal,pos:new RoomPosition(31,8,'E10S10')}),false);
+    cfg.portalCrew.observedAt-=46000;
+    assert.equal(api.reliefPortal(c,portal),false);
+    cfg.portalCrew.observedAt=world.now;cfg.portalCrew.wave++;
+    assert.equal(api.reliefPortal(c,portal),false);
+    sb.Game.shard.name='shard2';
+    cfg.escort={start:sb.Game.time,workers:['one'],guards:['a','h']};
+    sb.Game.creeps.a={};sb.Game.creeps.h={};
+    c.pos=new RoomPosition(20,20,'E10S11');
+    assert.equal(api.holdRelief(c),true);
+    c.pos=new RoomPosition(1,20,'E11S11');
+    assert.equal(api.holdRelief(c),false);
+}

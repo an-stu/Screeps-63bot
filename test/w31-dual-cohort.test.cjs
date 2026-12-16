@@ -1037,7 +1037,7 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     }
 }
 
-// Home flag remains authoritative while one intact wave clears a live camp.
+// Only inbound replacements escort. Posted guards never leave home.
 {
     const {ctx,spawnCalls}=load(),pro=ctx.CrossShardGarrison;
     const cfg=configure(ctx,{singleSquad:true,keeper:{x:46,y:18,firstWave:1},entryGate:{x:0,y:18}});
@@ -1046,7 +1046,7 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     Object.assign(ctx,{FIND_POWER_CREEPS:8,FIND_MY_CONSTRUCTION_SITES:9,FIND_SOURCES:10});
     ctx.Game.shard.name='shard2';
     const home=ctx.Game.rooms.W31N51={name:'W31N51',controller:{my:true},find:()=>[],getHostileCreeps:()=>[]};
-    const lane=ctx.Game.rooms.W30N51={name:'W30N51',find:()=>[],getHostileCreeps:()=>foes};
+    const lane=ctx.Game.rooms.W30N51={name:'W30N51',find:()=>[],getTerrain:()=>({get:()=>0}),getHostileCreeps:()=>foes};
     const flag=ctx.Game.flags.crossShardGuard_W31N51_1A1H={pos:new ctx.RoomPosition(48,26,home.name)};
     const hostile=type=>({pos:new ctx.RoomPosition(8,40,lane.name),getActiveBodyparts:t=>t===type?30:0});
     const foes=[hostile('attack'),hostile('heal')];
@@ -1062,41 +1062,65 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
         return c;
     });
     delete ctx.Game._crossGarrisonUnits;
-    const post=pro.keeperStatus.bind(pro);
-    pro.keeperStatus=()=>({ready:true,wave:cfg.wave,members:actors.map(c=>c.name)});
-    const step=()=>{ctx.Game.time++;moves.length=0;return ctx.patrolPair(pro,cfg,pro.spec(actors[0]));};
-    home.getHostileCreeps=()=>[hostile('attack')];assert.equal(step(),false);
-    home.getHostileCreeps=()=>[];
-    actors[1].ticksToLive=70;assert.equal(step(),false);actors[1].ticksToLive=900;
-    delete ctx.Game.rooms.W30N51;assert.equal(step(),false);ctx.Game.rooms.W30N51=lane;
-    cfg.aidBlockedRooms=[lane.name];
-    const duo=foes.splice(0);
-    foes.push(hostile('heal'));assert.equal(step(),false);
-    foes[0]=hostile('attack');assert.equal(step(),false);
-    foes[0]=hostile('ranged_attack');
-    assert.equal(step(),true,'a single ranged blocker can stop relief');
-    actors.forEach((c,i)=>{c.room=lane;c.pos.roomName=lane.name;c.pos.x=4+i;c.pos.y=30;});
-    actors[0].hits=4800;
-    step();assert.deepEqual(moves,[[8,40]],'chip damage must not stop pursuit');
-    actors.forEach((c,i)=>{c.room=home;c.pos.roomName=home.name;c.pos.x=48-i;c.pos.y=26;c.hits=5000;});
-    delete cfg.guardPatrol;
-    foes.splice(0,1,...duo);
-    foes.push(hostile('attack'));assert.equal(step(),false);foes.pop();
-    ctx.Game.time++;
+    // Posted guards do not leave the flag even with a visible hostile pair.
+    actors.forEach(c=>{c.pos.nearPos=()=>[];});
     pro.defend(actors[0],pro.spec(actors[0]));
-    assert.deepEqual(moves,[[49,18]],"depart via the home side of the configured gate");
-    assert.equal(post(home).ready,false);
-    pro.defend(actors[1],pro.spec(actors[1]));assert.equal(moves.length,1);
-    const place=(c,r,x,y)=>{c.room=r;Object.assign(c.pos,{roomName:r.name,x,y});};
-    place(actors[0],lane,1,18);step();assert.deepEqual(moves,[[49,18]]);
-    place(actors[1],lane,2,18);step();assert.deepEqual(moves,[[8,40]]);
-    foes.length=0;step();assert.deepEqual(moves,[[0,18]]);
-    actors.forEach((c,i)=>place(c,home,48-i,18));assert.equal(step(),false);
-    assert.equal(cfg.guardPatrol,undefined);assert.equal(flag.pos.roomName,home.name);
-    foes.push(hostile('attack'),hostile('heal'));assert.equal(step(),false);
-    ctx.Game.time+=31;assert.equal(step(),true);
-    actors.forEach((c,i)=>place(c,lane,4+i,30));home.getHostileCreeps=()=>[hostile('attack')];
-    step();assert.deepEqual(moves,[[0,18]],'home alarm recalls both guards before corridor clear');
+    assert.ok(!moves.some(([x])=>x===49));
+    assert.equal(ctx.patrolPair,undefined);
+    const place=(c,r,x,y)=>{c.room=r;Object.assign(c.pos,{x,y,roomName:r.name});};
+    const first=ctx.Game.rooms.W30N50={name:'W30N50',find:()=>[],getHostileCreeps:()=>[]};
+    const portal=cfg.path.path[0];
+    cfg.portalStage={};cfg.remote.escort=true;
+    const workers=['one','two'].map((name,i)=>{
+        const c=ctx.Game.creeps[name]={name,memory:{role:'crossShardBuilder',roomName:home.name,tasks:[{taskName:'moveCrossShardByPath',path:[portal]}]},
+            pos:new ctx.RoomPosition(28-i,9,first.name),ticksToLive:750,hits:4800,hitsMax:4800,
+            lastTask:()=>({taskName:'moveCrossShardByPath',path:[portal]})};
+        c.pos.isBorder=()=>false;
+        c.moveTo=(p,o)=>moves.push([c.name,p.x,p.y,o.range]);
+        return c;
+    });
+    assert.equal(ctx.escortManifest(pro,cfg,actors,portal),true);
+    const task=pro.spec(actors[0]);
+    assert.deepEqual(Array.from(task.escort.workers),['one','two']);
+    const reports=[];
+    ctx.ManagerCrossShard.addCrossShardRequest=(_,r)=>reports.push(r.data);
+    cfg.landingExits={W30N50:{x:12,y:0}};
+    actors.forEach((c,i)=>{place(c,first,12,6+i);c.moveTo=(p,o)=>moves.push([c.name,p.x,p.y,o.range]);});
+    const step=()=>{ctx.Game.time++;moves.length=0;return ctx.escortStep(pro,cfg,task);};
+    workers.forEach(c=>delete ctx.Game.creeps[c.name]);
+    assert.equal(step(),true);assert.equal(reports.at(-1).ready,true);
+    assert.equal(moves.length,0,'guards wait at landing for named workers');
+    ctx.Game.shard.name='shard3';
+    cfg.portalCrew={wave:cfg.wave,names:task.escort.guards,manifest:task.escort};
+    const signal=reports.at(-1);
+    assert.equal(pro.receiveEscort({...signal,wave:cfg.wave-1}),false);
+    assert.equal(pro.receiveEscort({...signal,guards:['fake','other']}),false);
+    assert.equal(pro.receiveEscort(signal),true);
+    assert.equal(cfg.portalCrew.accepting,true);
+    ctx.Game.shard.name='shard2';
+    workers.forEach((c,i)=>{ctx.Game.creeps[c.name]=c;place(c,first,12,8+i);});
+    foes.length=0;
+    step();assert.ok(moves.some(m=>m[0]==='one' && m[2]===0 && m[3]===1));
+    assert.equal(ctx.escortStep(pro,cfg,task),true);
+    assert.equal(moves.filter(m=>m[0]==='one').length,1,'only one command per worker');
+    assert.equal(reports.at(-1).ready,false,'close clearance after assembly');
+    place(actors[0],lane,12,47);place(actors[1],first,12,1);
+    step();assert.ok(!moves.some(m=>m[0]==='one'&&m[3]===0),'do not cross with one guard');
+    actors.forEach((c,i)=>place(c,lane,12+i,47));
+    step();assert.ok(moves.some(m=>m[0]==='two'&&m[3]===0),'tail crosses once both guards are inside');
+    actors.forEach((c,i)=>place(c,lane,12+i,35));
+    workers.forEach((c,i)=>place(c,lane,14+i,35));
+    const ambush=hostile('attack');ambush.pos.x=19;ambush.pos.y=35;foes.push(ambush);
+    step();
+    assert.ok(moves.some(m=>m[0]===actors[0].name && m[1]===16 && m[2]===35),'screen behind the tail');
+    assert.ok(moves.some(m=>m[0]==='one'&&m[1]===0&&m[2]===18),'workers still head to the home gate');
+    foes.length=0;
+    actors.forEach((c,i)=>place(c,home,47-i,18));
+    place(workers[0],home,48,19);place(workers[1],lane,1,18);
+    step();assert.ok(cfg.escort,'stay on the home side until the last worker arrives');
+    assert.ok(moves.some(m=>m[0]==='two'&&m[3]===0));
+    place(workers[1],home,48,18);assert.equal(step(),false);
+    assert.equal(cfg.escort,undefined);assert.equal(task.escort,undefined);
+    assert.equal(flag.pos.roomName,home.name);
 }
-
 console.log("w31-dual-cohort.test.cjs: ok");
