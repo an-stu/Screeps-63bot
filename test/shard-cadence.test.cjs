@@ -41,6 +41,11 @@ for (const shard of ["shard0","shard1","shard2","shard3"]) {
     assert.equal(sandbox.pro.economyInterval(), shard === "shard3" ? 14 : 1);
     sandbox.MIN_CPU = true;
     assert.equal(sandbox.pro.economyInterval(), shard === "shard3" ? 10 : 1);
+    sandbox.Game.cpu.bucket = 350;
+    assert.equal(sandbox.pro.economyInterval(), shard === "shard3" ? 18 : 1);
+    sandbox.Game.cpu.bucket = 1900;
+    assert.equal(sandbox.pro.economyInterval(), shard === "shard3" ? 14 : 1);
+    sandbox.Game.cpu.bucket = 4999;
     sandbox.MIN_CPU = false;
 
     sandbox.calls = 0;

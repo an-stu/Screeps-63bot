@@ -1187,7 +1187,9 @@ let pro = {
     },
     economyInterval() {
         if (Game.shard?.name !== "shard3") return 1;
-        if (MIN_CPU) return 10;
+        // Do not accelerate background dispatch when the bucket drops
+        // below the normal 14-tick band. Active missions run separately.
+        if (MIN_CPU) return Game.cpu.bucket<1000 ? 18 : Game.cpu.bucket<2400 ? 14 : 10;
         if (typeof taskDispatchThrottle !== "undefined" && !taskDispatchThrottle) return 1;
         return Game.cpu.bucket < 5000 ? 14 : 7;
     },
