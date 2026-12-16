@@ -261,6 +261,39 @@ let pro = {
         let all = rooms.reduce((all, room) => pro.addStore(all, pro.getStorageTerminalRes(room)), {});
         return all;
     },
+    // A chain's economic cost includes the option to sell each intermediate
+    // instead. Choose the dearer alternative at each node, never sum both.
+    chainCost(key,cycles=1) {
+        const prices=StrategyMarketPrice,energy=prices.getResTypeHistory(RESOURCE_ENERGY);
+        const ops=prices.getResTypeHistory(RESOURCE_OPS);
+        if (!(energy>0 && ops>0 && cycles>=1)) return;
+        const memo=new Map();
+        function input(k) {
+            if (memo.has(k)) return memo.get(k);
+            memo.set(k,Infinity);
+            let value=prices.getResTypeHistory(k)||0;
+            if (COMMODITIES[k]?.level || global.LEVEL0_DEPOSITS?.includes(k)) {
+                for (const o of pro.getAllOrdersCacheList(k,ORDER_BUY))
+                    if (o.amount>0 && o.price>0 && isTerminalMarketOrder(o) &&
+                        !Game.market.orders[o.id] && !Game.rooms[o.roomName]?.my) value=Math.max(value,o.price);
+            }
+            if (COMMODITIES[k] && !BASE_TERMINAL_SET.has(k)) {
+                const r=COMMODITIES[k];
+                value=Math.max(value,make(r,Math.max(1,Math.floor(1000/r.cooldown))));
+            }
+            memo.set(k,value>0?value:Infinity);
+            return memo.get(k);
+        }
+        function make(r,n) {
+            let sum=r.level?100*ops/n:0;
+            for (const [k,amount] of Object.entries(r.components)) {
+                // Conservative upper bound for a single import hop per manufactured input.
+                sum+=amount*(input(k)+(k!==RESOURCE_ENERGY && COMMODITIES[k] && !BASE_TERMINAL_SET.has(k)?energy:0));
+            }
+            return sum/r.amount;
+        }
+        return make(COMMODITIES[key],cycles);
+    },
     // Value a batch against executable bids, not the cheapest asking price.
     // Never count an unpriced component as free or include our own orders.
     factoryQuote(room,key,cycles=1) {
@@ -283,6 +316,10 @@ let pro = {
             cost+=n*(value+(k===RESOURCE_ENERGY?0:energy));
         }
         cost=Math.max(cost/recipe.amount,info.totalCost);
+        if (Game.shard.name==="shard2" && recipe.level>=3) {
+            cost=Math.max(cost,pro.chainCost(key,cycles));
+            if (!Number.isFinite(cost)) return;
+        }
         const margin=Math.max(15,Number(Memory.marketSettings?.commodityMinMargin)||15);
         const floor=cost*(1+margin/100);
         let net=0,depth=0;
@@ -369,7 +406,8 @@ let pro = {
     getAllOrdersCacheList(resourceType, type) {
         let key = type+":"+resourceType;
         let cached = orderCache[key];
-        if(cached && Game.time-cached.time < MARKET_ORDER_TTL)return cached.orders;
+        const ttl=Game.shard.name==="shard2" && type===ORDER_BUY && COMMODITIES[resourceType]?.level>=3 ? 10 : MARKET_ORDER_TTL;
+        if(cached && Game.time-cached.time < ttl)return cached.orders;
         let orders = Game.market.getAllOrders({ type: type, resourceType: resourceType }) || [];
         orderCache[key] = {time:Game.time,orders:orders};
         return orders;
@@ -1438,7 +1476,7 @@ let pro = {
             || (bucket < 9000 && time % 5 !== 0)
             || (bucket < 9500 && time % 3 !== 0));
     },
-    exec(room) {
+    exec(room,salesOnly=false) {
         // The main loop still batches market work and holds it in emergency
         // MIN_CPU mode on every shard. Only shard3 adds a second cadence gate.
         if (!pro.shouldRunMarketRoom()) return;
@@ -1452,10 +1490,7 @@ let pro = {
         if (!Game.market._dealedOrder) Game.market._dealedOrder = {} // 如果已经交易过了
         let dealed = Game.market._dealedOrder
 
-    // 卖东西 - 只卖最佳商品
-    // deal 扫描是 CPU 大头（遍历市场买单 + 交易成本计算）。价格缓存
-    // 1000 tick 刷新一次，deal 检查也按房间错开节流到约 100 tick 一次，
-    // 不每 20 tick 重复全量扫描——buy 单价格变化慢，低频足够吃到高价。
+    // shard2 有高阶商品时每 10 tick 检查一次，其他交易仍按房间轮转。
     // 注意：此节流只包住商品 deal 段，后面的能量/矿物挂单与买入不受影响
     let doCommodityDeal = !room.terminal._send && !room.terminal.cooldown && (Game.shard.name==="shard2" || marketSlowPass(room));
     let sellPrice = pro.getOnSellPrice();
@@ -1521,6 +1556,14 @@ let pro = {
         } else if (historyAvg > 0) {
             maxPrice = Math.max(maxPrice, historyAvg * (1 + dealPremium));
         }
+        if (commodityLevel>=3 && Game.shard.name==="shard2") {
+            // Keep the daily-high gate. A soft high from several trading
+            // days prevents a single low-volume day from resetting the floor.
+            const days=(StrategyMarketPrice.getHistory?.(resType)||[])
+                .filter(d=>d.volume>0 && d.avgPrice>0 && d.stddevPrice<=d.avgPrice)
+                .slice(-7).map(d=>d.avgPrice).sort((a,b)=>a-b);
+            if (days.length>=4) maxPrice=Math.max(maxPrice,days[Math.floor((days.length-1)*0.75)]);
+        }
         if (commodityLevel >= 3) {
             Memory.diagSell = {
                 t: Game.time, r: resType, hi: Math.round(dailyHigh),
@@ -1530,13 +1573,13 @@ let pro = {
         let buyList = pro.getAllOrdersCacheList(resType, ORDER_BUY);
         let maxOrder = undefined;
         let bestPrice = 0;
-        
+
         // 寻找最佳购买订单
         for (let order of buyList) {
-            if (!order.amount || !order.roomName || Game.market.orders[order.id] || Game.rooms[order.roomName]?.my) continue;
+            if (!(order.amount>0) || !isTerminalMarketOrder(order) || Game.market.orders[order.id] || Game.rooms[order.roomName]?.my) continue;
             let amount = Math.min(order.amount, available, MARKET_MAX_COMMODITY_DEAL);
             if (amount < minDeal) continue;
-            let energyNeed = txCost(amount, order.roomName);
+            let energyNeed = Game.market.calcTransactionCost(amount,room.name,order.roomName);
             let totalPrice = -energyNeed * energyPrice + amount * order.price;
             let price = totalPrice / amount;
 
@@ -1547,6 +1590,15 @@ let pro = {
         }
         
         // 如果找到合适的订单且价格可接受
+        if (Game.shard.name==="shard2" && commodityLevel>=3) {
+            const watch=Memory.commodityWatch ||= {};
+            const previous=watch[resType];
+            const top=buyList.filter(o=>o.amount>0 && isTerminalMarketOrder(o) && !Game.market.orders[o.id]
+                && !Game.rooms[o.roomName]?.my).sort((a,b)=>b.price-a.price)[0];
+            watch[resType]={tick:Game.time,room:room.name,floor:Math.ceil(maxPrice),
+                bid:top?.price,depth:top?.amount,buyer:top?.roomName,id:top?.id,lastDeal:previous?.lastDeal,
+                changed:previous?.id!==top?.id || previous?.bid!==top?.price ? Game.time : previous?.changed};
+        }
         if (maxOrder && bestPrice >= maxPrice) {
             let sellAmount = Math.min(
                 maxOrder.amount,
@@ -1572,6 +1624,8 @@ let pro = {
             
             let code = Game.market.deal(maxOrder.id, sellAmount, room.name);
             if (code == OK) {
+                if (Game.shard.name==="shard2" && Memory.commodityWatch?.[resType])
+                    Memory.commodityWatch[resType].lastDeal={tick:Game.time,net:bestPrice,amount:sellAmount,room:maxOrder.roomName};
                 if (commodityLevel >= 5) {
                     Memory.diagSell.ok = true;
                     Memory.diagSell.amt = sellAmount;
@@ -1588,6 +1642,7 @@ let pro = {
         }
     }
     
+        if (salesOnly) return;
         // sell energy or battery
         const SELL_RES_TYPES=[RESOURCE_ENERGY, RESOURCE_BATTERY];
         // 原来的 `Game.time % 290 == 0` 只落在 exec 的第 1 个 batch 上，实际每个

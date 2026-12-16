@@ -254,8 +254,12 @@ let pro = {
         if (!MIN_CPU && global.StrategyMarket && isCpuFeatureEnabled("market") && HelperCpuUsed.shouldRun(10)
             && canRunColdOptional(8)) {
             let batch = Math.floor(Game.time / 10) % 4;
-            for(let index=batch;index<objects.rooms.length;index+=4){
-                HelperError.catchError(() => StrategyMarket.exec(objects.rooms[index]), objects.rooms[index].name);
+            const fast=Game.shard.name==="shard2";
+            for(let index=fast?0:batch;index<objects.rooms.length;index+=fast?1:4){
+                const room=objects.rooms[index], salesOnly=index%4!==batch;
+                if (salesOnly && (!room.terminal || room.terminal.cooldown || room.terminal._send
+                    || !Object.keys(room.terminal.store).some(k=>room.terminal.store[k]>0 && COMMODITIES[k]?.level>=3))) continue;
+                HelperError.catchError(() => StrategyMarket.exec(room,salesOnly),room.name);
             }
         }
         if (!MIN_CPU && global.StrategyMarket && isCpuFeatureEnabled("market")

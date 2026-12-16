@@ -307,7 +307,10 @@ let pro = {
             // Supply scarce intermediate products first. A single high-level
             // recipe may only need 1-6 units. Leave ordinary bulk freight alone.
             const tier=k=>global.COMMODITIES?.[k]?.level||0;
-            const ordered=Object.keys(require).filter(k=>k!==RESOURCE_ENERGY).sort((a,b)=>tier(b)-tier(a));
+            const priority=Game.shard.name==="shard2" && Game.time-Memory.factoryChain?.tick<100
+                ? Memory.factoryChain.score : undefined;
+            const ordered=Object.keys(require).filter(k=>k!==RESOURCE_ENERGY)
+                .sort((a,b)=>(priority?.[b]||0)-(priority?.[a]||0) || tier(b)-tier(a));
             for (let resType of ordered) {
                 for (let fromRoomLevel of rooms) {
                     let resCnt = require[resType]

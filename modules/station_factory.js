@@ -213,11 +213,54 @@ let pro={
             return {produceResType:RESOURCE_ENERGY,needs:[[RESOURCE_BATTERY,300]]}
         return undefined;
     },
+    // Plan against actual shard inventory, consuming shared inputs only once.
+    // Stop at raw resources: inverse mineral/battery recipes are not supply.
+    chainPlan() {
+        if (Game.shard.name!=="shard2" || !global.StrategyMarket?.factoryQuote ||
+            !global.ManagerRooms?.getNormalRoom || !global.StrategyFactoryPowerCreep) return;
+        if (Game._factoryPlan) return Game._factoryPlan;
+        if (Memory.factoryChain?.tick<=Game.time && Game.time-Memory.factoryChain.tick<10)
+            return Game._factoryPlan=Memory.factoryChain;
+        const rooms=ManagerRooms.getNormalRoom().filter(r=>r.factory && r.terminal && r.storage);
+        const final=rooms.find(r=>StrategyFactoryPowerCreep.getPowerFactoryLevel(r)===5);
+        if (!final) return;
+        const stock={},need={},score={},products=[];
+        for (const r of rooms) {
+            for (const store of [r.storage.store,r.terminal.store,r.factory.store])
+                for (const k in store) if (store[k]>0) stock[k]=(stock[k]||0)+store[k];
+        }
+        const raw=new Set(["energy","ops","G","U","L","K","Z","O","H","X",...BASE_DEPOSITS]);
+        const consume=(key,n,weight)=>{
+            const used=Math.min(n,stock[key]||0);
+            stock[key]=(stock[key]||0)-used;
+            const missing=n-used,r=COMMODITIES[key];
+            if (!missing || !r || raw.has(key)) return;
+            const count=Math.ceil(missing/r.amount);
+            stock[key]+=count*r.amount-missing;
+            need[key]=(need[key]||0)+count;
+            score[key]=Math.max(score[key]||0,weight);
+            for(const [k,qty] of Object.entries(r.components)) consume(k,count*qty,weight);
+        };
+        for(const key of Object.keys(HIGH_LEVEL_COMMODITIES[5]||{})){
+            const q=StrategyMarket.factoryQuote(final,key);
+            if(!q?.viable) continue;
+            const r=COMMODITIES[key];
+            const target=Math.min(4,Math.max(2,q.depth));
+            products.push({key,target,profit:Math.floor(q.profit),cost:Math.ceil(q.cost),
+                net:Math.floor(q.net),weight:q.profit*r.amount/r.cooldown});
+        }
+        products.sort((a,b)=>b.weight-a.weight);
+        for (const p of products) consume(p.key,p.target,p.weight);
+        const plan={tick:Game.time,products,need,score};
+        Memory.factoryChain=plan;
+        return Game._factoryPlan=plan;
+    },
     // Only rank batches we can actually fill. Basic components keep their
     // existing stock targets and may supply a profitable downstream batch.
     rankedBatch(room,level) {
         if (!global.StrategyMarket?.factoryQuote || level<3) return;
         const stock=k=>StationCarry.roomMassStoreCnt(room,k);
+        const plan=pro.chainPlan();
         let best;
         for(const [key,r] of Object.entries(HIGH_LEVEL_COMMODITIES[level]||{})){
             if(BASE_COMMODITY_SET.has(key) || stock(key)>=MAX_COMMODITY_KEEP[level]) continue;
@@ -226,8 +269,12 @@ let pro={
             if(!cycles) continue;
             let q=StrategyMarket.factoryQuote(room,key,cycles);
             if(!q?.viable) continue;
-            const limit=Math.min(MAX_COMMODITY_KEEP[level],Math.max(2*(FACTORY_RES_MAX_NEED[key]||0),q.depth));
-            const count=Math.min(cycles,Math.floor(Math.min(q.depth,limit-stock(key))/r.amount));
+            const limit=level===5 && plan ? stock(key)+(plan.need[key]||0)*r.amount :
+                Math.min(MAX_COMMODITY_KEEP[level],Math.max(2*(FACTORY_RES_MAX_NEED[key]||0),q.depth));
+            // A second unit can wait for the next high bid rather than
+            // paying for another full OPF activation on a one-unit order.
+            const depth=level===5 && plan ? Math.max(2,q.depth) : q.depth;
+            const count=Math.min(cycles,Math.floor(Math.min(depth,limit-stock(key))/r.amount));
             if (count<1) continue;
             if(count<cycles) q=StrategyMarket.factoryQuote(room,key,count);
             if(!q?.viable) continue;
@@ -254,20 +301,23 @@ let pro={
         if(!pro.checkPowerCreep(room,pc))return undefined;
 
         if (!level || room.factory?.level && room.factory.level!==level) return;
+        const plan=pro.chainPlan();
         const ranked=pro.rankedBatch(room,level);
-        if (ranked) return ranked;
+        if (ranked && (!plan || level===5)) return ranked;
         let keys = _.keys(HIGH_LEVEL_COMMODITIES[level])//按数量少的开始合成
         if(room.terminal)keys = keys.sort((a,b)=>(room.terminal.store[a]||0)-(room.terminal.store[b]||0))
 
+        if(plan) keys.sort((a,b)=>(plan.score[b]||0)-(plan.score[a]||0));
         for(let resType of keys){
+            if (ranked && (!plan?.need[resType] || plan.score[resType]<ranked.score)) return ranked;
             let maxCnt = MAX_COMMODITY_KEEP[level]
             // Only replenish an intermediate if a downstream recipe has
             // a profitable outlet. Do not produce a rejected final product.
             if(level>=3 && !BASE_COMMODITY_SET.has(resType) && global.StrategyMarket?.factoryQuote){
                 if(level===5) continue;
-                maxCnt=Math.min(maxCnt,2*(FACTORY_RES_MAX_NEED[resType]||0));
+                maxCnt=Math.min(maxCnt,Math.max(plan?.need[resType]||0,2*(FACTORY_RES_MAX_NEED[resType]||0)));
                 if (StationCarry.roomMassStoreCnt(room,resType)>=maxCnt) continue;
-                const outlet=Object.entries(HIGH_LEVEL_COMMODITIES[5]||{}).some(([product,r])=>
+                const outlet=plan?.need[resType] || Object.entries(HIGH_LEVEL_COMMODITIES[5]||{}).some(([product,r])=>
                     r.components[resType] && StrategyMarket.factoryQuote(room,product)?.viable);
                 if (!outlet) continue;
             }
@@ -280,6 +330,9 @@ let pro={
             const possible=Math.min(...Object.entries(com.components).map(([k,n])=>
                 Math.floor(StationCarry.roomMassStoreCnt(room,k)/n)));
             if (possible>0) produceTimes=Math.min(produceTimes,possible);
+            if (plan?.need[resType]) produceTimes=Math.min(produceTimes,plan.need[resType]);
+            if (plan && level<3 && !plan.need[resType] && !BASE_COMMODITY_SET.has(resType)
+                && StationCarry.roomMassStoreCnt(room,resType)>=2*(FACTORY_RES_MAX_NEED[resType]||0)) continue;
             let keys = _.keys(com.components)
             keys.sort((a,b)=>(COMMODITIES[b].level||0)-(COMMODITIES[a].level||0))
             let isNext = false
@@ -314,6 +367,17 @@ let pro={
         // 动态平衡：只有本房 >=10 万能量时才做基础商品/压缩合成（同 highLevel，
         // 不再叠加账号级能量门）。
         if(StationCarry.roomMassStoreCnt(room,RESOURCE_ENERGY)<FACTORY_MIN_ENERGY)return undefined;
+        // G melt is required by every L5 chain. Only use surplus G in
+        // idle factories and bound the batch by the actual chain shortfall.
+        if (Game.shard.name==="shard2" && room.factory && room.terminal && !Game._meltPlanned) {
+            const plan=pro.chainPlan(),melt=COMMODITIES[RESOURCE_GHODIUM_MELT];
+            const free=StationCarry.roomMassStoreCnt(room,RESOURCE_GHODIUM)-BASE_COMPRESSION_RESERVE;
+            const count=Math.min(plan?.need[RESOURCE_GHODIUM_MELT]||0,Math.floor(free/melt.components.G),BAR_BATCH_SIZE);
+            if(count>0) {
+                const order=pro.checkNoLevelRes(room,RESOURCE_GHODIUM_MELT,count*melt.amount);
+                if (order) {Game._meltPlanned=true;return order;}
+            }
+        }
         for(let com of BASE_DEPOSITS){
             if (StationCarry.roomMassStoreCnt(room,com) >= BASE_BATCH_SIZE
                 && StationCarry.roomMassStoreCnt(room,BASE_COMMODITIES_MAP[com])<Math.max(3000,2*(FACTORY_RES_MAX_NEED[BASE_COMMODITIES_MAP[com]]||0))) {
@@ -375,6 +439,16 @@ let pro={
         if(room._carryFactory||!room.factory)return[];
         let sm =  room.memory[pro.stationName];
         if(!sm)return [];
+        // A long cooldown must not lock the previous output in the factory.
+        if (Game.shard.name==="shard2" && sm.stat===STAT_PRODUCE && room.terminal &&
+            room.terminal.store.getFreeCapacity()>0) {
+            const key=sm.produce?.produceResType,qty=room.factory.store[key]||0;
+            if (qty>0 && COMMODITIES[key]?.level>=3 && sm.lastCooldown>Game.time+10) {
+                const ops={resType:key,resCount:Math.min(qty,room.terminal.store.getFreeCapacity())};
+                return [UtilsTask.task(room.terminal,"fillRes","registerFactoryCarry",{...ops}),
+                    UtilsTask.task(room.factory,"carryRes","registerFactoryCarry",{...ops})];
+            }
+        }
         if(sm.stat==STAT_FILL){
             let tasks = []
             for(let resCntPair of sm.produce.needs){

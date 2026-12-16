@@ -309,7 +309,7 @@ pro.calculateAllCommoditiesProfit = function(showDetail = false, outputToConsole
     let expand=function(resourceType,amount,components,steps,visited,depth){
         if(visited.has(resourceType))return depth;
         let commodity=COMMODITIES[resourceType];
-        if(BASE_RESTYPE.has(resourceType)||BASE_DEPOSITS.includes(resourceType)||!commodity){
+        if(resourceType===RESOURCE_GHODIUM||BASE_RESTYPE.has(resourceType)||BASE_DEPOSITS.includes(resourceType)||!commodity){
             add(components,resourceType,amount);
             return depth;
         }
@@ -327,7 +327,12 @@ pro.calculateAllCommoditiesProfit = function(showDetail = false, outputToConsole
         return maxDepth;
     };
     let componentPrice=function(resourceType){
-        if(resourceType==RESOURCE_GHODIUM)return (basePrices[RESOURCE_LEMERGIUM]||0)+(basePrices[RESOURCE_UTRIUM]||0)+(basePrices[RESOURCE_OXYGEN]||0)+(basePrices[RESOURCE_KEANIUM]||0);
+        if(resourceType===RESOURCE_GHODIUM) {
+            // G is a reaction input, not the reverse factory recipe for melt.
+            const reagents=["U","L","K","Z"].map(k=>basePrices[k]);
+            return Math.max(marketPrices[resourceType]||0,
+                reagents.every(v=>v>0)?reagents.reduce((a,b)=>a+b,0):0);
+        }
         if(BASE_DEPOSITS.includes(resourceType))return marketPrices[resourceType]||depositFallback;
         return basePrices[resourceType]||marketPrices[resourceType]||0;
     };
