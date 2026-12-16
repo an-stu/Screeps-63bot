@@ -2848,7 +2848,13 @@ const garrisonPro = {
             state.dispatchError="conflicting guard flags";
             return;
         }
-        if(!state.wave || (upgrading && cfg.remote.rebuild) || ((state.waveDeployed || tracked && state.arrivedWave===state.wave)
+        // Builders already staged cannot use a posted pair. Advance only
+        // the next replacement and only when the current pair has arrived.
+        const escortDue=tracked && arrived && cfg.remote.escort && cfg.remote.open
+            && state.formation==="A1H1" && cfg.remote.formation==="A1H1"
+            && members.some(x=>x[2]<=Math.min(1100,lead+250))
+            && escortBuilders(cfg,cfg.path?.path?.[0]).some(c=>c.ticksToLive>lead-80);
+        if(escortDue || !state.wave || (upgrading && cfg.remote.rebuild) || ((state.waveDeployed || tracked && state.arrivedWave===state.wave)
             && (!stillComplete || (tracked ? members : atTarget).some(x=>x[2]<=lead)))) replace();
         state.roster=state.roster||{};
         let missing=Array.from({length:this.squad(state)},(_,i)=>i).filter(i=>!this.covered(cfg,i,units,state));

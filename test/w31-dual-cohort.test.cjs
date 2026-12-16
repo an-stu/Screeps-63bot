@@ -1037,6 +1037,24 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     }
 }
 
+// A waiting relief batch can bring one replacement forward, never a third wave.
+{
+    const {ctx,spawnCalls}=load(),api=ctx.CrossShardGarrison;
+    const cfg=configure(ctx,{singleSquad:true,keeper:{x:46,y:18,firstWave:1}});
+    ctx.Game.rooms.W31N55=makeRoom('W31N55');
+    api.ensure(cfg);
+    const wave=cfg.wave;
+    ctx.Game.creeps={builder:{name:'builder',ticksToLive:1300,memory:{roomName:cfg.roomName,
+        role:'crossShardBuilder',tasks:[{taskName:'moveCrossShardByPath',path:cfg.path.path}]}}};
+    delete ctx.Game._crossGarrisonUnits;
+    Object.assign(cfg.remote,{open:true,escort:true,formation:'A1H1',
+        members:[[0,'a',950,true,wave,true],[1,'h',1000,true,wave,true]]});
+    api.ensure(cfg);
+    assert.notEqual(cfg.wave,wave);
+    api.ensure(cfg);
+    assert.equal(spawnCalls.length,4);
+}
+
 // Only inbound replacements escort. Posted guards never leave home.
 {
     const {ctx,spawnCalls}=load(),pro=ctx.CrossShardGarrison;
