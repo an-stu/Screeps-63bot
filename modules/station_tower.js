@@ -53,6 +53,11 @@ let pro={
     update (room) {
         pro.lastUpdateMap[room.name] = (pro.lastUpdateMap[room.name] || 0) - 1;
 
+        if (room.memory?.disableTowerRepair === true) {
+            delete pro.needRepairsRoomMap[room.name];
+            for (const tower of room.tower || []) delete pro.towerRepairMap[tower.id];
+            return;
+        }
         let roadNeedRepair = undefined
         if(room.memory.structMap&&room.memory.structMap[STRUCTURE_ROAD]){ // 如果有缓存路只修要缓存的路
             let roadPos = Utils.decodePosArray(room.memory.structMap[STRUCTURE_ROAD])
@@ -107,6 +112,7 @@ let pro={
             !!global.Memory?.crossShardGarrisons?.[room.name]?.active;
         if (!strictMeleeTowerWindow) delete room._meleeDefenseFocus;
         // Keep peaceful repair pacing (tower energy), separate from combat detection.
+        const repairEnabled = room.memory?.disableTowerRepair !== true;
         const maintenanceTick = !pro.lastUpdateMap[room.name] || pro.lastUpdateMap[room.name] <= 0;
         const liveInjuredMark = Game._injuredRoomTick && Game._injuredRoomTick[room.name] === Game.time;
         const towerReady = tower => !tower._used && (!tower.store
@@ -153,7 +159,7 @@ let pro={
                         pro.lastUpdateMap[room.name] = 1;
                         continue;
                     }
-                    if (!maintenanceTick) continue;
+                    if (!repairEnabled || !maintenanceTick) continue;
                     if (!pro.needRepairsRoomMap[room.name]) pro.needRepairsRoomMap[room.name] = [];
                     let id = this.towerRepairMap[tower.id] = this.towerRepairMap[tower.id] || pro.needRepairsRoomMap[room.name].shift();
                     let target = Game.getObjectById(id);
@@ -456,7 +462,7 @@ let pro={
                         const ret=tower.attack(focus);
                         if(probeMode&&ret===0)measuredShots++;
                         lastAttackCreepMap[room.name] = focus
-                    } else if (towerReady(tower) && typeof global !== "undefined" && global.StationSiege?.towerRepair(room,tower)) {
+                    } else if (repairEnabled && towerReady(tower) && typeof global !== "undefined" && global.StationSiege?.towerRepair(room,tower)) {
                         return;
                     } else if (holdFire) {
                         // 打不穿：留着电，等目标进入 ≤5 格（600 伤）或奶妈离开，
@@ -465,7 +471,7 @@ let pro={
                     return;
                 }
 
-                if (!maintenanceTick) return;
+                if (!repairEnabled || !maintenanceTick) return;
                 if (!pro.needRepairsRoomMap[room.name]) pro.needRepairsRoomMap[room.name] =[]
                 let id = this.towerRepairMap[tower.id] = this.towerRepairMap[tower.id] || pro.needRepairsRoomMap[room.name].shift();
                 let target = Game.getObjectById(id)

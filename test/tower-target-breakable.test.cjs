@@ -98,7 +98,7 @@ function runTower(o) {
         my: true,
         _defenseHits:o.defenseHits,
         controller:{safeMode:o.safeMode},
-        memory: {},
+        memory: {disableTowerRepair:o.disableTowerRepair},
         tower: towers,
         getHostileCreeps: () => o.hostiles || [],
         getStructures: () => o.repairTarget ? [o.repairTarget] : [],
@@ -142,6 +142,7 @@ function runTower(o) {
         _: { values: x => Object.values(x || {}), keys: x => Object.keys(x || {}) },
     };
     ctx.global = ctx;
+    if (o.siege) ctx.StationSiege={towerRepair:(r,t)=>{t.repair(o.repairTarget);return true;}};
     if (o.meleeDefense || o.meleeDefenseEnabled !== undefined) {
         const api = o.meleeDefense || {};
         ctx.MeleeDefense = {
@@ -583,3 +584,15 @@ Array.prototype.minBy = function (fn) {
     assert.deepEqual(Array.from(volley),['armor'],'the registered strike and one tower suffice');
 }
 console.log("tower target breakable checks passed");
+
+{
+    const base={towerEnergy:600,towerDamage:600,repairTarget:{id:'road',structureType:'road',hits:1,hitsMax:1000}};
+    assert.deepEqual(runTower(base).repaired,['road']);
+    const off={...base,disableTowerRepair:true};
+    assert.deepEqual(runTower(off).repaired,[]);
+    const guard={...off,meleeDefenseEnabled:true};
+    assert.deepEqual(runTower(guard).repaired,[]);
+    assert.deepEqual(runTower({...guard,siege:true,hostiles:[hostile({id:'tank',hits:5000,heal:60})]}).repaired,[]);
+    assert.deepEqual(Array.from(runTower({...off,hostiles:[hostile({id:'raider',hits:200,attack:5})]})),['raider']);
+    assert.deepEqual(runTower({...off,injured:{id:'worker',hits:100,hitsMax:500}}).healed,['worker']);
+}

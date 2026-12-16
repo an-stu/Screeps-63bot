@@ -1081,7 +1081,8 @@ Creep.prototype.buildCrossShardRoom = function () {
         // A new tower needs a firing reserve before ordinary hive logistics exist.
         if (!spawns.length || !room.storage) {
             const tower=room.tower?.find(t=>t.my!==false && t.isActive?.()!==false
-                && (t.store?.[RESOURCE_ENERGY]||0)<300 && !t._reliefDelivery);
+                && (t.store?.[RESOURCE_ENERGY]||0)<(room.memory?.disableTowerRepair===true
+                    ? (t.store?.getCapacity?.(RESOURCE_ENERGY)||1000) : 300) && !t._reliefDelivery);
             if (tower) {
                 tower._reliefDelivery=true;
                 if (this.transfer(tower,RESOURCE_ENERGY)===ERR_NOT_IN_RANGE) builderStep(this,tower,1,task);

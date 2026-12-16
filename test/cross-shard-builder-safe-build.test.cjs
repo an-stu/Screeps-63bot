@@ -349,4 +349,10 @@ console.log("cross-shard builder safe-build checks passed");
     room.tower[0]={my:true,store:{energy:300}};
     c.buildCrossShardRoom();
     assert.deepEqual(world.built,["tower","spawn"]);
+    room.memory.disableTowerRepair=true;
+    c.buildCrossShardRoom();
+    assert.equal(supplied,2);
+    room.tower[0]={my:true,store:{energy:1000}};
+    c.buildCrossShardRoom();
+    assert.deepEqual(world.built,["tower","spawn","spawn"]);
 }
