@@ -2744,7 +2744,9 @@ const garrisonPro = {
             const threatened=garrisonHostiles(room).some(c=>garrisonArmed(c)&&garrisonRange(c,creep)<=5);
             if(threatened)task.scoutRetryAt=Game.time+25;
             if(threatened||!full||crew.every(c=>!c||c.room.name===task.roomName)) {
-                if (!threatened && this.config(task.roomName)?.aidBlockedRooms?.includes(room.name)) {
+                const cfg=this.config(task.roomName);
+                if (!threatened && (cfg?.aidBlockedRooms?.includes(room.name)
+                    || gatePair(cfg) && cfg.audit?.keeper?.ready && room.name!==task.roomName)) {
                     if (creep.pos.isBorder()) garrisonClearRail(creep);
                     return;
                 }
@@ -2765,7 +2767,12 @@ const garrisonPro = {
         // Stay on the landing side until the full wave has crossed the portal.
         // Then give the fighters current vision of the first unowned leg.
         const next=route[index+1];
-        if(full&&next!==task.roomName&&crew.some(c=>c?.room.name===room.name))return garrisonTravel(creep,next);
+        // The posted pair cannot also scout the route for civilian relief.
+        // Recheck an unseen intermediate leg without moving the home guard.
+        const checkLane=atLanding && gatePair(this.config(task.roomName)) && !Game.rooms[next]
+            && this.config(task.roomName)?.audit?.keeper?.ready;
+        if(next!==task.roomName && (checkLane || full&&crew.some(c=>c?.room.name===room.name)))
+            return garrisonTravel(creep,next);
     },
     travelPair(creep,task,arrived,crew,waveCrew=crew) {
         const room=creep.room, cfg=this.config(task.roomName);

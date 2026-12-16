@@ -246,7 +246,7 @@ let pro = {
         }
         if (Game.shard.name !== cfg.originShard) return false;
         const report = cfg.remote, age = now() - report?.observedAt;
-        if (!(age >= 0 && age <= 150000) || report.aidReady !== true
+        if (!(age >= 0 && age <= 150000) || report.routeBlocked || report.flagConflict || report.aidReady !== true
             || !Number.isInteger(report.aidWave) || !Array.isArray(report.members)) return false;
         const posted = report.members.filter(m => m[4] === report.aidWave && m[3] === true && m[2] > 60);
         const count = report.aidSize;
@@ -272,6 +272,32 @@ let pro = {
         const name=creep.memory.crossShardBuildRoom || creep.memory.roomName;
         const cfg=Memory.crossShardGarrisons?.[name];
         if (Game.shard.name===cfg?.targetShard && creep.pos.roomName===name) return false;
+        // Check the actual transit room before the cached post report. A
+        // builder entering a camp must step back across the same exit, not
+        // move inward with the ordinary paused-border handling.
+        if (Game.shard.name===cfg?.targetShard && cfg.singleSquad && cfg.active) {
+            const route=cfg.landingRoute, index=route?.indexOf(creep.pos.roomName) ?? -1;
+            if (index>=0 && index<route.length-1) {
+                const here=Game.rooms[route[index]], next=Game.rooms[route[index+1]];
+                if (armedHostiles(here)?.length) {
+                    const prev=route[index-1];
+                    if (prev && (!Game.rooms[prev] || armedHostiles(Game.rooms[prev])?.length===0)) {
+                        const dir=Game.map.findExit(here.name,prev);
+                        const exit=dir>0 && creep.pos.findClosestByRange(dir);
+                        if (exit && creep.pos.getRangeTo(exit)===0) creep.move(dir);
+                        else if (exit) creep.moveTo(exit,{range:0,maxRooms:1,reusePath:0});
+                    }
+                    return true;
+                }
+                if (index+1<route.length-1 && (!next || armedHostiles(next)?.length!==0)) {
+                    if (creep.pos.isBorder?.()) {
+                        const inside=creep.pos.nearPos(1).find(p=>!p.isBorder() && p.walkable(true));
+                        if (inside) creep.move(creep.pos.getDirectionTo(inside));
+                    }
+                    return true;
+                }
+            }
+        }
         // A maintenance worker may approach the source portal but never
         // enter it before the destination confirms an intact, safe post.
         const hop=creep.lastTask?.();

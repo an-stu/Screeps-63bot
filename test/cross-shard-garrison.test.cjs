@@ -1024,6 +1024,14 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
     ctx.Game.creeps = Object.fromEntries([...crew.slice(0,3),scout].map(c => [c.name,c]));
     ctx.CrossShardGarrison.scout(scout,scout.task);
     assert.equal(scout.actions.length,0,"landing scout stays until all four slots have landed");
+    const gate=ctx.Memory.crossShardGarrisons.W31N51;
+    gate.singleSquad=true;
+    gate.audit={keeper:{ready:true}};
+    ctx.CrossShardGarrison.scout(scout,scout.task);
+    assert.equal(scout.actions[0]?.[0],"moveTo","posted pair leaves scout free to verify unseen aid corridor");
+    scout.actions.length=0;
+    delete gate.singleSquad;
+    delete gate.audit;
     ctx.Game.creeps[crew[3].name] = crew[3];
     ctx.Game._crossGarrisonUnits = {};
     ctx.CrossShardGarrison.scout(scout,scout.task);

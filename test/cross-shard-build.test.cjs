@@ -1071,6 +1071,9 @@ function reliefReport(sb,count=4) {
     assert.equal(sb.StrategyBuildCrossShard.reliefReady("W31N51"),true,"fresh four-person aid report opens source relief");
     cfg.remote=reliefReport(sb,2);
     assert.equal(sb.StrategyBuildCrossShard.reliefReady("W31N51"),true,"a full two-person A1H1 post is valid");
+    cfg.remote.routeBlocked=true;
+    assert.equal(sb.StrategyBuildCrossShard.reliefReady("W31N51"),false);
+    delete cfg.remote.routeBlocked;
     cfg.remote.aidSize=3;
     assert.equal(sb.StrategyBuildCrossShard.reliefReady("W31N51"),false,"unsupported post size is rejected");
 
@@ -1120,6 +1123,28 @@ function reliefReport(sb,count=4) {
     assert.equal(sb.StrategyBuildCrossShard.spawnCrossShardBuilder(data),true,
         "fresh ready relief permits the source spawn");
     assert.equal(world.spawnCalls,1);
+}
+
+// An ambush on a transit exit must not draw the rest of the convoy in.
+{
+    const sb=makeWorld(), api=sb.StrategyBuildCrossShard;
+    sb.Game.shard.name="shard2";
+    const route=["E1S1","E1S2","E1S3"];
+    sb.Memory.crossShardGarrisons={E1S3:{active:true,singleSquad:true,targetShard:"shard2",landingRoute:route}};
+    const c=makeBuilder(sb,"E1S3",{pos:new RoomPosition(10,48,route[0])});
+    assert.equal(api.holdRelief(c),true);
+    const room=makeRoom(sb,route[1],{hostiles:[{body:[{type:ATTACK,hits:100}]}]});
+    assert.equal(api.holdRelief(c),true);
+    const moves=[];
+    sb.Game.map={findExit:(from,to)=>from===route[1]&&to===route[0]?1:-2};
+    c.pos=new RoomPosition(10,1,room.name);
+    c.pos.findClosestByRange=()=>new RoomPosition(10,0,room.name);
+    c.moveTo=p=>moves.push(p.y);
+    c.move=d=>moves.push(d);
+    assert.equal(api.holdRelief(c),true);
+    c.pos.y=0;
+    assert.equal(api.holdRelief(c),true);
+    assert.deepEqual(moves,[0,1]);
 }
 
 // Existing builders wait outside W31N51 while the keeper post is unready;
