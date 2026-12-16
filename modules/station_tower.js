@@ -105,6 +105,13 @@ let pro={
     },
     exec (room){
 
+        // Observe completion even when the next logistics pass is throttled.
+        if (room.memory?.refillingTowers) {
+            for (const id of Object.keys(room.memory.refillingTowers)) {
+                const tower=Game.getObjectById(id);
+                if (!tower || tower.store.getFreeCapacity(RESOURCE_ENERGY)===0) delete room.memory.refillingTowers[id];
+            }
+        }
         const meleeDefense = typeof global !== "undefined" ? global.MeleeDefense : undefined;
         const meleeDefenseEnabled = meleeDefense?.enabled?.(room) === true;
         const strictMeleeTowerWindow = meleeDefenseEnabled || !!room._siege ||
@@ -507,9 +514,19 @@ let pro={
             || c.owner.username !== "Source Keeper" && !c.spawning && c.body?.some(p =>
                 p.hits > 0 && (p.type === "attack" || p.type === "ranged_attack" || p.type === "heal"))));
     },
+    needsRefill(room,tower) {
+        const energy=tower.store[RESOURCE_ENERGY]||0;
+        const threshold=room.memory?.towerRefillAt;
+        if (!Number.isFinite(threshold)) return energy+(room.used?.[tower.id]||0)<=600;
+        const capacity=tower.store.getCapacity?.(RESOURCE_ENERGY)||1000;
+        const active=room.memory.refillingTowers ||= {};
+        if (energy>=capacity) delete active[tower.id];
+        else if (energy<=threshold) active[tower.id]=true;
+        return !!active[tower.id] && !room.used?.[tower.id] && !tower._reliefDelivery;
+    },
     generatorFillEnergyTasks(roomName){
         let room = Game.rooms[roomName.name||roomName]
-        return room.tower.filter(e=>e.store[RESOURCE_ENERGY]+(room.used&&room.used[e.id]||0)<=600).map(e=>
+        return room.tower.filter(e=>pro.needsRefill(room,e)).map(e=>
             [UtilsTask.task(e,"fillRes","registerTowerCarryInRoom",{resType:RESOURCE_ENERGY})]
         )
     }

@@ -75,7 +75,9 @@ function loadRuntime() {
     sandbox.global = sandbox;
     sandbox.isSaveCpu = false;
     sandbox.taskDispatchThrottle = true;
+    sandbox.StructureTower=function(){};
     const ctx = vm.createContext(sandbox);
+    vm.runInContext(fs.readFileSync(path.join(root,"modules/station_tower.js"),"utf8"),ctx);
     vm.runInContext(`(function(){\n${workSrc}\n})()`, ctx, {filename:"station_work.js"});
     vm.runInContext(`(function(){\n${buildSrc}\n})()`, ctx, {filename:"strategy_buildCrossShard.js"});
     return {sb:sandbox, world};
@@ -210,6 +212,23 @@ function refreshRoom(room) {
         assert.deepEqual(world.built, [expected], `safe-site priority picks ${expected}`);
     }
     assert.equal(world.upgrades, 0, "normal building does not upgrade above threshold");
+}
+
+{
+    const {sb,world}=loadRuntime();
+    const room=makeRoom(sb,"W31N51",{level:7,ticksToDowngrade:114500,
+        memory:{downgradeReserveTicks:2000},sites:[site("spawn",STRUCTURE_SPAWN,34,34)]});
+    const a=makeBuilder(sb,room,{world,name:"a"}), b=makeBuilder(sb,room,{world,name:"b"});
+    sb.Game.creeps={a,b};
+    a.buildCrossShardRoom();b.buildCrossShardRoom();
+    assert.equal(world.upgrades,1);
+    assert.deepEqual(world.built,["spawn"]);
+    room.controller.ticksToDowngrade=115900;sb.Game.time++;
+    a.buildCrossShardRoom();assert.equal(world.upgrades,2);
+    room.controller.ticksToDowngrade=116500;sb.Game.time++;
+    a.buildCrossShardRoom();assert.equal(world.upgrades,2);
+    room.controller.ticksToDowngrade=112600;sb.Game.time++;
+    a.buildCrossShardRoom();b.buildCrossShardRoom();assert.equal(world.upgrades,4);
 }
 
 // 3. Controller upkeep threshold is strict 3/4 of CONTROLLER_DOWNGRADE[level].
@@ -350,8 +369,21 @@ console.log("cross-shard builder safe-build checks passed");
     c.buildCrossShardRoom();
     assert.deepEqual(world.built,["tower","spawn"]);
     room.memory.disableTowerRepair=true;
+    room.memory.towerRefillAt=400;
     c.buildCrossShardRoom();
     assert.equal(supplied,2);
+    room.tower[0]={id:"a",my:true,store:{energy:800}};
+    assert.equal(sb.StationTower.generatorFillEnergyTasks(room).length,0);
+    room.tower[0].store.energy=400;
+    assert.equal(sb.StationTower.generatorFillEnergyTasks(room).length,1);
+    room.tower[0].store.energy=700;
+    assert.equal(sb.StationTower.generatorFillEnergyTasks(room).length,1);
+    room.used={a:300};
+    assert.equal(sb.StationTower.generatorFillEnergyTasks(room).length,0);
+    room.used={};room.tower[0].store.energy=1000;
+    assert.equal(sb.StationTower.generatorFillEnergyTasks(room).length,0);
+    room.tower[0].store.energy=990;
+    assert.equal(sb.StationTower.generatorFillEnergyTasks(room).length,0);
     room.tower[0]={my:true,store:{energy:1000}};
     c.buildCrossShardRoom();
     assert.deepEqual(world.built,["tower","spawn","spawn"]);

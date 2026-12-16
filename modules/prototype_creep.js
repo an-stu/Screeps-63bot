@@ -315,6 +315,8 @@ Creep.prototype.execLastTask = function () {
         // the ramparts there instead of walking into the attackers.
         if (depth === 1 && global.StationDefense
             && StationDefense.safeZoneTick && StationDefense.safeZoneTick(this)) return this;
+        if (depth===1 && memory.role==="worker" && this.room.name===memory.roomName
+            && this.room.memory?.downgradeReserveTicks && global.StrategyBuildCrossShard?.reserveUpgrade?.(this)) return this;
         // One nearby creep re-signs each owned controller after a sign-set update.
         // StationUpgrade caches the selected signer per room, so the other creeps
         // only pay for a couple of property checks after the room is signed.

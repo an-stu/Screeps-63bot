@@ -357,9 +357,44 @@ let pro = {
         return false;
     },
 
+    // Opt-in floor for recovering rooms. Keep one loaded worker on duty
+    // until the high mark. Call extra workers only near the floor.
+    reserveDue(room) {
+        const buffer=room.memory?.downgradeReserveTicks,ctrl=room.controller;
+        if (!(buffer>0) || !room.my || !ctrl?.ticksToDowngrade) return false;
+        const full=controllerDowngradeLimit(ctrl.level);
+        if (!full) return false;
+        const margin=ctrl.ticksToDowngrade-full*DOWNGRADE_UPGRADE_RATIO;
+        if (margin>=Math.min(buffer*2,full/4-100)) delete room.memory.restoringDowngrade;
+        else if (margin<=buffer) room.memory.restoringDowngrade=true;
+        return room.memory.restoringDowngrade===true;
+    },
+
+    reserveUpgrade(creep) {
+        const room=creep.room,ctrl=room.controller;
+        if (!pro.reserveDue(room) || ctrl.upgradeBlocked || !creep.store[RESOURCE_ENERGY] || (creep.getActiveBodyparts && !creep.getActiveBodyparts(WORK))) return false;
+        const margin=ctrl.ticksToDowngrade-controllerDowngradeLimit(ctrl.level)*DOWNGRADE_UPGRADE_RATIO;
+        if (margin>250) {
+            if (room._reservePickerTick!==Game.time) {
+                room._reservePickerTick=Game.time;
+                const candidates=room.find(FIND_MY_CREEPS).filter(c=>!c.spawning && c.memory?.roomName===room.name
+                    && ["worker","crossShardBuilder"].includes(c.memory.role) && c.store[RESOURCE_ENERGY]
+                    && (!c.getActiveBodyparts || c.getActiveBodyparts(WORK)>0)
+                    && c.ticksToLive>c.pos.getRangeTo(ctrl)+3);
+                candidates.sort((a,b)=>a.pos.getRangeTo(ctrl)-b.pos.getRangeTo(ctrl)
+                    || b.store[RESOURCE_ENERGY]-a.store[RESOURCE_ENERGY]);
+                room._reservePicker=candidates[0]?.name || creep.name;
+            }
+            if (room._reservePicker!==creep.name) return false;
+        }
+        if (creep.upgradeController(ctrl)===ERR_NOT_IN_RANGE)
+            creep.moveTo(ctrl,{range:3,maxRooms:1,reusePath:5});
+        return true;
+    },
+
     localEconomyReady(room) {
         if (room.energyCapacityAvailable<800 || room.energyAvailable<200 || !room.creeps
-            || controllerUpgradeDue(room.controller,room.controller.level) || armedHostiles(room)?.length) return false;
+            || pro.reserveDue(room) || controllerUpgradeDue(room.controller,room.controller.level) || armedHostiles(room)?.length) return false;
         const local=(role,part)=>room.creeps(role).some(c=>!c.spawning && c.pos.roomName===room.name
             && c.ticksToLive>150 && c.getActiveBodyparts(part)>0 && c.getActiveBodyparts(MOVE)>0);
         return local("harvestEnergyKeeper",WORK) && local("carrier",CARRY) && local("worker",WORK);
@@ -1009,6 +1044,7 @@ Creep.prototype.buildCrossShardRoom = function () {
         this.goTo(new RoomPosition(25, 25, roomName));
         return;
     }
+    if (room.memory?.downgradeReserveTicks && pro.reserveUpgrade(this)) return;
     let spawns = room.find(FIND_MY_SPAWNS);
     let level = room.controller ? (room.controller.level || 0) : 0;
     let requireKeeperPost = Memory.crossShardBuilds?.[roomName]?.requireKeeperPost === true;
@@ -1085,8 +1121,9 @@ Creep.prototype.buildCrossShardRoom = function () {
         // A new tower needs a firing reserve before ordinary hive logistics exist.
         if (!spawns.length || !room.storage) {
             const tower=room.tower?.find(t=>t.my!==false && t.isActive?.()!==false
-                && (t.store?.[RESOURCE_ENERGY]||0)<(room.memory?.disableTowerRepair===true
-                    ? (t.store?.getCapacity?.(RESOURCE_ENERGY)||1000) : 300) && !t._reliefDelivery);
+                && !(room.used?.[t.id]>0) && (room.memory?.towerRefillAt!=null && global.StationTower?.needsRefill
+                    ? StationTower.needsRefill(room,t) : (t.store?.[RESOURCE_ENERGY]||0)<(room.memory?.disableTowerRepair===true
+                    ? (t.store?.getCapacity?.(RESOURCE_ENERGY)||1000) : 300)) && !t._reliefDelivery);
             if (tower) {
                 tower._reliefDelivery=true;
                 if (this.transfer(tower,RESOURCE_ENERGY)===ERR_NOT_IN_RANGE) builderStep(this,tower,1,task);
