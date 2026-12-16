@@ -91,7 +91,7 @@ let pro={
         const hasSpawn = room.spawn?.length > 0;
         // Restore production capacity before the terminal. After the
         // first spawn, finish cheap extensions before a second spawn.
-        const priority = !hasSpawn ? ["tower","spawn"] : ["tower","extension","spawn","terminal","storage"];
+        const priority = !hasSpawn ? ["tower","spawn","extension","terminal","storage"] : ["tower","extension","spawn","terminal","storage"];
         let best, rank = Infinity, fraction = -1;
         for (const site of sites) {
             if (site.my === false || (inside && !inside(site.pos)) || pro.inNukeBlast(room, site.pos)) continue;

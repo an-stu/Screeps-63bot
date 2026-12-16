@@ -293,7 +293,11 @@ let pro = {
         if (!pro.isRelief(creep)) return false;
         const name=creep.memory.crossShardBuildRoom || creep.memory.roomName;
         const cfg=Memory.crossShardGarrisons?.[name];
-        if (Game.shard.name===cfg?.targetShard && creep.pos.roomName===name) return false;
+        if (Game.shard.name===cfg?.targetShard && creep.pos.roomName===name) {
+            const p=creep.pos;
+            return !!(cfg.escort?.workers.includes(creep.name) && cfg.escort.guards.every(n=>Game.creeps[n])
+                && Game.time-cfg.escort.start<=300 && Math.min(p.x,p.y,49-p.x,49-p.y)<2);
+        }
         if (Game.shard.name===cfg?.targetShard && cfg.escort?.workers.includes(creep.name)
             && Game.time-cfg.escort.start<=300 && cfg.escort.guards.every(n=>Game.creeps[n])) return true;
         // Check the actual transit room before the cached post report. A

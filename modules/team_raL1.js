@@ -915,13 +915,29 @@ function escortManifest(api,cfg,pair,portal) {
 
 // Keep every room transition on a single exit. Civilians aim for the exit,
 // not the attacker: turning to screen a flank must not reverse the column.
+function escortBounds(matrix,goal,range) {
+    for(let i=0;i<50;i++) {
+        if(range || goal.x!==i || goal.y!==0) matrix.set(i,0,255);
+        if(range || goal.x!==i || goal.y!==49) matrix.set(i,49,255);
+        if(range || goal.x!==0 || goal.y!==i) matrix.set(0,i,255);
+        if(range || goal.x!==49 || goal.y!==i) matrix.set(49,i,255);
+    }
+}
+
+function escortInward(c) {
+    const {x,y,roomName}=c.pos;
+    const clamp=n=>Math.max(4,Math.min(45,n));
+    escortMove(c,new RoomPosition(clamp(x),clamp(y),roomName),1);
+}
+
 function escortMove(c,goal,range,foes=[]) {
     if (c.fatigue || garrisonRange(c,goal)<=range) return;
     const move=c.originMoveTo || c.moveTo;
-    move.call(c,goal,{range,maxRooms:1,reusePath:foes.length?0:2,ignoreCreeps:false,
+    move.call(c,goal,{range,maxRooms:1,reusePath:0,ignoreCreeps:false,
         costCallback:(name,matrix)=>{
             if (name!==c.room.name) return false;
             avoidPortalTiles(c.room,name,matrix);
+            escortBounds(matrix,goal,range);
             for (const e of foes) {
                 const radius=e.getActiveBodyparts(RANGED_ATTACK)?3:1;
                 for(let x=Math.max(0,e.pos.x-radius-1);x<=Math.min(49,e.pos.x+radius+1);x++)
@@ -1009,8 +1025,29 @@ function escortStep(api,cfg,task) {
     const builders=m.workers.map(n=>Game.creeps[n]).filter(c=>c?.memory.role==="crossShardBuilder"
         && (c.memory.crossShardBuildRoom||c.memory.roomName)===cfg.roomName);
     const waiting=builders.filter(c=>c.room!==home);
+    const settling=builders.filter(c=>c.room===home && Math.min(c.pos.x,c.pos.y,49-c.pos.x,49-c.pos.y)<2);
+    for (const c of settling) escortInward(c);
     const landing=Game.rooms[route[0]];
     if (!state.departed) {
+        // A portal can deposit both guards against the same border. Move
+        // inward first, and recover the exact adjacent room after a bounce.
+        const misplaced=pair.filter(c=>c.room.name!==route[0]);
+        if (misplaced.length && Game.time-state.start<45) {
+            state.acted=Game.time;
+            if (state.ready) {state.ready=false;report(false);}
+            for (const c of misplaced) {
+                const dir=Game.map.findExit(c.room.name,route[0]);
+                if (dir>0 && !c.room.controller?.my) garrisonTravel(c,route[0]);
+            }
+            return true;
+        }
+        const edge=pair.filter(c=>Math.min(c.pos.x,c.pos.y,49-c.pos.x,49-c.pos.y)<2);
+        if (edge.length && Game.time-state.start<45) {
+            state.acted=Game.time;
+            if (state.ready) {state.ready=false;report(false);}
+            for(const c of edge) escortInward(c);
+            return true;
+        }
         const ready=!!landing && pair.every((c,i)=>c.room===landing && garrisonBodyReady(c,i))
             && garrisonRange(a,h)<=2 && garrisonLandingClear(landing);
         if (ready!==state.ready || Game.time-state.sent>=5) {
@@ -1034,7 +1071,12 @@ function escortStep(api,cfg,task) {
         state.departed=true;
         report(false);
     }
-    if (!waiting.length) return finish();
+    if (!waiting.length) {
+        if (!settling.length) return finish();
+        state.acted=Game.time;
+        if (a.room===home && h.room===home) escortCover(pair,settling,garrisonHostiles(home).filter(garrisonArmed),null,true);
+        return true;
+    }
     const index=Math.min(...waiting.map(w=>route.indexOf(w.room.name)));
     if (index<0 || pair.some(c=>![index,index+1].includes(route.indexOf(c.room.name)))) return finish();
     const room=Game.rooms[route[index]],next=route[index+1],dest=Game.rooms[next];
@@ -1047,7 +1089,13 @@ function escortStep(api,cfg,task) {
         const gate=next===home.name?cfg.entryGate:cfg.landingExits?.[room.name];
         const dir=Game.map.findExit(room.name,next);
         const bypass=dest && dest!==home && !garrisonLandingClear(dest) && guardBypass(room,next,task,a);
-        const exit=bypass || gate || (dir>0 && a.pos.findClosestByPath(dir,{ignoreCreeps:true}));
+        const unsafe=p=>foes.some(e=>garrisonRange(e,p)<=(e.getActiveBodyparts(RANGED_ATTACK)?5:3));
+        const alternate=next===home.name && gate && unsafe(gate) && dir>0 && room.find(dir).filter(p=>{
+            const entry=garrisonEntryTile(p);
+            return entry && !unsafe(p) && !garrisonHostiles(home).some(e=>garrisonArmed(e)&&garrisonRange(e,entry)<=4)
+                && !(home.getTerrain().get(Math.max(1,Math.min(48,entry.x)),Math.max(1,Math.min(48,entry.y)))&TERRAIN_MASK_WALL);
+        }).sort((x,y)=>garrisonRange(x,a)-garrisonRange(y,a))[0];
+        const exit=bypass || alternate || gate || (dir>0 && a.pos.findClosestByPath(dir,{ignoreCreeps:true}));
         if (!exit) return true;
         state.exit={x:exit.x,y:exit.y};
     }
@@ -1076,7 +1124,9 @@ function escortStep(api,cfg,task) {
         const entered=waiting.filter(c=>c.room===dest);
         escortCover(pair,[...entered,{pos:new RoomPosition(entry.x,entry.y,next),room:dest}],destFoes,inside,false);
     }
-    const cross=ahead.length===2 && !danger && pair.every(c=>garrisonRange(c,entry)<=6)
+    const coveredHome=dest===home && !danger && !destFoes.length && !ahead.length && nearExit
+        && pair.every(c=>garrisonRange(c,exit)<=6) && api.keeperStatus(home)?.ready;
+    const cross=coveredHome || ahead.length===2 && !danger && pair.every(c=>garrisonRange(c,entry)<=6)
         && pair.every(c=>!c.pos.isBorder()) && !destFoes.some(e=>garrisonRange(e,entry)<=(e.getActiveBodyparts(RANGED_ATTACK)?4:2));
     for(const c of workers) {
         if (c.pos.isBorder()) {garrisonClearRail(c);continue;}

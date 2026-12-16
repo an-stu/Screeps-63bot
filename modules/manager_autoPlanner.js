@@ -351,6 +351,8 @@ let pro={
                 // 为了补数量提前占用后续 RCL 的 extension 位置。
                 let str2Pos = Utils.decodePosArray(structMap[struct]);
                 str2Pos.take(structCnt).forEach(e => {
+                    if (["tower","spawn","extension","terminal"].includes(struct)
+                        && global.StationWork?.inNukeBlast?.(room,e)) return;
                     if(missing > 0 && pro.tryCreateCons(new RoomPosition(e.x,e.y,room.name),struct)) missing--;
                 });
             }
@@ -583,7 +585,7 @@ let pro={
                 if (missing <= 0) continue;
                 const before = room._construct_builed || 0;
                 if (before-start >= budget) { queued = true; break; }
-                const cap = backlog && type === "extension" ? Math.min(limit,(room.extension?.length||0)+5) : backlog && type === "tower" ? 1 : limit;
+                const cap = backlog && type === "extension" ? Math.min(limit,(room.extension?.length||0)+5) : backlog && type === "tower" && !room.memory.disableTowerRepair ? 1 : limit;
                 if (backlog && existing.length >= cap) continue;
                 pro.tryCreateStructs(room,map,type,cap);
                 const added = (room._construct_builed || 0)-before;

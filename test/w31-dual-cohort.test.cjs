@@ -1097,6 +1097,9 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
         c.moveTo=(p,o)=>moves.push([c.name,p.x,p.y,o.range]);
         return c;
     });
+    const walls=new Set();
+    ctx.escortBounds({set:(x,y,v)=>{if(v===255)walls.add(x+":"+y);}}, {x:12,y:0},0);
+    assert.ok(walls.has('0:18') && walls.has('11:0') && !walls.has('12:0'));
     assert.equal(ctx.escortManifest(pro,cfg,actors,portal),true);
     const task=pro.spec(actors[0]);
     assert.deepEqual(Array.from(task.escort.workers),['one','two']);
@@ -1137,7 +1140,10 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     place(workers[0],home,48,19);place(workers[1],lane,1,18);
     step();assert.ok(cfg.escort,'stay on the home side until the last worker arrives');
     assert.ok(moves.some(m=>m[0]==='two'&&m[3]===0));
-    place(workers[1],home,48,18);assert.equal(step(),false);
+    place(workers[1],home,49,18);assert.equal(step(),true,'border arrival is not safe delivery');
+    assert.ok(moves.some(m=>m[0]==='two' && m[1]<48));
+    place(workers[1],home,48,18);assert.equal(step(),true);
+    workers.forEach((c,i)=>place(c,home,46,18+i));assert.equal(step(),false);
     assert.equal(cfg.escort,undefined);assert.equal(task.escort,undefined);
     assert.equal(flag.pos.roomName,home.name);
 }

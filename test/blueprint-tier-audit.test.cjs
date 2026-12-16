@@ -257,3 +257,16 @@ for(const [used,expected] of [[96,3],[99,1],[100,0]]) {
     h.pro.tryCurrentBlueprintTier(h.room);
     assert.deepEqual(h.created,["tower:43:33"],"a lost tower site can be replaced before the first spawn completes");
 }
+
+{
+    const h=makeHarness(source,{structMap:{tower:enc([[43,33],[45,35],[45,39]]),
+        spawn:enc([[34,34],[42,37]]),terminal:enc([[39,38]])},
+        built:{tower:[{x:43,y:33}]},sites:Array.from({length:12},(_,x)=>({structureType:'road',pos:{x,y:11}}))});
+    h.room.memory.disableTowerRepair=true;
+    h.context.StationWork={inNukeBlast:(_,p)=>Math.max(Math.abs(p.x-39),Math.abs(p.y-37))<=2};
+    h.pro.tryCurrentBlueprintTier(h.room);
+    assert.deepEqual(h.created,['tower:45:35','tower:45:39','spawn:34:34']);
+    h.room._recoveryPlacement=true;
+    h.pro.tryCreateStructs(h.room,h.room.memory.structMap,'terminal');
+    assert.ok(!h.created.some(x=>x.startsWith('terminal:')));
+}

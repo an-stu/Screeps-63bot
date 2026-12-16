@@ -1358,5 +1358,7 @@ console.log("cross-shard build checks passed");
     c.pos=new RoomPosition(20,20,'E10S11');
     assert.equal(api.holdRelief(c),true);
     c.pos=new RoomPosition(1,20,'E11S11');
+    assert.equal(api.holdRelief(c),true);
+    c.pos=new RoomPosition(2,20,'E11S11');
     assert.equal(api.holdRelief(c),false);
 }
