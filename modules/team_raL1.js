@@ -2761,7 +2761,9 @@ const garrisonPro = {
         const tripwire=reports.some(r=>w31Garrison(cfg)?r.assembled:r.hydralisk);
         const staging=reports.some(r=>r.preparing);
         const scoutRoom=this.nextTripwire(cfg,room);
-        if(scoutRoom&&global.StationHive&&room.spawn&&room.spawn.length){
+        const restoring=Memory.crossShardBuilds?.[room.name]?.requireKeeperPost && !room.storage;
+        if(scoutRoom&&global.StationHive&&room.spawn&&room.spawn.length
+            && (!restoring || room.energyAvailable>=350 && room.creeps("worker").length)){
             room.spawnFailure=false;
             const scout=StationHive.trySpawn(room,cfg.roomName,[MOVE],"outerInvaderScout",
                 [{taskName:"outerInvaderScout",roomName:scoutRoom,home:cfg.roomName,

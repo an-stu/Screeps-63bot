@@ -388,3 +388,18 @@ console.log("cross-shard builder safe-build checks passed");
     c.buildCrossShardRoom();
     assert.deepEqual(world.built,["tower","spawn","spawn"]);
 }
+
+{
+    const {sb,world}=loadRuntime();
+    const spawn={id:"restored",store:{getFreeCapacity:()=>280}};
+    const room=makeRoom(sb,"E11S19",{spawns:[spawn],sites:[site("ext",STRUCTURE_EXTENSION,31,35)]});
+    room.energyAvailable=20;
+    const a=makeBuilder(sb,room,{world}), b=makeBuilder(sb,room,{world,name:"other"});
+    let refills=0;
+    for (const c of [a,b]) {
+        c.transfer=t=>{assert.equal(t,spawn);refills++;return OK;};
+        c.buildCrossShardRoom();
+    }
+    assert.equal(refills,1);
+    assert.deepEqual(world.built,["ext"]);
+}

@@ -1130,6 +1130,17 @@ Creep.prototype.buildCrossShardRoom = function () {
                 return;
             }
         }
+        // One courier restores local spawn capacity. The other builders
+        // keep constructing extensions instead of all targeting the same spawn.
+        if (requireKeeperPost && spawns.length && !room.storage && room.energyAvailable<300
+            && !room._bootstrapDelivery && !room.creeps?.("worker",false)?.some(c=>c.spawning || c.ticksToLive>75)) {
+            const spawn=spawns.find(s=>s.store?.getFreeCapacity(RESOURCE_ENERGY)>0);
+            if (spawn) {
+                room._bootstrapDelivery=true;
+                if (this.transfer(spawn,RESOURCE_ENERGY)===ERR_NOT_IN_RANGE) builderStep(this,spawn,1,task);
+                return;
+            }
+        }
         if (recovery) {
             delete task.sourceId;
             if (this.build(recovery)===ERR_NOT_IN_RANGE) builderStep(this,recovery,3,task);
