@@ -925,7 +925,9 @@ function patrolPair(api,cfg,task) {
         && !garrisonHostiles(home).length && !home.find(FIND_HOSTILE_POWER_CREEPS).length;
     const foes=quiet && cfg.landingRoute?.at(-2)===laneName ? patrolThreats(lane) : undefined;
     if (!p) {
-        if (!quiet || foes?.length!==2 || !foes.some(garrisonArmed)) return false;
+        const solo=foes?.length===1 && cfg.aidBlockedRooms?.includes(laneName)
+            && foes[0].getActiveBodyparts(RANGED_ATTACK) && !foes[0].getActiveBodyparts(ATTACK);
+        if (!quiet || !solo && (foes?.length!==2 || !foes.some(garrisonArmed))) return false;
         const dir=Game.map.findExit(home.name,laneName);
         const exit=garrisonEntryTile(cfg.entryGate);
         if (!exit || !(dir>0) || !({1:exit.y===0,3:exit.x===49,5:exit.y===49,7:exit.x===0})[dir]) return false;
@@ -1007,7 +1009,9 @@ function runGatePair(room, crew, cfg, seats) {
         && garrisonRange(c,seats.front)<=6));
     // A ranged healer can keep firing while self-healing. Engage it
     // inside our own room, without luring approach guards off their flag.
-    const homeHunt=!outside && !portal && room.name===cfg?.roomName && room.controller?.my
+    const patrol=cfg?.guardPatrol;
+    const hunting=patrol?.room===room.name && !patrol.returning && patrol.names[0]===front.name;
+    const homeHunt=!outside && !portal && (hunting || room.name===cfg?.roomName && room.controller?.my)
         && !melee.some(c=>range(c)<=3 || garrisonRange(c,medic)<=3);
     const healer=c=>c.getActiveBodyparts(HEAL)>0;
     const runner=c=>!c.getActiveBodyparts(ATTACK) && (healer(c) || c.getActiveBodyparts(RANGED_ATTACK)>0);

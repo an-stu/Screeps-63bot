@@ -1040,6 +1040,18 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     home.getHostileCreeps=()=>[];
     actors[1].ticksToLive=70;assert.equal(step(),false);actors[1].ticksToLive=900;
     delete ctx.Game.rooms.W30N51;assert.equal(step(),false);ctx.Game.rooms.W30N51=lane;
+    cfg.aidBlockedRooms=[lane.name];
+    const duo=foes.splice(0);
+    foes.push(hostile('heal'));assert.equal(step(),false);
+    foes[0]=hostile('attack');assert.equal(step(),false);
+    foes[0]=hostile('ranged_attack');
+    assert.equal(step(),true,'a single ranged blocker can stop relief');
+    actors.forEach((c,i)=>{c.room=lane;c.pos.roomName=lane.name;c.pos.x=4+i;c.pos.y=30;});
+    actors[0].hits=4800;
+    step();assert.deepEqual(moves,[[8,40]],'chip damage must not stop pursuit');
+    actors.forEach((c,i)=>{c.room=home;c.pos.roomName=home.name;c.pos.x=48-i;c.pos.y=26;c.hits=5000;});
+    delete cfg.guardPatrol;
+    foes.splice(0,1,...duo);
     foes.push(hostile('attack'));assert.equal(step(),false);foes.pop();
     ctx.Game.time++;
     pro.defend(actors[0],pro.spec(actors[0]));
