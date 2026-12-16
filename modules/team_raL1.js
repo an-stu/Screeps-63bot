@@ -877,6 +877,85 @@ function jointGateTarget(room,cfg,visible) {
     return target;
 }
 
+// One wave can leave a home flag to clear its final neutral approach.
+// Keep the flag and the supply route unchanged, even when recalled mid-crossing.
+function patrolThreats(room) {
+    if (!room || room.controller || room.find(FIND_HOSTILE_POWER_CREEPS).length
+        || room.find(FIND_HOSTILE_STRUCTURES).some(s=>s.structureType===STRUCTURE_TOWER || s.structureType==="invaderCore")) return;
+    const foes=garrisonHostiles(room).filter(c=>garrisonArmed(c)||c.getActiveBodyparts(HEAL));
+    if (foes.length>2 || foes.filter(c=>c.getActiveBodyparts(ATTACK)).length>1) return;
+    return foes;
+}
+
+function patrolCross(crew,from,to,gate) {
+    const [front,medic]=crew;
+    const exit=new RoomPosition(gate.x,gate.y,from.name);
+    if (medic?.room===from) medic.heal(front?.room===from && medic.pos.isNearTo(front) && front.hits<front.hitsMax ? front : medic);
+    if (front && medic && front.room===from && medic.room===from) {
+        if (medic.pos.isEqualTo(exit) && front.pos.isNearTo(medic)) {
+            garrisonTravel(medic,to,exit);
+            return front.move(front.pos.getDirectionTo(medic));
+        }
+        if (!front.pos.isNearTo(medic)) return medic.moveTo(front,{range:1,maxRooms:1,reusePath:2});
+        if (front.fatigue || medic.fatigue) return;
+        garrisonTravel(front,to,exit);
+        return medic.move(medic.pos.getDirectionTo(front));
+    }
+    for (const c of crew) if (c) {
+        if (c.room===from) garrisonTravel(c,to,exit);
+        else if (c.pos.isBorder()) garrisonClearRail(c);
+    }
+}
+
+function patrolPair(api,cfg,task) {
+    if (!cfg || task.formation!=="A1H1" || task.cohort==="defense") return false;
+    let p=cfg.guardPatrol;
+    if (p && !p.names.some(n=>Game.creeps[n])) {
+        delete cfg.guardPatrol;
+        p=undefined;
+    }
+    if (p && p.wave!==task.wave) return false;
+    if (p?.acted===Game.time) return true;
+    const home=Game.rooms[cfg.roomName], laneName=p?.room || cfg.landingRoute?.at(-2);
+    const lane=Game.rooms[laneName];
+    if (!home?.controller?.my || (!p && (!lane || !cfg.active || !cfg.keeper || !gatePair(cfg)
+        || cfg.patrolEnabled===false || cfg.patrolRetryAt>Game.time || !guardApproach(cfg,laneName)))) return false;
+    const order=guardOrder(cfg), flag=guardFlag(home,cfg);
+    const quiet=cfg.active && cfg.patrolEnabled!==false && flag && !order.conflict && order.formation==="A1H1"
+        && !garrisonHostiles(home).length && !home.find(FIND_HOSTILE_POWER_CREEPS).length;
+    const foes=quiet && cfg.landingRoute?.at(-2)===laneName ? patrolThreats(lane) : undefined;
+    if (!p) {
+        if (!quiet || foes?.length!==2 || !foes.some(garrisonArmed)) return false;
+        const dir=Game.map.findExit(home.name,laneName);
+        const exit=garrisonEntryTile(cfg.entryGate);
+        if (!exit || !(dir>0) || !({1:exit.y===0,3:exit.x===49,5:exit.y===49,7:exit.x===0})[dir]) return false;
+        const post=api.keeperStatus(home);
+        if (!post.ready || post.wave!==task.wave || post.members.length!==2) return false;
+        const crew=post.members.map(n=>Game.creeps[n]);
+        const travel=garrisonRange(flag,exit) + Math.max(...foes.map(c=>garrisonRange(c,cfg.entryGate)));
+        if (crew.some(c=>!c || c.hits!==c.hitsMax || c.ticksToLive<2*travel+100 || c.lastTask()?.taskName!=="crossShardGarrison")) return false;
+        p=cfg.guardPatrol={room:laneName,wave:task.wave,names:post.members,gate:{...cfg.entryGate},
+            flag:order.name,x:flag.x,y:flag.y,until:Game.time+travel+65};
+    }
+    const crew=p.names.map(n=>Game.creeps[n]), live=crew.filter(Boolean);
+    if (!quiet || p.flag!==order.name || p.x!==flag.x || p.y!==flag.y || !foes?.length
+        || Game.time>=p.until || live.length<2 || live.some(c=>c.hits<c.hitsMax*0.65 || c.ticksToLive<65)) p.returning=true;
+    const atHome=live.every(c=>c.room===home);
+    if (p.returning && atHome) {
+        delete cfg.guardPatrol;
+        cfg.patrolRetryAt=Game.time+30;
+        return false;
+    }
+    p.acted=Game.time;
+    if (p.returning) patrolCross(crew,lane,home.name,p.gate);
+    else if (live.every(c=>c.room===lane)) {
+        if (crew[0].pos.isBorder()) garrisonClearRail(crew[0],crew[1]);
+        runGatePair(lane,crew,cfg);
+    }
+    else patrolCross(crew,home,laneName,garrisonEntryTile(p.gate));
+    return true;
+}
+
 function runGatePair(room, crew, cfg, seats) {
     const [front, medic] = crew;
     if (!front || !medic || front.room !== room || medic.room !== room) {
@@ -2222,7 +2301,7 @@ const garrisonPro = {
             const groups=this.pairRoster(room,cfg.roomName);
             const flag=guardFlag(room,cfg),posts=pairPosts(room,cfg,groups);
             for (const [wave,crew] of groups) {
-                if (typeof wave!=="number") continue;
+                if (typeof wave!=="number" || cfg.guardPatrol?.wave===wave) continue;
                 const seats=posts.get(wave);
                 if (flag && (!seats?.primary || garrisonRange(crew[0],flag)>0
                     || garrisonRange(crew[1],seats.medic)>0)) continue;
@@ -3144,6 +3223,7 @@ const garrisonPro = {
         if(Game.shard.name===task.originShard&&task.portalPath)return this.travel(creep,task,false);
         if(task.targetShard&&Game.shard.name!==task.targetShard)return;
         const order=gateColumn(task) && this.config(task.roomName);
+        if (order && (order.guardPatrol || creep.room.name===task.roomName) && patrolPair(this,order,task)) return;
         const postRoom=order ? guardPostRoom(order) : task.roomName;
         if(creep.room.name!==postRoom){
             if(creep.hits<creep.hitsMax)creep.heal(creep);
