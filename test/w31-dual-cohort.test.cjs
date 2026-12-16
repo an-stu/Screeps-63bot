@@ -542,6 +542,24 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     ctx.runGatePair(room,pair,cfg,seats);
     assert.deepEqual(orders,[],"a losing melee exchange must not attack or swap");
 
+    ctx.BOOSTS={attack:{XUH2O:{attack:4}},heal:{XLHO2:{heal:4,rangedHeal:4}},
+        tough:{XGHO2:{damage:0.3}},ranged_attack:{XKHO2:{rangedAttack:4}}};
+    const boosted=(type,n)=>Array.from({length:n},()=>({type,hits:100,boost:BOOSTS[type]}));
+    pair[0].body=[...boosted('tough',8),...boosted('move',10),...boosted('attack',32)];
+    pair[1].body=[...boosted('move',10),...boosted('heal',34),...boosted('ranged_attack',6)];
+    pair[1].hits=5000;
+    const blade={...hostile(42,35,{attack:30}),id:'blade',hits:5000,hitsMax:5000,
+        body:[...boosted('tough',10),...boosted('move',10),...boosted('attack',30)]};
+    const support={...hostile(43,35,{heal:30}),body:boosted('heal',30)};
+    room._hostiles=[blade,support];orders.length=0;
+    ctx.runGatePair(room,pair,cfg,seats);
+    assert.deepEqual(orders,[['attack','blade'],['front',42,35],['medic',41,35]],'follow a retreating melee after a favorable trade');
+    blade.pos=pos(44,35);moves.length=0;
+    ctx.runGatePair(room,pair,cfg,seats);
+    assert.deepEqual(moves.pop(),['front',44,35],'retain the fleeing melee target beyond contact');
+    blade.pos=pos(42,35);blade.pos.isBorder=()=>true;orders.length=0;
+    ctx.runGatePair(room,pair,cfg,seats);
+    assert.deepEqual(orders,[['attack','blade']],'do not follow across a border');
     room._hostiles=[];
     pair[1].hits=5000;
     ctx.runGatePair(room,pair,cfg,seats);
