@@ -1134,14 +1134,16 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     assert.equal(ctx.escortManifest(pro,cfg,actors,portal),false,'allow time for a second builder when covered');
     cfg.remote.members[0][2]=135;
     assert.equal(ctx.escortManifest(pro,cfg,actors,portal),true,'shorter guard lifetime ends the wait');
-    assert.equal(cfg.portalStage.manifest,undefined,'urgent replacements travel without a slow escort');
+    assert.deepEqual(Array.from(cfg.portalStage.manifest.workers),['one'],'urgent pair takes the worker already at the portal');
+    delete cfg.portalStage.manifest;
     cfg.remote.members[0][2]=290;
-    ctx.Game.time+=66;
+    ctx.Game.time+=101;
     assert.equal(ctx.escortManifest(pro,cfg,actors,portal),true);
-    assert.equal(cfg.portalStage.manifest,undefined,'one worker cannot hold the replacement indefinitely');
+    assert.deepEqual(Array.from(cfg.portalStage.manifest.workers),['one'],'do not abandon a waiting worker on timeout');
     assert.equal(ctx.postedPairLife({wave:5,remote:{members:[[0,'a',400,true,1],[1,'h',500,true,2]]}}),0);
     cfg.portalStage={};
     workers[1].pos.x=27;
+    cfg.remote.members=[];
     assert.equal(ctx.escortManifest(pro,cfg,actors,portal),true,'two ready builders depart without waiting for a third');
     delete ctx.Game.creeps.late;
     const task=pro.spec(actors[0]);
@@ -1154,6 +1156,8 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     workers.forEach(c=>delete ctx.Game.creeps[c.name]);
     assert.equal(step(),true);assert.equal(reports.at(-1).ready,true);
     assert.equal(moves.length,0,'guards wait at landing for named workers');
+    ctx.Game.time+=15;
+    step();assert.ok(cfg.escort && !cfg.escort.departed,'without old guards the clearance still allows a real portal crossing');
     ctx.Game.shard.name='shard3';
     cfg.portalCrew={wave:cfg.wave,names:task.escort.guards,manifest:task.escort};
     const signal=reports.at(-1);

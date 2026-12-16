@@ -548,7 +548,11 @@ let pro = {
                 cfg.pending.splice(index, 1);
             }
         }
-        let workers = pro.countLocalBuilders(cfg.roomName, BUILDER_REPLACEMENT_LEAD_TICKS);
+        // Request replacement workers before the next guard wave launches,
+        // so they can reach the portal in time even with sequential spawns.
+        const convoy=guard?.singleSquad && guard.audit?.formation==="A1H1" && !preserve;
+        const lead=convoy?Math.max(BUILDER_REPLACEMENT_LEAD_TICKS,650):BUILDER_REPLACEMENT_LEAD_TICKS;
+        let workers = pro.countLocalBuilders(cfg.roomName,lead);
         let want = preserve ? 1 : normalizeBuilderCount(cfg.builders, 2);
         if (workers + cfg.pending.length >= want) {
             pro.recordOperation(cfg, "BUILDERS_IN_FLIGHT", {

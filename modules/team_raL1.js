@@ -917,16 +917,16 @@ function escortManifest(api,cfg,pair,portal) {
     // Allow for stale telemetry without comparing two shards' tick counters.
     const age=Math.max(0,Date.now()-(cfg.remote.observedAt||0));
     const slack=postedPairLife(cfg)-reserve-Math.ceil(age/3000);
-    if (slack<=0) return true;
+    // Urgency limits waiting for stragglers, never drops ready workers.
     const candidates=escortBuilders(cfg,portal);
     if (!candidates.length) return true;
     const nearby=candidates.filter(c=>garrisonRange(c,portal)<=6)
         .sort((a,b)=>garrisonRange(a,portal)-garrisonRange(b,portal));
     const start=cfg.portalStage.escortWait ??= Game.time;
     if (nearby.length<2 && nearby.length<candidates.length &&
-        Game.time-start<Math.min(65,slack) && pair.every(c=>c.ticksToLive>400)) return false;
+        Game.time-start<Math.min(100,Math.max(0,slack)) && pair.every(c=>c.ticksToLive>400)) return false;
     const names=nearby.slice(0,4).map(c=>c.name);
-    if (names.length>=2) {
+    if (names.length) {
         const manifest={wave:cfg.wave,guards:pair.map(c=>c.name),workers:names};
         for (const c of pair) api.spec(c).escort=manifest;
         cfg.portalStage.manifest=manifest;
@@ -1076,13 +1076,17 @@ function escortStep(api,cfg,task) {
         const life=postedPairLife({wave:m.wave,remote:{members:onPost.map(c=>{
             const t=api.spec(c);return [t.slot,c.name,c.ticksToLive,true,t.wave,true];
         })}});
-        const timeout=Math.min(45,Math.max(builders.length?12:6,life-110));
-        if (Game.time-state.start>=timeout && !ready) return finish();
-        if (Game.time-state.start<timeout && (ready!==state.ready || Game.time-state.sent>=5)) {
+        // Four workers cross one at a time. Start the transfer window
+        // only once both guards are together and the landing is safe.
+        if (ready && !state.ready) state.openedAt=Game.time;
+        const elapsed=Game.time-(state.openedAt??state.start);
+        const timeout=Math.min(55,Math.max(16+6*m.workers.length,life-110));
+        if (elapsed>=timeout && !ready) return finish();
+        if (elapsed<timeout && (ready!==state.ready || Game.time-state.sent>=5)) {
             state.sent=Game.time;state.ready=ready;
             report(ready);
         }
-        if (Game.time-state.start<timeout && (!ready || builders.length<m.workers.length)) {
+        if (elapsed<timeout && (!ready || builders.length<m.workers.length)) {
             state.acted=Game.time;
             if (!ready) {
                 if (landing && pair.every(c=>c.room===landing) && !garrisonLandingClear(landing))
@@ -2673,6 +2677,7 @@ const garrisonPro = {
                 cfg.remote.formation=data.formation==="A2H2"?"A2H2":"A1H1";
                 cfg.remote.flagConflict=data.flagConflict===true;
                 cfg.remote.routeBlocked=data.routeBlocked===true;
+                cfg.remote.aidPending=data.aidPending===true;
                 cfg.remote.escort=data.escort===true && data.formation==="A1H1" && !data.flagConflict;
                 cfg.remote.preserve=data.preserve===true;
                 cfg.remote.rebuild=data.rebuild===true;
@@ -2841,6 +2846,7 @@ const garrisonPro = {
             func:"crossShardGarrisonPlan",data:{roomName:cfg.roomName,targetShard:cfg.targetShard,
                 observedAt:Date.now(),armedFor:cfg.armedFor,open,prepare,members,scoutTtl,
                 formation:order.formation,flagConflict:order.conflict,routeBlocked:!routeClear,
+                aidPending:!!Memory.crossShardBuilds?.[room.name]?.pending?.length,
                 escort:gatePair(cfg) && !portal && postRoom===room.name && order.formation==="A1H1"
                     && !order.conflict && !evacuating && (!staged || Game.time>impact+3) && !!cfg.keeper
                     && cfg.landingRoute?.length>1 && !!Memory.crossShardBuilds?.[room.name],
@@ -2936,7 +2942,9 @@ const garrisonPro = {
             const travel = Math.max(0,1500 - Math.min(...present.map(x=>x[2])));
             const inbound=state.formation==="A1H1" && !portalPost(cfg);
             // Decay a slow trip gradually instead of resetting to a single fast run.
-            const estimate=inbound?Math.max(travel,(state.travelBudget||0)-30):travel;
+            // A long blockade must not inflate the lead for dozens of
+            // normal trips, but leave time for an escorted portal transfer.
+            const estimate=inbound?Math.max(travel,Math.min(730,state.travelBudget||0)-30):travel;
             if (inbound) state.travelBudget=estimate;
             const lead = Math.min(1100,Math.max(650,estimate + 150 + (inbound?160:80)));
             state.lastTravelTicks=travel;
@@ -2967,7 +2975,7 @@ const garrisonPro = {
         const escortDue=tracked && arrived && cfg.remote.escort && cfg.remote.open
             && state.formation==="A1H1" && cfg.remote.formation==="A1H1"
             && members.some(x=>x[2]<=Math.min(1100,lead+170))
-            && escortBuilders(cfg,cfg.path?.path?.[0]).some(c=>c.ticksToLive>lead-80);
+            && (cfg.remote.aidPending || escortBuilders(cfg,cfg.path?.path?.[0]).some(c=>c.ticksToLive>lead-80));
         if(escortDue || !state.wave || (upgrading && cfg.remote.rebuild) || ((state.waveDeployed || tracked && state.arrivedWave===state.wave)
             && (!stillComplete || (tracked ? members : atTarget).some(x=>x[2]<=lead)))) replace();
         state.roster=state.roster||{};
