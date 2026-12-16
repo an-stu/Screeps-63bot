@@ -879,10 +879,15 @@ function jointGateTarget(room,cfg,visible) {
 
 // One wave can leave a home flag to clear its final neutral approach.
 // Keep the flag and the supply route unchanged, even when recalled mid-crossing.
+function disabledFighter(c) {
+    return c.hits<c.hitsMax && !garrisonArmed(c) && !c.getActiveBodyparts(HEAL)
+        && c.body?.some(p=>p.type===ATTACK || p.type===RANGED_ATTACK || p.type===HEAL);
+}
+
 function patrolThreats(room) {
     if (!room || room.controller || room.find(FIND_HOSTILE_POWER_CREEPS).length
         || room.find(FIND_HOSTILE_STRUCTURES).some(s=>s.structureType===STRUCTURE_TOWER || s.structureType==="invaderCore")) return;
-    const foes=garrisonHostiles(room).filter(c=>garrisonArmed(c)||c.getActiveBodyparts(HEAL));
+    const foes=garrisonHostiles(room).filter(c=>garrisonArmed(c)||c.getActiveBodyparts(HEAL)||disabledFighter(c));
     if (foes.length>2 || foes.filter(c=>c.getActiveBodyparts(ATTACK)).length>1) return;
     return foes;
 }
@@ -1014,7 +1019,7 @@ function runGatePair(room, crew, cfg, seats) {
     const homeHunt=!outside && !portal && (hunting || room.name===cfg?.roomName && room.controller?.my)
         && !melee.some(c=>range(c)<=3 || garrisonRange(c,medic)<=3);
     const healer=c=>c.getActiveBodyparts(HEAL)>0;
-    const runner=c=>!c.getActiveBodyparts(ATTACK) && (healer(c) || c.getActiveBodyparts(RANGED_ATTACK)>0);
+    const runner=c=>!c.getActiveBodyparts(ATTACK) && (healer(c) || c.getActiveBodyparts(RANGED_ATTACK)>0 || disabledFighter(c));
     if (homeHunt) {
         const targets=enemies.filter(runner);
         // Keep following a ranged healer even when it backs away. Do not

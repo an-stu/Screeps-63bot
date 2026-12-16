@@ -523,6 +523,17 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     orders.length=0;
     ctx.runGatePair(room,pair,cfg,seats);
     assert.deepEqual(orders,[["attack","mixed"],["front",42,35],["medic",41,35]]);
+    const remnant={...mixed,hits:883,hitsMax:5000,pos:pos(34,28),
+        body:[{type:ctx.HEAL,hits:0},{type:ctx.MOVE,hits:100}],getActiveBodyparts:t=>t===ctx.MOVE?9:0};
+    room._hostiles=[remnant];moves.length=0;
+    ctx.runGatePair(room,pair,cfg,seats);
+    assert.deepEqual(moves.pop(),['front',34,28],'pursue a disabled fighter after the last HEAL breaks');
+    remnant.pos=pos(42,35);orders.length=0;shot=null;
+    ctx.runGatePair(room,pair,cfg,seats);
+    assert.equal(shot,remnant);assert.deepEqual(orders[0],['attack','mixed']);
+    room._hostiles=[{...remnant,body:[{type:ctx.MOVE,hits:100}],pos:pos(30,20)}];
+    moves.length=0;ctx.runGatePair(room,pair,cfg,seats);assert.deepEqual(moves,[]);
+    room._hostiles=[healer,mixed,hostile(48,40,{attack:30})];
     mixed.getActiveBodyparts=t=>t===ctx.ATTACK?40:1;
     mixed.body=Array.from({length:40},()=>({type:ctx.ATTACK,hits:100}));
     mixed.hits=5000;
