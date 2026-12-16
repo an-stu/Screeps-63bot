@@ -1037,6 +1037,25 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     }
 }
 
+// A guard waiting behind three busy spawns takes the first free slot.
+{
+    const {ctx,spawnCalls}=load(),api=ctx.CrossShardGarrison;
+    const cfg=configure(ctx,{singleSquad:true,keeper:{x:46,y:18,firstWave:1},landingGate:false});
+    const room=ctx.Game.rooms.W31N55=makeRoom('W31N55',{occupied:true,spawns:3});
+    api.ensure(cfg);
+    assert.equal(cfg.dispatchError,'waiting spawn capacity');
+    ctx.Game.time++;
+    room.spawn[0].spawning=null;
+    api.exec();
+    assert.equal(spawnCalls.length,1);
+    assert.equal(spawnCalls[0].tasks[0].slot,0);
+    ctx.Game.time++;room.spawn[1].spawning=null;api.exec();
+    assert.equal(spawnCalls.length,2);
+    assert.equal(spawnCalls[1].tasks[0].slot,1);
+    ctx.Game.time++;room.spawn[2].spawning=null;api.exec();
+    assert.equal(spawnCalls.length,2);
+}
+
 // A waiting relief batch can bring one replacement forward, never a third wave.
 {
     const {ctx,spawnCalls}=load(),api=ctx.CrossShardGarrison;

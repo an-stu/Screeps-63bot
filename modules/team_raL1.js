@@ -3567,7 +3567,18 @@ const garrisonPro = {
             garrisonFileToContact(creep,f.slots.filter(Boolean),f.armed);
     },
     exec() {
-        if(Game.time%GARRISON_EXEC_INTERVAL!==0)return;
+        if(Game.time%GARRISON_EXEC_INTERVAL!==0) {
+            // Retry before background jobs can take a newly idle spawn.
+            // Keep scouting, audits and idle garrisons on the normal cadence.
+            for (const cfg of Object.values(Memory[GARRISON_MEMORY_KEY]||{})) {
+                if (!cfg?.active || cfg.originShard!==Game.shard.name || !gatePair(cfg)
+                    || cfg.formation!=="A1H1" || cfg.dispatchError!=="waiting spawn capacity") continue;
+                const room=Game.rooms[cfg.spawnRoom];
+                if (room?.spawn?.some(s=>!s.spawning && !room.spawnedMap?.[s.id] && s.isActive()))
+                    this.ensure(cfg);
+            }
+            return;
+        }
         if(Game.time%200===0)for(const cache of [garrisonTravelPaths,garrisonMusterCache,garrisonPostCache])
             for(const [k,v] of Object.entries(cache))if(Game.time-v.tick>600)delete cache[k];
         for(const cfg of Object.values(Memory[GARRISON_MEMORY_KEY]||{})){
