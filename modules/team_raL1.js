@@ -896,16 +896,37 @@ function escortBuilders(cfg,portal) {
     });
 }
 
+// Only a complete, same-wave pair actually in the destination covers
+// the handoff. TTL travels with a creep; shard clocks cannot be subtracted.
+function postedPairLife(cfg) {
+    const waves=new Map();
+    for (const [slot,name,ttl,duty,wave,landed] of cfg.remote?.members||[]) {
+        if (wave===cfg.wave || !(landed||duty) || ![0,1].includes(slot) || !(ttl>0)) continue;
+        if (!waves.has(wave)) waves.set(wave,[]);
+        waves.get(wave)[slot]={name,ttl};
+    }
+    let life=0;
+    for (const [a,h] of waves.values()) if (a && h && a.name!==h.name)
+        life=Math.max(life,Math.min(a.ttl,h.ttl));
+    return life;
+}
+
 function escortManifest(api,cfg,pair,portal) {
     if (!cfg.remote?.escort || cfg.remote.flagConflict || cfg.formation!=="A1H1") return true;
+    const reserve=150+50*Math.max(0,(cfg.landingRoute?.length||3)-3);
+    // Allow for stale telemetry without comparing two shards' tick counters.
+    const age=Math.max(0,Date.now()-(cfg.remote.observedAt||0));
+    const slack=postedPairLife(cfg)-reserve-Math.ceil(age/3000);
+    if (slack<=0) return true;
     const candidates=escortBuilders(cfg,portal);
     if (!candidates.length) return true;
     const nearby=candidates.filter(c=>garrisonRange(c,portal)<=6)
         .sort((a,b)=>garrisonRange(a,portal)-garrisonRange(b,portal));
     const start=cfg.portalStage.escortWait ??= Game.time;
-    if (nearby.length<candidates.length && Game.time-start<40 && pair.every(c=>c.ticksToLive>400)) return false;
+    if (nearby.length<2 && nearby.length<candidates.length &&
+        Game.time-start<Math.min(65,slack) && pair.every(c=>c.ticksToLive>400)) return false;
     const names=nearby.slice(0,4).map(c=>c.name);
-    if (names.length) {
+    if (names.length>=2) {
         const manifest={wave:cfg.wave,guards:pair.map(c=>c.name),workers:names};
         for (const c of pair) api.spec(c).escort=manifest;
         cfg.portalStage.manifest=manifest;
@@ -1050,12 +1071,18 @@ function escortStep(api,cfg,task) {
         }
         const ready=!!landing && pair.every((c,i)=>c.room===landing && garrisonBodyReady(c,i))
             && garrisonRange(a,h)<=2 && garrisonLandingClear(landing);
-        if (ready!==state.ready || Game.time-state.sent>=5) {
+        const onPost=api.units(cfg.roomName).filter(c=>c.room===home && !c.spawning && api.spec(c).wave!==m.wave
+            && api.spec(c).taskName==="crossShardGarrison" && api.spec(c).formation==="A1H1");
+        const life=postedPairLife({wave:m.wave,remote:{members:onPost.map(c=>{
+            const t=api.spec(c);return [t.slot,c.name,c.ticksToLive,true,t.wave,true];
+        })}});
+        const timeout=Math.min(45,Math.max(builders.length?12:6,life-110));
+        if (Game.time-state.start>=timeout && !ready) return finish();
+        if (Game.time-state.start<timeout && (ready!==state.ready || Game.time-state.sent>=5)) {
             state.sent=Game.time;state.ready=ready;
             report(ready);
         }
-        if (Game.time-state.start>=45 && !ready) return finish();
-        if (Game.time-state.start<45 && (!ready || builders.length<m.workers.length)) {
+        if (Game.time-state.start<timeout && (!ready || builders.length<m.workers.length)) {
             state.acted=Game.time;
             if (!ready) {
                 if (landing && pair.every(c=>c.room===landing) && !garrisonLandingClear(landing))
@@ -2874,7 +2901,11 @@ const garrisonPro = {
         if (tracked && arrived && state.arrivedWave !== state.wave) {
             state.arrivedWave = state.wave;
             const travel = Math.max(0,1500 - Math.min(...present.map(x=>x[2])));
-            const lead = Math.min(1100,Math.max(650,travel + 150 + 80));
+            const inbound=state.formation==="A1H1" && !portalPost(cfg);
+            // Decay a slow trip gradually instead of resetting to a single fast run.
+            const estimate=inbound?Math.max(travel,(state.travelBudget||0)-30):travel;
+            if (inbound) state.travelBudget=estimate;
+            const lead = Math.min(1100,Math.max(650,estimate + 150 + (inbound?160:80)));
             state.lastTravelTicks=travel;
             state.replacementLead=lead;
         }
@@ -2902,7 +2933,7 @@ const garrisonPro = {
         // the next replacement and only when the current pair has arrived.
         const escortDue=tracked && arrived && cfg.remote.escort && cfg.remote.open
             && state.formation==="A1H1" && cfg.remote.formation==="A1H1"
-            && members.some(x=>x[2]<=Math.min(1100,lead+250))
+            && members.some(x=>x[2]<=Math.min(1100,lead+170))
             && escortBuilders(cfg,cfg.path?.path?.[0]).some(c=>c.ticksToLive>lead-80);
         if(escortDue || !state.wave || (upgrading && cfg.remote.rebuild) || ((state.waveDeployed || tracked && state.arrivedWave===state.wave)
             && (!stillComplete || (tracked ? members : atTarget).some(x=>x[2]<=lead)))) replace();
@@ -2961,7 +2992,7 @@ const garrisonPro = {
         };
         // A filled roster can still be entirely on the source shard. It
         // needs a fresh landing report until the whole wave reaches the post.
-        if(!portalPost(cfg)&&cohort!=="defense"&&(missing.length||!complete||cfg.remote.routeBlocked)&&cfg.remote.scoutTtl<180&&!units.some(c=>this.spec(c).taskName==="crossShardGarrisonScout"
+        if(!(tracked && state.formation==="A1H1" && missing.length && cfg.landingGate===false) && !portalPost(cfg)&&cohort!=="defense"&&(missing.length||!complete||cfg.remote.routeBlocked)&&cfg.remote.scoutTtl<180&&!units.some(c=>this.spec(c).taskName==="crossShardGarrisonScout"
             && (c.spawning||(c.ticksToLive||0)>180)) && Game.time-(cfg.scoutSentAt??-Infinity)>70 && free()&&available()>=50){
             const scout=StationHive.trySpawn(room,cfg.roomName,[MOVE],"raL1",tasksFor("scout",null));
             if(scout)cfg.scoutSentAt=Game.time;
