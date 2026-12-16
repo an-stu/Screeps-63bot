@@ -20,7 +20,8 @@ const roomMemory = name => Memory.rooms[name] || (Memory.rooms[name] = {});
 const hasUnclearedGroup = (intel, visible) => intel?.units?.length >= 2
     && (visible || intel.until > Game.time || intel.units.some(u => u?.until > Game.time));
 const testedGroup = intel => !intel.mixed && !intel.unknown && intel.units.every(u=>u?.until>Game.time)
-    && (OuterInvaderPlan.isTestedRangerPair?.(intel.units)
+    && (OuterInvaderPlan.lightWave?.(intel.units)
+        || OuterInvaderPlan.isTestedRangerPair?.(intel.units)
         || OuterInvaderPlan.isTestedHybridPair?.(intel.units)
         || OuterInvaderPlan.isTestedFighterHealerPair?.(intel.units)
         || OuterInvaderPlan.isTestedBoostedHybridRangerPair?.(intel.units)
@@ -29,7 +30,9 @@ const testedGroup = intel => !intel.mixed && !intel.unknown && intel.units.every
         || OuterInvaderPlan.isTestedRangedHybridPair?.(intel.units)
         || OuterInvaderPlan.isTestedRangedHealerPair?.(intel.units));
 const testedGroupPlan = (plan, intel) => plan?.bodies?.length===1
-    && (plan.key==="two-ranged" || plan.key==="two-boosted-ranged-large" || plan.key==="two-light-hybrid"
+    && ((plan.key==="light-wave-ranged" || plan.key==="light-wave-melee")
+            && OuterInvaderPlan.lightWave?.(intel?.units)===plan.key
+        || plan.key==="two-ranged" || plan.key==="two-boosted-ranged-large" || plan.key==="two-light-hybrid"
         // 强化混编攻击手 + 纯奶：仅对已验证组合放行（2026-12-04 E42S29）。
         || (plan.key==="boosted-melee-plus-healer"
             && !!OuterInvaderPlan.isTestedFighterHealerPair?.(intel?.units))
@@ -735,7 +738,9 @@ function fightSingle(creep, task, op, plan, enemies) {
         finish(op,"melee-reached");
         return retreatNoContact(creep,task,op,enemies);
     }
-    const target = focus(op, creep, enemies);
+    // Melee can kill the incoming hybrid before chasing its passive escorts.
+    const fighter = plan.key==="light-wave-melee" && enemies.find(e=>e.unit.a);
+    const target = fighter ? fighter.creep : focus(op, creep, enemies);
     const maxRange = plan.kind === "melee" ? 1 : 3;
     const d = range(creep.pos,target.pos);
     // In an unroaded swamp one step can take five ticks. Stop on real lack
@@ -758,13 +763,19 @@ function fightSingle(creep, task, op, plan, enemies) {
         return recycle(creep,task,true);
     }
     if (plan.kind === "melee") {
-        if (!enemies.some(e => e.unit.a)) {
+        // A wounded hybrid loses ATTACK before its last MOVE. Finish adjacent
+        // survivors and chase passive medics, but don't chase a mobile ranger.
+        if (!enemies.some(e => e.unit.a) && enemies.some(e=>e.unit.r && e.unit.m)
+            && !enemies.some(e=>range(creep.pos,e.creep.pos)===1)) {
             finish(op,"target-now-kites");
             return recycle(creep,task,true);
         }
         const adjacent = d === 1 ? target : enemies.find(e => range(creep.pos,e.creep.pos) === 1)?.creep;
         if (adjacent) {
             if (creep.attack(adjacent) === OK) contact(op,adjacent);
+            if (fighter && d>1) creep.moveTo(target,{range:1,maxRooms:1,reusePath:2});
+            else if (!enemies.some(e=>e.unit.a) && edgeDistance(adjacent.pos)>0)
+                moveOne(creep,adjacent.pos);
             return; // ATTACK conflicts with HEAL.
         }
         if (healParts(creep) && creep.hits < creep.hitsMax) creep.heal(creep);
@@ -783,6 +794,10 @@ function fightSingle(creep, task, op, plan, enemies) {
     }
     if (healParts(creep)) creep.heal(creep); // RA and direct HEAL are independent.
     if (d <= maxRange && creep.rangedAttack(target) === OK) contact(op,target);
+    if (plan.key==="light-wave-ranged") {
+        if (d>3 || !edgeDistance(creep.pos)) creep.moveTo(target,{range:2,maxRooms:1,reusePath:3});
+        return;
+    }
     if (plan.allowContact === false && melee.length) {
         const shouldKite = nearestMelee <= 3 || edgeDistance(creep.pos) < KITER_STAGE_EDGE;
         if (shouldKite) {

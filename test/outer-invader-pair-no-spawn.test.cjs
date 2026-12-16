@@ -246,4 +246,90 @@ for (const [cap,expected] of [[2119,0],[2120,1]]) {
     }
 }
 
-console.log("outer-invader pair dispatch regressions passed");
+
+
+function lightRaid(ids, cap=5200) {
+    const specs={
+        a:{tough:2,move:5,attack:1,ranged:1,work:1},
+        r:{tough:2,move:5,ranged:3},
+        h:{move:5,heal:5},
+    };
+    const waves=[...ids].map((id,i)=>{
+        const type=id.toLowerCase();
+        const unit=invader(id+i,specs[type],"E11S10");
+        if (id!==type) for (const p of unit.body)
+            p.boost=({tough:"GO",work:"ZH",attack:"UH",ranged_attack:"KO",heal:"LO"})[p.type];
+        return unit;
+    });
+    const w=makeWorld(waves,cap);
+    w.dispatch=()=>w.ctx.OuterInvaderDefense.dispatch(w.roomName,w.home,w.room,w.makeTasks);
+    return w;
+}
+for (const [ids,key,cost] of [["arhH","light-wave-ranged",5200],["RhA",null],["aRh","light-wave-ranged",5200],
+    ["ahhH","light-wave-melee",3250],["AhHhH","light-wave-melee",3250],["arHH",null],["arrh",null]]) {
+    const w=lightRaid(ids);
+    w.dispatch();
+    assert.equal(defenderSpawns(w).length,key?1:0,ids);
+    if (!key) continue;
+    const op=w.ctx.Memory.rooms[w.roomName].outerInvaderOperation;
+    assert.equal(op.choice.plan.key,key);
+    assert.equal(w.ctx.OuterInvaderPlan.cost(w.spawnCalls[0].body),cost);
+    w.dispatch();
+    assert.equal(w.spawnCalls.length,1);
+    const poor=lightRaid(ids,cost-1);
+    poor.dispatch();
+    assert.equal(poor.spawnCalls.length,0);
+}
+for(const mode of ["mixed","late","partial","unseen"]) {
+    const w=lightRaid("arhH");
+    const enemy=w.room.getHostileCreeps()[0];
+    if(mode==="mixed")enemy.owner.username="other";
+    if(mode==="late")for(const c of w.room.getHostileCreeps())c.ticksToLive=200;
+    if(mode==="partial")enemy.body[0].hits=0;
+    if(mode==="unseen") {
+        w.ctx.OuterInvaderDefense.observe(w.room);
+        delete w.ctx.Game.rooms[w.roomName];
+        w.room=undefined;
+        w.ctx.Game.time+=200;
+    }
+    w.dispatch();
+    assert.equal(w.spawnCalls.length,mode==="unseen"?1:0,mode);
+}
+for(const ids of ["arhH","AhHhH","a"]) {
+    const w=lightRaid(ids);
+    w.dispatch();
+    const order=w.spawnCalls[0], task=order.tasks[0], {ctx,room}=w;
+    const actions=[];
+    const c=ctx.Game.creeps[order.name]={name:order.name,room,hits:5000,hitsMax:5000,
+        pos:{x:12,y:10,getDirectionTo(){return 3;}},
+        getActiveBodyparts:p=>order.body.filter(t=>t===p).length,
+        attack:e=>actions.push("attack "+e.id)&&0,rangedAttack:e=>actions.push("ranged "+e.id)&&0,
+        heal:()=>actions.push("heal"),move:()=>actions.push("move"),moveTo:()=>actions.push("approach")};
+    const run=()=>{
+        ctx.Game.time++;
+        delete ctx.Game._outerInvaderDefenseIntel;
+        actions.length=0;
+        ctx.OuterInvaderDefense.run(c,task);
+    };
+    run();
+    const enemies=room.getHostileCreeps();
+    if(ids==="arhH") {
+        assert.ok(actions.includes("heal") && actions.includes("ranged a0"));
+        room.setHostiles(enemies.slice(1));
+        run();
+        assert.ok(actions.includes("ranged r1"));
+    } else {
+        assert.ok(actions.includes("attack "+ids[0]+"0"));
+        for(const p of enemies[0].body) if(p.type!==MOVE)p.hits=0;
+        run();
+        assert.ok(actions.includes("attack "+ids[0]+"0") && actions.includes("move"));
+        if(ids.length>1) {
+            room.setHostiles(enemies.slice(1));
+            run();
+            assert.ok(actions.includes("attack h1"));
+        }
+    }
+    assert.equal(ctx.Memory.rooms[w.roomName].outerInvaderOperation.result,undefined);
+}
+
+console.log("outer-invader group dispatch regressions passed");

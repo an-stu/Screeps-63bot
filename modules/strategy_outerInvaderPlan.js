@@ -783,8 +783,34 @@ function oipSupportsMeleeBudget(body,plan,capacity) {
     return cost!==null && cost<=capacity && moves*2<body.length && moves*2>=body.length-moves;
 }
 
+// Only full, recognizable Light rosters on first contact. Once engaged,
+// liveGroupStillCovered compares the wounded survivors to this original roster.
+function oipLightWave(units) {
+    if (!Array.isArray(units) || units.length < 3 || units.length > 5
+        || units.some(u=>!oipProfileIsValid(u) || u.unsupported.length || u.hp!==1000 || u.m!==5)
+        || new Set(units.map(u=>u.id)).size!==units.length) return null;
+    const hybrid=units.find(u=>u.a===1 && u.r===1 && !u.h && u.workCount===1);
+    if (!hybrid) return null;
+    const medics=units.filter(u=>u.h===5 && !u.a && !u.r && !u.workCount
+        && (oipNoBoost(u) || u.heal===120 && u.boosts.every(b=>b==="LO")));
+    const boosted=medics.filter(u=>u.heal===120).length;
+    const ranger=units.find(u=>u.r===3 && !u.a && !u.h && !u.workCount);
+    if (ranger && oipNoBoost(hybrid) && medics.length===units.length-2) {
+        const triple=medics.length===1 && !boosted && ranger.ranged===60
+            && ranger.boosts.every(b=>b==="GO" || b==="KO");
+        const quad=medics.length===2 && boosted===1 && oipNoBoost(ranger);
+        if (triple || quad) return "light-wave-ranged";
+    }
+    if (medics.length===units.length-1 && (
+        medics.length===3 && boosted===1 && oipNoBoost(hybrid)
+        || medics.length===4 && boosted===2 && hybrid.attack===60 && hybrid.ranged===20
+            && hybrid.boosts.every(b=>["GO","KO","ZH","UH"].includes(b))
+    )) return "light-wave-melee";
+    return null;
+}
+
 function oipChoose(units, capacity) {
-    if (!Array.isArray(units) || units.length < 1 || units.length > 2 ||
+    if (!Array.isArray(units) || units.length < 1 || units.length > 5 ||
         !oipFinite(capacity) || capacity < 0 || !globalThis.Game ||
         !oipFinite(globalThis.Game.time)) return null;
     const normalized = units.map(oipNormalize);
@@ -793,7 +819,14 @@ function oipChoose(units, capacity) {
     const profiles = normalized;
 
     let candidate;
-    if (profiles.length === 1) {
+    if (profiles.length > 2) {
+        const key=oipLightWave(profiles);
+        if (!key) return null;
+        candidate=key==="light-wave-ranged"
+            ? oipPlan(key,"ranged",[[OIP_PART.MOVE,25],[OIP_PART.RANGED_ATTACK,23],[OIP_PART.HEAL,2]],"ranged",true)
+            : oipPlan(key,"melee",[[OIP_PART.MOVE,25],[OIP_PART.ATTACK,25]],"attack",true);
+        candidate.noFallback=true;
+    } else if (profiles.length === 1) {
         const profile = profiles[0];
         if (profile.attack <= 0 && profile.ranged <= 0) {
             candidate = oipHealerCandidate(profile);
@@ -837,7 +870,8 @@ function oipChoose(units, capacity) {
     const offense = candidate.offense === "attack"
         ? recommended.filter(part => part === OIP_PART.ATTACK).length * 30
         : recommended.filter(part => part === OIP_PART.RANGED_ATTACK).length * 10;
-    const rounds = oipRounds(profiles, offense);
+    // Include contact gaps and boosted TOUGH measured in sim/outer-light-wave.cjs.
+    const rounds = profiles.length>2 ? (profiles.length===3 ? 40 : 90) : oipRounds(profiles, offense);
     if (!oipFinite(rounds) || rounds < 1) return null;
 
     return {
@@ -852,6 +886,7 @@ function oipChoose(units, capacity) {
 global.OuterInvaderPlan = {
     profile: oipProfile,
     choose: oipChoose,
+    lightWave: oipLightWave,
     isTestedRangerPair: oipIsTestedRangerPair,
     isTestedHybridPair: oipIsTestedHybridPair,
     isTestedFighterHealerPair: oipIsTestedFighterHealerPair,
