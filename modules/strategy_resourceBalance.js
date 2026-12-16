@@ -292,10 +292,11 @@ let pro = {
         if ((Game.time + room.hashCode()) % 10 != 0) return;
         let level = StrategyFactoryPowerCreep.getPowerFactoryLevel(room);
         let trade = room.flags("trade").length > 0 || room.name == 'E21N9'
-        if (level && room.terminal && room.storage && !room.terminal.cooldown) {
+        if (level && room.factory && room.terminal && room.storage && !room.terminal.cooldown && (!room.factory.level || room.factory.level===level)) {
+            const stock=(r,k)=>(r.terminal.store[k]||0)+(r.storage?.store[k]||0)+(r.factory?.store[k]||0);
             let require = BALANCE_POWER_FACTORY_LIST[level].concat(trade ? BALANCE_POWER_FACTORY_LIST[6] : [])
                 .filter(e => (room.terminal.store[e[0]] || 0) + (room.storage.store[e[0]] || 0) < Math.min(3000, e[1] * 2)) // 少于2倍进行require
-                .reduce((all, e) => { all[e[0]] = Math.max(e[1] * 2 - (room.terminal.store[e[0]] || 0), all[e[0]] || 0); return all }, {})
+                .reduce((all, e) => { all[e[0]] = Math.max(Math.min(3000,e[1]*2)-stock(room,e[0]),all[e[0]]||0); return all }, {})
             let rooms = ManagerRooms.getNormalRoom().filter(e => e.my && e.name != room.name && e.terminal && !e.terminal.cooldown)
                 .map(e => [e, StrategyFactoryPowerCreep.getPowerFactoryLevel(e) || 0])
                 // .filter(e=>e[1]<level) // 只往高处传
@@ -303,25 +304,35 @@ let pro = {
             // .map(e=>e[0])
 
             // log(room.name,require)
-            for (let resType in require) {
+            // Supply scarce intermediate products first. A single high-level
+            // recipe may only need 1-6 units. Leave ordinary bulk freight alone.
+            const tier=k=>global.COMMODITIES?.[k]?.level||0;
+            const ordered=Object.keys(require).filter(k=>k!==RESOURCE_ENERGY).sort((a,b)=>tier(b)-tier(a));
+            for (let resType of ordered) {
                 for (let fromRoomLevel of rooms) {
                     let resCnt = require[resType]
                     if (resCnt <= 0) continue;
                     let fromRoom = fromRoomLevel[0]
                     let fromLevel = fromRoomLevel[1]
                     if (fromRoom.terminal._send) continue;
-                    let fromCnt = (fromRoom.terminal.store[resType] || 0) + (fromRoom.storage.store[resType] || 0);
-
-                    // FACTORY_RES_MAX_NEED[resType]
-                    if (fromCnt && (!fromLevel || Math.max((BALANCE_POWER_FACTORY_MAP[fromLevel][resType] || 0), trade ? (BALANCE_POWER_FACTORY_MAP[6][resType] || 0) : 0) * 2 < fromCnt)) {
-                        let amount = Math.min(fromCnt, resCnt, fromRoom.terminal.store[resType])
-                        amount = pro.freightBudget(fromRoom, room.name, resType, amount)
-                        if (amount < 100) continue;
-                        let code = amount > 0 ? fromRoom.terminal.send(resType, amount, room.name) : ERR_NOT_ENOUGH_RESOURCES
-                        if (code == OK) {
-                            Logger.log("Resource", "factory send ", code, fromRoom.name, resType, amount, room.name, resCnt)
-                            require[resType] = require[resType] - amount;
-                        }
+                    const terminal=fromRoom.terminal;
+                    const fromCnt=(terminal.store[resType]||0)+(fromRoom.storage?.store[resType]||0);
+                    const reserve=2*Math.max(BALANCE_POWER_FACTORY_MAP[fromLevel]?.[resType]||0,
+                        fromRoom.flags?.("trade")?.length ? BALANCE_POWER_FACTORY_MAP[6][resType]||0 : 0);
+                    const active=fromRoom.memory?.stationFactory;
+                    const committed=active?.stat==="fill" ? active.produce?.needs?.find(p=>p[0]===resType)?.[1]||0 : 0;
+                    const surplus=fromCnt-Math.max(reserve,committed);
+                    const free=room.terminal.store.getFreeCapacity?.()??Infinity;
+                    let amount=Math.floor(Math.min(surplus,resCnt,terminal.store[resType]||0,free));
+                    if (!(amount>0)) continue;
+                    amount=pro.freightBudget(fromRoom,room.name,resType,amount);
+                    if (!(amount>0) || amount<100 && !tier(resType)) continue;
+                    if (Game.market.calcTransactionCost(amount,fromRoom.name,room.name)>
+                        (terminal.store[RESOURCE_ENERGY]||0)-FREIGHT_ENERGY_FLOOR) continue;
+                    if (fromRoom.terminal.send(resType,amount,room.name)===OK) {
+                        terminal._send=true;
+                        room.memory.lastFactoryDelivery={tick:Game.time,from:fromRoom.name,resType,amount};
+                        return;
                     }
                 }
             }

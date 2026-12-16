@@ -197,7 +197,7 @@ let pro={
             ? StrategyCrossShardSupply.batteryExportNeed() : 0;
         if (exportNeed > 0 && batteryCnt < exportNeed + 1000
             && energyCnt > Math.min(minimum_compression_requires_energy_cnt, 150000))
-            return {produceResType:RESOURCE_BATTERY,needs:[[RESOURCE_ENERGY,6000]]}
+            return {produceResType:RESOURCE_BATTERY,needs:[[RESOURCE_ENERGY,6000]],export:true}
         let deficit = global.StrategyCrossShardSupply && StrategyCrossShardSupply.energyDeficit
             ? StrategyCrossShardSupply.energyDeficit() : 0;
         let decompressBelow = minimum_decompression_requires_energy_cnt;
@@ -212,6 +212,30 @@ let pro={
         if(energyCnt<decompressBelow&&batteryCnt>=300)
             return {produceResType:RESOURCE_ENERGY,needs:[[RESOURCE_BATTERY,300]]}
         return undefined;
+    },
+    // Only rank batches we can actually fill. Basic components keep their
+    // existing stock targets and may supply a profitable downstream batch.
+    rankedBatch(room,level) {
+        if (!global.StrategyMarket?.factoryQuote || level<3) return;
+        const stock=k=>StationCarry.roomMassStoreCnt(room,k);
+        let best;
+        for(const [key,r] of Object.entries(HIGH_LEVEL_COMMODITIES[level]||{})){
+            if(BASE_COMMODITY_SET.has(key) || stock(key)>=MAX_COMMODITY_KEEP[level]) continue;
+            const parts=Object.entries(r.components);
+            const cycles=Math.min(Math.ceil(1000/r.cooldown),...parts.map(([k,n])=>Math.floor(stock(k)/n)));
+            if(!cycles) continue;
+            let q=StrategyMarket.factoryQuote(room,key,cycles);
+            if(!q?.viable) continue;
+            const limit=Math.min(MAX_COMMODITY_KEEP[level],Math.max(2*(FACTORY_RES_MAX_NEED[key]||0),q.depth));
+            const count=Math.min(cycles,Math.floor(Math.min(q.depth,limit-stock(key))/r.amount));
+            if (count<1) continue;
+            if(count<cycles) q=StrategyMarket.factoryQuote(room,key,count);
+            if(!q?.viable) continue;
+            const score=q.profit*r.amount/r.cooldown;
+            if(!best || score>best.score) best={score,produceResType:key,
+                needs:parts.map(([k,n])=>[k,n*count]),net:q.net,cost:q.cost,plannedAt:Game.time};
+        }
+        return best;
     },
     highLevel (room){
         // 动态平衡：只有本房 >=10 万能量时才做高级商品合成。
@@ -229,17 +253,33 @@ let pro={
         let level = StrategyFactoryPowerCreep.getPowerFactoryLevel(room);
         if(!pro.checkPowerCreep(room,pc))return undefined;
 
+        if (!level || room.factory?.level && room.factory.level!==level) return;
+        const ranked=pro.rankedBatch(room,level);
+        if (ranked) return ranked;
         let keys = _.keys(HIGH_LEVEL_COMMODITIES[level])//按数量少的开始合成
         if(room.terminal)keys = keys.sort((a,b)=>(room.terminal.store[a]||0)-(room.terminal.store[b]||0))
 
         for(let resType of keys){
             let maxCnt = MAX_COMMODITY_KEEP[level]
+            // Only replenish an intermediate if a downstream recipe has
+            // a profitable outlet. Do not produce a rejected final product.
+            if(level>=3 && !BASE_COMMODITY_SET.has(resType) && global.StrategyMarket?.factoryQuote){
+                if(level===5) continue;
+                maxCnt=Math.min(maxCnt,2*(FACTORY_RES_MAX_NEED[resType]||0));
+                if (StationCarry.roomMassStoreCnt(room,resType)>=maxCnt) continue;
+                const outlet=Object.entries(HIGH_LEVEL_COMMODITIES[5]||{}).some(([product,r])=>
+                    r.components[resType] && StrategyMarket.factoryQuote(room,product)?.viable);
+                if (!outlet) continue;
+            }
             if(BASE_COMMODITY_SET.has(resType))maxCnt = 1000;
             if(StationCarry.roomMassStoreCnt(room,resType)>=maxCnt)continue;
             let array = []
             let com = HIGH_LEVEL_COMMODITIES[level][resType];
             let cooldown = com.cooldown
             let produceTimes = Math.ceil(1000/cooldown);
+            const possible=Math.min(...Object.entries(com.components).map(([k,n])=>
+                Math.floor(StationCarry.roomMassStoreCnt(room,k)/n)));
+            if (possible>0) produceTimes=Math.min(produceTimes,possible);
             let keys = _.keys(com.components)
             keys.sort((a,b)=>(COMMODITIES[b].level||0)-(COMMODITIES[a].level||0))
             let isNext = false
@@ -249,7 +289,12 @@ let pro={
                 if(existCnt>=resNeedAll) {
                     array.push([t, resNeedAll]);
                 } else if(COMPRESSION_MAP[t]){
-                    return pro.checkNoLevelRes(room,t,BAR_BATCH_SIZE*COMMODITIES[t].amount)
+                    const batch=COMMODITIES[t];
+                    const available=Math.min(BAR_BATCH_SIZE,...Object.entries(batch.components).map(([k,n])=>
+                        Math.floor((StationCarry.roomMassStoreCnt(room,k)-(k===RESOURCE_ENERGY?0:BASE_COMPRESSION_RESERVE))/n)));
+                    const bar=available>0 && pro.checkNoLevelRes(room,t,available*batch.amount);
+                    if (bar) return bar;
+                    isNext=true;
                 } else if(COMMODITIES[t]&&COMMODITIES[t].level){
                     isNext = true
                     // return undefined;
@@ -270,7 +315,8 @@ let pro={
         // 不再叠加账号级能量门）。
         if(StationCarry.roomMassStoreCnt(room,RESOURCE_ENERGY)<FACTORY_MIN_ENERGY)return undefined;
         for(let com of BASE_DEPOSITS){
-            if (StationCarry.roomMassStoreCnt(room,com) >= BASE_BATCH_SIZE) {
+            if (StationCarry.roomMassStoreCnt(room,com) >= BASE_BATCH_SIZE
+                && StationCarry.roomMassStoreCnt(room,BASE_COMMODITIES_MAP[com])<Math.max(3000,2*(FACTORY_RES_MAX_NEED[BASE_COMMODITIES_MAP[com]]||0))) {
                 let produce = BASE_COMMODITIES_MAP[com];
                 let out = pro.checkNoLevelRes(room,produce,BASE_BATCH_SIZE*COMMODITIES[produce].amount)
                 if(out)return out;
@@ -320,15 +366,15 @@ let pro={
     },
     getProduceType (room){
         let energy = pro.energyCheck(room);
-        if(energy)return energy;
-        let noLevel = pro.noLevel(room);
-        if(noLevel)return noLevel;
-        let highLevel = pro.highLevel(room);
-        if(highLevel)return highLevel;
+        if(energy && (energy.export || energy.produceResType===RESOURCE_ENERGY || Game.shard.name!=="shard2"))return energy;
+        const high=pro.highLevel(room);
+        if(high)return high;
+        return energy || pro.noLevel(room);
     },
     generatorFillTask (room){
         if(room._carryFactory||!room.factory)return[];
         let sm =  room.memory[pro.stationName];
+        if(!sm)return [];
         if(sm.stat==STAT_FILL){
             let tasks = []
             for(let resCntPair of sm.produce.needs){
@@ -341,6 +387,7 @@ let pro={
             return tasks
         }
         if(sm.stat==STAT_CLEAR){
+            if (room.factory.store.getUsedCapacity()===0) return [];
             return [UtilsTask.task(room.storage,"fillAllTask","registerFactoryCarry"),
                 UtilsTask.task(room.factory,"carryAllTask","registerFactoryCarry")]
         }
@@ -361,15 +408,17 @@ let pro={
             if(sm.stat == STAT_CLEAR){// 清理阶段
                 sm.powered = false
                 if(room.factory.store.getAllResTypeCount()==0){
-                    // CPU 保护开关：bucket < 8000 时不启动新生产任务
-                    if (global.isSaveCpu !== false && Game.cpu.bucket < 8000) {
-                        sm.lastCooldown = Game.time + FACTORY_SLEEP_TIME;
+                    // Restrict new batches on the CPU-constrained shard only.
+                    if (Game.shard.name==="shard3" && (Game.cpu.bucket<5000 ||
+                        Game.cpu.bucket<8000 && Game._factoryStarted)) {
+                        sm.lastCooldown = Game.time + FACTORY_SLEEP_TIME + 1;
                         return;
                     }
                     let needProduce = pro.getProduceType(room)
                     if(!needProduce){
                         sm.lastCooldown = Game.time + FACTORY_SLEEP_TIME;
                     }else{
+                        Game._factoryStarted=true;
                         sm.produce = needProduce
                         sm.stat = STAT_FILL
                     }
@@ -396,15 +445,19 @@ let pro={
                 }
                 // log(room.memory[pro.stationName].produce)
             }else if(sm.stat == STAT_PRODUCE) {// 反应阶段
-                // CPU 保护开关：bucket < 8000 时暂停生产（已搬入的原料保留，
-                // bucket 恢复后继续）
-                if (global.isSaveCpu !== false && Game.cpu.bucket < 8000) {
-                    sm.lastCooldown = Game.time + 20;
-                    return;
-                }
+                // Loaded batches finish even when new production is paused.
+                if (room.factory.cooldown>0) {sm.lastCooldown=Game.time+room.factory.cooldown;return;}
                 let resType = sm.produce.produceResType
                 let code = room.factory.produce(resType)
-                if(code!=OK&&COMMODITIES[resType].level){ // 如果需要OP
+                const needsPower=code!==OK && COMMODITIES[resType].level &&
+                    (code===ERR_BUSY || code===ERR_INVALID_TARGET && !room.factory.level);
+                if (code!==OK && !needsPower && code!==ERR_TIRED) {
+                    sm.lastFailure={tick:Game.time,resource:resType,code};
+                    sm.stat=STAT_CLEAR;
+                    sm.lastCooldown=Game.time+FACTORY_SLEEP_TIME;
+                    return;
+                }
+                if(needsPower){
                     let pc = StrategyFactoryPowerCreep.getPowerCreep(room);
                     let level = StrategyFactoryPowerCreep.getPowerFactoryLevel(room);
                     if(!pro.checkPowerCreep(room,pc)||COMMODITIES[resType].level!=level){// check 一下是不是当前的
@@ -418,9 +471,18 @@ let pro={
                         sm.stat = STAT_CLEAR
                         return;
                     }
-                    if(!sm.powered)return;// 等待反应
+                    if (!sm.powered) {
+                        sm.produce.waitPowerSince ??= Game.time;
+                        if (Game.time-sm.produce.waitPowerSince>1100) {
+                            sm.lastFailure={tick:Game.time,resource:resType,code};
+                            sm.stat=STAT_CLEAR;
+                        }
+                        return;
+                    }
                 }
                 if(code==OK){
+                    sm.lastProduced={tick:Game.time,resource:resType,amount:COMMODITIES[resType].amount};
+                    delete sm.lastFailure;
                     if(COMMODITIES[resType].level)sm.powered = true;// 如果是高级商品改为 powered
                     sm.lastCooldown = Game.time + COMMODITIES[resType].cooldown
                     let type = _.keys(COMMODITIES[resType].components)[0];

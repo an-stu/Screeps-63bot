@@ -45,8 +45,8 @@ assert.ok(/if \(!\(tol >= 0 && tol <= 1\)\) tol = 1\.0;/.test(marketSource),
     "daily high tolerance default must be 1.0: sell at the recent high, never below");
 assert.ok(!/tol = 0\.96/.test(marketSource),
     "the old 0.96 tolerance must be gone");
-assert.ok(marketSource.includes("commodityLevel >= 5 ? 1 : MARKET_MIN_COMMODITY_DEAL"),
-    "L5 min deal must be 1; L0-L4 keep 100");
+assert.ok(marketSource.includes("commodityLevel >= 3 ? 1 : MARKET_MIN_COMMODITY_DEAL"),
+    "L3+ allow small orders after downstream reserves");
 assert.ok(marketSource.includes("Memory.marketSales"),
     "successful deals must be logged to Memory.marketSales");
 assert.ok(marketSource.includes("Memory.diagSell"),

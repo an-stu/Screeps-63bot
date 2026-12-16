@@ -261,6 +261,41 @@ let pro = {
         let all = rooms.reduce((all, room) => pro.addStore(all, pro.getStorageTerminalRes(room)), {});
         return all;
     },
+    // Value a batch against executable bids, not the cheapest asking price.
+    // Never count an unpriced component as free or include our own orders.
+    factoryQuote(room,key,cycles=1) {
+        const recipe=COMMODITIES[key], prices=global.StrategyMarketPrice;
+        if (!(cycles>=1) || !Number.isFinite(cycles)) return;
+        if (!recipe?.level || !prices?.calculateAllCommoditiesProfit || !Game.market?.getAllOrders) return;
+        const info=prices.calculateAllCommoditiesProfit().commodities[key];
+        const energy=prices.getResTypeHistory(RESOURCE_ENERGY),ops=prices.getResTypeHistory(RESOURCE_OPS);
+        if (!(info?.totalCost>0 && info.marketPrice>0 && energy>0 && ops>0)) return;
+        if (Object.values(info.componentDetails||{}).some(part=>!(part.price>0))) return;
+        const bid=k=>pro.getAllOrdersCacheList(k,ORDER_BUY).filter(o=>o.amount>0 && o.price>0 &&
+            isTerminalMarketOrder(o) && !Game.market.orders[o.id] && !Game.rooms[o.roomName]?.my);
+        let cost=100*ops/cycles;
+        for(const [k,n] of Object.entries(recipe.components)){
+            let value=prices.getResTypeHistory(k);
+            if(COMMODITIES[k]?.level)
+                for(const o of bid(k)) value=Math.max(value||0,o.price);
+            if (!(value>0)) return;
+            // Include up to one unit of energy freight per imported part.
+            cost+=n*(value+(k===RESOURCE_ENERGY?0:energy));
+        }
+        cost=Math.max(cost/recipe.amount,info.totalCost);
+        const margin=Math.max(15,Number(Memory.marketSettings?.commodityMinMargin)||15);
+        const floor=cost*(1+margin/100);
+        let net=0,depth=0;
+        for(const o of bid(key)){
+            const amount=Math.min(o.amount,recipe.amount*cycles);
+            const unit=o.price-Game.market.calcTransactionCost(amount,room.name,o.roomName)*energy/amount;
+            if(unit>net){net=unit;depth=o.amount;}
+        }
+        // One thin, unusually high bid is not a reason to stockpile.
+        const conservative=Math.min(net,info.marketPrice);
+        return {floor,net,depth,cost,profit:conservative-cost,
+            viable:conservative>=floor && depth>=recipe.amount};
+    },
     getOnSellPrice() {
         if (Game.time - sellPriceCache.updateTime < MARKET_SELL_PRICE_TTL) return sellPriceCache.prices;
     
@@ -1422,7 +1457,7 @@ let pro = {
     // 1000 tick 刷新一次，deal 检查也按房间错开节流到约 100 tick 一次，
     // 不每 20 tick 重复全量扫描——buy 单价格变化慢，低频足够吃到高价。
     // 注意：此节流只包住商品 deal 段，后面的能量/矿物挂单与买入不受影响
-    let doCommodityDeal = marketSlowPass(room);
+    let doCommodityDeal = !room.terminal._send && !room.terminal.cooldown && (Game.shard.name==="shard2" || marketSlowPass(room));
     let sellPrice = pro.getOnSellPrice();
     let bestCommodities = sellPriceCache.bestCommodities || {};
     let energyPrice = StrategyMarketPrice.getResTypeHistory(RESOURCE_ENERGY);
@@ -1451,9 +1486,13 @@ let pro = {
         let available = room.terminal.store[resType] || 0;
         // L5 商品的买单量通常只有 1~18 个（单价几千万），用 100 个的最小成交量
         // 会让 organism / machine / device / essence 永远吃不到单（实测 0 成交）。
-        // L0~L4 仍保留 100 的下限，避免低价商品被拆成碎片交易。
+        // L3/L4 先给下游留料，剩余的允许匹配小额高价买单。
         let commodityLevel = (COMMODITIES[resType] && COMMODITIES[resType].level) || 0;
-        let minDeal = commodityLevel >= 5 ? 1 : MARKET_MIN_COMMODITY_DEAL;
+        let minDeal = commodityLevel >= 3 ? 1 : MARKET_MIN_COMMODITY_DEAL;
+        if (commodityLevel===3 || commodityLevel===4) {
+            // Reserve two downstream batches before selling intermediates.
+            available-=2*(global.FACTORY_RES_MAX_NEED?.[resType]||0);
+        }
         if (available < minDeal) continue;
         
         let maxPrice = sellPrice[resType];
@@ -1464,6 +1503,11 @@ let pro = {
         // 宁可压库存也不贱卖。日高来自引擎 history 的 avg+stddev 近似。
         // 历史缺失时退回「均价×(1+dealPremium)」的旧底线。
         let historyAvg = StrategyMarketPrice.getResTypeHistory(resType);
+        if (commodityLevel>=3) {
+            const quote=pro.factoryQuote(room,resType);
+            if (!quote || !(historyAvg>0) || !quote.depth) continue;
+            maxPrice=Math.max(maxPrice,quote.floor,historyAvg);
+        }
         let dealPremium = Number(Memory.marketSettings && Memory.marketSettings.dealPremium || 0.1);
         let dailyHigh = 0;
         let dailyTolerance = 0;
@@ -1489,7 +1533,7 @@ let pro = {
         
         // 寻找最佳购买订单
         for (let order of buyList) {
-            if (!order.amount || !order.roomName || Game.market.orders[order.id]) continue;
+            if (!order.amount || !order.roomName || Game.market.orders[order.id] || Game.rooms[order.roomName]?.my) continue;
             let amount = Math.min(order.amount, available, MARKET_MAX_COMMODITY_DEAL);
             if (amount < minDeal) continue;
             let energyNeed = txCost(amount, order.roomName);
@@ -1506,16 +1550,23 @@ let pro = {
         if (maxOrder && bestPrice >= maxPrice) {
             let sellAmount = Math.min(
                 maxOrder.amount,
-                room.terminal.store[resType],
+                available,
                 MARKET_MAX_COMMODITY_DEAL
             );
+            if (commodityLevel>=3) {
+                const live=Game.market.getOrderById(maxOrder.id);
+                if (!live || live.type!==ORDER_BUY || live.resourceType!==resType || live.roomName!==maxOrder.roomName
+                    || Game.market.orders[live.id] || !(live.price>=maxOrder.price) || !(live.amount>=minDeal)) continue;
+                sellAmount=Math.min(sellAmount,live.amount);
+            }
             let transactionEnergy = txCost(sellAmount, maxOrder.roomName);
             let terminalEnergy = room.terminal.store[RESOURCE_ENERGY] || 0;
             if (transactionEnergy > terminalEnergy && transactionEnergy > 0) {
                 sellAmount = Math.floor(sellAmount * terminalEnergy / transactionEnergy * 0.95);
             }
             if (sellAmount < minDeal) continue;
-            transactionEnergy = txCost(sellAmount, maxOrder.roomName);
+            transactionEnergy = Game.market.calcTransactionCost(sellAmount,room.name,maxOrder.roomName);
+            if (transactionEnergy>terminalEnergy || commodityLevel>=3 && terminalEnergy-transactionEnergy<2000) continue;
             bestPrice = (maxOrder.price * sellAmount - transactionEnergy * energyPrice) / sellAmount;
             if (bestPrice < maxPrice) continue;
             
@@ -1595,7 +1646,7 @@ pro.getBestCommoditiesToSell = function(showDetail = false) {
     let bestCommodities = {};
     
     let minimumMargin = Number(Memory.marketSettings&&Memory.marketSettings.commodityMinMargin||15);
-    // 按系列选出利润率最高的两种高级商品
+    // 按系列筛选有利润的高级商品
     for (let seriesName in seriesMap) {
         let series = seriesMap[seriesName];
         let seriesItems = [];
@@ -1619,7 +1670,7 @@ pro.getBestCommoditiesToSell = function(showDetail = false) {
         // 按利润率降序排序
         seriesItems.sort((a, b) => b.profitMargin - a.profitMargin);
         
-        // 取前两种（如果有利润的话）。
+        // shard2 覆盖该系列全部三个高阶产品，其他分片保留前两种。
         //
         // 商品等级门槛：只卖三级以上（含）的高级商品。一级/二级商品利润太薄
         // （例如 tissue 是 level 2），卖掉它们还不如留着继续合成更高级的商品。
@@ -1627,10 +1678,11 @@ pro.getBestCommoditiesToSell = function(showDetail = false) {
         // 于是 deal 卖出会卖掉这些本该继续合成的低级品。
         // 可用 Memory.marketSettings.minSellCommodityLevel 调（默认 3）。
         let minLevel = Number(Memory.marketSettings && Memory.marketSettings.minSellCommodityLevel || 3);
-        let topTwo = seriesItems.filter(item => item.level >= minLevel && item.profit > 0 && item.profitMargin >= minimumMargin).slice(0, 2);
+        const selected = seriesItems.filter(item => item.level >= minLevel && item.profit > 0
+            && item.profitMargin >= minimumMargin).slice(0, Game.shard.name==="shard2"?3:2);
         
         // 添加到最佳商品列表
-        topTwo.forEach(item => {
+        selected.forEach(item => {
             bestCommodities[item.resType] = {
                 price: item.minimumSellPrice,
                 profitMargin: item.profitMargin,
