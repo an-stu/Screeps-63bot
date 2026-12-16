@@ -195,3 +195,34 @@ for (const [bucket,d,p] of [[0,0,0],[3000,0,0],[3001,0,2],[4999,0,2],[5000,1,2],
     assert.deepEqual(calls,['register','pb:'+home.name,'dep:'+home.name]);
 }
 console.log('shard3 resource dispatch passed');
+{
+    const {ctx,api,add,home}=fixture(6200);
+    const f=add('powerBank',1);
+    let created=0;
+    const candidate=()=>api.offer('powerBank','next',home.name,{id:'other',power:7000,disappearTime:12000},()=>++created);
+    ctx.Memory.resourceCpuWindow={tick:6000,net:21.2,limit:20};
+    candidate();api.admitSightings();
+    assert.equal(created,0,'no new orders when the rolling budget is negative');
+    assert.equal(api.offer('powerBank',f.name,home.name,{},()=>true),true,'existing flags stay active');
+    ctx.Memory.resourceCpuWindow.net=17;
+    candidate();api.admitSightings();
+    assert.equal(created,1);
+    ctx.Game.time+=25;
+    candidate();api.admitSightings();
+    assert.equal(created,1,'do not start another expensive job before sampling its cost');
+    ctx.Game.time+=180;
+    ctx.Memory.resourceCpuWindow.tick=ctx.Game.time;
+    candidate();api.admitSightings();assert.equal(created,2);
+}
+{
+    const {ctx,objects,add,pb}=fixture(300);
+    const f=add('powerBank',1,{attacker:{0:'a',1:'b'},healer:{0:'h',1:'i'}});
+    const b=objects.id1={hits:60000,pos:{nearPos:()=>[{walkable:()=>true},{walkable:()=>false}]}};
+    objects.a={id:'a',body:[{type:'attack',hits:100}],pos:{isNearTo:()=>true},ticksToLive:300};
+    objects.b={id:'b',body:[{type:'attack',hits:100}],pos:{isNearTo:()=>false},ticksToLive:500};
+    objects.h={ticksToLive:290};objects.i={ticksToLive:450};
+    assert.equal(pb.waitForBankSeat(f,b,objects.b),true);
+    assert.equal(pb.waitForBankSeat(f,b,objects.a),false);
+    delete objects.a;
+    assert.equal(pb.waitForBankSeat(f,b,objects.b),false,'free seat is taken without waiting');
+}

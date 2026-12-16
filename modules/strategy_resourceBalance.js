@@ -582,7 +582,15 @@ let pro = {
                 pro.sendEmptyRoom(room, toRoomName);
             }
         }
-        else pro.balance(room);
+        else {
+            // Keep evacuation, active jobs, boost supply and energy rescue
+            // responsive. Defer ordinary stock shuffling on the 20 CPU shard.
+            if (Game.shard?.name==="shard3" && Game.cpu.bucket<4000 && room.storage && room.terminal
+                && !room._siege && !room._boost_need?.length
+                && room.storage.store[RESOURCE_ENERGY]>=50000 && room.terminal.store[RESOURCE_ENERGY]>=5000
+                && (Game.time+room.hashCode())%60!==0) return;
+            pro.balance(room);
+        }
     },
     balance(room) {
         // A rebuilt terminal can receive energy before storage exists.

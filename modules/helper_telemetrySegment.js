@@ -99,6 +99,8 @@ function exec() {
             const values=st.window.values;
             if (bucket>0 && bucket<10000) values.push(bucket);
             if (values.length>10) netCpu100=round(limit+(values.shift()-bucket)/100,2);
+            // Includes work after recordLongTerm and engine accounting.
+            if (netCpu100!==null) Memory.resourceCpuWindow={tick:Game.time,net:netCpu100,limit};
         }
         let latest = {
             t: Game.time,

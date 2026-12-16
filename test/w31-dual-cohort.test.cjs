@@ -1191,3 +1191,27 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     assert.equal(flag.pos.roomName,home.name);
 }
 console.log("w31-dual-cohort.test.cjs: ok");
+
+// A remote melee at the opposite exit must not separate a boosted pair.
+{
+    const {ctx,spawnCalls}=load(),api=ctx.CrossShardGarrison;
+    const cfg=configure(ctx,{singleSquad:true,keeper:{x:46,y:18,firstWave:1}});
+    ctx.Game.rooms.W31N55=makeRoom('W31N55');api.ensure(cfg);
+    const from=ctx.Game.rooms.W30N52={name:'W30N52',find:k=>k===5?[{x:3,y:49}]:[]};
+    const foe={pos:{x:17,y:42,roomName:'W30N51'},getActiveBodyparts:t=>t===ctx.ATTACK?20:0};
+    const dest=ctx.Game.rooms.W30N51={name:'W30N51',find:()=>[],getHostileCreeps:()=>[foe]};
+    ctx.Game.map.findExit=()=>5;
+    const moves=[];
+    const pair=spawnCalls.map(({name},i)=>{
+        const c=ctx.Game.creeps[name];c.memory.tasks.pop();c.spawning=false;c.room=i?from:dest;
+        c.pos={x:i?3:2,y:i?48:1,roomName:c.room.name,isEqualTo:()=>false,isNearTo:()=>true};
+        c.moveTo=p=>moves.push([p.x,p.y]);c.lastTask=()=>c.memory.tasks[0];return c;
+    });
+    const task=api.spec(pair[1]);
+    assert.equal(ctx.garrisonRejoinStep(pair[1],task,pair,false),true);
+    assert.deepEqual(moves,[[3,49]]);
+    dest.controller={owner:{username:'other'}};
+    assert.equal(ctx.garrisonRejoinStep(pair[1],task,pair,false),false);
+    delete dest.controller;foe.pos.y=2;foe.pos.x=3;
+    assert.equal(ctx.garrisonRejoinStep(pair[1],task,pair,false),false);
+}

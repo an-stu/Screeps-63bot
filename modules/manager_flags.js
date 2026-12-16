@@ -151,6 +151,12 @@ function dispatchLimit(kind) {
 function offer(kind,name,home,data,create) {
     if (Game.shard?.name!=="shard3" || Game.flags[name]) return create();
     if (!dispatchLimit(kind)) return;
+    // Only gate discovery. Existing flags, replacement waves and cargo
+    // returns never consult this window.
+    const sample=Memory.resourceCpuWindow;
+    if (sample && sample.tick<=Game.time && Game.time-sample.tick<=30 &&
+        (sample.net>sample.limit-(kind==="powerBank"?2:1) ||
+            Game.time-(Memory.lastResourceAdmission??-Infinity)<150)) return;
     const candidates=Game._resourceCandidates ||= {deposit:new Map(),powerBank:new Map()};
     const distance=data.pathTime || 50*Game.map.getRoomLinearDistance(home,data.roomName);
     if (data.disappearTime-Game.time<=distance+200 || data.competitorUntil>Game.time) return;
@@ -185,7 +191,14 @@ function admitSightings() {
         for (const item of ranked) {
             if (names.size>=limit) break;
             if (names.has(item.name) || ids.has(item.id)) continue;
-            if (item.create()) count(item.name,item);
+            if (item.create()) {
+                count(item.name,item);
+                if (Game.shard?.name==="shard3" && Memory.resourceCpuWindow &&
+                    Game.time-Memory.resourceCpuWindow.tick<=30) {
+                    Memory.lastResourceAdmission=Game.time;
+                    return;
+                }
+            }
         }
     }
 }

@@ -135,7 +135,11 @@ const managerRooms = {
         // the only newly-idle Spawn this tick.
         let powerBankActive = (!MIN_CPU || Game.shard?.name==="shard3") && global.StrategyPowerBank
             && isCpuFeatureEnabled("powerBank") && ManagerFlags.hasPrefix("powerBank");
-        if (powerBankActive) HelperError.catchError(() => StrategyPowerBank.exec(room), room.name);
+        if (powerBankActive) {
+            if (!Game._powerBankCleanFlag) HelperError.catchError(()=>StrategyPowerBank.cleanFlag?.(),room.name);
+            if (!ManagerFlags.getFlagsByPrefixAndRoom || ManagerFlags.getFlagsByPrefixAndRoom("powerBank",room.name).length)
+                HelperError.catchError(() => StrategyPowerBank.exec(room), room.name);
+        }
 
         if (room.flags("blockRoom").length) return;
         if (global.StrategyGCLRoom && isCpuFeatureEnabled("GCLRoom") && room.flags("GCLRoom").length) {
@@ -162,7 +166,8 @@ const managerRooms = {
         if (!MIN_CPU && global.StationObserver && isCpuFeatureEnabled("observer") && Game.shard.name != "shard1") {
             HelperError.catchError(() => StationObserver.obOverRooms(room), room.name);
         }
-        if ((!MIN_CPU || Game.shard?.name==="shard3") && global.StrategyDeposits && isCpuFeatureEnabled("deposits") && ManagerFlags.hasPrefix("deposit")) {
+        if ((!MIN_CPU || Game.shard?.name==="shard3") && global.StrategyDeposits && isCpuFeatureEnabled("deposits") && ManagerFlags.hasPrefix("deposit")
+            && (!ManagerFlags.getFlagsByPrefixAndRoom || ManagerFlags.getFlagsByPrefixAndRoom("deposit",room.name).length)) {
             HelperError.catchError(() => StrategyDeposits.exec(room), room.name);
         }
         if (global.StrategyDefenserHighWay && isCpuFeatureEnabled("combat") && room.flags("defenserHighWay").length) {

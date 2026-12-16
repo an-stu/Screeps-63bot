@@ -1524,10 +1524,18 @@ function garrisonCorridorAuthorized(roomName,task) {
 
 // Only fully boosted melee columns can take an alternate crossing.
 // Keep the civilian route closed until the armed camp actually clears.
+function originGuardLane(room,task) {
+    return task.formation==="A1H1" && task.originShard===Game.shard.name &&
+        task.originRoute?.includes(room?.name) && room.name!==task.homeRoom && !room.controller?.owner &&
+        !room.find(FIND_HOSTILE_POWER_CREEPS).length &&
+        !room.find(FIND_HOSTILE_STRUCTURES,{filter:s=>s.structureType===STRUCTURE_TOWER || s.structureType==="invaderCore"}).length;
+}
+
 function guardBypass(room,next,task,front) {
     const dest=Game.rooms[next];
-    if (!dest || dest.controller?.owner || !gateColumn(task) || Game.shard.name!==task.targetShard
-        || !task.landingRoute?.includes(next) || next===task.roomName
+    const origin=dest && originGuardLane(dest,task);
+    if (!dest || dest.controller?.owner || !gateColumn(task)
+        || !origin && (Game.shard.name!==task.targetShard || !task.landingRoute?.includes(next)) || next===task.roomName
         || dest.find(FIND_HOSTILE_POWER_CREEPS).length
         || dest.find(FIND_HOSTILE_STRUCTURES,{filter:s=>s.structureType===STRUCTURE_TOWER}).length) return;
     const enemies=garrisonHostiles(dest).filter(garrisonArmed);
@@ -1903,7 +1911,23 @@ function garrisonRejoinStep(creep,task,crew,arrived) {
     // On the origin leg only the full crew may cross, and only through the
     // portal; the target room is reached as a complete wave.
     if(!arrived&&next===task.roomName && next!==task.portalPath?.[0]?.roomName)return false;
-    if(!garrisonCanAdvance(next,task,arrived))return false;
+    if(!garrisonCanAdvance(next,task,arrived)){
+        // If a split pair loses roomExit, rejoin at the partner's actual
+        // crossing instead of waiting for a distant hostile to disappear.
+        const dest=Game.rooms[next],partner=crew.find(c=>c.room===dest);
+        if(arrived || !partner || !originGuardLane(dest,task) || crew.length!==2 ||
+            !crew.every(c=>garrisonBodyReady(c,c.memory.tasks.find(t=>t.taskName==="crossShardGarrison")?.slot))) return false;
+        const dir=Game.map.findExit(creep.room.name,next);
+        const exits=dir>0 && creep.room.find(dir).filter(p=>{
+            const q=garrisonEntryTile(p);
+            return q && garrisonRange(q,partner)<=4 &&
+                !garrisonHostiles(dest).some(e=>garrisonArmed(e) && garrisonRange(e,q)<=4);
+        });
+        const exit=exits && exits.sort((a,b)=>garrisonRange(a,creep)-garrisonRange(b,creep))[0];
+        if(!exit)return false;
+        garrisonTravel(creep,next,exit);
+        return true;
+    }
     const gate=arrived?undefined:GARRISON_W31_GATES[creep.room.name];
     garrisonTravel(creep,next,gate?{x:gate.x,y:gate.y}:undefined);
     return true;
@@ -3161,7 +3185,9 @@ const garrisonPro = {
         if(index<0)return;
         const next=route[index+1];
         const enemies=garrisonHostiles(room).filter(garrisonArmed);
-        if(!transit && enemies.length) {
+        const originTransit=!arrived && enemies.length && originGuardLane(room,task)
+            && crew.every(c=>garrisonBodyReady(c,this.spec(c).slot));
+        if(!transit && enemies.length && !originTransit) {
             const enemy=enemies.find(h=>front.pos.isNearTo(h));
             if(creep===front && enemy)front.attack(enemy);
             return;
@@ -3201,7 +3227,8 @@ const garrisonPro = {
         }
         let bypass;
         if (!(outward && !Game.rooms[next]) && !garrisonCanAdvance(next,task,arrived)) {
-            if (!arrived || !crew.every(c=>garrisonBodyReady(c,this.spec(c).slot))) return;
+            if ((!arrived && !(Game.rooms[next] && originGuardLane(Game.rooms[next],task)))
+                || !crew.every(c=>garrisonBodyReady(c,this.spec(c).slot))) return;
             if (front._bypassTick!==Game.time) {
                 front._bypassTick=Game.time;
                 front._bypassExit=guardBypass(room,next,task,front);
@@ -3214,14 +3241,30 @@ const garrisonPro = {
         const gate = outward ? garrisonEntryTile(cfg.entryGate) : arrived ? (next===task.roomName ? cfg.entryGate : cfg.landingExits?.[room.name]
             || (w31Garrison(cfg) && room.name==="W30N50" ? {x:12,y:0}:undefined))
             : cfg.originExits?.[room.name] || (w31Garrison(cfg) ? GARRISON_PAIR_EXITS[room.name] : undefined);
-        const exit=bypass || (gate ? new RoomPosition(gate.x,gate.y,room.name) : front.pos.findClosestByPath(dir,{ignoreCreeps:true}));
+        let exit=bypass || (gate ? new RoomPosition(gate.x,gate.y,room.name) : front.pos.findClosestByPath(dir,{ignoreCreeps:true}));
+        if (originTransit) {
+            if (creep===front) {
+                const contact=enemies.find(e=>garrisonRange(e,front)<=1);
+                if (contact && (!contact.getActiveBodyparts(ATTACK) || gateTradeSafe(front,medic,contact,enemies)))
+                    front.attack(contact);
+            } else {
+                const target=enemies.find(e=>garrisonRange(e,medic)<=3);
+                if (target && medic.getActiveBodyparts(RANGED_ATTACK)) medic.rangedAttack(target);
+            }
+            const safe=p=>!enemies.some(e=>garrisonRange(e,p)<=(e.getActiveBodyparts(RANGED_ATTACK)?6:4));
+            if (!bypass && (!exit || !safe(exit))) {
+                const options=room.find(dir).filter(safe);
+                if(options.length) exit=front.pos.findClosestByPath(options,{ignoreCreeps:true,maxRooms:1}) || exit;
+            }
+        }
         if (!exit) return;
         if (front.pos.isNearTo(exit)) {
             const crossing={from:room.name,to:next,exit:{x:exit.x,y:exit.y},landing:garrisonEntryTile(exit)};
             for(const c of crew)this.spec(c).roomExit=crossing;
             return garrisonTravel(creep,next,exit);
         }
-        if(creep===front)garrisonTravel(front,next,exit);
+        if(creep===front && originTransit) escortMove(front,exit,0,enemies);
+        else if(creep===front)garrisonTravel(front,next,exit);
         else medic.move(medic.pos.getDirectionTo(front));
     },
     travel(creep,task,arrived) {

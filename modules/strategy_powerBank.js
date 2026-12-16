@@ -119,7 +119,13 @@ Creep.prototype.AttackerPB = function () {
     }
     let powerBank = Game.getObjectById(task["id"]);
     if (powerBank && !this.pos.isNearTo(powerBank)) {
+        if (Game.shard?.name==="shard3" && this.room.name===task.roomName && this.pos.inRangeTo(powerBank,4)
+            && pro.waitForBankSeat(flag,powerBank,this)) {
+            this.memory.dontPullMe=false;
+            return;
+        }
         this.moveTo(powerBank)
+        if (Game.shard?.name==="shard3") return;
     }
     else if (!powerBank && task.roomName == this.room.name) {
         this.suicide();
@@ -185,6 +191,14 @@ Creep.prototype.HealerPB = function () {
         return;
     }
     if (this.memory.pbPartnerSince) delete this.memory.pbPartnerSince;
+    if (Game.shard?.name==="shard3" && attacker && this.room.name===task.roomName
+        && this.pos.isNearTo(attacker) && !attacker.pos.isCrossRoomNearTo(flag)
+        && this.pos.inRangeTo(flag,5) && !this.room.getHostileCreeps?.().length && !this.pos.isNearTo(flag)) {
+        // A stationary reserve must not push the active pair out of a single seat.
+        if (this.hits<this.hitsMax) this.heal(this);
+        else if (attacker.hits<attacker.hitsMax) this.heal(attacker);
+        return;
+    }
     if (attacker && flag && !attacker.pos.isCrossRoomNearTo(flag)) {
         this.moveTo(attacker)
         if (this.hitsMax != this.hits || this.heal(attacker) != OK) this.heal(this);
@@ -323,7 +337,20 @@ let pro = {
         }
         return false;
     },
-    /** 还活着的搬运数。flag.memory.carrier 只增不减，必须逐个查活。*/
+    // Avoid competing for a fully occupied bank on a narrow approach.
+    waitForBankSeat(flag,bank,creep) {
+        if (creep.pos.isNearTo(bank) || !bank.pos?.nearPos || !flag.memory.attacker) return false;
+        const others=Object.values(flag.memory.attacker).map(id=>Game.getObjectById(id))
+            .filter(a=>a && a.id!==creep.id && a.pos.isNearTo(bank) && a.getActiveBodyparts?.(ATTACK)!==0);
+        if (!others.length) return false;
+        if (flag.memory.bankSeats==null || Game.time%100===0)
+            flag.memory.bankSeats=bank.pos.nearPos(1).filter(p=>p.walkable(false)).length;
+        if (!flag.memory.bankSeats || others.length<flag.memory.bankSeats) return false;
+        // A boosted replacement may displace a weaker holder, never the reverse.
+        const strength=c=>c.body.reduce((n,p)=>n+(p.hits && p.type===ATTACK ?
+            (BOOSTS[ATTACK][p.boost]?.attack||1):0),0);
+        return others.every(a=>strength(a)>=strength(creep) && (a.hits===undefined || a.hits>=a.hitsMax*0.8));
+    },
     pbLiveCarrierCnt(flag) {
         let ids = (flag && flag.memory && flag.memory.carrier) || [];
         let n = 0;
