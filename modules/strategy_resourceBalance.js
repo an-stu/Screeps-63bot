@@ -258,6 +258,10 @@ let pro = {
     freightBudget(fromRoom, toRoomName, resType, amount) {
         let terminal = fromRoom.terminal;
         if (!terminal || !(amount > 0)) return 0;
+        // Terminal Nodes（2026-12-16）：断链的房间之间 send 必失败（ERR_NO_PATH），
+        // 直接按 0 处理，让上层继续找下一个可达目标。
+        if (typeof Utils !== "undefined" && Utils.terminalLinked
+            && !Utils.terminalLinked(fromRoom.name, toRoomName)) return 0;
         let key = fromRoom.name + ">" + toRoomName;
         if (pro._txUnitCache === undefined) pro._txUnitCache = {};
         let unit = pro._txUnitCache[key];
@@ -370,7 +374,9 @@ let pro = {
         if (!room.terminal.cooldown && !room.terminal._send) {
             // let t = Game.cpu.getUsed()
             let targetInfo = ManagerRooms.getNormalRoom().filter(e => e.my && e.name != room.name && e.terminal)
-                .map(e => [e, Game.map.getRoomLinearDistance(e.name, room.name, true)])
+                // 不传已废弃的 continuous=true：12-16 更新后终端运费不再按世界边缘环绕计算，
+                // 按默认（不环绕）距离排序才与真实运费一致。
+                .map(e => [e, Game.map.getRoomLinearDistance(e.name, room.name)])
                 // 存量能量见底的房间优先（E53S21 停摆时不应被更近的普通需求挤掉）。
                 // Precompute each room's energy once: calling roomMassStoreCnt in
                 // the comparator performed ~N log N storage/terminal store reads.
@@ -498,7 +504,7 @@ let pro = {
             let targetRoom = undefined;
             if (!roomName) {  // 获得最近的可发送房间
                 targetRoom = ManagerRooms.getNormalRoom().filter(e => e.my && e.terminal && e.name != room.name)
-                    .map(e => [e, Game.map.getRoomLinearDistance(room.name, e.name, true)])
+                    .map(e => [e, Game.map.getRoomLinearDistance(room.name, e.name)])
                     .sort((a, b) => a[1] - b[1]).map(a => a[0]).head()
             } else if (roomName == "random") {
                 let rooms = ManagerRooms.getNormalRoom().filter(e => e.my && e.name != room.name
@@ -559,6 +565,8 @@ let pro = {
             if (!other.terminal || !other.terminal.my) continue;
             if (other.find(FIND_HOSTILE_CREEPS).length) continue;
             if (other.terminal.store.getFreeCapacity() < 5000) continue;
+            if (typeof Utils !== "undefined" && Utils.terminalLinked
+                && !Utils.terminalLinked(room.name, name)) continue;
             const distance = Game.map.getRoomLinearDistance(room.name, name);
             if (distance < bestDistance) { bestDistance = distance; best = other; }
         }

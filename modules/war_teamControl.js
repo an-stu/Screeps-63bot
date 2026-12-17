@@ -28,7 +28,7 @@ let pro = {
                     }
                     return 1;
                 }};
-            let dist = Game.map.getRoomLinearDistance(roomName1, roomName2, false)
+            let dist = Game.map.getRoomLinearDistance(roomName1, roomName2)
             if(dist<2) dist = Game.map.findRoute(roomName1,roomName2,ops).length
             return dist;
         }

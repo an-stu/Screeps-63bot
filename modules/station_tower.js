@@ -76,6 +76,9 @@ let pro={
         let repairs = [];
         for (let e of room.getStructures()) {
             if (e.structureType == STRUCTURE_WALL || e.structureType == STRUCTURE_RAMPART) continue;
+            // 中立的 StructureTerminalNode（2026-12-16 更新，每房墙格一个）：不可修理，
+            // 被敌人打伤时不能进维护表，否则塔的 repair 永远 ERR_INVALID_TARGET 卡在这里。
+            if (e.structureType == "terminalNode") continue;
             if (noRoadRepair && e.structureType == STRUCTURE_ROAD) continue;
             if (e.hits >= 10000000) continue;
             if (roadNeedRepair && e.structureType == STRUCTURE_ROAD

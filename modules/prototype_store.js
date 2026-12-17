@@ -77,6 +77,10 @@ if (!StructureTerminal.prototype.$send) {
     StructureTerminal.prototype.$send = StructureTerminal.prototype.send
     StructureTerminal.prototype.send = function (...e) {
         if(this._send)return ERR_TIRED;
+        // Terminal Nodes（2026-12-16）：断链时引擎返回 ERR_NO_PATH。先按同口径拦下，
+        // 让所有调用方的 code==OK 判断照常生效（连通性整 tick 固定）。
+        if(typeof Utils !== "undefined" && Utils.terminalLinked && typeof e[2] === "string"
+            && !Utils.terminalLinked(this.pos.roomName, e[2])) return ERR_NO_PATH;
         let code = this.$send(...e)
         if(code==OK)this._send = true;
         return code;

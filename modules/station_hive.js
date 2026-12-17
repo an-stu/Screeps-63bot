@@ -165,7 +165,7 @@ let pro = {
         };
         let room = undefined;
         let getDistinct = function (roomName1, roomName2) {
-            let dist = Game.map.getRoomLinearDistance(roomName1, roomName2, false)
+            let dist = Game.map.getRoomLinearDistance(roomName1, roomName2)
             if (dist < minRoomDistinct) dist = Game.map.findRoute(roomName1, roomName2, ops)
             return dist;
         }

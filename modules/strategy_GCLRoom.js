@@ -428,8 +428,9 @@ let pro = {
         let boostRes = ["XGH2O","GH2O","GH"].filter(e=>StationCarry.roomMassStoreCnt(room,e)<32000)
         let sentTime = 0;
 
-        let targetRooms = ManagerRooms.getNormalRoom().filter(e=>e.name!=room.name&&e.terminal)
-            .map(e=>[e,Game.map.getRoomLinearDistance(e.name,room.name, true)])
+        let targetRooms = ManagerRooms.getNormalRoom().filter(e=>e.name!=room.name&&e.terminal
+            && (typeof Utils==="undefined"||!Utils.terminalLinked||Utils.terminalLinked(room.name,e.name)))
+            .map(e=>[e,Game.map.getRoomLinearDistance(e.name,room.name)])
             .sort((a,b)=>a[1]-b[1]).map(e=>e[0])
 
         let avoid = new Set(["XGH2O","GH2O","GH","energy"])
@@ -451,7 +452,7 @@ let pro = {
         sentTime = 0;
         let myRoomEnergyCnt = StationCarry.roomMassStoreCnt(room,RESOURCE_ENERGY)
         if(room.terminal.store[RESOURCE_ENERGY]<150000){
-            targetRooms.filter(e=>Game.map.getRoomLinearDistance(e.name,room.name, true)<=12&&!e.terminal._send).map(fromRoom=>{
+            targetRooms.filter(e=>Game.map.getRoomLinearDistance(e.name,room.name)<=12&&!e.terminal._send).map(fromRoom=>{
                 if(sentTime>7)return;
                 let energyCnt = StationCarry.roomMassStoreCnt(fromRoom,RESOURCE_ENERGY)
                 if(energyCnt>300000||myRoomEnergyCnt<300000&&energyCnt>150000){

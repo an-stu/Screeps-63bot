@@ -97,6 +97,16 @@ function activeMarketTerminal(room) {
     return room.my && room.terminal?.my && room.terminal.isActive();
 }
 
+/**
+ * Terminal Node 连通性（2026-12-16 游戏更新）：非相邻房的 market.deal 需要活跃
+ * 节点链，断链订单 deal 会返回 ERR_NO_PATH。选单时先剔除不可达订单，避免
+ * 最便宜/出价最高的断链订单一直挡在前面。旧引擎/测试环境没有该 API 时视为连通。
+ */
+function marketTerminalLinked(roomName, otherRoomName) {
+    return typeof Utils === "undefined" || !Utils.terminalLinked
+        ? true : Utils.terminalLinked(roomName, otherRoomName);
+}
+
 function mineralSellReserve() {
     return Number(Memory.marketSettings?.mineralKeep) || 20000;
 }
@@ -305,7 +315,8 @@ let pro = {
         if (!(info?.totalCost>0 && info.marketPrice>0 && energy>0 && ops>0)) return;
         if (Object.values(info.componentDetails||{}).some(part=>!(part.price>0))) return;
         const bid=k=>pro.getAllOrdersCacheList(k,ORDER_BUY).filter(o=>o.amount>0 && o.price>0 &&
-            isTerminalMarketOrder(o) && !Game.market.orders[o.id] && !Game.rooms[o.roomName]?.my);
+            isTerminalMarketOrder(o) && !Game.market.orders[o.id] && !Game.rooms[o.roomName]?.my
+            && marketTerminalLinked(room.name,o.roomName));
         let cost=100*ops/cycles;
         for(const [k,n] of Object.entries(recipe.components)){
             let value=prices.getResTypeHistory(k);
@@ -661,6 +672,7 @@ let pro = {
         let energyPrice = StrategyMarketPrice.getResTypeHistory(RESOURCE_ENERGY)
         for (let order of sellList) {
             if (Game.market.dealed[order.id]) continue;
+            if (!marketTerminalLinked(room.name, order.roomName)) continue;
             let energyNeed = Game.market.calcTransactionCost(order.amount, room.name, order.roomName);
             let totalPrice = energyNeed * energyPrice + order.amount * order.price;
             let price = totalPrice / order.amount;
@@ -1020,6 +1032,7 @@ let pro = {
         let energyPrice = StrategyMarketPrice.getResTypeHistory(RESOURCE_ENERGY)
         for (let order of sellList) {
             if (Game.market.dealed[order.id]) continue;
+            if (!marketTerminalLinked(room.name, order.roomName)) continue;
             let energyNeed = Game.market.calcTransactionCost(order.amount, room.name, order.roomName);
             let totalPrice = energyNeed * energyPrice + order.amount * order.price;
             let price = totalPrice / order.amount;
@@ -1576,7 +1589,8 @@ let pro = {
 
         // 寻找最佳购买订单
         for (let order of buyList) {
-            if (!(order.amount>0) || !isTerminalMarketOrder(order) || Game.market.orders[order.id] || Game.rooms[order.roomName]?.my) continue;
+            if (!(order.amount>0) || !isTerminalMarketOrder(order) || Game.market.orders[order.id] || Game.rooms[order.roomName]?.my
+                || !marketTerminalLinked(room.name, order.roomName)) continue;
             let amount = Math.min(order.amount, available, MARKET_MAX_COMMODITY_DEAL);
             if (amount < minDeal) continue;
             let energyNeed = Game.market.calcTransactionCost(amount,room.name,order.roomName);
@@ -1594,7 +1608,7 @@ let pro = {
             const watch=Memory.commodityWatch ||= {};
             const previous=watch[resType];
             const top=buyList.filter(o=>o.amount>0 && isTerminalMarketOrder(o) && !Game.market.orders[o.id]
-                && !Game.rooms[o.roomName]?.my).sort((a,b)=>b.price-a.price)[0];
+                && !Game.rooms[o.roomName]?.my && marketTerminalLinked(room.name, o.roomName)).sort((a,b)=>b.price-a.price)[0];
             watch[resType]={tick:Game.time,room:room.name,floor:Math.ceil(maxPrice),
                 bid:top?.price,depth:top?.amount,buyer:top?.roomName,id:top?.id,lastDeal:previous?.lastDeal,
                 changed:previous?.id!==top?.id || previous?.bid!==top?.price ? Game.time : previous?.changed};
@@ -1667,6 +1681,7 @@ let pro = {
                     let minOrder = undefined;
                     for (let order of sellList) {
                         if (dealed[order.id]) continue;
+                        if (!marketTerminalLinked(room.name, order.roomName)) continue;
                         let energyNeed = txCost(order.amount, order.roomName);
                         let totalPrice = energyNeed * energyPrice + order.amount * order.price;
                         let price = totalPrice / order.amount;

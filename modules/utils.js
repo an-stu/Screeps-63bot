@@ -127,6 +127,23 @@ let pro={
     rnd ( seed ){
         return ( seed * 9301 + 49297 ) % 233280; //为何使用这三个数?
     },
+    /**
+     * Terminal Node 连通性（2026-12-16 游戏更新）：非相邻房的 terminal.send /
+     * Game.market.deal 需要一条活跃节点链，断了引擎返回 ERR_NO_PATH。
+     * 连通性整 tick 固定，按房间对缓存；没有该 API 的旧引擎/私服视为全连通。
+     */
+    terminalLinked (roomName1, roomName2) {
+        if (typeof Game === "undefined" || !Game.map
+            || typeof Game.map.hasTerminalConnection !== "function") return true;
+        if (!roomName1 || !roomName2) return false;
+        if (!Game._terminalLinkedCache || Game._terminalLinkedCache.tick !== Game.time)
+            Game._terminalLinkedCache = { tick: Game.time, pairs: {} };
+        let pairs = Game._terminalLinkedCache.pairs;
+        let key = roomName1 < roomName2 ? roomName1 + ">" + roomName2 : roomName2 + ">" + roomName1;
+        let linked = pairs[key];
+        if (linked === undefined) linked = pairs[key] = Game.map.hasTerminalConnection(roomName1, roomName2);
+        return linked;
+    },
     randomInt(start,end){
         if(end==undefined){
             end = start

@@ -1,3 +1,12 @@
+## v0.78.719 — 适配 Terminal Nodes：终端断链保护与环绕距离清理
+
+- 2026-12-17，游戏 12-16 更新 Terminal Nodes：每房新增中立 `StructureTerminalNode`，非相邻房的 `terminal.send` / `Game.market.deal` 需要活跃节点链，断开时返回 `ERR_NO_PATH`。实查两片自有房节点全满且相互连通，未发生断链；以下为预防性适配。
+- 新增 `Utils.terminalLinked`：委托 `Game.map.hasTerminalConnection` 并按 tick 缓存房间对结果，缺该 API 的旧引擎/私服视为连通。终端 `send` 包装对断链目标直接返回 `ERR_NO_PATH` 且不占用本 tick `_send` 位；`freightBudget` 对断链返回 0，房间平衡与调拨按既有 `<100` 规则跳过并继续下一个可达目标；终端撤离只选可达的安全房；GCL 房调拨目标同样过滤。
+- 市场选单先剔除断链订单（`buySome` 买矿、`autoBuyDepo`、商品卖单循环与 watch 最高买价、资源买入循环、`factoryQuote` 可成交买单），断链订单不再以最低价/最高价堵住下一档可达订单。
+- 去掉已废弃的 `getRoomLinearDistance(..., continuous)` 第三参（资源平衡目标排序与 `sendEmptyRoom`、GCL 房调拨、`station_hive` 出兵房、`war_teamControl`）：12-16 更新后终端运费不再按世界边缘环绕，按默认距离排序才与实际运费一致。
+- 塔维护表跳过中立的 `terminalNode`（节点不可修理，被敌人打伤时曾进入维护表让塔的 `repair` 反复 `ERR_INVALID_TARGET`）；道路/容器的 `my` 同为 `null`，照常维护。
+- 回归：新增 `test/terminal-node-connectivity.test.cjs` 覆盖连通性缓存、断链 `freightBudget`、`send` 包装闸、`buySome` 选单（含去掉过滤的负对照）、塔维护表（含负对照）与距离参数清理；全量测试通过。本次只推 GitHub，未上传游戏。
+
 ## v0.78.718 — SF 结束前预派驻守
 
 - 2026-12-17，按单队驻守的提前量在保护结束前启动接班。目标片核对 SF 实际剩余时间和激活标记，源片收到新鲜确认后才派队，SF 内不放行援建。核弹会清除全房未完工工地，爆区外施工以完工为目标。
