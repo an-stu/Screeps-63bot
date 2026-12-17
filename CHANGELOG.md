@@ -1,3 +1,8 @@
+## v0.78.723 — 重建期保护新 Spawn 和塔，保留施工人手
+
+- 2026-12-17，W31N51 的 Spawn18 在 Storage 之前建成，无护墙。重建房刷新时为核爆区外的 Spawn 或塔补一处护墙，跳过已有建筑保护和工地，不给 Extension 镀墙。
+- 有重建工地时留一名带能量的施工 worker，第二名可继续维护高血量墙。受损核心与低于 2 万血的薄墙仍优先抢修。
+
 ## v0.78.722 — W31N51 核弹重建：落地前补外围与修墙，落地后 terminal → storage
 
 - 2026-12-17，用户要求检查 W31N51 工地并安排顺序。实查：在途核弹 (39,37) 约 6800 tick 落地，safeRecovery 房的 24 个工地里 20 个 road、2 个 container、1 个 link、1 个 extractor；`recoverySite` 的白名单没有 container/link，road 工地长期占住工人 → container/link/extractor 工地停在 0；`StationDefense.update` 无 storage 直接 return、`recoveryRepair` 只修 <2 万的薄墙 → rampart（2~2.6 万 vs 目标 29M/外围 39M）完全没修；核弹落地后 `tryCurrentBlueprintTier` 的 backlog 顺序会先 extension 再 terminal。

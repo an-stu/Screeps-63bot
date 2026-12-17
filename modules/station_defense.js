@@ -1078,7 +1078,19 @@ let pro = {
         let needRepairs = [];
 
         if (!room.memory.structMap) return;
-        if (!room.storage) return;
+        if (!room.storage) {
+            // A rebuilt spawn may come online long before storage. Cover
+            // one exposed core per refresh without plating extensions.
+            if (room.my && room.level>=6 && room.memory.safeRecovery) {
+                for (const s of [...(room.spawn||[]),...(room.tower||[])]) {
+                    if (!s.my || global.StationWork?.inNukeBlast?.(room,s.pos)
+                        || s.pos.lookFor(LOOK_STRUCTURES).some(o=>o.structureType===STRUCTURE_RAMPART)
+                        || s.pos.lookFor(LOOK_CONSTRUCTION_SITES).length) continue;
+                    if (s.pos.createConstructionSite(STRUCTURE_RAMPART)===OK) break;
+                }
+            }
+            return;
+        }
 
         let created = false
         let hasConSite = room.find(FIND_CONSTRUCTION_SITES).length

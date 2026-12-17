@@ -131,6 +131,13 @@ let pro={
                 .sort((a,b)=>a.hits-b.hits)[0];
         }
         if (!target) return false;
+        // Leave one loaded builder on construction. Life-saving repairs
+        // and newly built ramparts below the safety floor still preempt it.
+        if (!core.includes(target) && target.hits>=20000 && room.creeps && pro.recoverySite(room)) {
+            const builders=room.creeps("worker").filter(c=>c.store.energy>0
+                && c.lastTask?.()?.taskName==="buildConst" && c.pos.roomName===room.name);
+            if (!builders.length || builders[0]===creep) return false;
+        }
         room._recoveryRepairer=creep.name;
         if (creep.repair(target)===ERR_NOT_IN_RANGE) creep.moveTo(target,{range:3});
         return true;

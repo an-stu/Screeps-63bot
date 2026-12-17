@@ -125,6 +125,18 @@ const p = (x, y) => ({ x, y });
     const worker = { name: "w", room, store: { energy: 100 }, repair: s => { target = s; return 0; } };
     assert.ok(W.recoveryRepair(worker), "25k 的 rampart 低于 29M 目标，必须修");
     assert.equal(target.id, "thin", "修最薄的目标墙（爆区里的 100 血墙跳过）");
+    delete room._recoveryRepairer;
+    room.level=7;
+    room.constructionSite=[{structureType:"road",pos:p(35,36)}];
+    Object.assign(worker,{pos:{roomName:room.name},lastTask:()=>({taskName:"buildConst"})});
+    const second={...worker,name:"second",store:{energy:0}};
+    room.creeps=()=>[worker,second];
+    assert.equal(W.recoveryRepair(worker),false,"a lone loaded builder must keep building");
+    second.store.energy=200;
+    assert.ok(W.recoveryRepair(second),"a second builder can maintain walls");
+    delete room._recoveryRepairer;
+    room.rampart[1].hits=500;
+    assert.ok(W.recoveryRepair(worker),"critical cover takes precedence");
     W.nukesInRoom = origNukes;
 }
 {
@@ -146,3 +158,25 @@ const p = (x, y) => ({ x, y });
 }
 
 console.log("w31 nuke recovery site order checks passed");
+
+{
+    const src=fs.readFileSync(path.join(root,"modules/station_defense.js"),"utf8");
+    const code=extractMethod(src,"update(room) {");
+    const placed=[];
+    const core=(x,look=[])=>({my:true,pos:{x,lookFor:k=>k==="structures"?look:[],
+        createConstructionSite:type=>{placed.push([x,type]);return 0;}}});
+    const ctx={StationWork:{inNukeBlast:(r,p)=>p.x===39},STRUCTURE_RAMPART:"rampart",
+        LOOK_STRUCTURES:"structures",LOOK_CONSTRUCTION_SITES:"sites",OK:0};
+    ctx.global=ctx;
+    vm.runInNewContext("this.def={"+code+"}",ctx);
+    const room={memory:{structMap:{},safeRecovery:true},level:7,my:true,
+        spawn:[core(34,[{structureType:"rampart"}]),core(39),core(42)],tower:[core(43)],extension:[core(44)]};
+    ctx.def.update(room);
+    assert.deepEqual(placed,[[42,"rampart"]]);
+    room.spawn.pop();
+    ctx.def.update(room);
+    assert.deepEqual(placed,[[42,"rampart"],[43,"rampart"]]);
+    room.tower=[];
+    ctx.def.update(room);
+    assert.equal(placed.length,2);
+}
