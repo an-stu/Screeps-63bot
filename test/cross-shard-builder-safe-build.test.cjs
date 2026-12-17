@@ -433,8 +433,22 @@ console.log("cross-shard builder safe-build checks passed");
             site("ext","extension",33,37),site("road","road",35,36)],
         nukes:[{pos:new RoomPosition(39,37,"W31N51")}]});
     room.extension=Array(20).fill({});
-    assert.equal(sb.StationWork.recoverySite(room).id,"road");
+    // 用户 2026-12-17：核弹落地前先修 container/link/extractor/road 等，核心让位
+    // （这里的 link 优先于 road/extension；爆区里的 road 工地被跳过）。
+    assert.equal(sb.StationWork.recoverySite(room).id,"link");
     delete room._recoveryAny;
     room.sites.push(site("tower","tower",43,33));
     assert.equal(sb.StationWork.recoverySite(room).id,"tower");
+    // 核弹落地后立刻 terminal → storage。
+    room.nukes=[]; refreshRoom(room);
+    delete room._recoveryAny;
+    room.sites.push(site("terminal","terminal",39,38));
+    assert.equal(sb.StationWork.recoverySite(room).id,"terminal");
+    delete room._recoveryAny;
+    room.sites.push(site("storage","storage",38,37));
+    assert.equal(sb.StationWork.recoverySite(room).id,"terminal","terminal 先于 storage");
+    delete room._recoveryAny;
+    room.sites.splice(room.sites.findIndex(s=>s.id==="terminal"),1);
+    refreshRoom(room);
+    assert.equal(sb.StationWork.recoverySite(room).id,"storage","terminal 完成后是 storage");
 }

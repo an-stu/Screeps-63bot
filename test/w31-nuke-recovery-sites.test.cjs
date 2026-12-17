@@ -1,0 +1,148 @@
+/**
+ * W31N51 核弹重建期的工地顺序（用户 2026-12-17）：
+ *   核弹落地前：不修建爆区里的核心（deferNukeRebuild 拦工地），先补 container/link/
+ *              extractor/lab 等外围与基础设施；
+ *   核弹落地后：立刻 terminal → storage，再补其余核心；
+ *   修墙：重建期（safeRecovery）也把 rampart 修到目标（W31N51 只有 2~2.6 万，
+ *        目标 29M / 外围 39M），不再只修 2 万以下的薄墙。
+ */
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const root = path.join(__dirname, "..");
+const plannerSource = fs.readFileSync(path.join(root, "modules/manager_autoPlanner.js"), "utf8");
+const workSource = fs.readFileSync(path.join(root, "modules/station_work.js"), "utf8");
+
+function extractMethod(source, header) {
+    const start = source.indexOf(header);
+    assert.ok(start >= 0, "missing " + header);
+    const open = source.indexOf("{", start);
+    let depth = 0;
+    for (let i = open; i < source.length; i++) {
+        if (source[i] === "{") depth++;
+        else if (source[i] === "}" && --depth === 0) return source.slice(start, i + 1);
+    }
+    throw new Error("unterminated " + header);
+}
+
+const p = (x, y) => ({ x, y });
+
+// ── 1. tryCurrentBlueprintTier 按核弹阶段选序 ───────────────────────────────
+{
+    const queue = extractMethod(plannerSource, "tryCurrentBlueprintTier(room) {").replace(/\bpro\./g, "testPlanner.");
+    let nukes = [{ pos: p(39, 37) }];
+    const sandbox = {
+        MIN_CPU: false,
+        FIND_MY_SPAWNS: "mySpawns",
+        CONTROLLER_STRUCTURES: {
+            spawn: { 7: 2 }, extension: { 7: 50 }, tower: { 7: 3 }, storage: { 7: 1 }, terminal: { 7: 1 },
+            container: { 7: 5 }, link: { 7: 4 }, extractor: { 7: 1 }, lab: { 7: 6 },
+        },
+        MAX_CONSTRUCTION_SITES: 100,
+        Game: { time: 100, cpu: { bucket: 9000 } },
+        Utils: { decodeLayoutPositions: v => v },
+        StationWork: { nukesInRoom: () => nukes },
+        testPlanner: {},
+    };
+    sandbox.global = sandbox;
+    vm.createContext(sandbox);
+    vm.runInNewContext(`testPlanner.tryCurrentBlueprintTier=function${queue.slice(queue.indexOf("("))};`, sandbox);
+    const tried = [];
+    let blockCore = false;   // 模拟 deferNukeRebuild：爆区里的核心工地建不出来
+    sandbox.testPlanner.tryCreateStructs = (room, map, type) => {
+        tried.push(type);
+        if (blockCore && ["extension", "terminal", "storage"].includes(type)) return;
+        if ((room._construct_builed || 0) < room._blueprintTierSiteCeiling)
+            room._construct_builed = (room._construct_builed || 0) + 1;
+    };
+    const makeRoom = () => {
+        const sites = Array.from({ length: 24 }, (_, i) => ({ structureType: "road", pos: p(37 + i % 10, 20) }));
+        const room = {
+            my: true, level: 7, hashCode: () => 0,
+            memory: { safeRecovery: true, structMap: {
+                container: [], link: [p(36, 8)], extractor: [], lab: [p(33, 35)],
+                tower: [], extension: [p(38, 35)], terminal: [p(39, 38)], storage: [p(38, 37)],
+            } },
+            constructionSite: sites, spawn: [{ pos: p(34, 34) }, { pos: p(42, 37) }],
+            find: type => (type === "mySpawns" ? room.spawn : []),
+        };
+        return room;
+    };
+
+    // 落地前：先 link/lab 等基础设施；核心（extension/terminal/storage）在爆区里建不出来。
+    blockCore = true;
+    const before = makeRoom();
+    sandbox.Game._blueprintTierSiteCount = 0;
+    const r1 = sandbox.testPlanner.tryCurrentBlueprintTier(before);
+    assert.ok(tried.includes("link") && tried.includes("lab"), "核弹落地前先排 link/lab 等非核心");
+    assert.ok(tried.indexOf("link") < tried.indexOf("extension"), "基础设施先于 extension");
+    assert.equal(r1.placed, 2, "link + lab 两个工地（核心被 defer 拦住）");
+
+    // 落地后（核弹已不在房间）：立刻 terminal → storage，再轮到 extension。
+    nukes = []; tried.length = 0; blockCore = false;
+    const after = makeRoom();
+    sandbox.Game._blueprintTierSiteCount = 0;
+    const r2 = sandbox.testPlanner.tryCurrentBlueprintTier(after);
+    assert.deepEqual(tried.slice(0, 3), ["terminal", "storage", "extension"],
+        "核弹落地后立刻 terminal，然后 storage，再补其余");
+    assert.equal(r2.placed, 3);
+    assert.ok(!tried.includes("link"), "已有工地的类型不再重复尝试");
+}
+
+// ── 2. recoveryRepair：重建期按修复目标（而不是 2 万）修墙 ────────────────────
+{
+    const sandbox = {
+        Creep: function () {}, ERR_NOT_IN_RANGE: -9,
+        Game: { time: 1 },
+        // W31N51 的修复目标（含外围加成前的基础值 29M）
+        StationDefense: { repairTargetForWall: () => 29000000 },
+    };
+    sandbox.global = sandbox;
+    vm.createContext(sandbox);
+    vm.runInNewContext(`(function(){${workSource}\n})()`, sandbox, { filename: "station_work.js" });
+    const W = sandbox.StationWork;
+    const pos = p(45, 28);
+    const room = {
+        name: "W31N51", my: true, memory: { safeRecovery: true },
+        controller: { safeMode: 100 },
+        getHostileCreeps: () => [],
+        spawn: [{ hits: 5000, hitsMax: 5000, pos: p(34, 34) }],
+        tower: [],
+        rampart: [
+            { id: "blast", hits: 100, hitsMax: 100e6, pos: p(39, 38) },
+            { id: "thin", hits: 25000, hitsMax: 100e6, pos },
+            { id: "ok", hits: 40000, hitsMax: 100e6, pos: p(31, 31) },
+        ],
+        find: () => [], _nukeCache: [{ pos: p(39, 37) }],
+    };
+    // inNukeBlast 用 room.find(FIND_NUKES)：这里直接给它一个缓存，测试 25k 墙（>2 万）
+    // 在重建期也会被修到 29M/39M 目标。
+    const origNukes = W.nukesInRoom;
+    W.nukesInRoom = r => r._nukeCache;
+    let target;
+    const worker = { name: "w", room, store: { energy: 100 }, repair: s => { target = s; return 0; } };
+    assert.ok(W.recoveryRepair(worker), "25k 的 rampart 低于 29M 目标，必须修");
+    assert.equal(target.id, "thin", "修最薄的目标墙（爆区里的 100 血墙跳过）");
+    W.nukesInRoom = origNukes;
+}
+{
+    // 没有 StationDefense 时退回原来的 2 万薄墙阈值（测试环境兼容）。
+    const sandbox = { Creep: function () {}, ERR_NOT_IN_RANGE: -9, Game: { time: 1 } };
+    sandbox.global = sandbox;
+    vm.createContext(sandbox);
+    vm.runInNewContext(`(function(){${workSource}\n})()`, sandbox, { filename: "station_work.js" });
+    const W = sandbox.StationWork;
+    const room = {
+        name: "W31N51", my: true, memory: { safeRecovery: true }, controller: { safeMode: 100 },
+        getHostileCreeps: () => [], spawn: [], tower: [], find: () => [],
+        rampart: [{ id: "thin", hits: 15000, hitsMax: 100e6, pos: p(31, 31) }],
+    };
+    let target;
+    const worker = { name: "w", room, store: { energy: 100 }, repair: s => { target = s; return 0; } };
+    assert.ok(W.recoveryRepair(worker), "无 Defense 时 <2 万薄墙仍按原逻辑修");
+    assert.equal(target.id, "thin");
+}
+
+console.log("w31 nuke recovery site order checks passed");

@@ -1,3 +1,11 @@
+## v0.78.722 — W31N51 核弹重建：落地前补外围与修墙，落地后 terminal → storage
+
+- 2026-12-17，用户要求检查 W31N51 工地并安排顺序。实查：在途核弹 (39,37) 约 6800 tick 落地，safeRecovery 房的 24 个工地里 20 个 road、2 个 container、1 个 link、1 个 extractor；`recoverySite` 的白名单没有 container/link，road 工地长期占住工人 → container/link/extractor 工地停在 0；`StationDefense.update` 无 storage 直接 return、`recoveryRepair` 只修 <2 万的薄墙 → rampart（2~2.6 万 vs 目标 29M/外围 39M）完全没修；核弹落地后 `tryCurrentBlueprintTier` 的 backlog 顺序会先 extension 再 terminal。
+- `tryCurrentBlueprintTier` 对 safeRecovery 房按核弹阶段选序：落地前先 container/link/extractor/lab 等外围与基础设施（爆区核心照旧由 deferNukeRebuild 拦住）；落地后（房间无 NUKES）立刻 terminal → storage，再补其余核心。
+- `StationWork.recoverySite` 同口径：落地前 worker 先修 container/link/extractor/road（再 lab/extension…），落地后 terminal → storage 优先。
+- `StationWork.recoveryRepair` 重建期按 `repairTargetForWall`（29M / 外围 39M）修墙，取低于目标的最薄一面、跳过爆区；无 StationDefense 时退回原来的 2 万阈值。
+- 回归：新增 `test/w31-nuke-recovery-sites.test.cjs`（核弹前/后 blueprint 选序、25k 墙按目标修）；更新 `cross-shard-builder-safe-build` 的 recoverySite 期望；全量 212 项测试通过。按用户要求随本次部署上传（含 v0.78.721 能量调度）。
+
 ## v0.78.721 — 能量调度：多修墙 / 多 upgrade / 富余外送与售卖
 
 - 2026-12-17，用户要求检查 shard2 能量去向并安排「不要浪费」。实查：shard2 自身工厂在做解压（battery→energy，E41S29/E51S29 produce energy）；压缩在 shard3（7 个工厂 fill battery 6000 能量/批）——`Memory.crossShardEnergy`（enabled，targetPerRoom=400000）把 12 房×40 万 − 现有 2.78M ≈ 2.0M 缺口折算 20 万电池需求排进跨片 supply，shard3 能量 >15 万就压电池由 courier 送 E51S29。同时 `isEnergyAbundant` 被 W31N51 重建（0 能量）与 E51S9（RCL4 33k、无 terminal）拉成 min<40k，自 12-11 起长期 false ⇒ autoBuy 每 100 tick `pauseCommodityBuys`，非能量采购/高级合成一起停摆；RCL8 worker 编制被 `energy<100万→1只` 卡死；能量售卖门槛 60 万且最高房只有 56 万。

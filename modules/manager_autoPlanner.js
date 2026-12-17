@@ -562,7 +562,15 @@ let pro={
         const budget = Math.min((global.MAX_CONSTRUCTION_SITES || 100)-used,
             backlog ? 3 : 10-sites.length-start);
         if (budget <= 0) return {state:"queued", placed:0};
-        const priority = bootstrap ? ["tower","extension"] : backlog ? ["tower","spawn","extension","terminal","storage"]
+        // 用户 2026-12-17（W31N51）：safeRecovery 房按核弹阶段选序 —— 落地前先补齐
+        // road/container/link/extractor/lab 等外围与基础设施（爆区里的核心由
+        // deferNukeRebuild 挡住，不占队头）；落地后立刻 terminal → storage，再补其余。
+        const safeRecovery = recovery && room.memory?.safeRecovery === true && room.spawn?.length > 0;
+        const nukePending = safeRecovery && (global.StationWork?.nukesInRoom?.(room) || []).length > 0;
+        const priority = bootstrap ? ["tower","extension"]
+            : nukePending ? ["container","link","extractor","lab","tower","spawn","extension","terminal","storage"]
+            : safeRecovery ? ["terminal","storage","tower","spawn","extension","container","link","extractor","lab"]
+            : backlog ? ["tower","spawn","extension","terminal","storage"]
             : recovery ? ["tower","spawn","extension","terminal","storage","container","link",
                 "extractor","lab","factory","observer","powerSpawn","nuker","road"]
             : ["spawn","extension","tower","storage","container","link","terminal","extractor",

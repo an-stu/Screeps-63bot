@@ -89,14 +89,18 @@ let pro={
         const key = inside ? "_recoveryInside" : "_recoveryAny";
         if (Object.hasOwn(room,key)) return room[key];
         const hasSpawn = room.spawn?.length > 0;
+        const safeRecovery = room.memory?.safeRecovery === true && hasSpawn;
         // Restore production capacity before the terminal. After the
         // first spawn, finish cheap extensions before a second spawn.
-        const priority = !hasSpawn ? ["tower","spawn","extension","terminal","storage"] : ["tower","extension","spawn","terminal","storage"];
-        if (room.memory?.safeRecovery && hasSpawn) priority.splice(1,0,"rampart");
-        // Once the hive can sustain local crews, restore transport before
-        // optional expansion. A missing first spawn and tower still win.
-        if (room.memory?.safeRecovery && hasSpawn && room.extension?.length>=20)
-            priority.splice(priority.indexOf("extension"),0,"road");
+        let priority = !hasSpawn ? ["tower","spawn","extension","terminal","storage"] : ["tower","extension","spawn","terminal","storage"];
+        if (safeRecovery) {
+            // 用户 2026-12-17：核弹落地前不修爆区里的核心（deferNukeRebuild 已经
+            // 拦住新工地），先修好 road/container/link/extractor 等外围与基础设施；
+            // 核弹落地后立刻 terminal → storage，再补其余。
+            priority = pro.nukesInRoom(room).length > 0
+                ? ["tower","rampart","container","link","extractor","road","lab","extension","spawn","terminal","storage"]
+                : ["terminal","storage","tower","rampart","extension","spawn","container","link","extractor","road","lab","factory","observer","powerSpawn","nuker"];
+        }
         let best, rank = Infinity, fraction = -1;
         for (const site of sites) {
             if (site.my === false || (inside && !inside(site.pos)) || pro.inNukeBlast(room, site.pos)) continue;
@@ -115,9 +119,17 @@ let pro={
         if (!room.my || !room.memory?.safeRecovery || room._recoveryRepairer
             || !creep.store.energy || (!room.controller.safeMode && room.getHostileCreeps().length)) return false;
         const core=[...(room.spawn||[]),...(room.tower||[])];
-        const target=core.find(s=>s.hits<s.hitsMax && !pro.inNukeBlast(room,s.pos))
-            || (room.rampart||[]).filter(s=>s.hits<20000 && !pro.inNukeBlast(room,s.pos))
+        let target=core.find(s=>s.hits<s.hitsMax && !pro.inNukeBlast(room,s.pos));
+        if (!target) {
+            // 用户 2026-12-17：重建期也要修墙（W31N51 的 rampart 只有 2~2.6 万，
+            // 目标 29M / 外围 39M）。取低于目标的最薄一面墙；核爆区内的跳过。
+            // 没有 StationDefense 时退回原来的 2 万薄墙阈值。
+            const defense = global.StationDefense;
+            const need = s => defense && typeof defense.repairTargetForWall === "function"
+                ? defense.repairTargetForWall(room, s) : 20000;
+            target=(room.rampart||[]).filter(s=>s.hits < need(s) && !pro.inNukeBlast(room,s.pos))
                 .sort((a,b)=>a.hits-b.hits)[0];
+        }
         if (!target) return false;
         room._recoveryRepairer=creep.name;
         if (creep.repair(target)===ERR_NOT_IN_RANGE) creep.moveTo(target,{range:3});
