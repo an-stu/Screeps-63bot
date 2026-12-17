@@ -515,6 +515,63 @@ let pro={
         }
         return false;
     },
+    // Only repair the last RCL8 slot. Never move a built structure or
+    // reuse another blueprint position. Commit only after site acceptance.
+    restoreLastExtension(room) {
+        const layout=room.memory.structMap;
+        if (!room.my || room.level!==8 || !room.storage?.my || room.memory.safeRecovery
+            || room.extension?.length!==59 || typeof layout?.extension!=="string"
+            || !layout.road || room.constructionSite.length || room._construct_builed
+            || Game.time<(room.memory.nextExtensionCheck||0)) return;
+        room.memory.nextExtensionCheck=Game.time+300;
+        const key=p=>p.x+50*p.y;
+        const planned=Utils.decodeLayoutPositions(layout.extension);
+        const built=new Set(room.extension.map(s=>key(s.pos)));
+        const missing=planned.filter(p=>!built.has(key(p)));
+        const failure=room.memory.autoBuild?.extensionFailure;
+        const old=missing[0];
+        if (planned.length===60) {
+            if (missing.length!==1 || !failure || failure.code!==ERR_INVALID_TARGET
+                || failure.x!==old.x || failure.y!==old.y || Game.time-failure.tick>600
+                || Math.min(old.x,old.y,49-old.x,49-old.y)!==1) return;
+        } else if (planned.length!==59 || missing.length) return;
+        if (new Set(planned.map(key)).size!==planned.length || room.find(FIND_MY_CONSTRUCTION_SITES).length
+            || room.find(FIND_NUKES).length || room.getHostileCreeps().length) return;
+        const occupied=new Set(Object.values(layout).flatMap(v=>Utils.decodeLayoutPositions(v).map(key)));
+        const roads=new Set(),terrain=room.getTerrain(),candidates=new Set();
+        const around=[-51,-50,-49,-1,1,49,50,51];
+        for (const s of room.find(FIND_STRUCTURES)) {
+            const t=key(s.pos);
+            occupied.add(t);
+            if (s.structureType===STRUCTURE_ROAD) roads.add(t);
+        }
+        for (const s of [...room.source,room.mineral,room.controller,room.storage,...room.spawn]) {
+            if (!s?.pos) continue;
+            const t=key(s.pos);
+            occupied.add(t);
+            for (const d of around) occupied.add(t+d);
+        }
+        for (const t of built) for (const d of around) {
+            const k=t+d,x=k%50,y=Math.floor(k/50);
+            if (x<3 || y<3 || x>46 || y>46 || occupied.has(k) || terrain.get(x,y)!==0) continue;
+            if (around.filter(a=>roads.has(k+a)).length>=2) candidates.add(k);
+        }
+        const range=t=>Math.max(Math.abs(t%50-room.storage.pos.x),Math.abs(Math.floor(t/50)-room.storage.pos.y));
+        for (const k of [...candidates].sort((a,b)=>range(a)-range(b)||a-b).slice(0,3)) {
+            const pos=new RoomPosition(k%50,Math.floor(k/50),room.name);
+            if (pos.lookFor(LOOK_CREEPS).length || pos.lookFor(LOOK_FLAGS).length) continue;
+            if (!pro.tryCreateCons(pos,STRUCTURE_EXTENSION)) {
+                if (old && room.memory.autoBuild) room.memory.autoBuild.extensionFailure=failure;
+                continue;
+            }
+            const index=old?planned.indexOf(old):planned.length;
+            planned[index]={x:pos.x,y:pos.y};
+            layout.extension=Utils.encodePosArray(planned);
+            room.memory.extensionCorrection={tick:Game.time,index,old,slot:planned[index]};
+            if (room.memory.autoBuild) delete room.memory.autoBuild.extensionFailure;
+            return true;
+        }
+    },
     /** A level change opens blueprint slots now, without recomputing a layout. */
     tryBuildOnRclChange(room) {
         if (!room.my || !room.memory?.structMap || !room.level) return;
@@ -533,10 +590,12 @@ let pro={
             if (Game.time < (room.memory.nextBlueprintTierAudit || 0)) return;
             room.memory.nextBlueprintTierAudit = Game.time
                 + BLUEPRINT_TIER_AUDIT_INTERVAL + (Math.abs(room.hashCode()) % 300);
+            if (tier===8 && pro.restoreLastExtension?.(room)) return;
             if (!pro.blueprintTierHasGap(room)) return;
         } else if (Game.time < check.nextTick) return;
         // If an individual damaged blueprint throws, do not repeat it every tick.
         check.nextTick = Game.time+61;
+        if (tier===8 && pro.restoreLastExtension?.(room)) return;
         const result = pro.tryCurrentBlueprintTier(room);
         check.state = result.state;
         if (result.state === "complete") delete check.nextTick;
