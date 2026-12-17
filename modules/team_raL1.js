@@ -1926,13 +1926,17 @@ function garrisonRejoinStep(creep,task,crew,arrived) {
         // If a split pair loses roomExit, rejoin at the partner's actual
         // crossing instead of waiting for a distant hostile to disappear.
         const dest=Game.rooms[next],partner=crew.find(c=>c.room===dest);
-        if(arrived || !partner || !originGuardLane(dest,task) || crew.length!==2 ||
+        const landingLane=arrived && task.formation==="A1H1" && next!==task.roomName
+            && dest && !dest.controller?.owner && !dest.find(FIND_HOSTILE_POWER_CREEPS).length
+            && !dest.find(FIND_HOSTILE_STRUCTURES,{filter:s=>s.structureType===STRUCTURE_TOWER
+                || s.structureType==="invaderCore"}).length;
+        if(!partner || !(arrived ? landingLane : originGuardLane(dest,task)) || crew.length!==2 ||
             !crew.every(c=>garrisonBodyReady(c,c.memory.tasks.find(t=>t.taskName==="crossShardGarrison")?.slot))) return false;
         const dir=Game.map.findExit(creep.room.name,next);
         const exits=dir>0 && creep.room.find(dir).filter(p=>{
             const q=garrisonEntryTile(p);
-            return q && garrisonRange(q,partner)<=4 &&
-                !garrisonHostiles(dest).some(e=>garrisonArmed(e) && garrisonRange(e,q)<=4);
+            return q && garrisonRange(q,partner)<=(arrived?2:4) &&
+                !garrisonHostiles(dest).some(e=>garrisonArmed(e) && garrisonRange(e,q)<=(arrived?6:4));
         });
         const exit=exits && exits.sort((a,b)=>garrisonRange(a,creep)-garrisonRange(b,creep))[0];
         if(!exit)return false;

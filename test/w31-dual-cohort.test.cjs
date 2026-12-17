@@ -1264,3 +1264,30 @@ console.log("w31-dual-cohort.test.cjs: ok");
     delete dest.controller;foe.pos.y=2;foe.pos.x=3;
     assert.equal(ctx.garrisonRejoinStep(pair[1],task,pair,false),false);
 }
+
+// Landing shard: a broad alternate exit can split the pair before roomExit is set.
+{
+    const {ctx,spawnCalls}=load(),api=ctx.CrossShardGarrison;
+    const cfg=configure(ctx,{singleSquad:true,keeper:{x:46,y:18,firstWave:1}});
+    ctx.Game.rooms.W31N55=makeRoom("W31N55");api.ensure(cfg);
+    ctx.Game.shard.name="shard2";
+    const from=ctx.Game.rooms.W30N50={name:"W30N50",find:k=>k===1?[{x:12,y:0},{x:19,y:0}]:[]};
+    const foe={pos:{x:10,y:43,roomName:"W30N51"},getActiveBodyparts:t=>t===ctx.ATTACK?30:0};
+    const dest=ctx.Game.rooms.W30N51={name:"W30N51",find:()=>[],getHostileCreeps:()=>[foe]};
+    ctx.Game.map.findExit=()=>1;
+    const moves=[];
+    const pair=spawnCalls.map(({name},i)=>{
+        const c=ctx.Game.creeps[name];c.memory.tasks.pop();c.spawning=false;c.room=i?from:dest;
+        c.pos={x:19,y:i?1:48,roomName:c.room.name,isEqualTo:()=>false,isNearTo:()=>true,isBorder:()=>false};
+        c.moveTo=p=>moves.push([p.x,p.y]);c.lastTask=()=>c.memory.tasks[0];c.heal=()=>0;c.getActiveBodyparts=t=>c.body.filter(p=>p.type===t).length;return c;
+    });
+    const task=api.spec(pair[1]);
+    api.travelPair(pair[1],task,true,pair);
+    assert.deepEqual(moves,[[19,0]]);
+    const step=()=>ctx.garrisonRejoinStep(pair[1],task,pair,true);
+    foe.pos.x=18;assert.equal(step(),false);
+    foe.pos.x=10;dest.controller={owner:{username:"other"}};assert.equal(step(),false);
+    delete dest.controller;dest.find=k=>k===ctx.FIND_HOSTILE_POWER_CREEPS?[{}]:[];
+    assert.equal(step(),false);
+    dest.find=()=>[];task.formation="A2H2";assert.equal(step(),false);
+}
