@@ -1422,6 +1422,13 @@ function garrisonKeeperConfig(cfg) {
     return p;
 }
 
+// Only the destination can compare its clock to the activation marker.
+// Permit one normal guard rotation in the final travel window, never builders.
+function garrisonSafeLead(cfg) {
+    if (!gatePair(cfg) || portalPost(cfg) || !garrisonKeeperConfig(cfg)) return 0;
+    return Math.min(GARRISON_MAX_LEAD,Math.max(650,Number(cfg.leadTicks)||GARRISON_MAX_LEAD));
+}
+
 function garrisonKeeperWave(keeper,wave,cohort) {
     return cohort!=="defense"&&!!keeper&&wave>=keeper.firstWave&&wave>(keeper.releasedThrough||0);
 }
@@ -2651,7 +2658,8 @@ const garrisonPro = {
         if (cfg.active===false) {
             // Tick counters are shard-local. Only the destination's fresh
             // confirmation with this activation marker can arm the source.
-            if (!w31Garrison(cfg)||landing||!Number.isInteger(cfg.armAfterSafeMode)
+            if ((!w31Garrison(cfg)&&!garrisonSafeLead(cfg))||landing||!Number.isInteger(cfg.armAfterSafeMode)
+                || (data.safeMode||0)>garrisonSafeLead(cfg)
                 || data.armedFor!==cfg.armAfterSafeMode||!Array.isArray(data.members)) return false;
             cfg.active = true;
             cfg.armedFor = cfg.armAfterSafeMode;
@@ -2670,8 +2678,9 @@ const garrisonPro = {
             };
         } else if(!cfg.remote || data.observedAt>=cfg.remote.observedAt){
             if(!Array.isArray(data.members))return false;
+            const paused=(data.safeMode||0)>garrisonSafeLead(cfg);
             cfg.remote={observedAt:data.observedAt,safeMode:data.safeMode||0,
-                open:!data.safeMode&&data.open===true,prepare:!data.safeMode&&data.prepare===true,
+                open:!paused&&data.open===true,prepare:!paused&&data.prepare===true,
                 aidReady:data.aidReady===true,aidWave:data.aidWave,aidSize:data.aidSize,
                 members:data.members.slice(0,cfg.guard?.enabled===true?24:16),scoutTtl:data.scoutTtl||0};
             if (gatePair(cfg) && !portalPost(cfg)) {
@@ -2684,7 +2693,7 @@ const garrisonPro = {
                 cfg.remote.rebuild=data.rebuild===true;
             }
             cfg.dispatchEnabled=cfg.remote.open;
-            if (data.safeMode) {
+            if (paused) {
                 for (const c of this.units(cfg.roomName)) {
                     const task=this.spec(c);
                     if (!Game.rooms[task.homeRoom]?.controller?.my) continue;
@@ -2785,7 +2794,10 @@ const garrisonPro = {
                 cfg.guardFlagCreated=true;
         }
         const routeClear=this.aidRouteClear(cfg);
+        const safeLead=garrisonSafeLead(cfg);
+        const waiting=(room.controller?.safeMode||0)>safeLead;
         if(cfg.audit&&Game.time-cfg.audit.tick<20 && cfg.audit.routeClear===routeClear
+            && ((cfg.audit.safeMode||0)>safeLead)===waiting
             && !!cfg.audit.safeMode===!!room.controller?.safeMode)return;
         const order=guardOrder(cfg);
         const impact=cfg.recoveryImpact;
@@ -2813,10 +2825,10 @@ const garrisonPro = {
         const keeper=garrisonKeeperConfig(cfg), keeperStatus=keeper?this.keeperStatus(room):undefined;
         const armedPlayer=hostiles.some(c=>c.owner?.username!=="Invader"
             && c.owner?.username!=="Source Keeper"&&garrisonArmed(c));
-        // No staging or dispatch, including the final tick of safe mode.
-        const open=!safe && !evacuating && (keeper ? true : w31Garrison(cfg)
+        // Guard transit is allowed near expiry. Civilian release stays closed.
+        const open=!waiting && !evacuating && (keeper ? true : w31Garrison(cfg)
             ? armedPlayer||tripwire : hostiles.length>0||tripwire);
-        const prepare=!safe && !evacuating && (open||w31Garrison(cfg)&&staging);
+        const prepare=!waiting && !evacuating && (open||w31Garrison(cfg)&&staging);
         const postRoom=guardPostRoom(cfg);
         const fighters=units.filter(c=>this.spec(c).taskName==="crossShardGarrison");
         const members=fighters.map(c=>{
@@ -3650,10 +3662,11 @@ const garrisonPro = {
         for(const cfg of Object.values(Memory[GARRISON_MEMORY_KEY]||{})){
             if(!cfg||!cfg.roomName)continue;
             if(cfg.active===false){
-                if(!w31Garrison(cfg)||Game.shard.name!==cfg.targetShard||!Number.isInteger(cfg.armAfterSafeMode)
-                    ||Game.time<cfg.armAfterSafeMode)continue;
+                const lead=garrisonSafeLead(cfg);
+                if((!w31Garrison(cfg)&&!lead)||Game.shard.name!==cfg.targetShard||!Number.isInteger(cfg.armAfterSafeMode)
+                    ||Game.time<cfg.armAfterSafeMode-lead)continue;
                 const room=Game.rooms[cfg.roomName];
-                if(!room?.controller?.my||room.controller.safeMode)continue;
+                if(!room?.controller?.my||(room.controller.safeMode||0)>lead)continue;
                 cfg.active=true;
                 cfg.armedFor=cfg.armAfterSafeMode;
                 delete cfg.armAfterSafeMode;

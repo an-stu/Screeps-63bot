@@ -611,7 +611,7 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     assert.ok(ctx.garrisonBodyReady(legacy,1));
 }
 
-// Suspend keeper dispatch through the last protected tick.
+// Pre-position guards only in the final safe-mode travel window.
 {
     const {ctx}=load(),pro=ctx.CrossShardGarrison;
     const cfg=configure(ctx,{singleSquad:true,keeper:{x:46,y:18,firstWave:1}});
@@ -626,6 +626,36 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     assert.equal(reports.at(-1).open,false);
     assert.equal(reports.at(-1).prepare,false);
     assert.equal(reports.at(-1).escort,false);
+    cfg.active=false;
+    cfg.leadTicks=850;
+    ctx.Game.time=100000;
+    cfg.armAfterSafeMode=100860;
+    room.controller.safeMode=860;
+    pro.exec();
+    assert.equal(cfg.active,false);
+    ctx.Game.time+=10;
+    room.controller.safeMode=850;
+    pro.exec();
+    assert.equal(cfg.active,true);
+    const early=reports.at(-1);
+    assert.equal(early.armedFor,100860);
+    assert.equal(early.open,true);
+    assert.equal(early.prepare,true);
+    assert.equal(early.escort,false);
+    assert.equal(early.aidReady,false);
+    const source=load();
+    const origin=configure(source.ctx,{active:false,armAfterSafeMode:100860,leadTicks:850,
+        singleSquad:true,keeper:{x:46,y:18,firstWave:1},landingGate:false});
+    source.ctx.Game.rooms.W31N55=makeRoom("W31N55");
+    const service=source.ctx.CrossShardGarrison;
+    assert.equal(service.receivePlan({...early,safeMode:851}),false);
+    assert.equal(service.receivePlan(early),true);
+    service.ensure(origin);
+    assert.equal(source.spawnCalls.length,2);
+    assert.equal(origin.formation,"A1H1");
+    service.receivePlan({...early,safeMode:840});
+    service.ensure(origin);
+    assert.equal(source.spawnCalls.filter(c=>c.tasks[0].taskName==="crossShardGarrison").length,2);
     room.controller.safeMode=0;
     ctx.Game.time++;
     pro.audit(cfg);
