@@ -161,3 +161,19 @@ test("an empty hauler cannot suppress direct harvesting after loss of all miners
     assert.equal(w.spawns[0].role,"worker");
     assert.deepEqual([...w.spawns[0].body],[2,2,2]);
 });
+
+test("rebuilding colony replaces its last worker before another carrier refit", () => {
+    for (const ttl of [0, 180, 181, "spawning"]) {
+        const workers=ttl?[Object.assign(creep(),{spawning:ttl==="spawning",ticksToLive:ttl})]:[];
+        const w=makeRoom({workers,carriers:Array.from({length:4},()=>({...creep(),memory:{}})),roomEnergy:2394});
+        w.room.controller.level=7;
+        w.room.constructionSite.push({structureType:"extension"});
+        Object.assign(w.ctx,{WORK:"work",MOVE:"move",ManagerCreeps:{calcBodyPart:x=>Object.values(x)}});
+        w.ctx.StationWork.getMiddleLevelWorkerBodyConfig=()=>Array(52).fill("work");
+        w.run();
+        if (ttl===0 || ttl===180) {
+            assert.equal(w.spawns[0].role,"worker");
+            assert.deepEqual([...w.spawns[0].body],[11,11,11]);
+        } else assert.equal(w.spawns[0].role,"carrier");
+    }
+});
