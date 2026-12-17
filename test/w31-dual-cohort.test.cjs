@@ -222,6 +222,18 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     assert.equal(spawnCalls.length,4,"never queue a third wave on the previous wave's report");
 }
 
+// A delayed pair must not wait another full corridor transit to request relief.
+{
+    const {ctx,spawnCalls}=load(),pro=ctx.CrossShardGarrison;
+    const cfg=configure(ctx,{wave:99000,formation:"A1H1",singleSquad:true,keeper:{x:46,y:18,firstWave:1}});
+    ctx.Game.rooms.W31N55=makeRoom("W31N55");
+    cfg.remote.members=[[0,"a",650,false,cfg.wave,false],[1,"h",710,false,cfg.wave,false]];
+    pro.ensure(cfg);
+    assert.notEqual(cfg.wave,99000);
+    pro.ensure(cfg);
+    assert.equal(spawnCalls.length,2);
+}
+
 // A complete older quartet already on its way keeps its portal grant.
 {
     const {ctx,spawnCalls}=load(), pro=ctx.CrossShardGarrison;
@@ -599,9 +611,7 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     assert.ok(ctx.garrisonBodyReady(legacy,1));
 }
 
-// Safe Mode must not close keeper dispatch: the deadlock safe mode -> no
-// replacement -> no keeper post -> no relief aid left the room stalled for
-// the whole safe-mode window.
+// Suspend keeper dispatch through the last protected tick.
 {
     const {ctx}=load(),pro=ctx.CrossShardGarrison;
     const cfg=configure(ctx,{singleSquad:true,keeper:{x:46,y:18,firstWave:1}});
@@ -613,8 +623,13 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     ctx.Game.rooms[room.name]=room;
     ctx.Game.flags.crossShardGuard_W31N51={pos:{x:41,y:35,roomName:room.name}};
     pro.audit(cfg);
-    assert.equal(reports.at(-1).open,true,'Safe Mode must keep keeper dispatch open');
-    assert.equal(reports.at(-1).prepare,true,'keeper replacement stays prepared during Safe Mode');
+    assert.equal(reports.at(-1).open,false);
+    assert.equal(reports.at(-1).prepare,false);
+    assert.equal(reports.at(-1).escort,false);
+    room.controller.safeMode=0;
+    ctx.Game.time++;
+    pro.audit(cfg);
+    assert.equal(reports.at(-1).open,true);
 }
 
 // Neutral portal posts have no controller and share a doorway with other

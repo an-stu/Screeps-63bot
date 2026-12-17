@@ -2640,7 +2640,7 @@ const garrisonPro = {
             && garrisonWatchRooms(cfg).includes(room.name) ? garrisonTripwire(room,cfg) : null;
     },
     nextTripwire(cfg, room) {
-        if (!cfg || cfg.active===false || (w31Garrison(cfg)&&room.controller?.safeMode)) return;
+        if (!cfg || cfg.active===false || room.controller?.safeMode) return;
         return garrisonWatchRooms(cfg).find(n=>!Game.rooms[n]
             && Game.time-(cfg.tripwireSentAt?.[n] ?? -Infinity)>150);
     },
@@ -2670,7 +2670,8 @@ const garrisonPro = {
             };
         } else if(!cfg.remote || data.observedAt>=cfg.remote.observedAt){
             if(!Array.isArray(data.members))return false;
-            cfg.remote={observedAt:data.observedAt,open:data.open===true,prepare:data.prepare===true,
+            cfg.remote={observedAt:data.observedAt,safeMode:data.safeMode||0,
+                open:!data.safeMode&&data.open===true,prepare:!data.safeMode&&data.prepare===true,
                 aidReady:data.aidReady===true,aidWave:data.aidWave,aidSize:data.aidSize,
                 members:data.members.slice(0,cfg.guard?.enabled===true?24:16),scoutTtl:data.scoutTtl||0};
             if (gatePair(cfg) && !portalPost(cfg)) {
@@ -2683,6 +2684,14 @@ const garrisonPro = {
                 cfg.remote.rebuild=data.rebuild===true;
             }
             cfg.dispatchEnabled=cfg.remote.open;
+            if (data.safeMode) {
+                for (const c of this.units(cfg.roomName)) {
+                    const task=this.spec(c);
+                    if (!Game.rooms[task.homeRoom]?.controller?.my) continue;
+                    c.memory.roomName=task.homeRoom;
+                    c.memory.tasks=[{taskName:"recycleCreep"}];
+                }
+            }
         }
         return true;
     },
@@ -2776,7 +2785,8 @@ const garrisonPro = {
                 cfg.guardFlagCreated=true;
         }
         const routeClear=this.aidRouteClear(cfg);
-        if(cfg.audit&&Game.time-cfg.audit.tick<20 && cfg.audit.routeClear===routeClear)return;
+        if(cfg.audit&&Game.time-cfg.audit.tick<20 && cfg.audit.routeClear===routeClear
+            && !!cfg.audit.safeMode===!!room.controller?.safeMode)return;
         const order=guardOrder(cfg);
         const impact=cfg.recoveryImpact;
         const staged=Number.isInteger(impact);
@@ -2803,12 +2813,10 @@ const garrisonPro = {
         const keeper=garrisonKeeperConfig(cfg), keeperStatus=keeper?this.keeperStatus(room):undefined;
         const armedPlayer=hostiles.some(c=>c.owner?.username!=="Invader"
             && c.owner?.username!=="Source Keeper"&&garrisonArmed(c));
-        // 门卫房在 safe mode 期间也必须继续补员：safe mode 只是暂时的无敌窗，
-        // 用它挡住补员会死锁——门卫不在岗 → 援建不放行，且 safe mode 一结束
-        // 就是空的驻守位。
-        const open=evacuating?false:keeper?true:w31Garrison(cfg) ? !safe&&(armedPlayer||tripwire)
-            : safe<=lead&&(hostiles.length>0||tripwire);
-        const prepare=!evacuating && (open||w31Garrison(cfg)&&!safe&&staging);
+        // No staging or dispatch, including the final tick of safe mode.
+        const open=!safe && !evacuating && (keeper ? true : w31Garrison(cfg)
+            ? armedPlayer||tripwire : hostiles.length>0||tripwire);
+        const prepare=!safe && !evacuating && (open||w31Garrison(cfg)&&staging);
         const postRoom=guardPostRoom(cfg);
         const fighters=units.filter(c=>this.spec(c).taskName==="crossShardGarrison");
         const members=fighters.map(c=>{
@@ -2844,15 +2852,15 @@ const garrisonPro = {
         });
         ManagerCrossShard.addCrossShardRequest(cfg.originShard,{
             func:"crossShardGarrisonPlan",data:{roomName:cfg.roomName,targetShard:cfg.targetShard,
-                observedAt:Date.now(),armedFor:cfg.armedFor,open,prepare,members,scoutTtl,
+                observedAt:Date.now(),armedFor:cfg.armedFor,safeMode:safe,open,prepare,members,scoutTtl,
                 formation:order.formation,flagConflict:order.conflict,routeBlocked:!routeClear,
                 aidPending:!!Memory.crossShardBuilds?.[room.name]?.pending?.length,
-                escort:gatePair(cfg) && !portal && postRoom===room.name && order.formation==="A1H1"
+                escort:!safe && gatePair(cfg) && !portal && postRoom===room.name && order.formation==="A1H1"
                     && !order.conflict && !evacuating && (!staged || Game.time>impact+3) && !!cfg.keeper
                     && cfg.landingRoute?.length>1 && !!Memory.crossShardBuilds?.[room.name],
-                preserve:staged && Game.time<impact-900,
-                rebuild:after && !evacuating,
-                aidReady:!evacuating && (!after || keeperStatus?.members?.length===4)
+                preserve:!safe && staged && Game.time<impact-900,
+                rebuild:!safe && after && !evacuating,
+                aidReady:!safe && !evacuating && (!after || keeperStatus?.members?.length===4)
                     && !portal && !!keeperStatus?.ready && !hostiles.some(garrisonArmed)
                     && routeClear,
                 aidWave:keeperStatus?.wave,aidSize:keeperStatus?.members?.length},
@@ -2953,7 +2961,7 @@ const garrisonPro = {
         // A donor can run at most three spawns at once. On the first
         // upgrade allow another 50-part spawn cycle before travel starts.
         const upgrading=tracked && state.formation==="A1H1" && cfg.remote.formation==="A2H2";
-        const lead = tracked ? Math.min(1100,(state.replacementLead || 900)+(upgrading?150:0))
+        const lead = tracked ? Math.min(1100,(state.replacementLead || 900)+(upgrading?150:0)+(cfg.remote.routeBlocked?120:0))
             : keeper ? 900 : GARRISON_REPLACE_TTL;
         const stillComplete=keeper ? new Set(members.map(x=>x[0])).size >= size : complete;
         const replace=()=>{
@@ -2976,7 +2984,12 @@ const garrisonPro = {
             && state.formation==="A1H1" && cfg.remote.formation==="A1H1"
             && members.some(x=>x[2]<=Math.min(1100,lead+170))
             && (cfg.remote.aidPending || escortBuilders(cfg,cfg.path?.path?.[0]).some(c=>c.ticksToLive>lead-80));
-        if(escortDue || !state.wave || (upgrading && cfg.remote.rebuild) || ((state.waveDeployed || tracked && state.arrivedWave===state.wave)
+        // Both slots are already on the destination shard, so rotating the
+        // source wave cannot strand a partner at the portal. A delayed pair
+        // may no longer have even one normal trip left before expiry.
+        const lateLanding=tracked && !arrived && !portalPost(cfg) && state.formation==="A1H1"
+            && new Set(members.map(x=>x[0])).size===2 && members.some(x=>x[2]<=650);
+        if(lateLanding || escortDue || !state.wave || (upgrading && cfg.remote.rebuild) || ((state.waveDeployed || tracked && state.arrivedWave===state.wave)
             && (!stillComplete || (tracked ? members : atTarget).some(x=>x[2]<=lead)))) replace();
         state.roster=state.roster||{};
         let missing=Array.from({length:this.squad(state)},(_,i)=>i).filter(i=>!this.covered(cfg,i,units,state));
@@ -3033,8 +3046,8 @@ const garrisonPro = {
         };
         // A filled roster can still be entirely on the source shard. It
         // needs a fresh landing report until the whole wave reaches the post.
-        if(!(tracked && state.formation==="A1H1" && missing.length && cfg.landingGate===false) && !portalPost(cfg)&&cohort!=="defense"&&(missing.length||!complete||cfg.remote.routeBlocked)&&cfg.remote.scoutTtl<180&&!units.some(c=>this.spec(c).taskName==="crossShardGarrisonScout"
-            && (c.spawning||(c.ticksToLive||0)>180)) && Game.time-(cfg.scoutSentAt??-Infinity)>70 && free()&&available()>=50){
+        if(!(tracked && state.formation==="A1H1" && missing.length && cfg.landingGate===false) && !portalPost(cfg)&&cohort!=="defense"&&(missing.length||!complete||cfg.remote.routeBlocked)&&cfg.remote.scoutTtl<(tracked?450:180)&&!units.some(c=>this.spec(c).taskName==="crossShardGarrisonScout"
+            && (c.spawning||(c.ticksToLive||0)>(tracked?450:180))) && Game.time-(cfg.scoutSentAt??-Infinity)>70 && free()&&available()>=50){
             const scout=StationHive.trySpawn(room,cfg.roomName,[MOVE],"raL1",tasksFor("scout",null));
             if(scout)cfg.scoutSentAt=Game.time;
         }

@@ -21,6 +21,7 @@ const FIND_RUINS = "ruins";
 function makeCtx(opts = {}) {
     const ctx = {
         Memory: { crossShardBuilds: opts.bootstrap ? { "E41S29": {} } : {} },
+        Game:{time:100,getObjectById:()=>null},EVENT_ATTACK:1,
         HEAL, ATTACK, RANGED_ATTACK, WORK, FIND_RUINS,
         STRUCTURE_ROAD: "road", STRUCTURE_CONTAINER: "container", STRUCTURE_RAMPART: "rampart",
         STRUCTURE_EXTRACTOR: "extractor", STRUCTURE_LINK: "link",
@@ -36,7 +37,7 @@ function hostile(owner, boostedHeal, { attack = 0, ranged = 0, work = 0 } = {}) 
     for (let i = 0; i < ranged; i++) body.push({ type: RANGED_ATTACK, hits: 100 });
     for (let i = 0; i < work; i++) body.push({ type: WORK, hits: 100 });
     for (let i = 0; i < boostedHeal; i++) body.push({ type: HEAL, boost: "XLHO2", hits: 100 });
-    return { owner: { username: owner }, body,
+    return { id:"attacker",owner: { username: owner }, body,
         getActiveBodyparts: type => body.filter(p => p.type === type && p.hits > 0).length };
 }
 function makeRoom(ctx, opts = {}) {
@@ -53,15 +54,36 @@ function makeRoom(ctx, opts = {}) {
             }
             return [];
         },
-        controller: {
+        memory:{},getEventLog:()=>[{event:1,objectId:"attacker",data:{targetId:"target"}}],
+        controller: {my:true,safeModeAvailable:1,
             owner: { username: "an_w" },
             activateSafeMode: () => { activated++; return 0; },
         },
     };
     return { room, activated: () => activated };
 }
-const ownRuin = { structure: { structureType: "spawn", owner: { username: "an_w" } } };
+const ownRuin = { destroyTime:99,structure: {id:"target", structureType: "spawn", owner: { username: "an_w" } } };
 
+{
+    const ctx=makeCtx();
+    const {room,activated}=makeRoom(ctx,{hostiles:[hostile("Player",5,{ranged:2})],
+        ruins:[{...ownRuin,destroyTime:50},{...ownRuin,structure:{...ownRuin.structure,structureType:"extension"}}]});
+    ctx.pro.checkSafeMode(room);
+    assert.equal(activated(),0);
+    const target={...ownRuin.structure,hits:2520,hitsMax:5000};
+    ctx.Game.getObjectById=()=>target;
+    ctx.pro.checkSafeMode(room);
+    assert.equal(activated(),0);
+    target.hits=1500;
+    room.controller.safeMode=1;
+    ctx.pro.checkSafeMode(room);
+    assert.equal(activated(),0);
+    room.controller.safeMode=0;
+    ctx.pro.checkSafeMode(room);
+    ctx.pro.checkSafeMode(room);
+    assert.equal(activated(),1);
+    assert.equal(room.memory.lastSafeModeDecision.hits,1500);
+}
 // 1. Invader 即便带满强化 HEAL + 有废墟，也不开 safe mode。
 {
     const ctx = makeCtx();

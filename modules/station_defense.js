@@ -139,6 +139,7 @@ function selectPerimeterRepair(room, candidates, pinnedId, margin = 1) {
         if (!wall) continue;
         const outer = isPerimeterCover(cfg, wall);
         const damage = nukeDamageOn(wall, nukes);
+        if (damage && room.memory?.deferNukeRebuild) continue;
         if (wall.hits >= perimeterRepairTarget(cfg, wall, base, damage, outer) * margin) continue;
         const effectiveHits = wall.hits - damage;
         const rank = needsNukeCover(wall, damage, PERIMETER_NUKE_MARGIN) ? 0 : outer ? 1 : 2;
@@ -912,6 +913,7 @@ let pro = {
     repairTargetForWall(room, wall) {
         let base = pro.wallHitsTarget(room);
         let damage = nukeDamageOn(wall, roomNukes(room));
+        if (damage && room.memory?.deferNukeRebuild) return 0;
         const cfg = specialDefense(room);
         return cfg?.perimeterTiles ? perimeterRepairTarget(cfg, wall, base, damage) : base + damage;
     },
@@ -1089,6 +1091,7 @@ let pro = {
             }
         }
         function createWallOrRampart(pos, structType, force) {
+            if (room.memory?.deferNukeRebuild && nukeDamageOn({pos},roomNukes(room))) return;
             let needRepair;
             if (structureIndex) {
                 needRepair = structureIndex[pos.x + "," + pos.y + ":" + structType];
@@ -1164,7 +1167,9 @@ let pro = {
             
     },
     checkSafeMode(room, hostiles) {
-        // HelperError.catchError(()=>StationDefense.checkSafeMode(room))
+        const ctrl=room.controller;
+        if (!ctrl?.my || ctrl.safeMode || ctrl.safeModeCooldown || !ctrl.safeModeAvailable
+            || room._safeModeAttempt===Game.time) return;
         // 援建中的低级跨 shard 房不自动开 safe mode：invader 不拆建筑，远程援建房
         // 被 NPC 打也不值得消耗 safe mode（用户政策：低 RCL 只援建、少反应）。
         if (Memory.crossShardBuilds && Memory.crossShardBuilds[room.name]
@@ -1174,33 +1179,39 @@ let pro = {
         // 建筑。只有同房同时存在进攻部件时，≥5 个强化 HEAL 才说明这是能扛着
         // 塔火拆房的强化小队（2026-12-13 zGeneral 的 16T+24H stomper 单独蹲
         // W31N51 就误触发了一次 safe mode）。
-        let armed = false, boostedHeal = false;
+        const attackers=[];
+        let boostedHeal=false;
         for(let hostile of hostiles){
             let owner = hostile.owner && hostile.owner.username;
             // NPC（Invader / Source Keeper）不拆建筑，永不触发 safe mode。
             if(owner == "Invader" || owner == "Source Keeper")continue;
             if(hostile.getActiveBodyparts(ATTACK) > 0 || hostile.getActiveBodyparts(RANGED_ATTACK) > 0
-                || hostile.getActiveBodyparts(WORK) > 0) armed = true;
+                || hostile.getActiveBodyparts(WORK) > 0) attackers.push(hostile);
             let count = 0;
             for(let part of hostile.body){
-                if(part.type == HEAL && part.boost && ++count >= 5){
+                if(part.type == HEAL && part.hits > 0 && part.boost && ++count >= 5){
                     boostedHeal = true;
                     break;
                 }
             }
         }
-        if (!armed || !boostedHeal) return;
-        // room.controller.pos.createFlag("raL1_W19N21_crossShard_114514")
-        let MyRuinCnt = room.find(FIND_RUINS, {
-            filter: e => e.structure.owner && e.structure.owner.username == room.controller.owner.username
-                && e.structure.structureType != STRUCTURE_ROAD
-                && e.structure.structureType != STRUCTURE_CONTAINER
-                && e.structure.structureType != STRUCTURE_RAMPART
-                && e.structure.structureType != STRUCTURE_EXTRACTOR
-                && e.structure.structureType != STRUCTURE_LINK
-        }).length
-        if (!MyRuinCnt) return;
-        room.controller.activateSafeMode()
+        if (!attackers.length || !boostedHeal) return;
+        // Require an actual player strike on a critical structure. Ruins
+        // alone can also be caused by demolition or nuclear damage.
+        const critical=["spawn","tower","storage","terminal"];
+        for (const event of room.getEventLog()) {
+            if (event.event!==EVENT_ATTACK || !attackers.some(c=>c.id===event.objectId)) continue;
+            const id=event.data.targetId;
+            const target=Game.getObjectById(id);
+            const core=target || room.find(FIND_RUINS).find(r=>r.structure.id===id
+                && Game.time-r.destroyTime<=2)?.structure;
+            if (!core || core.owner?.username!==ctrl.owner.username || !critical.includes(core.structureType)
+                || (target && target.hits>target.hitsMax*0.3)) continue;
+            room._safeModeAttempt=Game.time;
+            room.memory.lastSafeModeDecision={tick:Game.time,id,type:core.structureType,
+                hits:target?.hits||0,attacker:event.objectId,result:ctrl.activateSafeMode()};
+            return;
+        }
     }
 };
 

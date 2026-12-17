@@ -364,7 +364,7 @@ function memberRecords(names, ttls, wave = 0) {
     room.controller.safeMode = 1000;
     ctx.CrossShardGarrison.exec();
     plan = ctx.ManagerCrossShard.calls.at(-1).mission.data;
-    assert.equal(plan.open, true, "dispatch opens at the capped threshold");
+    assert.equal(plan.open, false, "safe mode overrides the dispatch threshold");
 }
 
 // 2. Origin rejects stale plan frames and will not dispatch from stale or

@@ -92,6 +92,7 @@ let pro={
         // Restore production capacity before the terminal. After the
         // first spawn, finish cheap extensions before a second spawn.
         const priority = !hasSpawn ? ["tower","spawn","extension","terminal","storage"] : ["tower","extension","spawn","terminal","storage"];
+        if (room.memory?.safeRecovery && hasSpawn) priority.splice(1,0,"rampart");
         let best, rank = Infinity, fraction = -1;
         for (const site of sites) {
             if (site.my === false || (inside && !inside(site.pos)) || pro.inNukeBlast(room, site.pos)) continue;
@@ -104,6 +105,19 @@ let pro={
         }
         // Room is recreated every tick. Do not pin a destroyed site in Memory.
         return room[key] = best || null;
+    },
+    recoveryRepair(creep) {
+        const room=creep.room;
+        if (!room.my || !room.memory?.safeRecovery || room._recoveryRepairer
+            || !creep.store.energy || (!room.controller.safeMode && room.getHostileCreeps().length)) return false;
+        const core=[...(room.spawn||[]),...(room.tower||[])];
+        const target=core.find(s=>s.hits<s.hitsMax && !pro.inNukeBlast(room,s.pos))
+            || (room.rampart||[]).filter(s=>s.hits<20000 && !pro.inNukeBlast(room,s.pos))
+                .sort((a,b)=>a.hits-b.hits)[0];
+        if (!target) return false;
+        room._recoveryRepairer=creep.name;
+        if (creep.repair(target)===ERR_NOT_IN_RANGE) creep.moveTo(target,{range:3});
+        return true;
     },
     generatorBuildTask(creep){
         // **目标房 = 编制房（memory.roomName），不是当前所在房**（2026-11-26 E58S26）。

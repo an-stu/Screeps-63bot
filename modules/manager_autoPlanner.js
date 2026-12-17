@@ -302,8 +302,15 @@ let pro={
         Memory.rooms[s.pos.roomName].structMap = structMap
         s.remove();
     },
+    needsPerimeterCover(room,pos,structures) {
+        return room.memory?.safeRecovery && global.StationDefense?.specialConfig?.(room)?.perimeterTiles?.has(pos.x+","+pos.y)
+            && !structures.some(s=>s.structureType===STRUCTURE_RAMPART);
+    },
     tryCreateCons(pos,struct){
         let room = Game.rooms[pos.roomName];
+        if (room.memory?.deferNukeRebuild && global.StationWork?.inNukeBlast?.(room,pos)) return false;
+        if (room.memory?.safeRecovery && struct===STRUCTURE_CONTAINER
+            && pro.needsPerimeterCover(room,pos,pos.lookFor(LOOK_STRUCTURES))) struct=STRUCTURE_RAMPART;
         let intentKey = pos.x+":"+pos.y;
         if(room._constructIntents&&room._constructIntents[intentKey])return false;
         if ((room._construct_builed || 0) >= (room._blueprintTierSiteCeiling ?? Infinity)) return false;
@@ -422,6 +429,10 @@ let pro={
             for (let spot of planned) {
                 if (!near(spot, target)) continue;
                 let structures = room.lookForAt(LOOK_STRUCTURES, spot.x, spot.y);
+                if (room.memory?.safeRecovery && pro.needsPerimeterCover(room,spot,structures)) {
+                    pro.tryCreateCons(room.getPositionAt(spot.x,spot.y),STRUCTURE_RAMPART);
+                    continue;
+                }
                 // Containers may legally share a tile with a road or rampart.
                 // Other built structures and any existing site make this slot unusable.
                 if (structures.some(s => s.structureType != STRUCTURE_ROAD

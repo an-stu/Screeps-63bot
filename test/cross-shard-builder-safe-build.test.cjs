@@ -403,3 +403,25 @@ console.log("cross-shard builder safe-build checks passed");
     assert.equal(refills,1);
     assert.deepEqual(world.built,["ext"]);
 }
+
+{
+    const {sb}=loadRuntime();
+    sb.ERR_NOT_IN_RANGE=-9;
+    const wall=site("gate",STRUCTURE_RAMPART,45,28);
+    const room=makeRoom(sb,"W31N51",{level:7,sites:[site("ext",STRUCTURE_EXTENSION,36,39),wall],
+        nukes:[{pos:new RoomPosition(39,37,"W31N51")}]});
+    room.memory={safeRecovery:true};
+    room.controller.safeMode=100;
+    room.spawn=[{hits:2520,hitsMax:5000,pos:new RoomPosition(34,34,room.name)}];
+    room.rampart=[{hits:1,pos:new RoomPosition(39,37,room.name)},{hits:100,pos:wall.pos}];
+    assert.equal(sb.StationWork.recoverySite(room),wall);
+    let target;
+    const worker={name:"w",room,store:{energy:100},repair:s=>{target=s;return 0;}};
+    assert.ok(sb.StationWork.recoveryRepair(worker));
+    assert.equal(target,room.spawn[0]);
+    assert.equal(sb.StationWork.recoveryRepair(worker),false);
+    delete room._recoveryRepairer;
+    room.spawn[0].hits=5000;
+    assert.ok(sb.StationWork.recoveryRepair(worker));
+    assert.equal(target,room.rampart[1]);
+}

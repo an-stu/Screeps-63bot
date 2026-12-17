@@ -861,6 +861,10 @@ Creep.prototype.fillRes = function () {
 
 Creep.prototype.buildConst = function () {
     let obj = this.lastTaskObj();
+    if (obj && this.room.memory?.deferNukeRebuild && global.StationWork?.inNukeBlast?.(this.room,obj.pos))
+        return this.popTask();
+    if (this.memory?.role==="worker" && this.room?.name===this.memory.roomName
+        && this.room?.memory?.safeRecovery && global.StationWork?.recoveryRepair?.(this)) return;
     // Priorities can change after the task was queued. Keep the old site
     // intact and replace only the current local construction task.
     if (obj && this.memory?.role==="worker" && obj.pos?.roomName===this.room?.name) {
