@@ -193,3 +193,32 @@ function areRoadConnected(roads, from, to) {
 }
 
 console.log("work-tile road migration: OK");
+
+{
+    const sites=Array.from({length:14},(_,i)=>({structureType:"link",pos:pos(i,39)}));
+    const room=makeRoom({roads:Array.from({length:20},(_,i)=>pos(10+i,14)),
+        container:pos(10,14),source:pos(10,15),sites});
+    room.spawn=[{}];room.extension=Array(20).fill({});
+    sandbox.StationWork={inNukeBlast:(r,p)=>p.x===11};
+    const scheduled=[];
+    ManagerAutoPlanner.tryCreateCons=p=>{
+        assert.equal(room._recoveryRoadPlacement,true);
+        scheduled.push(p.x);
+        room._construct_builed=(room._construct_builed||0)+1;
+        return true;
+    };
+    const run=()=>ManagerAutoPlanner.tryCreateRoads(room,room.memory.structMap);
+    run();assert.equal(scheduled.length,0);
+    room.memory.safeRecovery=true;
+    run();assert.deepEqual(scheduled,[12,13,14,15,16,17]);
+    assert.equal(room._recoveryRoadPlacement,undefined);
+    room._construct_builed=0;
+    sandbox.Game._recoveryRoadIntents=0;
+    sandbox.Game.constructionSites=Array(89).fill({});
+    run();assert.equal(scheduled.length,7);
+    room._construct_builed=0;
+    run();assert.equal(scheduled.length,7);
+    sandbox.Game.constructionSites={};
+    sites.push(...Array.from({length:20},(_,i)=>({structureType:"road",pos:pos(i,40)})));
+    run();assert.equal(scheduled.length,7);
+}

@@ -315,7 +315,8 @@ let pro={
         if(room._constructIntents&&room._constructIntents[intentKey])return false;
         if ((room._construct_builed || 0) >= (room._blueprintTierSiteCeiling ?? Infinity)) return false;
         if (struct === STRUCTURE_ROAD && pro.roadWorkTiles(room).has(pos.y * 50 + pos.x)) return false;
-        if(room.constructionSite.length+(room._construct_builed||0)<10 || room._recoveryPlacement){
+        if(room.constructionSite.length+(room._construct_builed||0)<10 || room._recoveryPlacement
+            || (struct===STRUCTURE_ROAD && room._recoveryRoadPlacement)){
             let head = pos.lookFor(LOOK_STRUCTURES).filter(e=>e.structureType == struct).head()
             let site = pos.lookFor(LOOK_CONSTRUCTION_SITES).filter(e=>e.structureType == struct).head()
             if(!head&&!site){
@@ -460,6 +461,13 @@ let pro={
         if (room.controller) tryBlueprintContainerNear(room.controller.pos);
     },
     tryAutoBuildLowLevel800 (room){
+        // Refill a small road queue independently of the general site cap.
+        if (room.my && room.memory.safeRecovery && room.memory.structMap?.road
+            && room.spawn?.length && room.extension?.length>=20
+            && Game.time >= (room.memory.nextBlueprintRoadCheck || 0)) {
+            room.memory.nextBlueprintRoadCheck=Game.time+25+(room.hashCode()&7);
+            pro.tryCreateRoads(room,room.memory.structMap);
+        }
         if(room.memory.structMap && (global.isSaveCpu === false || Game.cpu.bucket > 50)
             && (global.taskDispatchThrottle === false || (Game.time+room.hashCode()) % 150 == 0)){
             // Source/controller containers precede other sites. Only RCL6+
@@ -664,17 +672,32 @@ let pro={
     },
     tryCreateRoads(room, structMap) {
         if (!structMap?.[STRUCTURE_ROAD]) return;
-        const sites = room.constructionSite || [];
-        if (sites.length + (room._construct_builed || 0) >= 10) return;
+        const recovery=room.my && room.memory?.safeRecovery && room.spawn?.length && room.extension?.length>=20;
+        const sites = recovery ? room.find(FIND_CONSTRUCTION_SITES) : room.constructionSite || [];
+        const start=room._construct_builed||0;
+        let budget=10-sites.length-start;
+        if (recovery) {
+            const used=Object.keys(Game.constructionSites||{}).length;
+            budget=Math.min(6,20-sites.filter(s=>s.structureType===STRUCTURE_ROAD).length-start,
+                (global.MAX_CONSTRUCTION_SITES||100)-10-used-(Game._recoveryRoadIntents||0));
+        }
+        if (budget<=0) return;
         const protectedTiles = pro.roadWorkTiles(room);
         const occupied = new Set([...(room[STRUCTURE_ROAD] || []), ...sites].map(o => o.pos.y * 50 + o.pos.x));
-        for (const p of Utils.decodeLayoutPositions(structMap[STRUCTURE_ROAD])) {
-            if (sites.length + (room._construct_builed || 0) >= 10) break;
-            if ((room._construct_builed || 0) >= (room._blueprintTierSiteCeiling ?? Infinity)) break;
-            const tile = p.y * 50 + p.x;
-            if (!protectedTiles.has(tile) && !occupied.has(tile)) {
-                pro.tryCreateCons(new RoomPosition(p.x, p.y, room.name), STRUCTURE_ROAD);
+        if (recovery) room._recoveryRoadPlacement=true;
+        try {
+            for (const p of Utils.decodeLayoutPositions(structMap[STRUCTURE_ROAD])) {
+                const count=room._construct_builed||0;
+                if (count-start>=budget || count>=(room._blueprintTierSiteCeiling??Infinity)) break;
+                const tile = p.y * 50 + p.x;
+                if (protectedTiles.has(tile) || occupied.has(tile)) continue;
+                if (recovery && (global.StationWork?.inNukeBlast?.(room,p)
+                    || room.getTerrain().get(p.x,p.y)===TERRAIN_MASK_WALL)) continue;
+                if (pro.tryCreateCons(new RoomPosition(p.x,p.y,room.name),STRUCTURE_ROAD) && recovery)
+                    Game._recoveryRoadIntents=(Game._recoveryRoadIntents||0)+1;
             }
+        } finally {
+            if (recovery) delete room._recoveryRoadPlacement;
         }
     },
     /**

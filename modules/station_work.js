@@ -93,6 +93,10 @@ let pro={
         // first spawn, finish cheap extensions before a second spawn.
         const priority = !hasSpawn ? ["tower","spawn","extension","terminal","storage"] : ["tower","extension","spawn","terminal","storage"];
         if (room.memory?.safeRecovery && hasSpawn) priority.splice(1,0,"rampart");
+        // Once the hive can sustain local crews, restore transport before
+        // optional expansion. A missing first spawn and tower still win.
+        if (room.memory?.safeRecovery && hasSpawn && room.extension?.length>=20)
+            priority.splice(priority.indexOf("extension"),0,"road");
         let best, rank = Infinity, fraction = -1;
         for (const site of sites) {
             if (site.my === false || (inside && !inside(site.pos)) || pro.inNukeBlast(room, site.pos)) continue;
