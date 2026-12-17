@@ -1,3 +1,12 @@
+## v0.78.721 — 能量调度：多修墙 / 多 upgrade / 富余外送与售卖
+
+- 2026-12-17，用户要求检查 shard2 能量去向并安排「不要浪费」。实查：shard2 自身工厂在做解压（battery→energy，E41S29/E51S29 produce energy）；压缩在 shard3（7 个工厂 fill battery 6000 能量/批）——`Memory.crossShardEnergy`（enabled，targetPerRoom=400000）把 12 房×40 万 − 现有 2.78M ≈ 2.0M 缺口折算 20 万电池需求排进跨片 supply，shard3 能量 >15 万就压电池由 courier 送 E51S29。同时 `isEnergyAbundant` 被 W31N51 重建（0 能量）与 E51S9（RCL4 33k、无 terminal）拉成 min<40k，自 12-11 起长期 false ⇒ autoBuy 每 100 tick `pauseCommodityBuys`，非能量采购/高级合成一起停摆；RCL8 worker 编制被 `energy<100万→1只` 卡死；能量售卖门槛 60 万且最高房只有 56 万。
+- `isEnergyAbundant` 只看有 Terminal 且非 safeRecovery 的正式经济房（shard2 恢复 true，shard3 结果不变）。
+- RCL8 满级房多修墙：`getRepairWorkerLimit` 按本房 storage 能量分档（≥15/25/40 万 → 2/3/4 只；shard3/isSaveCpu 维持原口径）。shard2 RCL8 rampart 现仅 2~8M，远低于 150M 目标。
+- 非满级房多 upgrade：`spawnUpgrader` 配额除数按 storage 能量收紧（≥15 万 1.5 万 / ≥8 万 2 万 / 其余 3 万）；`processRoom` 把非满级房的能量需求目标提到 20 万。
+- 能量调拨：sendAble 不再要求 terminal≥50000（≥20000 即可）；满级且墙满房的 `energySurplus`（>15 万留存线）计入可发送量。发送前 `energySendWorthIt` 算价 —— 运费占比 ≤50% 且 txUnit×能量价 < 市场「卖掉+买入」价差（最优买单净价与最优卖单成本之差）才发，否则交给市场。满级且墙满房未调拨的富余能量每 40 tick 按净价直接卖给出价最高的外部买单（净价 ≥ 参考价 50% 才成交）。
+- 回归：新增 `test/energy-allocation.test.cjs`（isEnergyAbundant 排除 + 负对照、upgrader 分档、比价/富余/售卖/processRoom 目标）；更新 repair-wall / core-profile / upgrader-replace-coverage 的旧阈值断言；全量 211 项测试通过。本次未上传游戏。
+
 ## v0.78.720 — 重建房分批恢复蓝图道路
 
 - 2026-12-17，重建房有 Spawn 和至少 20 座 Extension 后，在塔与必要护墙之后优先铺路。独立补充道路工地，每批最多 6 格，房内同时最多 20 个道路工地，全片预留 10 个工地位。保留工作位，避开在途核弹覆盖区。

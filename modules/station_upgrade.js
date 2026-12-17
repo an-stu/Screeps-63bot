@@ -954,7 +954,13 @@ let pro = {
         // 55k ⇒ 2 只、100k ⇒ 3 只、150k ⇒ 4 只，随能量盈余动态伸缩。
         // RCL8 仍走下面那条 1M 分支（行为不变）。
         // trySpawnUpgrader 会把体型收缩到本 tick 付得起，不会抽干 hive。
-        let upgradeDivisor = room.level < 8 ? 30000 : 1000000;
+        // 用户 2026-12-17：非满级房能量多 → 多 upgrade（把多余能量转成升级进度）。
+        // 原式固定每 3 万盈余 +1 只；storage 能量充足时收紧除数：
+        // ≥15 万 → 每 1.5 万 +1 只，≥8 万 → 每 2 万 +1 只，其余维持 3 万。
+        let storageEnergy = room.storage ? (room.storage.store[RESOURCE_ENERGY] || 0) : 0;
+        let upgradeDivisor = room.level < 8
+            ? (storageEnergy >= 150000 ? 15000 : storageEnergy >= 80000 ? 20000 : 30000)
+            : 1000000;
         // 数量闸门一律按「有效在岗」算（见 upgraderCoverageCount：即将老死的不计）。
         // 下面所有 RCL<8 的分支都用它，别再用 room.creeps(...).length 的裸计数。
         let liveUpgraderCnt = pro.upgraderCoverageCount(room);

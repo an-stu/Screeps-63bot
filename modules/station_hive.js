@@ -99,7 +99,13 @@ let pro = {
     isEnergyAbundant() {
         if (Game._ecoAbundance && Game._ecoAbundance.t === Game.time) return Game._ecoAbundance.on;
         let rooms = (Game._coreObjects ? Game._coreObjects.rooms : Object.values(Game.rooms))
-            .filter(r => r.controller && r.controller.my);
+            // 2026-12-17：重建中的房（safeRecovery，能量必然被工程抽到 0）和还没起
+            // Terminal 的低级房（RCL<6，规模本来就小）不该拉低全片的「能量充裕」判定。
+            // 现场：shard2 W31N51 重建（0 能量）+ E51S9 RCL4（33k、无 terminal）
+            // 让 min < 40k、abundant 长期恒 false ⇒ autoBuy 每 100 tick 停掉全部
+            // 非能量买单，商品/矿物采购与高级合成链路一起停摆。
+            .filter(r => r.controller && r.controller.my
+                && r.terminal && r.terminal.my && !(r.memory && r.memory.safeRecovery));
         let total = 0, min = Infinity, n = 0, low = 0;
         for (let room of rooms) {
             let e = (room.storage ? (room.storage.store[RESOURCE_ENERGY] || 0) : 0)

@@ -23,6 +23,16 @@ let STORAGE_MIN_CAP_CNT = 10000
 let NOT_FULL_SEND_RES_SET = [RESOURCE_ENERGY, "U", "L", "K", "Z", "X", "O", "H", "G"].toSet()
 // 运费预算：发送端 terminal 至少保留这么多能量（运费 + 留给市场 deal 的底火）
 const FREIGHT_ENERGY_FLOOR = 2000
+// ==== 能量调度政策（用户 2026-12-17）====
+// 能量过多时先增加消耗（RCL8 多修墙见 StationDefense.getRepairWorkerLimit，
+// 非满级多 upgrade 见 StationUpgrade.spawnUpgrader）；满级且墙满（没有了修墙
+// 缺口）的富余能量 → terminal.send 给需要能量的房间（离得近 + 比市场便宜才发）
+// 或直接卖给出价最高的买单。所有比价都用能量历史均价 P 折算。
+const ENERGY_UPGRADE_TARGET = 200000      // 非满级升级房的能量目标（storage+terminal）
+const ENERGY_SURPLUS_KEEP = 150000        // 满级且墙满房的留存线，超出部分可外送/出售
+const ENERGY_TRANSFER_MAX_FRAC = 0.5      // 送能量运费占比上限（再远直接放弃 send）
+const ENERGY_SELL_NET_FLOOR = 0.5         // 卖富余能量：净价 ≥ 参考价 × 此值 才成交
+const ENERGY_SURPLUS_MIN_SEND = 5000      // 富余外送/出售的最小批量
 
 let RES_BALANCE_ROOM = function () {
     let obj = {};
@@ -275,6 +285,106 @@ let pro = {
         let affordable = Math.floor(budget / Math.max(costPerUnit, 0.001));
         return Math.max(0, Math.min(amount, affordable));
     },
+    /** 终端运费单位成本 calcTransactionCost(100)/100，按房间对缓存（与 freightBudget 共用同一缓存）。 */
+    txUnitCost(fromRoomName, toRoomName) {
+        if (pro._txUnitCache === undefined) pro._txUnitCache = {};
+        let key = fromRoomName + ">" + toRoomName;
+        let unit = pro._txUnitCache[key];
+        if (unit === undefined) unit = pro._txUnitCache[key] = Game.market.calcTransactionCost(100, fromRoomName, toRoomName) / 100;
+        return unit;
+    },
+    /** 能量参考价（credits/单位）：历史均价；缺失时用 70 兜底，保证比价口径统一。 */
+    energyValuePrice() {
+        let p = global.StrategyMarketPrice && StrategyMarketPrice.getResTypeHistory
+            ? StrategyMarketPrice.getResTypeHistory(RESOURCE_ENERGY) : 0;
+        return p > 0 ? p : 70;
+    },
+    /**
+     * 满级房是否已「墙满」：RCL8 且 Defense 维护表里没有低于目标的 rampart。
+     * 只有这种房没有本地修墙缺口、能量才可以对外售卖/调拨（用户 2026-12-17）。
+     */
+    wallsFull(room) {
+        if (!room || room.level !== 8) return false;
+        let defense = global.StationDefense;
+        if (!defense || typeof defense.firstWallNeedingRepair !== "function") return false;
+        if (defense.repairWallAffordable && !defense.repairWallAffordable(room)) return false;
+        if (defense.needRepairWallMap && !defense.needRepairWallMap[room.name]) return false;
+        return !defense.firstWallNeedingRepair(room);
+    },
+    /** 满级且墙满房的能量富余额（storage+terminal 超过 ENERGY_SURPLUS_KEEP 的部分）。 */
+    energySurplus(room) {
+        if (!pro.wallsFull(room)) return 0;
+        return Math.max(0, StationCarry.roomMassStoreCnt(room, RESOURCE_ENERGY) - ENERGY_SURPLUS_KEEP);
+    },
+    /**
+     * 能量的市场「替代价差」（credits/单位）：在 from 卖掉 1 能量（最优买单净价 =
+     * 出价 − 运费×P）与在 to 买进 1 能量（最优卖单成本 = 要价 + 运费×P）的差价。
+     * 直送 1 单位只烧 txUnit×P 的运费能量 —— 低于这个价差直送划算，否则市场更划算。
+     */
+    energyMarketSpread(fromRoomName, toRoomName) {
+        let market = global.StrategyMarket;
+        if (!market || typeof market.getAllOrdersCacheList !== "function") return undefined;
+        let P = pro.energyValuePrice();
+        let sellNet = -Infinity, buyCost = Infinity;
+        for (const o of market.getAllOrdersCacheList(RESOURCE_ENERGY, ORDER_BUY) || []) {
+            if (!(o && o.amount > 0 && o.price > 0) || typeof o.roomName !== "string") continue;
+            if (Game.market.orders && Game.market.orders[o.id]) continue; // 自己的单不可成交
+            let net = o.price - pro.txUnitCost(fromRoomName, o.roomName) * P;
+            if (net > sellNet) sellNet = net;
+        }
+        for (const o of market.getAllOrdersCacheList(RESOURCE_ENERGY, ORDER_SELL) || []) {
+            if (!(o && o.amount > 0 && o.price > 0) || typeof o.roomName !== "string") continue;
+            if (Game.market.orders && Game.market.orders[o.id]) continue;
+            let cost = o.price + pro.txUnitCost(toRoomName, o.roomName) * P;
+            if (cost < buyCost) buyCost = cost;
+        }
+        if (!(sellNet > -Infinity) || !(buyCost < Infinity)) return undefined;
+        return buyCost - sellNet;
+    },
+    /** 送能量比价：距离不过远 + 直送成本 < 市场「卖掉+买入」的差价（无报价可比时放行）。 */
+    energySendWorthIt(fromRoomName, toRoomName, amount) {
+        if (!(amount > 0)) return false;
+        let unit = pro.txUnitCost(fromRoomName, toRoomName);
+        if (unit > ENERGY_TRANSFER_MAX_FRAC) return false;
+        let spread = pro.energyMarketSpread(fromRoomName, toRoomName);
+        if (spread === undefined) return true;
+        return unit * pro.energyValuePrice() < spread;
+    },
+    /**
+     * 满级且墙满房的富余能量 → 直接卖给出价最高的买单（用户 2026-12-17「可以售卖」）。
+     * 净价 = 买单价 − 运费占比×能量参考价（deal 时 terminal 还要另付运费能量）；
+     * 净价 < 参考价×ENERGY_SELL_NET_FLOOR 不卖；本轮已调拨给需要房间（send）也不卖。
+     * 每 40 tick 每房检查一次（与 balance 的 10/20 tick 节拍错开）。
+     */
+    sellSurplusEnergy(room) {
+        if ((Game.time + room.hashCode()) % 40 != 0) return 0;
+        if (room._energyTransferTick === Game.time) return 0;
+        let surplus = pro.energySurplus(room);
+        if (!(surplus >= ENERGY_SURPLUS_MIN_SEND)) return 0;
+        if (!room.terminal || room.terminal.cooldown || room.terminal._send) return 0;
+        let market = global.StrategyMarket;
+        if (!market || typeof market.getAllOrdersCacheList !== "function") return 0;
+        let P = pro.energyValuePrice();
+        let best, bestNet = 0;
+        for (const o of market.getAllOrdersCacheList(RESOURCE_ENERGY, ORDER_BUY) || []) {
+            if (!(o && o.amount > 0 && o.price > 0) || typeof o.roomName !== "string") continue;
+            if (Game.market.orders && Game.market.orders[o.id]) continue; // 自己的买单
+            let net = o.price - pro.txUnitCost(room.name, o.roomName) * P;
+            if (net > bestNet) { bestNet = net; best = o; }
+        }
+        if (!best || bestNet < P * ENERGY_SELL_NET_FLOOR) return 0;
+        let unit = pro.txUnitCost(room.name, best.roomName);
+        let energy = room.terminal.store[RESOURCE_ENERGY] || 0;
+        // deal 发能量时 terminal 扣 amount + 运费：留 FREIGHT_ENERGY_FLOOR 底火
+        let affordable = Math.floor(Math.max(0, energy - FREIGHT_ENERGY_FLOOR) / (1 + unit));
+        let amount = Math.floor(Math.min(surplus, best.amount, affordable));
+        if (amount < 100) return 0;
+        if (Game.market.deal(best.id, amount, room.name) === OK) {
+            Logger.log("Resource", "sell surplus energy", room.name, "->", best.roomName, amount, Math.round(bestNet));
+            return amount;
+        }
+        return 0;
+    },
     /**
      * 更新房间的需求
      * @param room
@@ -283,8 +393,12 @@ let pro = {
         pro.roomRequireInit(room);
         for (let resType of _.keys(RES_BALANCE_ROOM)) {
             let targetStorageCnt = room.storage ? (room.storage.store[resType] || 0) : 0
-            if ((room.terminal.store[resType] || 0) + targetStorageCnt < RES_BALANCE_ROOM[resType] * 2) {
-                pro.roomRequireCal(room, resType, -(RES_BALANCE_ROOM[resType] * 2 - ((room.terminal.store[resType] || 0) + targetStorageCnt)));
+            let target = RES_BALANCE_ROOM[resType] * 2;
+            // 用户 2026-12-17：非满级房（还在升级）的能量目标提到 20 万，多囤的能量
+            // 交给 upgrader 消耗（StationUpgrade 同步按能量加密 upgrader 编制）。
+            if (resType == RESOURCE_ENERGY && room.level < 8) target = Math.max(target, ENERGY_UPGRADE_TARGET);
+            if ((room.terminal.store[resType] || 0) + targetStorageCnt < target) {
+                pro.roomRequireCal(room, resType, -(target - ((room.terminal.store[resType] || 0) + targetStorageCnt)));
             }
         }
         // log(room.name,pro.roomRequire[room.name])
@@ -389,11 +503,26 @@ let pro = {
 
             let sendAble = {} // 计算哪些可以发送
             for (let resType of _.keys(RES_BALANCE_ROOM)) {
+                if (resType == RESOURCE_ENERGY) continue; // 能量走下面的专用规则
                 let StorageCnt = room.storage ? room.storage.store[resType] : 0
                 if (room.terminal.store[resType] + StorageCnt > RES_BALANCE_ROOM[resType] * 3
                     && room.terminal.store[resType] >= RES_BALANCE_ROOM[resType]) {
                     sendAble[resType] = RES_BALANCE_ROOM[resType]
                 }
+            }
+            // 用户 2026-12-17 能量调拨：总量（storage+terminal）超过 3×5 万平衡线、
+            // terminal 还付得起运费（≥20000）即可发 —— 原规则要求 terminal ≥50000，
+            // 实测 E34S29 terminal 49948 只差 52 就整条调拨被卡死。
+            // 满级且墙满的富余房（energySurplus）另外按超过留存线的量加大额度。
+            let roomEnergyTotal = (room.storage ? room.storage.store[RESOURCE_ENERGY] || 0 : 0)
+                + (room.terminal.store[RESOURCE_ENERGY] || 0);
+            if (roomEnergyTotal > RES_BALANCE_ROOM[RESOURCE_ENERGY] * 3
+                && room.terminal.store[RESOURCE_ENERGY] >= 20000) {
+                sendAble[RESOURCE_ENERGY] = RES_BALANCE_ROOM[RESOURCE_ENERGY];
+            }
+            let energySurplus = pro.energySurplus(room);
+            if (energySurplus > 0) {
+                sendAble[RESOURCE_ENERGY] = Math.max(sendAble[RESOURCE_ENERGY] || 0, energySurplus);
             }
             // 紧急能量援助：目标房能量见底时，即使本房总量没到 3 倍标准，
             // 只要 terminal 能量 >=20000 且 storage+terminal 合计 >60000，
@@ -431,6 +560,10 @@ let pro = {
                     if (requireCnt) {
                         let amount = Math.min(requireCnt, sendAble[resType])
                         if (RESOURCE_ENERGY == resType) amount = Math.min(requireCnt, Math.floor(sendAble[resType] / 2))
+                        // 用户 2026-12-17：送能量要先算账 —— 离得近 + 比市场「卖掉+买入」
+                        // 便宜才送（energySendWorthIt），否则留给市场/本地消耗。
+                        if (resType == RESOURCE_ENERGY
+                            && !pro.energySendWorthIt(room.name, targetRoom.name, amount)) continue;
                         // 运费预算：远距离大额发送先把运费从发送端预算里扣掉
                         amount = pro.freightBudget(room, targetRoom.name, resType, amount)
                         if (amount < 100) continue;
@@ -439,6 +572,7 @@ let pro = {
                             pro.resRoomBalanceCache[room.name][resType] = 1;
                             pro.resRoomBalanceCache[targetRoom.name][resType] = 1;
                             pro.roomRequireCal(targetRoom, resType, amount)
+                            if (resType == RESOURCE_ENERGY) room._energyTransferTick = Game.time;
                         }
                         //log(room.name,targetRoom.name,amount,resType,code)
                         return;
@@ -625,6 +759,8 @@ let pro = {
             if (carrier) carrier.addTask([UtilsTask.task(room.terminal, "balanceTerminalResource", "registerBalanceTerminalResource")])
         }
         pro.balanceWithOtherRoom(room);
+        // 用户 2026-12-17：满级且墙满房的富余能量 —— 没调拨出去就卖给出价最高的买单。
+        pro.sellSurplusEnergy(room);
         pro.needBalanceWithPowerFactoryRoom(room);
     }
 }

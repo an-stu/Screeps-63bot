@@ -127,10 +127,17 @@ function run(src, hive, storageEnergy, upgraders, level) {
     assert.equal(live.spawned[0].role, "upgrader", "补的必须是 upgrader");
 }
 
-// ── 3. 两只都健康 ⇒ 不许超编（配额 1.67 < 2） ──────────────────────────────
+// ── 3. 两只都健康 ⇒ 不许超编（配额 0.83 < 2） ──────────────────────────────
 {
-    const idle = run(SRC, 5600, 85000, [upg(1000), upg(1000)]);
+    const idle = run(SRC, 5600, 60000, [upg(1000), upg(1000)]);
     assert.equal(idle.spawned.length, 0, "两只是健康的就该按配额停手，不许变成 3 只");
+}
+
+// ── 3b. 2026-12-17 用户：非满级房能量多 → 多 upgrade ───────────────────────
+//      storage 8.5 万落进 ≥8 万档（除数 2 万）：配额 (85-35)/20 = 2.5 > 2 ⇒ 补第 3 只。
+{
+    const more = run(SRC, 5600, 85000, [upg(1000), upg(1000)]);
+    assert.equal(more.spawned.length, 1, "storage 8.5 万（≥8 万档）配额 2.5 → 两只健康时补第 3 只");
 }
 
 // ── 4. storage 兜底不被打穿：能量不够养多一只时仍按配额停手 ────────────────
@@ -154,7 +161,8 @@ function run(src, hive, storageEnergy, upgraders, level) {
     const OLD = SRC.replace("let liveUpgraderCnt = pro.upgraderCoverageCount(room);",
         'let liveUpgraderCnt = room.creeps("upgrader", false).length;');
     assert.notEqual(OLD, SRC, "负对照的源码替换必须命中");
-    const old = run(OLD, 5600, 85000, [upg(152), upg(936)]);
+    // 7.5 万落在 3 万除数档（配额 1.33）：覆盖计数 1 → 放行；裸计数 2 → 不孵。
+    const old = run(OLD, 5600, 75000, [upg(152), upg(936)]);
     assert.equal(old.spawned.length, 0,
         "旧写法（裸计数 2）在现场确实不孵 —— 这就是那 150 tick 断档的来源");
 }

@@ -888,6 +888,16 @@ let pro = {
             // 用户 2026-12-03：数量走普通公式（缺口大 2 / 平时 1），不再特批 4 只。
             return wall.hits < target * 0.6 ? 2 : 1;
         }
+        // 用户 2026-12-17：能量过多 → RCL8 满级房多修墙（shard2 RCL8 目标 150M，
+        // 现有 rampart 只有 2~8M，墙血远未满）。原来 storage 不到 100 万恒为 1 只，
+        // 40~50 万 storage 的富房没有能量出口。按本房 storage 能量分档加人；
+        // shard3（isSaveCpu，20 CPU）维持原口径不动。
+        let saveCpu = typeof isSaveCpu !== "undefined" && isSaveCpu;
+        if (!saveCpu && wall && target && room.level >= 8) {
+            if (energy >= 400000) return 4;
+            if (energy >= 250000) return 3;
+            if (energy >= 150000) return 2;
+        }
         if (!wall || !target || energy < 1000000) return 1;
         // Two workers are reserved for a material defensive deficit, never
         // merely because the storage is large. Three are construction-only.

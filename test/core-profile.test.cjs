@@ -335,12 +335,17 @@ assert.ok(prototypeRoom.includes("_cpuHostileCreepCache") && !prototypeRoom.incl
 assert.ok(prototypeRoom.includes("Array.isArray(this._cpuHostileCreepCache)"), "Room tactical caches must tolerate the structure-cache prototype Proxy");
 assert.ok(stationDefense.includes("checkSafeMode(room, hostiles)"), "safe-mode detection must reuse the immediate hostile scan");
 // W31N51 在核弹窗口只有外墙/核弹抢修可补到 3 只，其余最多 2 只。
+// 2026-12-17 用户：能量过多 → RCL8 满级房多修墙（energy 15/25/40 万 → 2/3/4 只；
+// shard3/isSaveCpu 除外）。能量分档之外仍只允许核弹窗口返回 3 只。
 {
     const sanctioned = stationDefense.replace(/if \(nukes\.length\) return 3;/g, "")
-        .replace(/if \(cfg && roomNukes\(room\)\.length\) return 3;/g, "");
+        .replace(/if \(cfg && roomNukes\(room\)\.length\) return 3;/g, "")
+        .replace(/if \(energy >= 250000\) return 3;/g, "");
     assert.ok(stationDefense.includes("getRepairWorkerLimit(room)") && stationDefense.includes("target * 0.6")
+        && stationDefense.includes("if (energy >= 400000) return 4;")
+        && stationDefense.includes("if (energy >= 150000) return 2;")
         && !sanctioned.includes("return 3;"),
-        "near-target ramparts must use one maintenance worker, with only severe deficits scaling to two (nuke window excepted)");
+        "near-target ramparts must use one maintenance worker, with only severe deficits scaling to two (energy tiers / nuke window excepted)");
 }
 assert.ok(strategyHighLevel.includes("workerLimit") && strategyHighLevel.includes("Math.floor((room.constructionSite.length - 1) / 5)") && !strategyHighLevel.includes("(room.storage.store[RESOURCE_ENERGY] - 250000) / 50000"), "only large construction batches may raise the bounded worker count");
 assert.ok(warTeamCore.includes("hostileCreepsByRoom") && warTeamCore.includes("hostileTowersByRoom"), "team damage calculation must share tactical room scans");

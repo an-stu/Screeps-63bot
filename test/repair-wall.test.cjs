@@ -62,6 +62,8 @@ function load({ storage = undefined, wallHits = undefined, marketSettings = {}, 
         UtilsTask: {task: (target, taskName) => ({taskName, id: target.id})},
         global: null,
     };
+    // 与线上一致：shard3 = isSaveCpu（20 CPU 口径），shard2 不是
+    ctx.isSaveCpu = shard === "shard3";
     ctx.global = ctx;
     vm.runInNewContext(src, ctx, { filename: "station_defense.js" });
     ctx.wall = wall;
@@ -115,6 +117,24 @@ function makeRoom(ctx, { name = "E53S21", level = 8, storageEnergy = 50000, hasS
     S3.needRepairWallMap["E53S21"] = ["wall1"];
     const veryRich = makeRoom(ctx3, { storageEnergy: 2000000 });
     assert.equal(S3.getRepairWorkerLimit(veryRich), 2, "storage ≥100 万且墙远低于目标 → 2 只");
+}
+
+{
+    // ⑤b 用户 2026-12-17：能量过多 → RCL8 满级房多修墙。shard2 按 storage 分档
+    // （≥15 万 2 只、≥25 万 3 只、≥40 万 4 只）；shard3/isSaveCpu 维持原口径不加人。
+    const tiers = load({ wallHits: 100000000, shard: "shard2" });
+    const T = tiers.StationDefense;
+    T.needRepairWallMap["E53S21"] = ["wall1"];
+    const at = e => makeRoom(tiers, { name: "E53S21", storageEnergy: e });
+    assert.equal(T.getRepairWorkerLimit(at(149999)), 1, "15 万以下仍是 1 只");
+    assert.equal(T.getRepairWorkerLimit(at(150000)), 2, "15 万 → 2 只");
+    assert.equal(T.getRepairWorkerLimit(at(250000)), 3, "25 万 → 3 只");
+    assert.equal(T.getRepairWorkerLimit(at(400000)), 4, "40 万 → 4 只");
+
+    const s3 = load({ wallHits: 100000000, shard: "shard3" });
+    s3.StationDefense.needRepairWallMap["E53S21"] = ["wall1"];
+    assert.equal(s3.StationDefense.getRepairWorkerLimit(makeRoom(s3, { name: "E53S21", storageEnergy: 500000 })), 1,
+        "shard3（isSaveCpu）不按能量分档加人（20 CPU 维持原口径）");
 }
 
 {
