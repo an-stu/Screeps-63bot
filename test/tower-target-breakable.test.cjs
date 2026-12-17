@@ -98,7 +98,8 @@ function runTower(o) {
         my: true,
         _defenseHits:o.defenseHits,
         controller:{safeMode:o.safeMode},
-        memory: {disableTowerRepair:o.disableTowerRepair},
+        memory: {disableTowerRepair:o.disableTowerRepair,combatTowerRepair:o.combatRepair},
+        getEventLog:()=>o.events||[],
         tower: towers,
         getHostileCreeps: () => o.hostiles || [],
         getStructures: () => o.repairTarget ? [o.repairTarget] : [],
@@ -111,7 +112,7 @@ function runTower(o) {
         },
     };
     const ctx = {
-        console,
+        console,EVENT_ATTACK:1,
         global: null,
         taskDispatchThrottle: o.throttle,
         Game: {
@@ -595,4 +596,22 @@ console.log("tower target breakable checks passed");
     assert.deepEqual(runTower({...guard,siege:true,hostiles:[hostile({id:'tank',hits:5000,heal:60})]}).repaired,[]);
     assert.deepEqual(Array.from(runTower({...off,hostiles:[hostile({id:'raider',hits:200,attack:5})]})),['raider']);
     assert.deepEqual(runTower({...off,injured:{id:'worker',hits:100,hitsMax:500}}).healed,['worker']);
+}
+
+{
+    const creep=hostile({id:"stomper",hits:4900,ranged:2,heal:25,healBoost:4});
+    const base={roomName:"W31N51",shard:"shard2",towerEnergy:880,towers:3,towerDamage:150,
+        hostiles:[creep],disableTowerRepair:true,combatRepair:true,
+        repairTarget:{id:"s",my:true,structureType:"spawn",hits:4440,hitsMax:5000,pos:{x:34,y:34}},
+        events:[{event:1,objectId:creep.id,data:{targetId:"s",damage:80}}]};
+    assert.deepEqual(runTower(base).repaired,["s"]);
+    assert.deepEqual(runTower({...base,events:[]}).repaired,[]);
+    assert.deepEqual(runTower({...base,safeMode:1}).repaired,[]);
+    assert.deepEqual(runTower({...base,combatRepair:false}).repaired,[]);
+    assert.deepEqual(runTower({...base,repairTarget:{...base.repairTarget,hits:4920}}).repaired,[]);
+    assert.deepEqual(runTower({...base,repairTarget:{...base.repairTarget,hits:120,hitsMax:1000,structureType:"extension"}}).repaired,["s"]);
+    const injured={id:"worker",hits:900,hitsMax:1000,pos:{x:35,y:34}};
+    const result=runTower({...base,injured});
+    assert.deepEqual(result.repaired,["s"]);
+    assert.equal(result.healed.length,2);
 }

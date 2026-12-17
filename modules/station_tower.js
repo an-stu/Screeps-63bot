@@ -130,7 +130,8 @@ let pro={
         const localSentry = meleeDefenseEnabled && pro.priorityMeleeSentry(room);
         // A marked defender needs an immediate hostile scan even on a
         // throttled shard; peaceful rooms keep the normal cadence.
-        const scanTick = global.taskDispatchThrottle === false || maintenanceTick
+        const emergencyRepair=room.memory?.combatTowerRepair && !room.controller?.safeMode;
+        const scanTick = emergencyRepair || global.taskDispatchThrottle === false || maintenanceTick
             || !!room._siege || !!localSentry || !!room._defenseHits || (strictMeleeTowerWindow && liveInjuredMark);
         let hostiles = scanTick ? room.getHostileCreeps() : undefined;
         if (global.taskDispatchThrottle === false || (Game.time + room.hashCode()) % SAFE_MODE_CHECK_INTERVAL == 0) {
@@ -452,7 +453,33 @@ let pro={
                 else delete room._meleeDefenseFocus;
             }
 
+            // One repair intent for a confirmed hit. Preserve dedicated healing
+            // and kill volleys. A small extension cannot wait for a full 800.
+            let repairTower, casualty;
+            if (emergencyRepair && hostiles.length && (!focus || probeMode==="probe" || injured)) {
+                const available=room.tower.filter(t=>towerReady(t)&&!healDuty?.has(t));
+                if (available.length>(injured?1:0)) {
+                    const types=["spawn","tower","terminal","storage","extension","rampart"];
+                    for (const event of room.getEventLog()) {
+                        if (event.event!==EVENT_ATTACK || !hostiles.some(c=>c.id===event.objectId)) continue;
+                        const s=Game.getObjectById(event.data.targetId);
+                        if (!s?.my || !types.includes(s.structureType)
+                            || (room.memory.deferNukeRebuild && global.StationWork?.inNukeBlast?.(room,s.pos))) continue;
+                        const hit=event.data.damage||0;
+                        if (s.hitsMax-s.hits<Math.min(480,s.hitsMax*0.4) && s.hits>hit*3) continue;
+                        if (s.structureType==="rampart" && s.hits>Math.max(20000,hit*20)) continue;
+                        if (!casualty || types.indexOf(s.structureType)<types.indexOf(casualty.structureType))
+                            casualty=s;
+                    }
+                    if (casualty) repairTower=available.minBy(t=>Math.max(
+                        Math.abs(t.pos.x-casualty.pos.x),Math.abs(t.pos.y-casualty.pos.y)));
+                }
+            }
             room.tower.filter(e=>!e._used).forEach(tower => {
+                if (tower===repairTower) {
+                    tower.repair(casualty);
+                    return;
+                }
 
                 if(healDuty?.has(tower)){
                     tower.heal(squadAid.patient);
