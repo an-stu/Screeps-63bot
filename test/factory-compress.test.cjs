@@ -229,3 +229,21 @@ const ENERGY_RICH = { energy: 150000 };
 }
 
 console.log("factory compress checks passed");
+
+// ⑫ 跨片导出压电池的本房能量下限是 300k（用户 2026-12-18：150k → 300k）
+{
+    const low = load({ energy: 250000, battery: 0 });
+    low.StrategyCrossShardSupply = { batteryExportNeed: () => 5000, energyDeficit: () => 0 };
+    assert.equal(low.StationFactory.energyCheck({ name: "E55S31" }), undefined,
+        "exportNeed 存在但本房能量 < 300k 时不导出压电池");
+    const edge = load({ energy: 300000, battery: 0 });
+    edge.StrategyCrossShardSupply = { batteryExportNeed: () => 5000, energyDeficit: () => 0 };
+    assert.equal(edge.StationFactory.energyCheck({ name: "E55S31" }), undefined,
+        "恰好 300k 不触发（严格大于）");
+    const high = load({ energy: 300001, battery: 0 });
+    high.StrategyCrossShardSupply = { batteryExportNeed: () => 5000, energyDeficit: () => 0 };
+    const out = high.StationFactory.energyCheck({ name: "E55S31" });
+    assert.equal(out && out.produceResType, "battery");
+    assert.equal(out.export, true, ">300k 且 exportNeed>0 才进入跨片导出压电池");
+    assert.equal(out.needs[0][1], 6000, "每批仍填 6000 能量");
+}

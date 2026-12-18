@@ -48,6 +48,8 @@ let BAR_BATCH_SIZE =  6  // 压缩商品 合成的批次
 // 原来写成 7000000（注释 0.7m）：roomMassStoreCnt 上限 = storage 100 万 +
 // terminal 30 万 = 130 万，700 万永远不可达 ⇒ 压缩电池分支是死代码。
 let minimum_compression_requires_energy_cnt = 700000 // 压缩电池的阈值 0.7m
+// 跨片导出压电池（Memory.crossShardEnergy）的本房能量下限（用户 2026-12-18：150k → 300k）
+let minimum_export_compression_requires_energy_cnt = 300000
 let minimum_decompression_requires_energy_cnt = 130000 // 解压的阈值 0.13m
 let maximum_battery_cnt = 100000
 // 压缩资源的列表
@@ -196,7 +198,8 @@ let pro={
         let exportNeed = global.StrategyCrossShardSupply && StrategyCrossShardSupply.batteryExportNeed
             ? StrategyCrossShardSupply.batteryExportNeed() : 0;
         if (exportNeed > 0 && batteryCnt < exportNeed + 1000
-            && energyCnt > Math.min(minimum_compression_requires_energy_cnt, 150000))
+            && energyCnt > Math.min(minimum_compression_requires_energy_cnt,
+                minimum_export_compression_requires_energy_cnt))
             return {produceResType:RESOURCE_BATTERY,needs:[[RESOURCE_ENERGY,6000]],export:true}
         let deficit = global.StrategyCrossShardSupply && StrategyCrossShardSupply.energyDeficit
             ? StrategyCrossShardSupply.energyDeficit() : 0;

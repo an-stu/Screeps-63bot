@@ -1,3 +1,8 @@
+## v0.78.733 — 跨片导出压电池触发线提高到 300k
+
+- 2026-12-18，按用户要求把 `StationFactory.energyCheck` 中跨片导出（`Memory.crossShardEnergy` / `batteryExportNeed()>0`）压电池的本房能量下限从 150k 提到 300k；普通本地压电池阈值仍为 700k，解压逻辑不变。这样 shard3 工厂不会在 15 万能量左右就抽干本地能量去压电池导出。
+- 回归：factory-compress 增加 250k/300k 不导出、300001 才导出的断言；本次只推 GitHub，不部署。
+
 ## v0.78.732 — Invader 在场塔持续集火，不因友方受伤交替治疗
 
 - 2026-12-18，shard2/E41S19 两只 Invader（攻击爬 2A3RA + 25H 治疗爬）。`room._siege` 令塔进入严格战斗窗口，`urgentMeleeCombatHeal` 每 tick 把被咬的友方爬当作患者，导致三座塔在“打 Invader 治疗爬”和“治疗友方爬”之间来回切换，Invader 治疗爬始终打不死。
