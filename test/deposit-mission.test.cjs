@@ -128,3 +128,20 @@ function makeCreep(ctx, { posRoom, taskRoom, taskFlagName = "deposit_a" }) {
 }
 
 console.log("deposit + powerBank mission completeness checks passed");
+
+// A 174-tick harvester estimate used to send the carrier home with only
+// 208 ticks. It expired two tiles from storage with 1166 biomass.
+for (const [trip, ttl, leave] of [[174,225,false],[174,224,true],[300,360,true],[300,361,false]]) {
+    class GameArray extends Array { head() { return this[0]; } }
+    const flag = {memory:{pathTime:trip,harvesters:new GameArray("har"),carriers:["cr1"]}};
+    flag.memory.carriers.without = id => flag.memory.carriers.filter(x=>x!==id);
+    const ctx = load({flags:{deposit_a:flag}});
+    ctx.Game.getObjectById = () => null;
+    const c = makeCreep(ctx,{posRoom:"E41S20",taskRoom:"E41S20"});
+    c.ticksToLive=ttl;
+    c.storeFull=()=>false;
+    c.pos.getRangeTo=()=>1;
+    ctx.Creep.prototype.carryDeposit.call(c);
+    assert.equal(c.calls.includes("fillHome"),leave);
+    assert.equal(flag.memory.carriers.includes(c.id),!leave);
+}

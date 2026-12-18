@@ -298,7 +298,11 @@ Creep.prototype.carryDeposit = function () {
         // leave, including at the harvest cap or after deposit decay.
         if (flag.memory.harvesters.length) flag.memory.waitTime = 0;
         else if (!deposit || !canHarvestDeposit(flag.memory)) flag.memory.waitTime = (flag.memory.waitTime || 0) + 1;
-        if (this.ticksToLive < (flag.memory.pathTime || 600) * 1.2 || this.storeFull() || flag.memory.waitTime > 100) {// 回家
+        // concatDeposit subtracts 30 ticks and records the fastest harvester.
+        // Restore that offset and leave time to reach the warehouse and unload.
+        const trip = flag.memory.pathTime;
+        const returnAt = trip ? Math.max(Math.ceil(trip * 1.2), trip + 50) : 720;
+        if (this.ticksToLive <= returnAt || this.storeFull() || flag.memory.waitTime > 100) {// 回家
             flag.memory.carriers = flag.memory.carriers || []
             // 原写法 `if (!contains(id)) without(id)` 恒为空操作：条件成立时该 id
             // 本来就不在数组里。这里要的是「把自己摘掉」，直接移除即可。
