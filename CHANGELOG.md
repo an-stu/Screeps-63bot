@@ -1,3 +1,8 @@
+## v0.78.729 — 重建期保留施工手并优先修外围 rampart
+
+- 2026-12-18，W31N51 在 storage/terminal 建好后仍处于 safeRecovery；旧 recoveryRepair 在 recoverySite 消失后会把所有载货 worker 都拉去修墙，导致剩余 lab/extension/link 工地停摆。现在只要房内还有安全工地，第一只载货 buildConst worker 继续施工，其余载货 worker 修墙。
+- 战损房修墙顺序：先修低于 2 万的紧急护墙，其次外围 perimeter rampart，再修核心护墙，同档取最低血量。
+
 ## v0.78.728 — Power Creep 随身 ops 够用即可，多余存回 storage
 
 - 2026-12-18，用户发现 P0 不产 ops 且一直拿满。实查 shard2 `P0`（E58S26 OPF，operator 18 级，容量 1900）`store.ops=1900` 且 `PWR_GENERATE_OPS` 冷却 0、任务空，storage ops 长期 0。根因：`manager_creeps.powerCreepsGenerateOps`（init 每 tick）只看 `freeCap>=opsCnt` → 把 PC 灌到 store 满（freeCap=0 停发）；`needGenerateOps` 按旧上限 1900 判断（满格永假）；`needSaveOps` 写成严格 `> 1900`，物理上不可能成立 → 既不产也不上缴的死锁。

@@ -184,6 +184,50 @@ const p = (x, y) => ({ x, y });
     assert.equal(target.id, "thin");
 }
 
+{
+    // After storage + terminal exist, one loaded worker must keep building
+    // remaining safe sites while spare loaded workers repair outer ramparts.
+    const sandbox = {
+        Creep: function () {}, ERR_NOT_IN_RANGE: -9,
+        Game: { time: 1 },
+        StationDefense: {
+            repairTargetForWall: () => 39000000,
+            specialConfig: () => ({ perimeterTiles: new Set(["45,28"]) }),
+        },
+    };
+    sandbox.global = sandbox;
+    vm.createContext(sandbox);
+    vm.runInNewContext(`(function(){${workSource}\n})()`, sandbox, { filename: "station_work.js" });
+    const W = sandbox.StationWork;
+    const outer = { id: "outer", hits: 30001, hitsMax: 100e6, pos: p(45, 28) };
+    const core = { id: "core", hits: 20001, hitsMax: 100e6, pos: p(37, 31) };
+    const room = {
+        name: "W31N51", my: true, level: 7,
+        memory: { safeRecovery: true },
+        controller: { safeMode: 100 },
+        getHostileCreeps: () => [],
+        spawn: [{ hits: 5000, hitsMax: 5000, pos: p(34, 34) }],
+        storage: { pos: p(38, 37) }, terminal: { pos: p(39, 38) },
+        tower: [], rampart: [core, outer],
+        constructionSite: [{ my: true, structureType: "lab", pos: p(34, 36) }],
+        find: () => [], _nukeCache: [],
+    };
+    W.nukesInRoom = r => r._nukeCache;
+    let target;
+    const worker = { name: "w1", room, store: { energy: 500 }, pos: { roomName: room.name },
+        lastTask: () => ({ taskName: "buildConst" }),
+        repair: s => { target = s; return 0; } };
+    const mate = { name: "w2", room, store: { energy: 500 }, pos: { roomName: room.name },
+        lastTask: () => ({ taskName: "buildConst" }),
+        repair: s => { target = s; return 0; } };
+    room.creeps = () => [worker, mate];
+    assert.equal(W.recoveryRepair(worker), false,
+        "first loaded builder keeps working on the remaining safe site after storage exists");
+    target = null;
+    assert.ok(W.recoveryRepair(mate), "spare loaded worker repairs a rampart");
+    assert.equal(target.id, "outer", "outer perimeter rampart ranks ahead of core cover");
+}
+
 console.log("w31 nuke recovery site order checks passed");
 
 {

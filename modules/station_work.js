@@ -127,17 +127,22 @@ let pro={
             const defense = global.StationDefense;
             const need = s => defense && typeof defense.repairTargetForWall === "function"
                 ? defense.repairTargetForWall(room, s) : 20000;
+            const special = defense?.specialConfig?.(room);
+            const outer = s => !!special?.perimeterTiles?.has(s.pos.x + "," + s.pos.y);
+            const rank = s => (s.hits < 20000 ? 0 : outer(s) ? 1 : 2);
             target=(room.rampart||[]).filter(s=>s.hits < need(s) && !pro.inNukeBlast(room,s.pos))
-                .sort((a,b)=>a.hits-b.hits)[0];
+                .sort((a,b)=>rank(a)-rank(b) || a.hits-b.hits)[0];
         }
         let building=false;
         if (!target || (!core.includes(target) && target.hits>=20000)) {
-            // Keep the first loaded worker on the core. Spend the maintenance
-            // slot on roads before adding more hits to already stable walls.
-            if (room.creeps && pro.recoverySite(room)) {
+            // Keep the first loaded worker on construction while any safe site
+            // remains; other loaded workers repair walls alongside it.
+            if (room.creeps) {
                 const builders=room.creeps("worker").filter(c=>c.store.energy>0
                     && c.lastTask?.()?.taskName==="buildConst" && c.pos.roomName===room.name);
-                if (!builders.length || builders[0]===creep) return false;
+                const hasSites=!!pro.recoverySite(room)
+                    || (room.constructionSite||[]).some(s=>s.my!==false && !pro.inNukeBlast(room,s.pos));
+                if (hasSites && (!builders.length || builders[0]===creep)) return false;
             }
             if (room.level>=6 && room.spawn?.length && !(room.storage && room.terminal)) {
                 let road, ratio=0.75;
