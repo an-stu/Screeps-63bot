@@ -2958,13 +2958,29 @@ const garrisonPro = {
         const keeper = garrisonKeeperConfig(cfg);
         const present = tracked ? members.filter(x=>x[5] || x[3]) : atTarget;
         const arrived = new Set(present.map(x=>x[0])).size >= size;
+        const inbound=tracked && state.formation==="A1H1" && !portalPost(cfg);
+        // Migrate a pair already on station without treating time spent there as travel.
+        if (inbound && state.arrivedWave===state.wave && state.lastTravelTicks>0 && state.travelBudget>0 && !state.timingWave) {
+            state.replacementLead=Math.min(1100,Math.max(600,state.lastTravelTicks+150+100));
+            state.timingWave=state.wave;
+        }
         // Physical arrival starts the replacement clock even during combat.
         // It must never authorize builders. TTL is carried through the portal,
         // whereas the two shard tick counters cannot be subtracted.
         if (tracked && arrived && state.arrivedWave !== state.wave) {
             state.arrivedWave = state.wave;
             const travel = Math.max(0,1500 - Math.min(...present.map(x=>x[2])));
-            const inbound=state.formation==="A1H1" && !portalPost(cfg);
+            // Measure spawn, boosts and both legs on the outgoing pair's clock.
+            // Only match the same two names, never a survivor or an unrelated wave.
+            const sample=state.handoffSample;
+            delete state.handoffSample;
+            delete state.lastHandoff;
+            if (inbound && sample?.wave===state.wave) {
+                const old=cfg.remote.members.filter(x=>sample.names.includes(x[1]) && x[2]>0 && (x[3] || x[5]));
+                const overlap=Math.min(...old.map(x=>x[2]));
+                if (old.length===2 && overlap<sample.ttl)
+                    state.lastHandoff={overlap,elapsed:sample.ttl-overlap};
+            }
             // Decay a slow trip gradually instead of resetting to a single fast run.
             // A long blockade must not inflate the lead for dozens of
             // normal trips, but leave time for an escorted portal transfer.
@@ -2973,16 +2989,29 @@ const garrisonPro = {
             const lead = Math.min(1100,Math.max(650,estimate + 150 + (inbound?160:80)));
             state.lastTravelTicks=travel;
             state.replacementLead=lead;
+            if (inbound) {
+                state.timingWave=state.wave;
+                // Allow one report interval for dispatch jitter. Bound clock skew
+                // and keep delayed transfers conservative when the old pair expired.
+                const elapsed=state.lastHandoff?.elapsed;
+                const normal=elapsed ? Math.max(travel+210,elapsed+110) : travel+250;
+                if (!sample || elapsed) state.replacementLead=Math.min(1100,Math.max(600,normal));
+            }
         }
         // A donor can run at most three spawns at once. On the first
         // upgrade allow another 50-part spawn cycle before travel starts.
         const upgrading=tracked && state.formation==="A1H1" && cfg.remote.formation==="A2H2";
-        const lead = tracked ? Math.min(1100,(state.replacementLead || 900)+(upgrading?150:0)+(cfg.remote.routeBlocked?120:0))
+        const routine=state.replacementLead || 900;
+        const cautious=inbound ? Math.max(routine,Math.min(730,state.travelBudget||0)+310) : routine;
+        const lead = tracked ? Math.min(1100,((upgrading || cfg.remote.routeBlocked) ? cautious : routine)+(upgrading?150:0)+(cfg.remote.routeBlocked?120:0))
             : keeper ? 900 : GARRISON_REPLACE_TTL;
         const stillComplete=keeper ? new Set(members.map(x=>x[0])).size >= size : complete;
         const replace=()=>{
             const other=cohort==="defense"?cfg.wave:cfg.guard?.wave;
             state.wave=Math.max(Game.time,(state.wave||0)+1,(other||0)+1);
+            delete state.handoffSample;
+            if (inbound && arrived && present.length===2 && !upgrading)
+                state.handoffSample={wave:state.wave,names:present.map(x=>x[1]),ttl:Math.min(...present.map(x=>x[2]))};
             state.waveDeployed=false;state.roster={};delete state.portalCrew;delete state.portalStage;
             if (tracked) {
                 state.formation=!portalPost(cfg) && cfg.remote.formation==="A2H2" ? "A2H2" : "A1H1";
@@ -2998,7 +3027,7 @@ const garrisonPro = {
         // the next replacement and only when the current pair has arrived.
         const escortDue=tracked && arrived && cfg.remote.escort && cfg.remote.open
             && state.formation==="A1H1" && cfg.remote.formation==="A1H1"
-            && members.some(x=>x[2]<=Math.min(1100,lead+170))
+            && members.some(x=>x[2]<=Math.min(1100,Math.max(lead,cautious)+170))
             && (cfg.remote.aidPending || escortBuilders(cfg,cfg.path?.path?.[0]).some(c=>c.ticksToLive>lead-80));
         // Both slots are already on the destination shard, so rotating the
         // source wave cannot strand a partner at the portal. A delayed pair

@@ -207,19 +207,46 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     pro.ensure(cfg);
     assert.equal(cfg.wave,wave);
     assert.equal(cfg.lastTravelTicks,530);
-    assert.equal(cfg.replacementLead,840);
+    assert.equal(cfg.replacementLead,780);
     assert.equal(cfg.waveDeployed,false,"presence during combat is not permission for aid");
     ctx.Game.time+=210;
-    cfg.remote.members[0][2]=841;
+    cfg.remote.members[0][2]=781;
     pro.ensure(cfg);
     assert.equal(spawnCalls.length,2,"do not continuously refresh TTL cost while on station");
-    cfg.remote.members[0][2]=840;
+    cfg.remote.members[0][2]=780;
     pro.ensure(cfg);
     assert.equal(spawnCalls.length,4);
     assert.notEqual(cfg.wave,wave);
     assert.equal(cfg.formation,"A1H1");
     pro.ensure(cfg);
     assert.equal(spawnCalls.length,4,"never queue a third wave on the previous wave's report");
+}
+
+// Use the outgoing pair's TTL to measure the full relief trip across shard clocks.
+{
+    const {ctx,spawnCalls}=load(),pro=ctx.CrossShardGarrison;
+    const cfg=configure(ctx,{wave:99000,arrivedWave:99000,formation:"A1H1",singleSquad:true,
+        keeper:{x:46,y:18,firstWave:1},replacementLead:764,lastTravelTicks:438,travelBudget:454});
+    ctx.Game.rooms.W31N55=makeRoom("W31N55");
+    cfg.remote.members=[[0,"a",720,true,99000,true],[1,"h",740,true,99000,true]];
+    pro.ensure(cfg);
+    assert.equal(cfg.replacementLead,688);
+    assert.equal(spawnCalls.length,0);
+    cfg.remote.members[0][2]=688;
+    pro.ensure(cfg);
+    assert.equal(spawnCalls.length,2);
+    cfg.remote.members=[[0,"a",128,true,99000,true],[1,"h",148,true,99000,true],
+        [0,"a2",1062,false,cfg.wave,true],[1,"h2",1080,false,cfg.wave,true]];
+    pro.ensure(cfg);
+    assert.equal(cfg.lastHandoff.elapsed,560);
+    assert.equal(cfg.lastHandoff.overlap,128);
+    assert.equal(cfg.replacementLead,670);
+    cfg.remote.members[2][2]=710;
+    pro.ensure(cfg);
+    assert.equal(spawnCalls.length,2);
+    cfg.remote.routeBlocked=true;
+    pro.ensure(cfg);
+    assert.equal(spawnCalls.length,4);
 }
 
 // A delayed pair must not wait another full corridor transit to request relief.
