@@ -34,7 +34,7 @@ let maxCoolDown = () => {
     return knob > 0 ? knob : MAX_COOL_DOWM_DEFAULT;
 };
 function canHarvestDeposit(data) {
-    const limit = data.depositType === RESOURCE_MIST ? maxCoolDown() / 2 : maxCoolDown();
+    const limit = maxCoolDown();
     return Game.time < data.disappearTime && data.lastCooldown < limit;
 }
 /**
@@ -295,7 +295,7 @@ Creep.prototype.carryDeposit = function () {
         let deposit = Game.getObjectById(task["id"]);
         if (deposit) flag.memory.lastCooldown = deposit.lastCooldown;
         // Give the last carrier a bounded pickup window once all harvesters
-        // leave, including at MIST's lower threshold or after deposit decay.
+        // leave, including at the harvest cap or after deposit decay.
         if (flag.memory.harvesters.length) flag.memory.waitTime = 0;
         else if (!deposit || !canHarvestDeposit(flag.memory)) flag.memory.waitTime = (flag.memory.waitTime || 0) + 1;
         if (this.ticksToLive < (flag.memory.pathTime || 600) * 1.2 || this.storeFull() || flag.memory.waitTime > 100) {// 回家

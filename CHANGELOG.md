@@ -1,3 +1,8 @@
+## v0.78.734 — Deposit 取消 Mist 冷却上限减半
+
+- 2026-12-18，按用户要求移除 `strategy_deposits.canHarvestDeposit` 里 `RESOURCE_MIST` 使用一半 `depositMaxCooldown` 的特例；Mist 与其他 Deposit 共用同一 `maxCoolDown()` 上限（shard3 默认 70、shard2 默认 100，Memory 覆盖照旧）。
+- 回归：deposit-flag-cleanup 更新 Mist 在 99/100 上限边界与任务创建/清理断言；全量测试通过；只推 GitHub 不部署。
+
 ## v0.78.733 — 跨片导出压电池触发线提高到 300k
 
 - 2026-12-18，按用户要求把 `StationFactory.energyCheck` 中跨片导出（`Memory.crossShardEnergy` / `batteryExportNeed()>0`）压电池的本房能量下限从 150k 提到 300k；普通本地压电池阈值仍为 700k，解压逻辑不变。这样 shard3 工厂不会在 15 万能量左右就抽干本地能量去压电池导出。

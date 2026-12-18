@@ -96,9 +96,10 @@ test("shared eligibility uses strict effective cooldown caps and future disappea
     assert.equal(ctx.__canHarvestDeposit(depositData({lastCooldown: 99})), true);
     assert.equal(ctx.__canHarvestDeposit(depositData({lastCooldown: 100})), false,
         "equality at the ordinary cap is closed");
-    assert.equal(ctx.__canHarvestDeposit(depositData({depositType: "mist", lastCooldown: 49})), true);
-    assert.equal(ctx.__canHarvestDeposit(depositData({depositType: "mist", lastCooldown: 50})), false,
-        "MIST uses half the cap and equality is closed");
+    assert.equal(ctx.__canHarvestDeposit(depositData({depositType: "mist", lastCooldown: 99})), true,
+        "MIST no longer uses half the cap");
+    assert.equal(ctx.__canHarvestDeposit(depositData({depositType: "mist", lastCooldown: 100})), false,
+        "MIST shares the ordinary cap and equality is closed");
     assert.equal(ctx.__canHarvestDeposit(depositData({lastCooldown: 0, disappearTime: 1000})), false,
         "the deposit must still be alive at the current tick");
 });
@@ -114,7 +115,8 @@ test("mission creation closes at equality, while an existing flag still receives
     const mist = depositData({depositType: "mist", lastCooldown: 50, x: 5, y: 6});
     ctx.StrategyDeposits.createOrUpdateDepositMission(TARGET, mist);
     const mistName = `deposit_${HOME}_${TARGET}_${mist.x}_${mist.y}`;
-    assert.equal(created.includes(mistName), false, "do not create a new MIST flag at its half-cap");
+    assert.equal(created.includes(mistName), true,
+        "MIST 50 is below the ordinary cap and may be admitted");
 
     const expired = depositData({lastCooldown: 10, disappearTime: ctx.Game.time, x: 7, y: 8});
     ctx.StrategyDeposits.createOrUpdateDepositMission(TARGET, expired);
@@ -132,7 +134,7 @@ test("mission creation closes at equality, while an existing flag still receives
     assert.equal(existingMemory.lastCooldown, 100, "refresh an existing assignment after it becomes ineligible");
     assert.equal(existingMemory.observedAt, 99);
     assert.equal(existingMemory.flagName, existingName);
-    assert.equal(created.length, 0, "refreshing existing metadata must not recreate the flag");
+    assert.deepEqual(created, [mistName], "refreshing existing metadata must not recreate the flag (only the admitted mist is created)");
 });
 
 test("cleanup removes every over-limit/ended flag and sends its creeps home (user 2026-12-07)", () => {
@@ -140,7 +142,7 @@ test("cleanup removes every over-limit/ended flag and sends its creeps home (use
     const expired = makeFlag("deposit_E41S32_E40S30_1_1",
         {...depositData({lastCooldown: 100, x: 1, y: 1}), harvesters: [], carriers: []}, removedFlags);
     const mistAtCap = makeFlag("deposit_E41S32_E40S30_2_2",
-        {...depositData({depositType: "mist", lastCooldown: 50, x: 2, y: 2}), harvesters: [], carriers: []}, removedFlags);
+        {...depositData({depositType: "mist", lastCooldown: 100, x: 2, y: 2}), harvesters: [], carriers: []}, removedFlags);
     const staleId = makeFlag("deposit_E41S32_E40S30_3_3",
         {...depositData({lastCooldown: 100, x: 3, y: 3}), harvesters: ["dead-harvester"], carriers: ["dead-carrier"]}, removedFlags);
     const liveFlag = makeFlag("deposit_E41S32_E40S30_4_4",
