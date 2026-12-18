@@ -1,3 +1,9 @@
+## v0.78.728 — Power Creep 随身 ops 够用即可，多余存回 storage
+
+- 2026-12-18，用户发现 P0 不产 ops 且一直拿满。实查 shard2 `P0`（E58S26 OPF，operator 18 级，容量 1900）`store.ops=1900` 且 `PWR_GENERATE_OPS` 冷却 0、任务空，storage ops 长期 0。根因：`manager_creeps.powerCreepsGenerateOps`（init 每 tick）只看 `freeCap>=opsCnt` → 把 PC 灌到 store 满（freeCap=0 停发）；`needGenerateOps` 按旧上限 1900 判断（满格永假）；`needSaveOps` 写成严格 `> 1900`，物理上不可能成立 → 既不产也不上缴的死锁。
+- `OPS_MAX_CARRY_CNT` 1900 → 400（全局共享，严格小于 PC 容量；最大单次施法 OP_POWER 200 的 2 倍，也覆盖 `needOpPowerSpawn` 的 `store>=400` 门槛），`OPS_MIN_CARRY_CNT` 保持 200。`needSaveOps` 改为 `>= OPS_MAX_CARRY_CNT`；`powerCreepsGenerateOps` 增加 `storeOps < OPS_MAX_CARRY_CNT` 条件。到 400 停发 → `saveRoomOps` 把超出 200 的部分 `fillRes` 存入 storage（P0 首次解套 1700）→ 回 200 后继续产，200↔400 循环。
+- 回归：新增 `test/pc-ops-carry-cap.test.cjs`（VM 载入 utils_task → prototype_powerCreep → manager_creeps：上限停发、`>=` 触发保存、`saveRoomOps` 数额、init 生成闸，含旧写法负对照）；全量 214 项测试通过。本次只推 GitHub，未上传游戏。
+
 ## v0.78.727 — 双人驻守常规交接目标约 100 tick
 
 - 2026-12-18，按旧队两人中较短的剩余寿命，测量从请求接班到新队双人进房的实际耗时，另留 100 tick 和一轮报送余量。首轮用最近行程加孵化时间估算。堵门、迟到、升编、援建护送保留额外提前量，安全模式和旗位不变。

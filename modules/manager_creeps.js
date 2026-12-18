@@ -61,7 +61,11 @@ let pro={
                 let opsCnt = POWER_INFO[PWR_GENERATE_OPS]
                     .effect[Math.min(pcPower.level, POWER_INFO[PWR_GENERATE_OPS].effect.length - 1)]
                 let freeCap = pc.store.getFreeCapacity(RESOURCE_OPS)
-                if(freeCap>=opsCnt){
+                // 随身「够用就行」（用户 2026-12-18）：到 OPS_MAX_CARRY_CNT 就停，
+                // 不再把 PC 灌到容量满（P0 容量 1900 时 freeCap=0 → 永不产 ops）；
+                // 多余部分由 OPF 的 needSaveOps/saveRoomOps 存回 storage。
+                let storeOps = pc.store[RESOURCE_OPS] || 0
+                if(freeCap>=opsCnt && storeOps < OPS_MAX_CARRY_CNT){
                     pc.usePower(PWR_GENERATE_OPS)
                 }
             }

@@ -41,8 +41,14 @@ PowerCreep.prototype.renewMainRoom = function () {
 }
 
 
-let OPS_MAX_CARRY_CNT = 1900
-let OPS_MIN_CARRY_CNT = 200
+// 随身 ops「够用就行」（用户 2026-12-18：P0 为何不产 ops / 一直拿满 / 多余的存起来）。
+// 原来上限 1900 恰好等于高等 PC 的 store 容量（P0 容量 1900）：manager_creeps 的
+// GENERATE_OPS 只看 freeCap 把 PC 灌到容量满 → freeCap=0 停发；needSaveOps 又写成
+// `> 1900`（永远不可能成立）→ 满格后既不产 ops 也不上缴，成为死锁。
+// 现在：上限 400（最大单次施法 OP_POWER 200 的 2 倍，也满足 needOpPowerSpawn 的
+// store>=400 门槛）；到 400 停止生成，并把超出 200 的部分存回 storage，然后继续产。
+global.OPS_MAX_CARRY_CNT = 400
+global.OPS_MIN_CARRY_CNT = 200
 
 
 let OP_SOURCE_WAIT_TIME = 50
@@ -318,7 +324,7 @@ PowerCreep.prototype.OpTower = function () {
 PowerCreep.prototype.needSaveOps = function () {
     let mainRoom = this.mainRoom();
     if (mainRoom.storage && (mainRoom.storage.store[RESOURCE_OPS] < 100000 || mainRoom.storage.store.getFreeCapacity(RESOURCE_OPS) > 100000)) {
-        return this.store[RESOURCE_OPS] > OPS_MAX_CARRY_CNT
+        return (this.store[RESOURCE_OPS] || 0) >= OPS_MAX_CARRY_CNT
     }
 }
 
