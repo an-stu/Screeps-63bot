@@ -144,7 +144,12 @@ function selectPerimeterRepair(room, candidates, pinnedId, margin = 1) {
         if (damage && room.memory?.deferNukeRebuild) continue;
         if (wall.hits >= perimeterRepairTarget(cfg, wall, base, damage, outer) * margin) continue;
         const effectiveHits = wall.hits - damage;
-        const rank = needsNukeCover(wall, damage, PERIMETER_NUKE_MARGIN) ? 0 : outer ? 1 : 2;
+        // Keep the recovery safety floor after the last construction site
+        // disappears and workers switch from buildConst to repairWall.
+        const fragile = room.memory?.safeRecovery && wall.structureType === STRUCTURE_RAMPART
+            && wall.hits < 20000;
+        const rank = needsNukeCover(wall, damage, PERIMETER_NUKE_MARGIN) ? 0
+            : fragile ? 1 : outer ? 2 : 3;
         const entry = {wall, effectiveHits, rank};
         if (wall.id === pinnedId) pinned = entry;
         if (!best || rank < best.rank || (rank === best.rank && effectiveHits < best.effectiveHits)) best = entry;
