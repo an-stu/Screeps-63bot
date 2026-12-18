@@ -285,6 +285,13 @@ Array.prototype.head = function () { return this.length ? this[0] : undefined; }
     assert.ok(calls.some(c => c[0] === "pop"), "missing target must pop the leaf task");
     assert.ok(!calls.some(c => c[0] === "build"), "must not call build() with a null target");
     assert.equal(creep.memory.tasks.length, 0, "the dead task must really be gone");
+    creep.room = { name: "E1S1", memory: { safeRecovery: true } };
+    Object.assign(creep.memory, { role: "worker", roomName: creep.room.name });
+    creep.memory.tasks.push({ taskName: "buildConst", id: "completed" });
+    ctx.StationWork = { recoveryRepair() { throw Error("stale site intercepted by wall repair"); } };
+    ctx.Creep.prototype.buildConst.call(creep);
+    assert.equal(creep.memory.tasks.length, 0, "a recovery worker also releases a completed site");
+    assert.deepEqual(calls.slice(-2), [["pop"], ["exec"]]);
 }
 
 // ── StationTower：塔必须奶「本房受伤的爬」，包括从**外矿**带伤回城的 ──

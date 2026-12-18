@@ -861,26 +861,21 @@ Creep.prototype.fillRes = function () {
 
 Creep.prototype.buildConst = function () {
     let obj = this.lastTaskObj();
-    if (obj && this.room.memory?.deferNukeRebuild && global.StationWork?.inNukeBlast?.(this.room,obj.pos))
+    // Drop completed sites before recoveryRepair can keep a stale build task alive.
+    if (!obj) return this.popTask().execLastTask();
+    if (this.room.memory?.deferNukeRebuild && global.StationWork?.inNukeBlast?.(this.room,obj.pos))
         return this.popTask();
     if (this.memory?.role==="worker" && this.room?.name===this.memory.roomName
         && this.room?.memory?.safeRecovery && global.StationWork?.recoveryRepair?.(this)) return;
     // Priorities can change after the task was queued. Keep the old site
     // intact and replace only the current local construction task.
-    if (obj && this.memory?.role==="worker" && obj.pos?.roomName===this.room?.name) {
+    if (this.memory?.role==="worker" && obj.pos?.roomName===this.room?.name) {
         const preferred=global.StationWork?.recoverySite?.(this.room);
         if (preferred && preferred.id!==obj.id) {
             this.popTask().addTask(UtilsTask.task(preferred,"buildConst","registerStationBuild"));
             obj=preferred;
         }
     }
-    // 目标消失（工地被别人建好 / 被撤销）→ **先弹任务再谈别的**，不要拿 null 去调
-    // this.build()：万一那条路径抛异常，异常会被外层 runEach 吞掉，而这个叶子任务
-    // 永远弹不掉 —— 爬就顶着一条死任务站在原地不动了（实测：一只 worker 的
-    // buildConst 指向已撤销的工地，在 storage 边站了十几分钟，车间工地进度 0/5000）。
-    // 同类事故在 concatStationSources 上也出过一次（矿物爬被钉在容器上）。
-    // 通用规则：**叶子任务里凡是"目标可能已不存在"的，第一句就是判空退出。**
-    if (!obj) return this.popTask().execLastTask();
     let completesRampart = obj.structureType == STRUCTURE_RAMPART
         && obj.progress + this.getActiveBodyparts(WORK) * BUILD_POWER >= obj.progressTotal;
     let code = this.build(obj);
