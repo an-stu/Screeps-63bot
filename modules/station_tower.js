@@ -224,8 +224,10 @@ let pro={
                     remaining-=heal;
                 }
             }
+            const invaderOnly = hostiles.length
+                && hostiles.every(c => c.owner && c.owner.username === "Invader");
             const urgentMeleeCombatHeal = strictMeleeTowerWindow && hostiles.length
-                && injuredMark === Game.time && !squadAid;
+                && injuredMark === Game.time && !squadAid && !invaderOnly;
             if((!hostiles.length
                 && (injuredMark == Game.time
                     || (pro.lastHostileTimeMap[room.name]||0) + PEACEFUL_HEAL_WINDOW > Game.time))
@@ -412,6 +414,14 @@ let pro={
                     focus = squadFocus;
                     holdFire = false;
                 }
+            }
+            // Invader waves: keep every tower on a breakable target until it
+            // dies. Only when nothing can be broken (holdFire) may towers heal
+            // wounded friendlies instead of alternating attack/heal.
+            if (invaderOnly && !focus && injuredMark === Game.time) {
+                let damaged = room.find(FIND_MY_CREEPS, {filter:e=>e.hits < e.hitsMax})
+                    .concat(room.find(FIND_MY_POWER_CREEPS, {filter:e=>e.hits < e.hitsMax}));
+                injured = damaged.minBy(e=>e.hits/e.hitsMax);
             }
 
             // Do not spend a discretionary probe when the gate is about to fall.

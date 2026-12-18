@@ -615,3 +615,27 @@ console.log("tower target breakable checks passed");
     assert.deepEqual(result.repaired,["s"]);
     assert.equal(result.healed.length,2);
 }
+
+// Invader wave: keep firing a breakable Invader until it dies; never alternate
+// attack/heal just because a friendly creep is wounded every tick. Only heal
+// when no invader target can actually be broken.
+{
+    const healer = hostile({ id: "healer", hits: 3800, hitsMax: 5000, heal: 25, owner: "Invader", x: 10, y: 27 });
+    const attacker = hostile({ id: "attacker", hits: 5000, hitsMax: 5000, attack: 2, ranged: 3, owner: "Invader", x: 19, y: 27 });
+    const patient = { id: "friendly", hits: 4910, hitsMax: 5000 };
+    const hit = runTower({
+        roomName: "E41S19", shard: "shard2", towers: 3, towerDamage: 200, towerEnergy: 900,
+        hostiles: [healer, attacker], patients: [patient], meleeDefenseEnabled: true, time: 100000,
+    });
+    assert.deepEqual(Array.from(hit), ["healer", "healer", "healer"],
+        "breakable Invader stays the sole target while a friendly creep is wounded");
+    assert.deepEqual(Array.from(hit.healed), [],
+        "towers must not stop firing to heal after one attack tick");
+    const stuck = runTower({
+        roomName: "E41S19", shard: "shard2", towers: 3, towerDamage: 80, towerEnergy: 900,
+        hostiles: [healer], patients: [patient], meleeDefenseEnabled: true, time: 100000,
+    });
+    assert.deepEqual(Array.from(stuck), [], "unbreakable Invader is not attacked");
+    assert.deepEqual(Array.from(stuck.healed), ["friendly", "friendly", "friendly"],
+        "when the Invader cannot be broken, towers may heal the wounded friendly");
+}

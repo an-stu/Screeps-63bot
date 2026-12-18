@@ -1,3 +1,8 @@
+## v0.78.732 — Invader 在场塔持续集火，不因友方受伤交替治疗
+
+- 2026-12-18，shard2/E41S19 两只 Invader（攻击爬 2A3RA + 25H 治疗爬）。`room._siege` 令塔进入严格战斗窗口，`urgentMeleeCombatHeal` 每 tick 把被咬的友方爬当作患者，导致三座塔在“打 Invader 治疗爬”和“治疗友方爬”之间来回切换，Invader 治疗爬始终打不死。
+- Invader-only 战斗不再让 `urgentMeleeCombatHeal` 抢占火力：只要存在可破防目标，塔集火打死（仍保留打不穿停火/奶妈打不穿换目标等原有判定）；只有全部目标打不穿（holdFire）时才治疗友方爬，不再交替。
+
 ## v0.78.731 — W31N51 扩编 4 只 worker，先修建筑再修外围墙
 
 - 2026-12-18，W31N51 仅剩 1 只 worker：工地只剩 4 个时普通公式把 worker 上限算成 1，storage 66k 也只给 2 只上限，且 recoveryRepair 每 tick 只允许 1 只修墙。现为 W31N51 设 `workerTarget=4`（workerStorageCap/workerLimit 均至少放行 4 只），修墙允许多只并行。
