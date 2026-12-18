@@ -2692,6 +2692,7 @@ const garrisonPro = {
                 cfg.remote.flagConflict=data.flagConflict===true;
                 cfg.remote.routeBlocked=data.routeBlocked===true;
                 cfg.remote.aidPending=data.aidPending===true;
+                cfg.remote.aidComplete=data.aidComplete===true;
                 cfg.remote.escort=data.escort===true && data.formation==="A1H1" && !data.flagConflict;
                 cfg.remote.preserve=data.preserve===true;
                 cfg.remote.rebuild=data.rebuild===true;
@@ -2871,8 +2872,9 @@ const garrisonPro = {
                 observedAt:Date.now(),armedFor:cfg.armedFor,safeMode:safe,open,prepare,members,scoutTtl,
                 formation:order.formation,flagConflict:order.conflict,routeBlocked:!routeClear,
                 aidPending:!!Memory.crossShardBuilds?.[room.name]?.pending?.length,
+                aidComplete:!Memory.crossShardBuilds?.[room.name],
                 escort:!safe && gatePair(cfg) && !portal && postRoom===room.name && order.formation==="A1H1"
-                    && !order.conflict && !evacuating && (!staged || Game.time>impact+3) && !!cfg.keeper
+                    && !order.conflict && !evacuating && (!staged || Game.time<impact-900 || Game.time>impact+3) && !!cfg.keeper
                     && cfg.landingRoute?.length>1 && !!Memory.crossShardBuilds?.[room.name],
                 preserve:!safe && staged && Game.time<impact-900,
                 rebuild:!safe && after && !evacuating,

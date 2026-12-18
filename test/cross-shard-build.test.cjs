@@ -1362,3 +1362,32 @@ console.log("cross-shard build checks passed");
     c.pos=new RoomPosition(2,20,'E11S11');
     assert.equal(api.holdRelief(c),false);
 }
+
+// A posted pair cannot substitute for a convoy when the operation disappears.
+{
+    const sb=makeWorld(),api=sb.StrategyBuildCrossShard;
+    sb.Game.shard.name="shard3";
+    const cfg={active:true,singleSquad:true,formation:"A1H1",originShard:"shard3",targetShard:"shard2",
+        spawnRoom:"E51S26",remote:{...reliefReport(sb,2),open:true,escort:false,formation:"A1H1"}};
+    sb.Memory.crossShardGarrisons={E11S11:cfg};
+    makeRoom(sb,cfg.spawnRoom,{level:8,spawns:[{}]}).controller.my=true;
+    const c=makeBuilder(sb,"E11S11",{pos:new RoomPosition(29,8,"E10S10")});
+    c.memory.tasks.push({taskName:"moveCrossShardByPath",path:[{roomName:"E10S10",x:30,y:8}]});
+    const data={requestId:"stale",slotId:"s",targetShard:"shard2",targetRoomName:"E11S11",
+        originShard:"shard3",expiresAt:world.now+60000,spawnRoom:cfg.spawnRoom,body:["work"],tasks:[{}],role:"crossShardBuilder"};
+    assert.equal(api.reliefReady("E11S11"),true);
+    assert.equal(api.reliefPortal(c,{}),false);
+    assert.equal(api.spawnCrossShardBuilder(data),false);
+    assert.equal(world.spawnCalls,0);
+    assert.equal(api.holdRelief(c),true,"no cancellation on a missing escort alone");
+    cfg.remote.aidComplete=true;
+    cfg.remote.safeMode=50;
+    assert.equal(api.holdRelief(c),true);
+    cfg.remote.safeMode=0;
+    cfg.remote.observedAt-=160000;
+    assert.equal(api.holdRelief(c),true);
+    cfg.remote.observedAt=world.now;
+    assert.equal(api.holdRelief(c),false);
+    assert.equal(c.lastTask().taskName,"recycleCreep");
+    assert.equal(c.memory.roomName,cfg.spawnRoom);
+}

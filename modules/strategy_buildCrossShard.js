@@ -255,9 +255,16 @@ let pro = {
             && Array.from({length:count}, (_,i) => i).every(i => posted.some(m => m[0] === i));
     },
 
+    // The standing post never authorizes solo travel, even if the destination
+    // completed its rebuild between spawning a worker and reaching the portal.
+    needsPairEscort(cfg) {
+        return cfg?.singleSquad && cfg.originShard===Game.shard.name
+            && (cfg.remote?.formation==="A1H1" || cfg.formation==="A1H1");
+    },
+
     escortSource(cfg) {
         const r=cfg?.remote;
-        return cfg?.active && cfg.singleSquad && cfg.originShard===Game.shard.name && r?.escort
+        return cfg?.active && cfg.singleSquad && cfg.originShard===Game.shard.name && r?.escort && !r.safeMode
             && r.open && !r.flagConflict && r.formation==="A1H1" && cfg.formation==="A1H1"
             && now()-r.observedAt>=0 && now()-r.observedAt<=150000;
     },
@@ -267,7 +274,9 @@ let pro = {
     reliefPortal(creep,portal) {
         const name=creep.memory.crossShardBuildRoom||creep.memory.roomName;
         const cfg=Memory.crossShardGarrisons?.[name], release=cfg?.portalCrew;
-        if (!cfg?.remote?.escort && !release?.manifest?.workers.includes(creep.name)) return pro.reliefReady(name);
+        if (!pro.needsPairEscort(cfg) && !cfg?.remote?.escort && !release?.manifest?.workers.includes(creep.name))
+            return pro.reliefReady(name);
+        if (!cfg?.remote?.escort) return false;
         const names=release?.manifest?.workers, slot=names?.indexOf(creep.name)??-1;
         const p=cfg.path?.path?.[0],age=now()-release?.observedAt;
         return !!(pro.escortSource(cfg) && release?.wave===cfg.wave && release.accepting
@@ -329,6 +338,22 @@ let pro = {
         // A maintenance worker may approach the source portal but never
         // enter it before the destination confirms an intact, safe post.
         const hop=creep.lastTask?.();
+        if (pro.needsPairEscort(cfg) && !cfg.remote?.escort) {
+            const r=cfg.remote;
+            // An explicit fresh all-clear with no operation left cancels only
+            // source-side workers. Temporary closures and stale reports wait.
+            if (r?.aidComplete && r.escort===false && r.formation==="A1H1" && r.open && !r.safeMode
+                && !r.preserve && !r.rebuild && !r.aidPending && pro.reliefReady(name)
+                && Game.rooms[cfg.spawnRoom]?.controller?.my) {
+                creep.memory.roomName=cfg.spawnRoom;
+                creep.memory.role="worker";
+                delete creep.memory.crossShardBuildRoom;
+                delete creep.memory.crossShardBuildSlotId;
+                creep.memory.tasks=[{taskName:"recycleCreep"}];
+                return false;
+            }
+            return true;
+        }
         if (cfg?.remote?.escort && Game.shard.name===cfg.originShard) {
             const p=cfg.path?.path?.[0],way=hop?.path?.[0];
             if (!pro.escortSource(cfg) || !p || hop?.taskName!=="moveCrossShardByPath" || hop.path?.length!==1
@@ -684,6 +709,9 @@ let pro = {
             && guard.remote.open && now()-guard.remote.observedAt>=0 && now()-guard.remote.observedAt<=150000;
         if (Number.isInteger(data.tasks[0]?.preserveUntil) && !preserve) return false;
         const report=guard?.remote;
+        // A queued request can outlive the operation. Keep normal staging
+        // ahead of the next pair, but do not spawn from an obsolete request.
+        if (pro.needsPairEscort(guard) && (guard.remote?.aidComplete || !pro.escortSource(guard))) return false;
         // Stage on the source shard only after all four boosted guards leave spawn.
         const stage=data.tasks[0]?.rebuild && guard?.active && guard.singleSquad
             && guard.originShard===Game.shard.name && guard.targetShard===data.targetShard

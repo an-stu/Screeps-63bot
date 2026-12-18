@@ -670,6 +670,17 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     assert.equal(early.prepare,true);
     assert.equal(early.escort,false);
     assert.equal(early.aidReady,false);
+    assert.equal(early.aidComplete,true);
+    ctx.Memory.crossShardBuilds={[room.name]:{pending:[]}};
+    room.controller.safeMode=0;
+    cfg.recoveryImpact=ctx.Game.time+2000;
+    ctx.Game.time+=20;
+    pro.audit(cfg);
+    assert.equal(reports.at(-1).aidComplete,false);
+    assert.equal(reports.at(-1).escort,true,"pre-impact relief also travels with the pair");
+    ctx.Game.time=cfg.recoveryImpact-800;
+    pro.audit(cfg);
+    assert.equal(reports.at(-1).escort,false,"no late pre-impact builder release");
     const source=load();
     const origin=configure(source.ctx,{active:false,armAfterSafeMode:100860,leadTicks:850,
         singleSquad:true,keeper:{x:46,y:18,firstWave:1},landingGate:false});
