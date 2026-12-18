@@ -1,3 +1,9 @@
+## v0.78.735 — 移除 W31N52 驻守侦察并简化 W30N51 敌军监视
+
+- 2026-12-18，按用户要求把 W31N52 从 `team_raL1.js` 的 `GARRISON_W31_WATCH` 移除（只保留 W30N51），不再派 `garrisonTripwire` scout 去 W31N52，也不再读取其 `garrisonScout` 报告；相关测试改用 W30N51 监视房并加回归断言。
+- 线上同步清理：结束 W31N52 的 `outerInvaderScout`（shard2_78850190_1），删除 `Memory.rooms.W31N52` 的 garrisonScout/stationSources 与 `crossShardGarrisons.W31N51.tripwireSentAt.W31N52`；在代码部署前用未来 `tripwireSentAt.W31N52` 抑制旧代码重派。本次只推 GitHub，不部署。
+- 按用户要求 W30N51 监视 scouter 只报告敌军是否存在：W31 监视报告只写 `{tick, enemies}`，不再计算 hydralisk/spawns/preparing/assembled；W31 tripwire 改为 `enemies.length>0`，不再依赖 preparing 阶段。open/prepare 仍按 `armedPlayer || tripwire`（有 keeper 时仍为 true）联动。
+
 ## v0.78.734 — Deposit 取消 Mist 冷却上限减半
 
 - 2026-12-18，按用户要求移除 `strategy_deposits.canHarvestDeposit` 里 `RESOURCE_MIST` 使用一半 `depositMaxCooldown` 的特例；Mist 与其他 Deposit 共用同一 `maxCoolDown()` 上限（shard3 默认 70、shard2 默认 100，Memory 覆盖照旧）。

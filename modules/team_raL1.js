@@ -532,7 +532,7 @@ const GARRISON_PLAN_MAX_AGE = 150000;
 const GARRISON_LANDING_MAX_AGE = 90000;
 const GARRISON_MAX_LEAD = 1000;
 const GARRISON_EXEC_INTERVAL = 10;
-const GARRISON_W31_WATCH = ["W30N51", "W31N52"];
+const GARRISON_W31_WATCH = ["W30N51"];
 const GARRISON_W31_ZONE = {minX:31, maxX:45, minY:28, maxY:39};
 // Ranged slots 0/2 face the historically observed northern approach.
 const GARRISON_OFFSETS = [[0,0],[0,1],[1,0],[1,1]];
@@ -1501,6 +1501,13 @@ function garrisonTripwire(room, cfg) {
     const creeps = garrisonHostiles(room).filter(player);
     const ranged = c => c.getActiveBodyparts(RANGED_ATTACK);
     const healer = c => c.getActiveBodyparts(HEAL);
+    // W31 watch scouts only report whether any player enemy is present in
+    // the watched corridor; no hydralisk/spawn/assembled classification.
+    if (w31Garrison(cfg)) {
+        return mem.garrisonScout = {tick:Game.time,
+            enemies:creeps.slice(0,12).map(c=>({name:c.name,owner:owner(c),x:c.pos?.x,y:c.pos?.y,
+                attack:c.getActiveBodyparts(ATTACK),ranged:ranged(c),heal:healer(c)}))};
+    }
     const threat = c => ranged(c) >= 3 && healer(c) >= 1;
     const group = creeps.filter(c=>!c.spawning&&threat(c));
     // No private enemy Memory: use only currently visible spawn state or
@@ -2813,8 +2820,10 @@ const garrisonPro = {
         const watch=garrisonWatchRooms(cfg);
         const reports=watch.map(n=>Game.rooms[n]?garrisonTripwire(Game.rooms[n],cfg):Memory.rooms?.[n]?.garrisonScout)
             .filter(freshTripwire);
-        const tripwire=reports.some(r=>w31Garrison(cfg)?r.assembled:r.hydralisk);
-        const staging=reports.some(r=>r.preparing);
+        const tripwire=reports.some(r=>w31Garrison(cfg)
+            ? (Array.isArray(r.enemies) ? r.enemies.length>0 : r.assembled===true)
+            : r.hydralisk);
+        const staging=!w31Garrison(cfg)&&reports.some(r=>r.preparing);
         const scoutRoom=this.nextTripwire(cfg,room);
         const restoring=Memory.crossShardBuilds?.[room.name]?.requireKeeperPost && !room.storage;
         if(scoutRoom&&global.StationHive&&room.spawn&&room.spawn.length

@@ -1365,29 +1365,31 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
     assert.equal(sourceCfg.remote.open, false, "arming does not imply dispatch readiness");
 }
 
-// 22. An observed hydralisk spawn in W31N52 prepares at the source but does
-// not open the portal. Current visible spawn state outranks remembered hints.
+// 22. A visible enemy in a watched corridor is reported as presence only
+// (no hydralisk/spawn/assembled classification) and drives the tripwire.
 {
     const ctx = load({shard: "shard2"});
     cfg(ctx);
     const targetRoom = combatRoom(ctx, {safeMode: 0, hostiles: []});
     ctx.Game.rooms.W31N51 = targetRoom;
-    const spawn = {owner: {username: "Enemy"}, structureType: "spawn",
-        spawning: {name: "hydralisk_1", remainingTime: 50}};
-    ctx.Game.rooms.W31N52 = {
-        name: "W31N52",
-        getHostileCreeps() { return []; },
-        find(type) { return type === ctx.FIND_HOSTILE_STRUCTURES ? [spawn] : []; },
+    const enemy = {name: "corridor-enemy", owner: {username: "Enemy"}, spawning: false,
+        pos: {x: 20, y: 20},
+        getActiveBodyparts(type) { return type === ctx.ATTACK ? 1 : 0; }};
+    ctx.Game.rooms.W30N51 = {
+        name: "W30N51",
+        getHostileCreeps() { return [enemy]; },
+        find() { return []; },
     };
-    ctx.Memory.rooms = {};
-    ctx.Memory.rooms = {W31N52: {garrisonScout: {tick: ctx.Game.time, hydralisk: false}}};
+    ctx.Memory.rooms = {W30N51: {garrisonScout: {tick: ctx.Game.time, enemies: []}}};
 
     ctx.CrossShardGarrison.exec();
     const plan = ctx.ManagerCrossShard.calls.at(-1).mission.data;
-    assert.equal(plan.prepare, true, "visible hydralisk hatch schedules source-side preparation");
-    assert.equal(plan.open, false, "a single preparing hydralisk does not open W31 dispatch");
-    assert.equal(ctx.Memory.rooms.W31N52.garrisonScout.preparing, true,
-        "visible ordinary spawn inspection replaces the stale remembered clear hint");
+    assert.equal(plan.prepare, true, "visible enemy presence schedules source-side preparation");
+    assert.equal(plan.open, true, "watched-corridor enemy presence trips the W31 tripwire");
+    assert.equal(ctx.Memory.rooms.W30N51.garrisonScout.enemies.length, 1,
+        "W30N51 report records enemy presence");
+    assert.equal(ctx.Memory.rooms.W30N51.garrisonScout.preparing, undefined,
+        "W30N51 scout no longer classifies hydralisk/spawn preparation");
 
     const source = load({shard: "shard3"});
     const sourceCfg = cfg(source, {remote: freshRemote({open: false, prepare: true, scoutTtl: 500})});
@@ -1408,12 +1410,12 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
         const body = [ctx.RANGED_ATTACK, ctx.RANGED_ATTACK, ctx.RANGED_ATTACK, ctx.HEAL]
             .map(type => ({type, hits: 100}));
         return {name, owner: {username: "Enemy"}, spawning: false, body,
-            pos: {x, y: 34, roomName: "W31N52"},
+            pos: {x, y: 34, roomName: "W30N51"},
             getActiveBodyparts(type) { return body.filter(p => p.type === type && p.hits > 0).length; }};
     };
     const pair = [makeThreat("raider-a", 40), makeThreat("raider-b", 44)];
-    ctx.Game.rooms.W31N52 = {
-        name: "W31N52",
+    ctx.Game.rooms.W30N51 = {
+        name: "W30N51",
         getHostileCreeps() { return pair; },
         find(type) { return type === ctx.FIND_HOSTILE_STRUCTURES ? [] : []; },
     };
@@ -1424,7 +1426,7 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
     assert.equal(plan.open, true, "two nearby live threat bodies count as assembled");
 
     ctx.Game.time += 20;
-    ctx.Game.rooms.W31N52.getHostileCreeps = () => [];
+    ctx.Game.rooms.W30N51.getHostileCreeps = () => [];
     targetRoom.getHostileCreeps = () => [hostile(ctx, "inside-armed", 40, 35)];
     ctx.CrossShardGarrison.exec();
     plan = ctx.ManagerCrossShard.calls.at(-1).mission.data;
@@ -1433,7 +1435,7 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
 
     ctx.Game.time += 20;
     targetRoom.getHostileCreeps = () => [];
-    ctx.Game.rooms.W31N52.getHostileCreeps = () => [];
+    ctx.Game.rooms.W30N51.getHostileCreeps = () => [];
     ctx.CrossShardGarrison.exec();
     plan = ctx.ManagerCrossShard.calls.at(-1).mission.data;
     assert.equal(plan.prepare, false);
@@ -1864,4 +1866,5 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
     assert.equal(crew[1].actions[0][3].range,0);
 }
 
+assert.ok(!/GARRISON_W31_WATCH\s*=\s*\[[^\]]*W31N52/.test(src), "W31N52 must not be in the W31 garrison watch/scout rooms");
 console.log("cross-shard garrison checks passed");
