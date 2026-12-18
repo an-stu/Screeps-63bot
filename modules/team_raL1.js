@@ -1501,13 +1501,6 @@ function garrisonTripwire(room, cfg) {
     const creeps = garrisonHostiles(room).filter(player);
     const ranged = c => c.getActiveBodyparts(RANGED_ATTACK);
     const healer = c => c.getActiveBodyparts(HEAL);
-    // W31 watch scouts only report whether any player enemy is present in
-    // the watched corridor; no hydralisk/spawn/assembled classification.
-    if (w31Garrison(cfg)) {
-        return mem.garrisonScout = {tick:Game.time,
-            enemies:creeps.slice(0,12).map(c=>({name:c.name,owner:owner(c),x:c.pos?.x,y:c.pos?.y,
-                attack:c.getActiveBodyparts(ATTACK),ranged:ranged(c),heal:healer(c)}))};
-    }
     const threat = c => ranged(c) >= 3 && healer(c) >= 1;
     const group = creeps.filter(c=>!c.spawning&&threat(c));
     // No private enemy Memory: use only currently visible spawn state or
@@ -2820,10 +2813,8 @@ const garrisonPro = {
         const watch=garrisonWatchRooms(cfg);
         const reports=watch.map(n=>Game.rooms[n]?garrisonTripwire(Game.rooms[n],cfg):Memory.rooms?.[n]?.garrisonScout)
             .filter(freshTripwire);
-        const tripwire=reports.some(r=>w31Garrison(cfg)
-            ? (Array.isArray(r.enemies) ? r.enemies.length>0 : r.assembled===true)
-            : r.hydralisk);
-        const staging=!w31Garrison(cfg)&&reports.some(r=>r.preparing);
+        const tripwire=reports.some(r=>w31Garrison(cfg)?r.assembled:r.hydralisk);
+        const staging=reports.some(r=>r.preparing);
         const scoutRoom=this.nextTripwire(cfg,room);
         const restoring=Memory.crossShardBuilds?.[room.name]?.requireKeeperPost && !room.storage;
         if(scoutRoom&&global.StationHive&&room.spawn&&room.spawn.length

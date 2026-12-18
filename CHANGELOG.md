@@ -1,3 +1,8 @@
+## v0.78.737 — 恢复 W30N51 完整驻守侦察判定（仅保留 W30N51）
+
+- 2026-12-19，按用户要求撤回上一版把 W30N51 scout 简化为“只报敌军存在”的改动：恢复 `garrisonTripwire` 的 hydralisk / spawns / preparing / assembled 判定，`tripwire` 继续按 `w31Garrison ? assembled : hydralisk`，`prepare` 继续使用 `preparing` 作为 staging 信号，方便守军接班与战斗准备。
+- `GARRISON_W31_WATCH` 仍只保留 `["W30N51"]`，不恢复 W31N52；W31N52 的 scout/Memory 清理保持不变。本次只推 GitHub，不部署。
+
 ## v0.78.736 — 重建工地完工后及时清理施工任务
 
 - 2026-12-19 零点巡检，W31N51 工地清零后两名 worker 仍长时间挂着 (33,35) 已完工的 buildConst。重建维修提前返回，实际修墙却保留了失效施工任务。现在先释放失效任务并继续执行任务栈，保留有效工地的抢修逻辑。仅推送 GitHub。

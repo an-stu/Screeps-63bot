@@ -1365,31 +1365,29 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
     assert.equal(sourceCfg.remote.open, false, "arming does not imply dispatch readiness");
 }
 
-// 22. A visible enemy in a watched corridor is reported as presence only
-// (no hydralisk/spawn/assembled classification) and drives the tripwire.
+// 22. An observed hydralisk spawn in a watched corridor prepares at the source
+// but does not open the portal. Current visible spawn state outranks remembered hints.
 {
     const ctx = load({shard: "shard2"});
     cfg(ctx);
     const targetRoom = combatRoom(ctx, {safeMode: 0, hostiles: []});
     ctx.Game.rooms.W31N51 = targetRoom;
-    const enemy = {name: "corridor-enemy", owner: {username: "Enemy"}, spawning: false,
-        pos: {x: 20, y: 20},
-        getActiveBodyparts(type) { return type === ctx.ATTACK ? 1 : 0; }};
+    const spawn = {owner: {username: "Enemy"}, structureType: "spawn",
+        spawning: {name: "hydralisk_1", remainingTime: 50}};
     ctx.Game.rooms.W30N51 = {
         name: "W30N51",
-        getHostileCreeps() { return [enemy]; },
-        find() { return []; },
+        getHostileCreeps() { return []; },
+        find(type) { return type === ctx.FIND_HOSTILE_STRUCTURES ? [spawn] : []; },
     };
-    ctx.Memory.rooms = {W30N51: {garrisonScout: {tick: ctx.Game.time, enemies: []}}};
+    ctx.Memory.rooms = {};
+    ctx.Memory.rooms = {W30N51: {garrisonScout: {tick: ctx.Game.time, hydralisk: false}}};
 
     ctx.CrossShardGarrison.exec();
     const plan = ctx.ManagerCrossShard.calls.at(-1).mission.data;
-    assert.equal(plan.prepare, true, "visible enemy presence schedules source-side preparation");
-    assert.equal(plan.open, true, "watched-corridor enemy presence trips the W31 tripwire");
-    assert.equal(ctx.Memory.rooms.W30N51.garrisonScout.enemies.length, 1,
-        "W30N51 report records enemy presence");
-    assert.equal(ctx.Memory.rooms.W30N51.garrisonScout.preparing, undefined,
-        "W30N51 scout no longer classifies hydralisk/spawn preparation");
+    assert.equal(plan.prepare, true, "visible hydralisk hatch schedules source-side preparation");
+    assert.equal(plan.open, false, "a single preparing hydralisk does not open W31 dispatch");
+    assert.equal(ctx.Memory.rooms.W30N51.garrisonScout.preparing, true,
+        "visible ordinary spawn inspection replaces the stale remembered clear hint");
 
     const source = load({shard: "shard3"});
     const sourceCfg = cfg(source, {remote: freshRemote({open: false, prepare: true, scoutTtl: 500})});
