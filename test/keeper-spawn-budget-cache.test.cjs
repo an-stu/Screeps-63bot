@@ -68,7 +68,7 @@ function loadStation(code) {
         Creep: function () {},
         RoomPosition: function (x, y, roomName) { return { x, y, roomName }; },
         ManagerCreeps: {
-            calcBodyPart: obj => Object.keys(obj).flatMap(k => new Array(obj[k]).fill(k)),
+            calcBodyPart: obj => Array.isArray(obj) ? obj.flatMap(e => Array.isArray(e) ? new Array(e[1]).fill(e[0]) : [e]) : Object.keys(obj).flatMap(k => new Array(obj[k]).fill(k)),
             getBodyEnergyNeed: body => costOf(body),
         },
         StationMineral: { stationName: "stationMineral" },

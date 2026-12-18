@@ -1,0 +1,271 @@
+// 中九房（Source Keeper）独立逻辑回归：
+//  · Keeper 不算突袭威胁，不触发 outerRetreat 闩锁（玩家武装/Invader 仍触发）；
+//  · 守军只面对 Keeper 时全房同场、成对集火同目标，并按 8 格内友军合并战力；
+//  · 中九房守军容量门槛 4200（RCL7+），低 RCL 不派被削弱的守军。
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const root = path.resolve(__dirname, "..");
+const source = fs.readFileSync(path.join(root, "modules", "station_sources.js"), "utf8");
+const code = source.replace(/\r\n/g, "\n");
+const method = (src, name) => {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const m = new RegExp(`${escaped}\\([^\\n]*\\) \\{[\\s\\S]*?\\n    \\},`).exec(src);
+    assert.ok(m, `${name} must remain extractable`);
+    return m[0];
+};
+
+const count = method(code, "outerInvaderCount");
+const check = method(code, "outerRetreatCheck");
+const isKeeper = method(code, "isKeeperRoom");
+const quota = method(code, "outerDefenseQuota");
+const fleeStep = method(code, "outerKeeperFleeStep");
+const defenser = method(code, "trySpawnOuterDefenser");
+const defCreep = (() => {
+    const m = /Creep\.prototype\.outerDefense = function \(\) \{[\s\S]*?\n\};/.exec(code);
+    assert.ok(m, "outerDefense must remain extractable");
+    return m[0];
+})();
+
+// ── 源码契约（结构/负对照）────────────────────────────────────────────
+{
+    assert.ok(/otherThreats = hostiles\.filter\(e=>e\.owner\?\.username!=="Invader"&&e\.owner\?\.username!=="Source Keeper"&&pro\.outerHostileIsThreat\(e\)\)\.length/.test(count),
+        "otherThreats 统计必须排除 Source Keeper（只保留 Invader/玩家等突袭威胁）");
+    assert.ok(/otherThreats/.test(count) && /liveInfo\.otherThreats/.test(check),
+        "outerRetreatCheck 必须使用 otherThreats，而不是把 Keeper 计入 otherHostiles");
+    assert.ok(/defenseThreats\.every\(e => e\.owner && e\.owner\.username == "Source Keeper"\)/.test(defCreep)
+        && /let hostileCreeps = keeperOnly \? defenseThreats :/.test(defCreep),
+        "Keeper-only 房间必须把全房 Keeper 作为同一战场，不按窝区半径裁剪");
+    assert.ok(/if \(hostileCreeps\.length && !keeperOnly\) \{/.test(defCreep),
+        "Keeper-only 不套普通外矿的窝组纪律");
+    assert.ok(/\(a\.hits - b\.hits\)\s*\|\|\s*String\(a\.id\)\.localeCompare\(String\(b\.id\)\)/.test(defCreep),
+        "Keeper-only 目标选择必须确定性地集火同一只 Keeper");
+    assert.ok(/mate\.pos\.getRangeTo\(this\.pos\) > 8/.test(defCreep)
+        && /30 \* partCnt\(mate, ATTACK\)/.test(defCreep),
+        "对拼判定必须合并 8 格内友军守军的输出与治疗");
+    assert.ok(/const OUTER_KEEPER_DEFENSE_CAPACITY = 4200;/.test(code)
+        && /const keeperRoom = pro\.isKeeperRoom\(harRoom, targetName\);/.test(defenser)
+        && /keeperRoom && Number\.isFinite\(defenseCapacity\)\s*&& defenseCapacity < OUTER_KEEPER_DEFENSE_CAPACITY\) return null;/.test(defenser),
+        "中九房守军容量门槛 4200 必须在派兵入口拦截低 RCL");
+    assert.ok(/const OUTER_KEEPER_RANGED_DEFENSE_CAPACITY = 6000;/.test(code)
+        && /outerKeeperRangedDefenseBody\(\) \{[\s\S]{0,260}\[\[RANGED_ATTACK, 15\], \[HEAL, 10\], \[MOVE, 25\]\]/.test(code),
+        "中九房 RCL8 单只远程守军必须是 15RA/10HEAL/25MOVE（Overmind hydralisk 体型），MOVE 垫底保风筝");
+    assert.ok(/if \(dist < 3 \|\| \(dist === 3 && ret === OK\)\)/.test(defCreep)
+        && /let away = pro\.outerKeeperFleeStep\(this, em\);/.test(defCreep),
+        "远程守军必须打完射程 3 立刻后撤 1 格，绝不能贴脸吃 Keeper 400/发近战");
+    assert.ok(/\[\[WORK, num \* 2\], \[CARRY, carry\],\s*\n?\s*\.\.\.\(keeperHeal \? \[\[HEAL, keeperHeal\]\] : \[\]\),\s*\n?\s*\[MOVE, num \* movesPerGroup \+ extraMove\]\]/.test(code)
+        && /const movesPerGroup = keeperMobility \? 2 : 1;/.test(code)
+        && /const keeperHeal = keeperMobility \? 1 : 0;/.test(code),
+        "矿工 body 必须把 MOVE 放最后（引擎从 body[0] 起损血），中九矿工双倍 MOVE+1 HEAL");
+    assert.ok(/const keeperRoomRanged =/.test(code) || /const keeperRanged = keeperRoom && !otherKeeperRoomThreat/.test(defenser)
+        && /const cfg = keeperRanged\s*\n?\s*\? \{ body: pro\.outerKeeperRangedDefenseBody\(\)/.test(defenser),
+        "RCL8 且无 Invader/玩家时中九房派兵必须选单只远程体型");
+    assert.ok(/nearKeeperCnt >= 3 \? 0\.9 : 0\.4/.test(defCreep)
+        && /let keeperFight = keeperOnly && em\.owner && em\.owner\.username == "Source Keeper"/.test(defCreep),
+        "远程守军对 1~2 只 Keeper 不能 90% 血就后撤；3 只以上贴身才 90% 提前撤");
+    assert.ok(/outerDefenseQuota\(room, roomName, spawnRoom\)/.test(code)
+        && /if \(lairs\) return keeperRanged \? 1 :/.test(code),
+        "中九房 RCL8 单只远程守军编制必须为 1");
+    assert.ok(/outerKeeperFleeStep\(creep, hunter\)/.test(code)
+        && /creep\.memory\.keeperFleeing = Game\.time/.test(code)
+        && /OUTER_KEEPER_FLEE_LATCH_RANGE/.test(code),
+        "中九房矿工撤离必须具备滞回与确定性相邻格逃逸");
+    assert.ok(/outerHostileSafetyFlee\(creep\)/.test(code)
+        && /harvestEnergyOuterKeeper/.test(code) && /goToNearPop/.test(code),
+        "外矿撤离必须在 execLastTask 入口覆盖赶路任务（goToNearPop）");
+    assert.ok(!/if \(hunter && !pro\.defenseAllies/.test(code),
+        "矿工撤离不得因防守爬在附近而留在原地（Keeper 会先打死矿工）");
+    assert.ok(/swamp \? 100 : 0/.test(code), "撤离选格必须避开沼泽疲劳陷阱");
+    assert.ok(/creep\.memory\.role == "harvestEnergyKeeper" && creep\.store/.test(code)
+        && /creep\.drop\(RESOURCE_ENERGY\)/.test(code),
+        "中九矿工撤离必须丢掉最多 50 能量保持满速（否则 8M 掉到 0.5 速被 Keeper 咬死）");
+    const creepMod = fs.readFileSync(path.join(root, "modules", "prototype_creep.js"), "utf8");
+    assert.ok(/StationSources\.outerHostileSafetyFlee\(this\)/.test(creepMod),
+        "execLastTask 必须调用外矿通用避险");
+    const invDef = fs.readFileSync(path.join(root, "modules", "strategy_outerInvaderDefense.js"), "utf8");
+    assert.ok(/isKeeperRoom\?\.\(undefined, name\)/.test(invDef)
+        && /task\.keeperReturning/.test(invDef),
+        "已知中九房不派 Invader 侦察爬；误入的中九房侦察爬必须返航回收而非自杀");
+}
+
+// ── VM 行为测试：Keeper 不触发撤退，玩家/Invader 仍触发 ──────────────────
+function loadPro(countSrc, extraMethods = [], extraCtx = {}) {
+    const helpers = `
+        outerHostileIsThreat(c) {
+            if (!c || c.my) return false;
+            if (this.outerHostileIsPassiveHarvester(c)) return false;
+            return (c.body || []).some(p => p && p.hits !== 0 && (p.type === "attack" || p.type === "ranged_attack"));
+        },
+        outerHostileIsPassiveHarvester(c) { return !!(c && c.name && /^power[\\s_-]*harvester/i.test(c.name)); },
+        outerInvaderIsAggressive(c) {
+            if (!c) return false;
+            if (c.owner && c.owner.username != "Invader") return false;
+            return (c.body || []).some(p => p && p.hits !== 0 && (p.type === "attack" || p.type === "ranged_attack"));
+        },
+        outerInvaderDuoIntel() { return undefined; },
+        outerInvaderThreatCount(room) {
+            pro.outerInvaderCount(room);
+            let hit = Game._outerInvaderCnt && Game._outerInvaderCnt[room.name];
+            return hit && Number.isFinite(hit.threatCount) ? hit.threatCount : 0;
+        },
+        outerRetreatState(name) { return (Memory.rooms[name] || {}).outerRetreat || null; },
+        markOuterInvaderCleared(mem, at) {
+            if (!Number.isFinite(mem.outerInvaderClearedAt) || at > mem.outerInvaderClearedAt) mem.outerInvaderClearedAt = at;
+        },
+        defenseHostileStructures() { return []; },
+        defenseAllies() { return []; },
+        defenseHostiles(room) { return (room && room.hostiles) || []; },
+        defenseLairs(room) { return (room && room.lairs) || []; }
+    `;
+    const ctx = {
+        console,
+        Game: { time: 1000, rooms: {}, _outerInvaderCnt: {} },
+        Memory: { rooms: { W1N1: {} } },
+        OUTER_INVADER_LIFE_FALLBACK: 1500,
+        OUTER_INVADER_EXPIRE_MARGIN: 30,
+        OUTER_INVADER_DUO_INTEL_TTL: 250,
+        STRUCTURE_INVADER_CORE: "invaderCore",
+        STRUCTURE_KEEPER_LAIR: "keeperLair",
+        FIND_HOSTILE_CREEPS: "hostile", FIND_STRUCTURES: "struct",
+        LOOK_CREEPS: "creep",
+        ATTACK: "attack", RANGED_ATTACK: "ranged_attack", HEAL: "heal",
+        OUTER_DEFENSE_TARGET_CNT: 2,
+        OUTER_KEEPER_RANGED_DEFENSE_CAPACITY: 6000,
+        ...extraCtx,
+    };
+    ctx.global = ctx;
+    const members = [helpers, countSrc, check, isKeeper, ...extraMethods].map(x => x.replace(/,\s*$/, '')).join(',\n');
+    vm.runInNewContext(`var pro = {\n${members}\n};`, ctx);
+    return ctx;
+}
+const keeper = id => ({ id, owner: { username: "Source Keeper" }, hits: 5000,
+    body: [{ type: "attack", hits: 100 }, { type: "ranged_attack", hits: 100 }], ticksToLive: 1500 });
+const invader = id => ({ id, owner: { username: "Invader" }, hits: 100,
+    body: [{ type: "attack", hits: 100 }], ticksToLive: 900 });
+const player = id => ({ id, owner: { username: "OtherPlayer" }, hits: 100,
+    body: [{ type: "attack", hits: 100 }], ticksToLive: 1400 });
+function mkRoom(name, hostiles) {
+    return { name, controller: undefined, hostiles,
+        getHostileCreeps() { return this.hostiles; }, find() { return []; } };
+}
+
+{
+    const ctx = loadPro(count);
+    const room = mkRoom("W1N1", [keeper("k1"), keeper("k2")]);
+    ctx.Game.rooms.W1N1 = room;
+    assert.equal(ctx.pro.outerInvaderCount(room), 0, "Source Keeper 不是 Invader");
+    const info = ctx.Game._outerInvaderCnt.W1N1;
+    assert.equal(info.otherHostiles, 2, "otherHostiles 保留完整敌对计数（供 mixed/清扫记忆）");
+    assert.equal(info.otherThreats, 0, "otherThreats 必须排除 Source Keeper");
+    assert.equal(ctx.pro.outerRetreatCheck(room), null, "只看到 Source Keeper 不得触发撤退闩锁");
+    assert.equal(ctx.Memory.rooms.W1N1.outerRetreat, undefined, "不得写入 outerRetreat");
+
+    // 多 tick 仍是 Keeper：依旧不锁撤退
+    ctx.Game.time = 1010; ctx.Game._outerInvaderCnt = {};
+    assert.equal(ctx.pro.outerRetreatCheck(room), null);
+    assert.equal(ctx.Memory.rooms.W1N1.outerRetreat, undefined);
+}
+
+{
+    const ctx = loadPro(count);
+    const room = mkRoom("W1N1", [player("p1")]);
+    ctx.Game.rooms.W1N1 = room;
+    const state = ctx.pro.outerRetreatCheck(room);
+    assert.ok(state, "武装玩家仍必须触发外矿撤退（玩家威胁通道保留）");
+    assert.equal(state.count, 1);
+    assert.equal(state.npc, false);
+    assert.equal(ctx.Memory.rooms.W1N1.outerRetreat.count, 1);
+}
+
+{
+    const ctx = loadPro(count);
+    const room = mkRoom("W1N1", [invader("i1"), keeper("k1")]);
+    ctx.Game.rooms.W1N1 = room;
+    assert.equal(ctx.pro.outerInvaderCount(room), 1);
+    const info = ctx.Game._outerInvaderCnt.W1N1;
+    assert.equal(info.otherHostiles, 1, "mixed 记忆仍能看到非 Invader 敌人");
+    assert.equal(info.otherThreats, 0, "Keeper 不进入突袭威胁计数");
+    const state = ctx.pro.outerRetreatCheck(room);
+    assert.ok(state && state.npc === true && state.count === 1,
+        "Invader + Keeper 混合：只按 Invader 拉 NPC 闩锁，不被 Keeper 放大/误判成玩家混战");
+    assert.equal(state.otherHostiles, 0);
+}
+
+{
+    // 负对照：把 Source Keeper 排除去掉，Keeper 就会重新触发 1530t 闩锁。
+    const broken = count.replace('&&e.owner?.username!=="Source Keeper"', "");
+    assert.notEqual(broken, count, "负对照锚点必须存在");
+    const ctx = loadPro(broken);
+    const room = mkRoom("W1N1", [keeper("k1"), keeper("k2")]);
+    ctx.Game.rooms.W1N1 = room;
+    ctx.pro.outerInvaderCount(room);
+    assert.equal(ctx.Game._outerInvaderCnt.W1N1.otherThreats, 2);
+    const state = ctx.pro.outerRetreatCheck(room);
+    assert.ok(state && state.count === 2 && state.npc === false,
+        "去掉排除后 Keeper 会写入 non-NPC 撤退闩锁（复现线上 bug）");
+}
+
+{
+    // 编制：RCL8 富余容量 + 中九房 + 无其他威胁 => 1 只远程；RCL7 容量不够 => 旧 2 只口径。
+    const ctx = loadPro(count, [quota]);
+    ctx.Memory.rooms.W1N2 = { outerLairCount: 4 };
+    const rcl8 = { name: "W1N5", getEnergyCapacityAvailable() { return 12900; }, find() { return []; } };
+    const rcl7 = { name: "W1N5", getEnergyCapacityAvailable() { return 5600; }, find() { return []; } };
+    assert.equal(ctx.pro.outerDefenseQuota(undefined, "W1N2", rcl8), 1, "RCL8 中九房单只远程守军");
+    assert.equal(ctx.pro.outerDefenseQuota(undefined, "W1N2", rcl7), 2, "RCL7 付不起单远程 6000 时维持 2 只近战");
+    assert.equal(ctx.pro.outerDefenseQuota(undefined, "W1N2"), 2, "未传 spawnRoom 时保持旧编制");
+    // 有玩家/Invader 混入时退回旧编制
+    const inv = invader("i1");
+    const roomWithInv = { name: "W1N5", hostiles: [inv, keeper("k1")],
+        find(t) { return t === "hostile" ? this.hostiles : Array.from({ length: 4 }, () => ({ structureType: "keeperLair" })); } };
+    assert.equal(ctx.pro.outerDefenseQuota(roomWithInv, "W1N5", rcl8), 2,
+        "有 Invader 混入时不启用单远程编制，维持 2 只守军");
+}
+{
+    // 撤离步：选离猎手最远的相邻格，受可走性与占位约束。
+    class RP {
+        constructor(x, y, roomName) { this.x = x; this.y = y; this.roomName = roomName; }
+        walkable() { return !(this.x === 8 && this.y === 10); }
+    }
+    const ctx = loadPro(count, [fleeStep], { RoomPosition: RP });
+    const room = { name: "W1N1", lookForAt(t, x, y) {
+        return t === "creep" && x === 9 && y === 9 ? [{ id: "other" }] : [];
+    } };
+    const creep = { pos: new RP(10, 10, "W1N1"), room };
+    const hunter = { pos: new RP(12, 10, "W1N1") };
+    const step = ctx.pro.outerKeeperFleeStep(creep, hunter);
+    assert.ok(step, "必须有可走撤离格");
+    assert.ok(step.x < 10 || step.y !== 10, "必须远离猎手");
+    assert.ok(!(step.x === 9 && step.y === 9), "不能走进被其他 creep 占据的格");
+    assert.ok(!(step.x === 8 && step.y === 10), "不能走进不可走格");
+    // 沼泽惩罚：沼泽格即使更远也不该选（逃进沼泽疲劳 10×8=80t 会被打死）
+    const swampCtx = loadPro(count, [fleeStep], {
+        RoomPosition: class extends RP {
+            lookFor(t) { return t === "terrain" && this.x === 9 && this.y === 9 ? ["swamp"] : ["plain"]; }
+        },
+    });
+    const swampRoom = { name: "W1N1", lookForAt() { return []; } };
+    const swampCreep = { pos: new swampCtx.RoomPosition(10, 10, "W1N1"), room: swampRoom };
+    // 此场景 (9,9) 与 (9,11) 距离相同：9,9 沼泽被扣分，应走 9,11 平原
+    const sstep = swampCtx.pro.outerKeeperFleeStep(swampCreep, { pos: new swampCtx.RoomPosition(12, 10, "W1N1") });
+    assert.ok(sstep && !(sstep.x === 9 && sstep.y === 9), "撤离不能选沼泽格");
+    // 贴边时也不跨出 1..48 边界
+    const corner = { pos: new RP(1, 1, "W1N1"), room: { name: "W1N1" } };
+    const near = { pos: new RP(2, 1, "W1N1") };
+    const cs = ctx.pro.outerKeeperFleeStep(corner, near);
+    assert.ok(cs && cs.x >= 1 && cs.y >= 1 && cs.x <= 48 && cs.y <= 48, "贴边撤离必须留在房内");
+}
+
+{
+    // isKeeperRoom：视野内看 Lair，无视野退回缓存 outerLairCount。
+    const ctx = loadPro(count);
+    assert.equal(ctx.pro.isKeeperRoom({ name: "W1N1", lairs: [{ structureType: "keeperLair" }] }), true);
+    ctx.Memory.rooms.W1N2 = { outerLairCount: 4 };
+    assert.equal(ctx.pro.isKeeperRoom(undefined, "W1N2"), true);
+    ctx.Memory.rooms.W1N3 = {};
+    assert.equal(ctx.pro.isKeeperRoom({ name: "W1N3", lairs: [] }, "W1N3"), false);
+}
+
+console.log("keeper-room-logic: passed");

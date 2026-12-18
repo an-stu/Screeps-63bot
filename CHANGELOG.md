@@ -1,3 +1,16 @@
+## v0.78.740 — 中九房（Source Keeper）独立外矿逻辑：单远程守军 + 统一避险
+
+- 用户 2026-12-19：中九房只有 Source Keeper，没有 Invader 突然出现，与普通外矿房尽可能走不同逻辑。
+- `outerInvaderCount` 新增 `otherThreats`（排除 `username == "Source Keeper"`）；`outerRetreatCheck` 改用 `otherThreats`，Keeper 不再写入 `outerRetreat`（修复看到 Keeper 即锁 1530t、守军回撤停车、矿工/搬运不派的停摆）；武装玩家/Invader 的撤退语义不变。
+- `outerDefense` 新增 Keeper-only 分支：全房 Keeper 视为同一战场，不按窝区半径裁剪、不套普通外矿窝组纪律；守军按血量最低 + id 定序集火同一只 Keeper；对拼判定合并 8 格内友军守军战力（`30*ATTACK + 10*RANGED_ATTACK + 12*HEAL`）。
+- 新增 `isKeeperRoom` 与容量门槛 `OUTER_KEEPER_DEFENSE_CAPACITY = 4200`（22A/3H/25M 实价 3760，预算 4200；RCL7 容量 5600 起执行）：低 RCL 不派被削弱的守军，也不放矿工/搬运。
+- RCL8（容量 ≥ `OUTER_KEEPER_RANGED_DEFENSE_CAPACITY = 6000`）且无 Invader/玩家混入时，中九房改派 Overmind hydralisk 风格单只远程守军 `15RA/10HEAL/25MOVE`（实价 6000E），`outerDefenseQuota(..., spawnRoom)` 编制=1；body 顺序 `[RANGED_ATTACK, HEAL, MOVE]`（引擎 `_recalc-body` 从 `body[0]` 损血，MOVE 垫底保全程风筝）；射程 3 打完立刻后撤 1 格到 4 格，距离 <3 先拉开——Keeper 近战 300/发 + 远程 100/发，贴脸 400/发 几拍就死（vlab 修复前 t2036/2980 两次守军被贴脸阵亡）；1~2 只 Keeper 时不到 40% 血不撤，3 只以上贴到 4 格内才 90% 提前撤；RCL7 维持旧的 2 只近战编制。
+- `execLastTask` 入口新增中九房专用 `StationSources.outerHostileSafetyFlee`：矿工、外矿搬运、修路/矿爬（含赶路 `goToNearPop`/`goToPop` 阶段）遇到 Keeper 威胁时统一滞回 8→14 格撤离；`outerKeeperFleeStep` 确定性选相邻可走格并避开沼泽疲劳陷阱，不再每 tick 跑 PathFinder，也不因防守爬在旁而留在原地。
+- 修复引擎损血顺序导致的可撤离性 bug：外矿矿工 body 改为 `[WORK, CARRY, MOVE]`（MOVE 放最后）；中九矿工为 `8W/1C/1H/9M`（1550E，双倍 MOVE + 1 HEAL，满速 1 格/tick 甩开出窝 Keeper，被咬后采集中自动回血复原掉落的 WORK；普通 3000 矿源维持 6W/3M）；矿工撤离时先丢掉最多 50 能量保持满速（背 50 能量会让 8M/8W 掉到 0.5 速，实测被咬 900 血），外矿搬运不丢。
+- 中九房（已知 `outerLairCount`）不再派 1-MOVE Invader 侦察爬；首次误入中九房的侦察爬登记站点记忆后返航回收，不再原地自杀。
+- 回归：新增 `test/keeper-room-logic.test.cjs`（Keeper 不触发撤退 + 负对照、玩家/Invader 仍触发、Keeper-only 战斗/编制/容量门槛、body 顺序、双倍 MOVE+HEAL、射程 3 风筝、避险/沼泽/丢能量、中九侦察跳过）；更新 `core-profile`、keeper body 相关测试桩；全量 215 项测试通过。
+- vlab 验证（6000t，RCL8/3 spawn，真实地形：E58S26 本部 + E57S26/E58S25/E59S26 + E56S26 中九）：0 战斗阵亡、0 受伤减员（仅自然老化 95、换代满血退役 2、满血回收 3；中九矿工最低被打到 1536/1900 后自动回满；守军最低 4600/5000 后回满）；59 只出窝 Keeper 全部被清；普通外矿稳态采能 92–100%（合计约 31.6 万），E56S26 稳态约 58%（保守风筝优先零阵亡，约 12.8 万）；主房 storage 12.0 万→31.9 万（1000t 后单调回升），容器满载占比最高 4.6%；errors 仅 vlab 启动期 1 条本机状态缓存空值，codeHealth 无报错。
+
 ## v0.78.739 — Deposit 运输预留卸货时间
 
 - 2026-12-19，E41S20 运输爬携带 1166 biomass 在 E41S23 距仓库两格寿终。采集爬记录的最快路径已扣除 30 tick，返程现在补回这段时间并为入仓留 20 tick，同时保留长途 1.2 倍余量。仅推 GitHub，未部署。

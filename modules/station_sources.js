@@ -9,6 +9,10 @@
  */
 const OUTER_DEFENSE_REPLACE_TTL = 250;
 const OUTER_DEFENSE_TARGET_CNT = 2;
+/** 中九房守军最低满编容量：22A/3H/25M 实际造价 3760，按 4200 预算门槛（RCL7 容量 5600 起）。 */
+const OUTER_KEEPER_DEFENSE_CAPACITY = 4200;
+/** 中九房单只远程守军：Overmind sourceKeeper hydralisk 体型 15RA/10HEAL/25MOVE（实价 6000E，RCL8 12900 才付得起）。 */
+const OUTER_KEEPER_RANGED_DEFENSE_CAPACITY = 6000;
 /**
  * 防守爬生成耗时（tick）：50 部件 × 3。
  * 接替兵的提前量至少要覆盖它 + 行军时间，见 outerDefenseReplaceLead。
@@ -30,7 +34,9 @@ const OUTER_DEFENSE_REPLACE_OVERLAP = 100;
 /** 拿不到路线缓存时的行军时间保守估计（tick） */
 const OUTER_DEFENSE_TRAVEL_FALLBACK = 150;
 /** keeper 撤离触发距离：敌对爬进入该半径且无防守爬接战就撤（Overmind flee 语义） */
-const OUTER_KEEPER_FLEE_RANGE = 6;
+const OUTER_KEEPER_FLEE_RANGE = 8;
+/** 已进入撤离状态后的脱离距离：Keeper 射程 3，留足余量并不因边界抖动立刻回矿。 */
+const OUTER_KEEPER_FLEE_LATCH_RANGE = 14;
 /**
  * 外矿撤退政策（用户 2026-11-26 / 2026-11-29）：
  *  · 任何 Invader 在场 ⇒ 所有采运爬撤到矿区房外等待，defenser 留场清理；
@@ -461,37 +467,21 @@ Creep.prototype.harvestEnergyOuterKeeper = function () {
         if (!pro.moveOuterCarrierOnRoad(this, task, data, -1)
             && !pro.outerTransitHold(this, task.roomName)) this.goTo(task);
     } else {
-        // Overmind 式撤离（miner.flee + dropEnergy 的等价实现）：keeper 的命比
-        // 一包能量值钱。敌对爬逼近 OUTER_KEEPER_FLEE_RANGE 且本房防守爬不在其
-        // OUTER_DEFENSE_GUARD_RADIUS 接战范围内 → 朝主房方向撤，丢掉身上能量减
-        // 重。原来站着挖到被杀，两轮巡检的 (3,16)/(4,15) 墓碑都是这么来的。
-        let hunter = this.pos.findInRange(FIND_HOSTILE_CREEPS, OUTER_KEEPER_FLEE_RANGE)
-            .find(pro.outerHostileIsThreat);
-        if (hunter && !pro.defenseAllies(this.room).some(c =>
-            c.memory.role == "outerHarvestDefenser" && c.pos.getRangeTo(hunter.pos) <= OUTER_DEFENSE_GUARD_RADIUS)) {
-            // 撤离方向同样**不能每 tick 算 PathFinder**（防守爬那边刚修过同一个坑：
-            // 实测交战期单项 13.72 CPU/tick，热点就是 per-tick 的 flee 搜索）。
-            // keeper 一共十几只，被猎时同时开算会直接把 tick 打爆。
-            // 方向 4 tick 复用一次：矿工本来也在容器上站桩，敌人移动很慢。
-            let fs = this.memory.fleeStep;
-            if (!fs || Game.time - fs.t >= 4 || (this.pos.x == fs.x && this.pos.y == fs.y)) {
-                let step = PathFinder.search(this.pos, { pos: hunter.pos, range: OUTER_KEEPER_FLEE_RANGE + 4 },
-                    { flee: true, maxRooms: 1 }).path[0];
-                if (step) {
-                    fs = this.memory.fleeStep = { x: step.x, y: step.y, t: Game.time };
-                } else {
-                    delete this.memory.fleeStep;
-                    fs = null;
-                }
-            }
-            if (this.store[RESOURCE_ENERGY] > 0 && fs) this.drop(RESOURCE_ENERGY);
-            if (fs) pro.defenseStep(this, new RoomPosition(fs.x, fs.y, this.room.name), 0);
-            return;
-        }
+        // 撤离由 execLastTask 在任务派发前统一执行（outerHostileSafetyFlee），
+        // 这样 goToNearPop/goToPop 赶路途中被 Keeper 盯上也会立刻掉头，而不是
+        // 埋头走到矿点再送命。
         let source = Game.getObjectById(task["id"]);
         const station = Memory.rooms[task.roomName]?.[pro.stationName]?.[task.id];
         if (!station) return; // 可见矿房的站点刚初始化时，等待登记再工作。
         let container = Game.getObjectById(station["container"]);
+        // 中九矿工带 1 HEAL：被出窝 Keeper 咬伤后先回血（同时朝工位走），
+        // 满血再采；否则残血/掉 WORK 会一路带到自然老死。
+        if (this.hits < this.hitsMax && this.getActiveBodyparts(HEAL) > 0) {
+            this.heal(this);
+            if (container && !container.pos.isEqualTo(this)) this.moveTo(container, {range:0, reusePath:15});
+            else if (source && !source.pos.isNearTo(this)) this.moveTo(source, {range:1, reusePath:15});
+            return;
+        }
         if (container && !container.pos.isEqualTo(this)) {
             // Do not issue an exact-tile task when the outgoing keeper still
             // occupies the container. The successor can approach the source
@@ -1304,16 +1294,19 @@ Creep.prototype.outerDefense = function () {
         // 与 outerDefensePosts / hostileDefenseGroup 共用**同一份排序好的**列表，
         // 否则各自的顺序不同会把 outerDefenseLairGroups 的缓存互相打掉（见 defenseLairs）。
         let allLairs = pro.defenseLairs(this.room);
-        let hostileCreeps = pro.defenseHostiles(this.room)
-            .filter(e => {
+        let defenseThreats = pro.defenseHostiles(this.room).filter(e => pro.outerHostileIsThreat(e));
+        // 中九房只有 Source Keeper（没有 Invader 突袭）：全房 Keeper 视为同一场战斗，
+        // 不按窝区半径裁剪，也不走普通外矿的 Invader 分组纪律；两只守军成对集火。
+        let keeperOnly = defenseThreats.length > 0
+            && defenseThreats.every(e => e.owner && e.owner.username == "Source Keeper");
+        let hostileCreeps = keeperOnly ? defenseThreats : defenseThreats.filter(e => {
                 // 带攻击部件的 Invader 全房可打；只剩 heal-only Invader 视为安全，
                 // 不追着奶妈打（用户 2026-11-29）。
-                if (!pro.outerHostileIsThreat(e)) return false;
                 if (e.owner && e.owner.username == "Invader") return true;
                 return allLairs.some(l => e.pos.getRangeTo(l.pos) <= OUTER_DEFENSE_GUARD_RADIUS)
                     || allies.some(c => c.pos.getRangeTo(e.pos) <= OUTER_DEFENSE_HELP_RADIUS);
             });
-        if (hostileCreeps.length) {
+        if (hostileCreeps.length && !keeperOnly) {
             // 分组纪律（用户 10-03 定稿）：**窝区威胁归它所在组的防守爬**；
             // 别组的爬只有「比本组最近的防守爬还近 ≥20 格」才许接手 —— 否则两组
             // 会互相跑去对方那半边，各自的窝反而没人守（实测：北边一队 invader
@@ -1356,7 +1349,11 @@ Creep.prototype.outerDefense = function () {
             let wounded = hostileCreeps.filter(h => this.pos.getRangeTo(h.pos) <= OUTER_DEFENSE_ENGAGE_SPREAD
                 && h.hits < h.hitsMax);
             let pick;
-            if (wounded.length) {
+            if (keeperOnly) {
+                // 同一目标：血量最低优先、id 定序，全部守军集火同一只 Keeper。
+                pick = hostileCreeps.slice().sort((a, b) => (a.hits - b.hits)
+                    || String(a.id).localeCompare(String(b.id)))[0];
+            } else if (wounded.length) {
                 wounded.sort((a, b) => (b.hitsMax - b.hits) - (a.hitsMax - a.hits)
                     || this.pos.getRangeTo(a.pos) - this.pos.getRangeTo(b.pos));
                 pick = wounded.head();
@@ -1435,7 +1432,15 @@ Creep.prototype.outerDefense = function () {
                 //   总伤害 ≥ 输出+自愈 时这场对拼**赢不了**（两只 keeper 贴身 = 800 >
                 //   660+132 = 792，实测就是这个数才输的）→ 那就别贴，退到 4 格自愈等队友。
                 let keeper = !!(em.owner && em.owner.username == "Source Keeper");
-                let ours = 30 * this.getPartCnt(ATTACK) + 12 * this.getPartCnt(HEAL);
+                let partCnt = (c, part) => typeof c.getPartCnt == "function" ? c.getPartCnt(part)
+                    : typeof c.getActiveBodyparts == "function" ? c.getActiveBodyparts(part)
+                    : (c.body || []).filter(p => p && p.type == part && p.hits !== 0).length;
+                let ours = 30 * partCnt(this, ATTACK) + 10 * partCnt(this, RANGED_ATTACK) + 12 * partCnt(this, HEAL);
+                for (let mate of pro.defenseAllies(this.room)) {
+                    if (!mate || mate === this || mate.memory?.role != "outerHarvestDefenser") continue;
+                    if (!mate.pos || !this.pos || mate.pos.getRangeTo(this.pos) > 8) continue;
+                    ours += 30 * partCnt(mate, ATTACK) + 10 * partCnt(mate, RANGED_ATTACK) + 12 * partCnt(mate, HEAL);
+                }
                 let incoming = 0;
                 pro.defenseHostiles(this.room).forEach(c => {
                     // 半径 5：这一场里「很快能加入」的敌人都算进来（keeper 平地 0.35 格/tick，
@@ -1474,10 +1479,33 @@ Creep.prototype.outerDefense = function () {
                 return;
             }
             let ret = this.rangedAttack(em);
-            if (ret != OK && ret != ERR_NO_BODYPART) pro.defenseStep(this, em, 3);
+            let keeperFight = keeperOnly && em.owner && em.owner.username == "Source Keeper";
+            if (keeperFight) {
+                // Keeper 近战 300+远程100，贴脸就死。射程 3 打完立即后撤到 4 格，
+                // 4 格外的回血 tick (120) 足以盖过下一发远程 (100/只)；
+                // 距离 <3 时更要先把距离拉回 3+，不能原地站桩。
+                let dist = this.pos.getRangeTo(em.pos);
+                if (dist < 3 || (dist === 3 && ret === OK)) {
+                    let away = pro.outerKeeperFleeStep(this, em);
+                    if (away) pro.defenseStep(this, away, 0);
+                } else if (ret != OK && ret != ERR_NO_BODYPART) {
+                    pro.defenseStep(this, em, 3);
+                }
+            } else if (ret != OK && ret != ERR_NO_BODYPART) {
+                pro.defenseStep(this, em, 3);
+            }
             // Overmind hydralisk 语义：血 <90% 就风筝后撤一格（保持 3~4 格对射）；
-            // 单 keeper 时贴近近战 reaper 当奶妈（rangedHeal 接战中的队友）
-            if (this.hits < this.hitsMax * 0.9) {
+            // 单 keeper 时贴近近战 reaper 当奶妈（rangedHeal 接战中的队友）。
+            // Keeper-only 房间：远程体型 15RA/10H 对 1~2 只 Keeper；90% 就撤会
+            // 原地抖永远打不出输出，因此 1~2 只时低于 40% 才撤，3 只贴到 4 格内
+            // 则 90% 提前撤。
+            // 3 只以上 Keeper 同时贴到 4 格内：300/发 vs 120 自疗，13t 内会打光 MOVE 缓冲，
+            // 必须 90% 血就提前后撤（此时 MOVE 还够 0.5 速甩开 0.25 速的 Keeper）。
+            let nearKeeperCnt = keeperFight ? pro.defenseHostiles(this.room).filter(h =>
+                h && h.owner && h.owner.username == "Source Keeper" && pro.outerHostileIsThreat(h)
+                && this.pos.getRangeTo(h.pos) <= 4).length : 0;
+            let keeperFleeRatio = keeperFight ? (nearKeeperCnt >= 3 ? 0.9 : 0.4) : 0.9;
+            if (this.hits < this.hitsMax * keeperFleeRatio) {
                 // 风筝后撤：**PathFinder 绝不能每 tick 跑**。
                 //
                 // 实测（10-04 第 16 轮）防守爬交战期单项 **13.72 CPU/tick**，热点就是
@@ -1496,7 +1524,7 @@ Creep.prototype.outerDefense = function () {
                     }
                 }
                 if (fs) this.moveTo(new RoomPosition(fs.x, fs.y, this.room.name));
-            } else if (pro.defenseHostiles(this.room).filter(h => pro.outerHostileIsThreat(h)).length == 1) {
+            } else if (!keeperFight && pro.defenseHostiles(this.room).filter(h => pro.outerHostileIsThreat(h)).length == 1) {
                 let reaper = pro.defenseAllies(this.room).filter(c =>
                     c.memory.role == "outerHarvestDefenser" && c != this && c.memory.targetId)[0];
                 if (reaper && reaper.hits < reaper.hitsMax && this.pos.getRangeTo(reaper) <= 3) {
@@ -2256,7 +2284,14 @@ let pro = {
             if (need > maxGroups) { maxGroups = need; regenCarry = true; }
         }
         maxGroups = Math.max(1, Math.min(16, maxGroups));
-        const groupCost = BODYPART_COST[WORK] * 2 + BODYPART_COST[MOVE];
+        // 中九房矿工双倍 MOVE（8W/8M）：4 MOVE 的 8W 矿工 3 tick/格 (0.33/s)，
+        // 只比出窝 Keeper (0.25/s) 快一点点，2 格贴脸时跑不出射程 3 会在 13 击
+        // 内被打死（vlab 实测 t1048/1383/1722）；8 MOVE 可 1 格/tick 甩开。
+        const keeperMobility = !!(isOutRoom && data && data.keeperSource);
+        const movesPerGroup = keeperMobility ? 2 : 1;
+        const keeperHeal = keeperMobility ? 1 : 0;
+        const extraMove = keeperHeal; // HEAL 也计入移速重量：MOVE 数 = WORK+HEAL
+        const groupCost = BODYPART_COST[WORK] * 2 + BODYPART_COST[MOVE] * movesPerGroup;
         const carryFor = groups => !isOutRoom && groups === LARGE_HOME_KEEPER_GROUPS
             ? 8
             : regenCarry && groups >= 5 ? Math.min(8, Math.max(3, Math.ceil(groups / 2)))
@@ -2265,11 +2300,18 @@ let pro = {
         let carry = 0;
         for (let groups = 1; groups <= maxGroups; groups++) {
             const nextCarry = carryFor(groups);
-            if (!(groups * groupCost + nextCarry * BODYPART_COST[CARRY] <= energy)) break;
+            const cost = groups * groupCost + nextCarry * BODYPART_COST[CARRY]
+                + keeperHeal * BODYPART_COST[HEAL] + extraMove * BODYPART_COST[MOVE];
+            if (!(cost <= energy)) break;
             num = groups;
             carry = nextCarry;
         }
-        return num ? ManagerCreeps.calcBodyPart({ [MOVE]: num, [WORK]: num * 2, [CARRY]: carry }) : [];
+        // 引擎从 body[0] 开始扣血（_recalc-body 从尾部填满 hits）：WORK 在前、
+        // MOVE 垫底；中九矿工配 1 HEAL 垫在 MOVE 前——每波被出窝 Keeper 咬掉
+        // 2~3 块 WORK 后，采集中自动回满血复原（HARVEST 16/tick > 再生 13.33）。
+        return num ? ManagerCreeps.calcBodyPart([[WORK, num * 2], [CARRY, carry],
+            ...(keeperHeal ? [[HEAL, keeperHeal]] : []),
+            [MOVE, num * movesPerGroup + extraMove]]) : [];
     },
     skipKeeperHarvestForCpu(creep, source, station) {
         if (!pro.usesLargeEnergyKeeper()) return false;
@@ -3880,10 +3922,12 @@ let pro = {
         }
         // maxTtl 供无视野时的自然死亡推算；没有 TTL 的 NPC 用标准寿命兜底。
         const otherHostiles = hostiles.filter(e=>e.owner?.username!=="Invader"&&pro.outerHostileIsThreat(e)).length;
+        // 中九房只有 Source Keeper：它们不是突袭威胁，不能触发外矿撤退闩锁。
+        const otherThreats = hostiles.filter(e=>e.owner?.username!=="Invader"&&e.owner?.username!=="Source Keeper"&&pro.outerHostileIsThreat(e)).length;
         const invadersOnly = n > 0 && otherHostiles === 0;
         const duo = invaders.length === 2 && !otherHostiles
             ? pro.outerInvaderDuoIntel(room, invaders) : undefined;
-        cache[room.name] = {t: Game.time, n: n, threatCount: threatCount, maxTtl: maxTtl, duo, invadersOnly, otherHostiles};
+        cache[room.name] = {t: Game.time, n: n, threatCount: threatCount, maxTtl: maxTtl, duo, invadersOnly, otherHostiles, otherThreats};
         // 供无视野时的编制决策使用（有变化或每 50 tick 落一次，避免 Memory 抖动）。
         // n remains the offensive count for legacy callers; profile.n and expiry
         // include passive healers. Don't erase a still-pending sighting on a zero frame.
@@ -4005,7 +4049,8 @@ let pro = {
             // 武装**玩家**爬同样是威胁：原来只有 Invader 的 threatCount 触发撤退，
             // 玩家武装爬只记在 otherHostiles —— 结果 keeper/reserver 看着“无威胁”
             // 直接走进别人的防守爬堆（E46S29 实测被反杀）。
-            let otherThreats = Number.isFinite(liveInfo.otherHostiles) ? liveInfo.otherHostiles : 0;
+            let otherThreats = Number.isFinite(liveInfo.otherThreats) ? liveInfo.otherThreats
+                : Number.isFinite(liveInfo.otherHostiles) ? liveInfo.otherHostiles : 0;
             const prior = total ? mem.outerRetreat : pro.outerRetreatState(roomName);
             const pendingNpc = !total && prior?.npc;
             let effectiveThreat = total + otherThreats;
@@ -6654,6 +6699,12 @@ let pro = {
         }
         return lairs;
     },
+    /** 中九房（Source Keeper 房）：有 Keeper Lair；无视野时退回缓存的窝数。 */
+    isKeeperRoom(room, roomName) {
+        if (room && pro.defenseLairs(room).length) return true;
+        let mem = Memory.rooms && Memory.rooms[roomName || (room && room.name)];
+        return !!(mem && Number(mem.outerLairCount) > 0);
+    },
     /**
      * 防守爬共用的「我方爬列表」缓存：同 tick 同房只扫一次。
      *
@@ -6698,6 +6749,85 @@ let pro = {
         if (creep.memory?.role !== "outerHarvestDefenser"
             && global.taskDispatchThrottle !== false && Game.time % 2 !== 0) return;
         creep.moveTo(target, { range: range });
+    },
+    /**
+     * 中九房矿工撤离步：选一个可走、离猎手最远的相邻格（不跨房，避免出口格乒乓）。
+     * Keeper 不会离开矿区追人，矿工保持距离 >3 等防守爬接手即可。
+     */
+    outerKeeperFleeStep(creep, hunter) {
+        if (!creep || !creep.pos || !creep.room || !hunter || !hunter.pos) return null;
+        let pos = creep.pos, h = hunter.pos, room = creep.room;
+        let cur = Math.max(Math.abs(pos.x - h.x), Math.abs(pos.y - h.y));
+        let awayX = Math.sign(pos.x - h.x), awayY = Math.sign(pos.y - h.y);
+        let best = null, bestScore = -Infinity, bestD = -1;
+        for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+            if (!dx && !dy) continue;
+            let x = pos.x + dx, y = pos.y + dy;
+            if (x < 1 || x > 48 || y < 1 || y > 48) continue;
+            let p = new RoomPosition(x, y, pos.roomName);
+            if (typeof p.walkable === "function" && !p.walkable()) continue;
+            if (room.lookForAt && (room.lookForAt(LOOK_CREEPS, x, y) || []).some(c => c && c !== creep)) continue;
+            let d = Math.max(Math.abs(x - h.x), Math.abs(y - h.y));
+            // 逃进沼泽会立刻吃 10×体重的疲劳（矿工要 10t 才能再动），原地被 Keeper
+            // 打死；平原优先于沼泽，哪怕距离相同。
+            let swamp = false;
+            try {
+                if (typeof p.lookFor === "function") swamp = (p.lookFor("terrain") || []).indexOf("swamp") >= 0;
+                else if (room.lookForAt) swamp = (room.lookForAt("terrain", x, y) || []).indexOf("swamp") >= 0;
+            } catch (e) {}
+            let score = d * 10 + Math.sign(dx) * awayX + Math.sign(dy) * awayY - (swamp ? 100 : 0);
+            if (score > bestScore) { bestScore = score; bestD = d; best = { x: x, y: y }; }
+        }
+        if (!best || bestD < cur) return null;
+        return new RoomPosition(best.x, best.y, pos.roomName);
+    },
+    /**
+     * 中九房外矿通用避险：矿工/搬运/修路/矿爬在任务派发前检查周围 Keeper/武装爬。
+     * 必须放在 execLastTask 入口：任务栈顶常见 goToNearPop/goToPop（赶路），
+     * 旧版只在 harvestEnergyOuterKeeper 内检查，赶路途中撞上出窝 Keeper 的
+     * 矿工完全不躲（vlab 实测 808/833t 阵亡）。
+     */
+    outerHostileSafetyFlee(creep) {
+        if (!creep || !creep.pos || !creep.room || !creep.memory) return false;
+        if (creep.memory.role == "outerHarvestDefenser") return false;
+        // 只接管中九（Keeper）房间；普通外矿房的 Invader/玩家突袭继续走
+        // outerRetreatCheck/outerRetreatMove 的整房撤退逻辑，不改旧行为。
+        if (!(Number(Memory.rooms[creep.room.name]?.outerLairCount) > 0)) return false;
+        let tasks = creep.memory.tasks;
+        if (!Array.isArray(tasks) || !tasks.length) return false;
+        let outerTask = tasks.some(t => t && (
+            t.taskName == "harvestEnergyOuterKeeper" || t.taskName == "harvestEnergyOuterCarry"
+            || t.taskName == "harvestEnergyOuterCarryRoadBuilder"
+            || t.taskName == "harvestMineralOuterKeeper" || t.taskName == "harvestMineralOuterCarry"));
+        if (!outerTask) return false;
+        let fleeLatched = creep.memory.keeperFleeing && Game.time - creep.memory.keeperFleeing <= 200;
+        let hunter = creep.pos.findInRange(FIND_HOSTILE_CREEPS,
+            fleeLatched ? OUTER_KEEPER_FLEE_LATCH_RANGE : OUTER_KEEPER_FLEE_RANGE)
+            .find(pro.outerHostileIsThreat);
+        if (!hunter) {
+            if (creep.memory.keeperFleeing) delete creep.memory.keeperFleeing;
+            return false;
+        }
+        creep.memory.keeperFleeing = Game.time;
+        // 矿工最多带 50 能量；背着它移动重量 +1，8W/8M 的净速度会从 1 格/tick
+        // 掉到 0.5 格/tick，被出窝 Keeper 从 2 格贴脸连咬 9 口（实测 900 血）。
+        // 丢弃这 50 能量换满速甩开；外矿搬运（可带 1650）不丢。
+        if (creep.memory.role == "harvestEnergyKeeper" && creep.store
+            && (creep.store[RESOURCE_ENERGY] || 0) > 0) creep.drop(RESOURCE_ENERGY);
+        else if (creep.hits < creep.hitsMax && typeof creep.getActiveBodyparts === "function"
+            && creep.getActiveBodyparts(HEAL) > 0) creep.heal(creep);
+        let step = pro.outerKeeperFleeStep(creep, hunter);
+        if (step) pro.defenseStep(creep, step, 0);
+        return true;
+    },
+    /**
+     * 中九房单只远程守军（Overmind 的 sourceKeeper hydralisk 体型：15RA/10HEAL/25MOVE）。
+     * 引擎从 body[0] 起损血：RANGED_ATTACK 在前、HEAL 居中、MOVE 垫底。
+     * Keeper 近战 300/发 + 远程 100/发，被贴脸 400/发 几拍就死，所以守军必须
+     * 全程风筝：射程 3 打完立刻后撤 1 格到 4 格（Keeper 打不到），MOVE 必须活到最后。
+     */
+    outerKeeperRangedDefenseBody() {
+        return ManagerCreeps.calcBodyPart([[RANGED_ATTACK, 15], [HEAL, 10], [MOVE, 25]]);
     },
     /**
      * 防守爬驻守站位（用户 2026-12-06）：道路/容器/贴边格都算堵路。
@@ -7028,7 +7158,7 @@ let pro = {
         if (!creep.memory.idleSince) { creep.memory.idleSince = Game.time; return false; }
         return Game.time - creep.memory.idleSince > OUTER_DEFENDER_IDLE_RECYCLE;
     },
-    outerDefenseQuota(room, roomName) {
+    outerDefenseQuota(room, roomName, spawnRoom) {
         // 基线可用 Memory.marketSettings.outerDefenseBase 覆盖（缺省 2）：
         // 设成 1 = 只留一只防守爬兜整个房间。逐 tick 模拟（含地形/现有道路/受伤降速）
         // 显示单只走完 4 个窝的闭环只要 168 tick / 300（44% 余量）——**来得及**，
@@ -7039,12 +7169,22 @@ let pro = {
             || OUTER_DEFENSE_TARGET_CNT;
         base = Math.max(1, Math.min(4, base));
         roomName = roomName || (room && room.name);
+        // 中九房 + 出兵房付得起 Overmind 风格远程体型（15RA/10H/25M，6750）且没有
+        // 玩家/Invader 混入时，单只远程守军即可无伤风筝 2 只同源 Keeper。
+        let keeperRanged = false;
+        if (spawnRoom && pro.isKeeperRoom(room, roomName)) {
+            let cap = spawnRoom.getEnergyCapacityAvailable
+                ? spawnRoom.getEnergyCapacityAvailable() : spawnRoom.energyCapacityAvailable;
+            let otherThreat = room && pro.defenseHostiles(room)
+                .some(c => c.owner?.username !== "Source Keeper" && pro.outerHostileIsThreat(c));
+            keeperRanged = Number.isFinite(cap) && cap >= OUTER_KEEPER_RANGED_DEFENSE_CAPACITY && !otherThreat;
+        }
         if (!room) {
             let mem = (roomName && Memory.rooms[roomName]) || {};
             // **keeper 房优先按缓存的窝数算**：顺序颠倒的话，「看到过 1 只 invader ⇒ 1」
             // 会把中九房（4 窝）压到 1 只 —— 那套编制逻辑属于普通外矿房，不能混用。
             let lairs = Number(mem.outerLairCount) || 0;
-            if (lairs) return Math.max(base, Math.min(4, Math.ceil(lairs / 2)));
+            if (lairs) return keeperRanged ? 1 : Math.max(base, Math.min(4, Math.ceil(lairs / 2)));
             // 普通外矿房（没有 lair 记录）：一只防守就够，不凭想象加派。
             // 「没视野」正是外矿最常见状态，旧实现退回 base=2 ⇒ 单 invader 房间长期派 2 只。
             return 1;
@@ -7080,7 +7220,7 @@ let pro = {
         // 实测 W34N55 开局 3 只 keeper ⇒ 派了 3 只，清到只剩 1 只后第 3 只就白站（且没有退役逻辑）。
         // 4 lair ⇒ ceil(4/2) = 2 只，正好是「一只盯两窝」的原始设计。
         let lairs = room.find(FIND_STRUCTURES).filter(s2 => s2.structureType == STRUCTURE_KEEPER_LAIR).length;
-        if (lairs) return Math.max(base, Math.min(4, Math.ceil(lairs / 2)));
+        if (lairs) return keeperRanged ? 1 : Math.max(base, Math.min(4, Math.ceil(lairs / 2)));
         // 没视野 / 拿不到 lair 数据时按 Source Keeper 数退回旧口径。
         let keepers = hostiles.filter(c => c.owner && c.owner.username == "Source Keeper").length;
         let otherFoes = hostiles.some(c => !(c.owner && c.owner.username == "Invader"));
@@ -7241,7 +7381,7 @@ let pro = {
         let defensers = pro.outerDefenseAssignments(targetName).slice();
         defensers.sort((a, b) => (a.ticksToLive || 9999) - (b.ticksToLive || 9999));
         let front = defensers.head();
-        let quota = pro.outerDefenseQuota(harRoom, targetName);
+        let quota = pro.outerDefenseQuota(harRoom, targetName, spawnRoom);
 
         let needSpawn = false;
         let replacingFront = false;
@@ -7277,6 +7417,11 @@ let pro = {
         // This is max room capacity, not a temporary partly filled hive.
         // Only a current, bounded NPC matchup may authorize a slower melee body.
         const defenseCapacity = spawnRoom.getEnergyCapacityAvailable?.() ?? spawnRoom.energyCapacityAvailable;
+        // 中九房只有 Source Keeper：容量不足 4200 时只能凑出被削弱的守军，1v1 也打不过 5000 血 Keeper；
+        // 不派兵、上层防守满员闸也不放矿工/搬运（RCL7 容量 5600 起才开）。
+        const keeperRoom = pro.isKeeperRoom(harRoom, targetName);
+        if (keeperRoom && Number.isFinite(defenseCapacity)
+            && defenseCapacity < OUTER_KEEPER_DEFENSE_CAPACITY) return null;
         let melee;
         const meleeTargets = harRoom && (() => {
             const live=pro.defenseHostiles(harRoom);
@@ -7286,8 +7431,14 @@ let pro = {
             melee=live;
             return live.map(pro.outerInvaderDuoStats);
         });
-        const cfg = pro.fitOuterDefenseBody(pro.getOuterHarDefenseBodyConfig(isInvader,harRoom,targetName),
-            defenseCapacity,meleeTargets);
+        const otherKeeperRoomThreat = keeperRoom && harRoom && pro.defenseHostiles(harRoom)
+            .some(c => c.owner?.username !== "Source Keeper" && pro.outerHostileIsThreat(c));
+        const keeperRanged = keeperRoom && !otherKeeperRoomThreat && Number.isFinite(defenseCapacity)
+            && defenseCapacity >= OUTER_KEEPER_RANGED_DEFENSE_CAPACITY;
+        const cfg = keeperRanged
+            ? { body: pro.outerKeeperRangedDefenseBody(), boostRes: {} }
+            : pro.fitOuterDefenseBody(pro.getOuterHarDefenseBodyConfig(isInvader,harRoom,targetName),
+                defenseCapacity,meleeTargets);
         if (!cfg) return;
         if(cfg.meleeBudget) {
             const ttl=Math.min(...melee.filter(c=>c.owner.username==="Invader")

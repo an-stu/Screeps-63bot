@@ -76,25 +76,42 @@ function invader(id = "invader", {ttl = 100, attack = 1, ranged = 0, heal = 0} =
     assert.equal(mem.lastHostileSeen, undefined, "NPC expiry does not fabricate generic PvP/SK evidence");
 }
 
-// A remaining player or Source Keeper threat is separate from NPC lifetime and
-// prevents an Invader-only clear marker.
+// A remaining armed player threat is separate from NPC lifetime and prevents an
+// Invader-only clear marker. Source Keeper is NOT a raid threat (用户 2026-12-18：
+// 中九房只有 Source Keeper，没有 Invader 突袭；Keeper 不触发/不维持撤退闩锁).
 {
-    for (const owner of ["OtherPlayer", "Source Keeper"]) {
-        const ctx = loadStation(100);
-        const mem = ctx.Memory.rooms.W1N1 = {
-            lastHostileSeen: 99,
-            outerRetreat: {count: 1, tick: 98, lastSeen: 98, expireAt: 200,
-                npc: false, invadersOnly: false, otherHostiles: 1},
-        };
-        const hostile = invader("hostile", {ttl: 500});
-        hostile.owner.username = owner;
-        const state = ctx.StationSources.outerRetreatCheck(room("W1N1", [hostile]));
-        assert.ok(state && state.otherHostiles === 1, `${owner} remains an independent hostile`);
-        assert.equal(state.npc, false, `${owner} must not be assigned the Invader-only TTL policy`);
-        assert.ok(mem.outerRetreat, `${owner} keeps the retreat state while present`);
-        assert.equal(mem.outerInvaderClearedAt, undefined, `${owner} prevents an NPC clear marker`);
-        assert.equal(mem.lastHostileSeen, 99, "existing generic hostile evidence is preserved");
-    }
+    const ctx = loadStation(100);
+    const mem = ctx.Memory.rooms.W1N1 = {
+        lastHostileSeen: 99,
+        outerRetreat: {count: 1, tick: 98, lastSeen: 98, expireAt: 200,
+            npc: false, invadersOnly: false, otherHostiles: 1},
+    };
+    const hostile = invader("hostile", {ttl: 500});
+    hostile.owner.username = "OtherPlayer";
+    const state = ctx.StationSources.outerRetreatCheck(room("W1N1", [hostile]));
+    assert.ok(state && state.otherHostiles === 1, "OtherPlayer remains an independent hostile");
+    assert.equal(state.npc, false, "OtherPlayer must not be assigned the Invader-only TTL policy");
+    assert.ok(mem.outerRetreat, "OtherPlayer keeps the retreat state while present");
+    assert.equal(mem.outerInvaderClearedAt, undefined, "OtherPlayer prevents an NPC clear marker");
+    assert.equal(mem.lastHostileSeen, 99, "existing generic hostile evidence is preserved");
+}
+{
+    const ctx = loadStation(100);
+    const mem = ctx.Memory.rooms.W1N1 = {
+        lastHostileSeen: 99,
+        outerRetreat: {count: 2, tick: 98, lastSeen: 98, expireAt: 200,
+            npc: false, invadersOnly: false, otherHostiles: 2},
+    };
+    const hostile = invader("keeper", {ttl: 500});
+    hostile.owner.username = "Source Keeper";
+    const state = ctx.StationSources.outerRetreatCheck(room("W1N1", [hostile]));
+    assert.equal(state, null, "Source Keeper must not keep an outerRetreat latch");
+    assert.equal(mem.outerRetreat, undefined, "Keeper-only frame clears the spurious retreat state");
+    ctx.Game._outerInvaderCnt = {};
+    ctx.StationSources.outerInvaderCount(room("W1N1", [hostile]));
+    assert.equal(ctx.Game._outerInvaderCnt.W1N1.otherThreats, 0,
+        "Keeper is not counted as a raid threat");
+    assert.equal(mem.lastHostileSeen, 99, "generic hostile evidence is preserved");
 }
 
 // Legacy Invader-only expiry covers the sighting time, never the blind current tick.

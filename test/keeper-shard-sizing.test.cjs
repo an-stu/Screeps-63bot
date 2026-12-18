@@ -47,7 +47,7 @@ function loadStation({shard = "shard2", saveCpu = true, bucket = 10000, marketSe
         Creep: function () {},
         RoomPosition: function (x, y, roomName) { return {x, y, roomName}; },
         ManagerCreeps: {
-            calcBodyPart: obj => Object.keys(obj).flatMap(k => new Array(obj[k]).fill(k)),
+            calcBodyPart: obj => Array.isArray(obj) ? obj.flatMap(e => Array.isArray(e) ? new Array(e[1]).fill(e[0]) : [e]) : Object.keys(obj).flatMap(k => new Array(obj[k]).fill(k)),
             getBodyEnergyNeed: body => body.reduce((sum, part) => sum + (constants.BODYPART_COST[part] || 0), 0),
         },
         StationMineral: {stationName: "stationMineral"},
@@ -106,12 +106,16 @@ function sourceData({roomName = "W1N1", sourceId = "source", energyCapacity = 30
 const keeperSource = sourceData({energyCapacity: 4000, hasController: false});
 assert.equal(keeperSource.data.keeperSource, true,
     "a visible 4,000-capacity controllerless source must be tagged as keeperSource");
+const keeperAt1550 = bodyFor({shard: "shard2", saveCpu: true}, 1550, true, 8, keeperSource.data);
 const keeperAt1050 = bodyFor({shard: "shard2", saveCpu: true}, 1050, true, 8, keeperSource.data);
 const keeperAt800 = bodyFor({shard: "shard2", saveCpu: true}, 800, true, 8, keeperSource.data);
-assert.deepEqual(counts(keeperAt1050), {work: 8, move: 4, carry: 1},
-    "a keeper source can afford its fourth group at 1,050 energy");
-assert.deepEqual(counts(keeperAt800), {work: 6, move: 3, carry: 1},
-    "a keeper source must remain at 6 WORK when only 800 energy is available");
+assert.deepEqual(counts(keeperAt1550), {work: 8, move: 9, carry: 1},
+    "a keeper source earns double MOVE + 1 HEAL (8W/9M/1H) at 1,550 energy to outrun/heal after Keeper bites");
+assert.equal(keeperAt1550.filter(p => p === "heal").length, 1, "keeper source body includes 1 HEAL");
+assert.deepEqual(counts(keeperAt1050), {work: 4, move: 5, carry: 1},
+    "a keeper source shrinks by whole double-MOVE groups when 1,550 energy is not available");
+assert.deepEqual(counts(keeperAt800), {work: 2, move: 3, carry: 1},
+    "a keeper source stays double-MOVE + HEAL and shrinks groups by budget");
 const ordinarySource = sourceData({energyCapacity: 3000, hasController: false});
 assert.equal(ordinarySource.data.keeperSource, undefined,
     "ordinary controllerless sources must not receive the keeper-source marker");

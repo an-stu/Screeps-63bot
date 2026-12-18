@@ -174,6 +174,8 @@ function observe(room, hostiles = hostileCreeps(room)) {
 
 function needsScout(name, room) {
     if (room) return false;
+    // 中九房只有 Source Keeper，不会有 Invader 突袭；已知 lair 房不再派 1-MOVE 侦察爬。
+    if (global.StationSources?.isKeeperRoom?.(undefined, name)) return false;
     const mem = Memory.rooms[name];
     if (mem?.outerInvaderIntel) {
         const intel = mem.outerInvaderIntel;
@@ -1010,6 +1012,8 @@ function run(creep,task) {
 Creep.prototype.outerInvaderScout = function () {
     const task = this.lastTask();
     const room = Game.rooms[task.roomName];
+    if (task.keeperReturning)
+        return this.room.name === task.home ? recycle(this, task, false) : moveRoom(this, task.home);
     if (task.garrisonTripwire) {
         const cfg = global.CrossShardGarrison?.config(task.home);
         const report = room && global.CrossShardGarrison?.reportTripwire(room,task.home);
@@ -1036,6 +1040,15 @@ Creep.prototype.outerInvaderScout = function () {
         }
         const home = Memory.rooms[task.home];
         if (home?.outerInvaderScout === this.name) delete home.outerInvaderScout;
+        // 中九房（有 keeper lair）没有 Invader：登记完站点记忆就回主房回收，
+        // 不再原地自杀（用户要求零阵亡；1-MOVE 侦察爬在 SK 房边缘也不逗留）。
+        const keeperRoom = room && (room.find(FIND_STRUCTURES)
+            .some(s => s.structureType === STRUCTURE_KEEPER_LAIR)
+            || Number(Memory.rooms[room.name]?.outerLairCount) > 0);
+        if (keeperRoom) {
+            task.keeperReturning = true;
+            return this.room.name === task.home ? recycle(this, task, false) : moveRoom(this, task.home);
+        }
         // One-shot intel is already recorded (or the arrival window expired).
         // No cargo to return; keep the target's retry timer and retire here.
         return this.suicide();
