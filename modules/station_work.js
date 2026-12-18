@@ -116,7 +116,8 @@ let pro={
     },
     recoveryRepair(creep) {
         const room=creep.room;
-        if (!room.my || !room.memory?.safeRecovery || room._recoveryRepairer
+        const multiRepair=(global.StationDefense?.workerTarget?.(room) || 0) >= 3;
+        if (!room.my || !room.memory?.safeRecovery || (!multiRepair && room._recoveryRepairer)
             || !creep.store.energy || (!room.controller.safeMode && room.getHostileCreeps().length)) return false;
         const core=[...(room.spawn||[]),...(room.tower||[])];
         let target=core.find(s=>s.hits<s.hitsMax && !pro.inNukeBlast(room,s.pos));
@@ -142,14 +143,20 @@ let pro={
         }
         let building=false;
         if (!target || (!core.includes(target) && target.hits>=20000)) {
-            // Keep the first loaded worker on construction while any safe site
-            // remains; other loaded workers repair walls alongside it.
+            // Repair damaged buildings/core first; while safe construction sites
+            // remain, keep loaded workers building them before outer ramparts.
+            // Before storage exists, keep one builder on the core and let a
+            // spare worker fix damaged haul roads; afterwards all loaded workers
+            // finish sites first, then walls.
             if (room.creeps) {
                 const builders=room.creeps("worker").filter(c=>c.store.energy>0
                     && c.lastTask?.()?.taskName==="buildConst" && c.pos.roomName===room.name);
                 const hasSites=!!pro.recoverySite(room)
                     || (room.constructionSite||[]).some(s=>s.my!==false && !pro.inNukeBlast(room,s.pos));
-                if (hasSites && (!builders.length || builders[0]===creep)) return false;
+                if (hasSites) {
+                    const preStorageRepair=room.level>=6 && room.spawn?.length && !(room.storage && room.terminal);
+                    if (!preStorageRepair || !builders.length || builders[0]===creep) return false;
+                }
             }
             if (room.level>=6 && room.spawn?.length && !(room.storage && room.terminal)) {
                 let road, ratio=0.75;

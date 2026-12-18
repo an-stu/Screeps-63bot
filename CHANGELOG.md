@@ -1,3 +1,8 @@
+## v0.78.731 — W31N51 扩编 4 只 worker，先修建筑再修外围墙
+
+- 2026-12-18，W31N51 仅剩 1 只 worker：工地只剩 4 个时普通公式把 worker 上限算成 1，storage 66k 也只给 2 只上限，且 recoveryRepair 每 tick 只允许 1 只修墙。现为 W31N51 设 `workerTarget=4`（workerStorageCap/workerLimit 均至少放行 4 只），修墙允许多只并行。
+- 重建期顺序调整为：受损核心建筑（spawn/tower）→ 安全工地（lab/extension/link 等建筑）全部修完 → 外围 rampart（39M 目标，粘滞防抖）→ 核心护墙；只要还有安全工地，所有载货 worker 先施工，工地清空后再并行修外围墙。
+
 ## v0.78.730 — 重建修墙目标保持粘滞
 
 - 2026-12-18，W31N51 外围 rampart 血量接近（差几十到几百）时，recoveryRepair 每 tick 按最低血量选墙会让工人跨房来回换目标。现在同优先级内保留当前 `recoveryWallTarget`（滞回 25 万血），墙面升上来后不会立刻跑去另一面墙。

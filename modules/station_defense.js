@@ -70,6 +70,8 @@ const SPECIAL_DEFENSE = {
             // 数量全部走普通公式（只保留 29M 维护目标、能量地板、safeZone 与 boost）。
             repairEnergyFloor: 30000,
             repairWorkerBoost: true,
+            // 用户 2026-12-18：重建/抢修期保持 3-4 只 worker，并行修建筑与墙并优先外围。
+            workerTarget: 4,
             // rampart/核心区：北侧 y=31 一排 rampart、东侧 (45,28)，
             // 存储/终端/塔/控制器都在矩形内。入侵时 worker/carrier 等
             // 不离开这个区域，worker 只修区内 rampart。
@@ -533,6 +535,10 @@ let pro = {
         // （直到不存在 nuke 才回普通规则）。
         if (cfg && roomNukes(room).length) return 3;
         return (cfg && cfg.workerCap) || 0;
+    },
+    workerTarget(room) {
+        let cfg = specialDefense(room);
+        return (cfg && cfg.workerTarget) || 0;
     },
     minUpgraderCount(room) {
         let cfg = specialDefense(room);

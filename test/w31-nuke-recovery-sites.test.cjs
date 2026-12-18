@@ -192,6 +192,7 @@ const p = (x, y) => ({ x, y });
         Game: { time: 1 },
         StationDefense: {
             repairTargetForWall: () => 39000000,
+            workerTarget: () => 4,
             specialConfig: () => ({ perimeterTiles: new Set(["45,28", "31,31"]) }),
         },
     };
@@ -223,9 +224,18 @@ const p = (x, y) => ({ x, y });
     room.creeps = () => [worker, mate];
     assert.equal(W.recoveryRepair(worker), false,
         "first loaded builder keeps working on the remaining safe site after storage exists");
+    assert.equal(W.recoveryRepair(mate), false,
+        "all loaded builders finish buildings before outer walls");
     target = null;
-    assert.ok(W.recoveryRepair(mate), "spare loaded worker repairs a rampart");
+    room.constructionSite = [];
+    assert.ok(W.recoveryRepair(mate), "after buildings are done, spare worker repairs a rampart");
     assert.equal(target.id, "outer", "outer perimeter rampart ranks ahead of core cover");
+    const third = { name: "w3", room, store: { energy: 500 }, pos: { roomName: room.name },
+        lastTask: () => ({ taskName: "buildConst" }),
+        repair: s => { target = s; return 0; } };
+    target = null;
+    assert.ok(W.recoveryRepair(third), "special room allows multiple wall repairers in one tick");
+    assert.equal(target.id, "outer", "outer target shared while buildings are done");
     // Sticky target: keep repairing the already-started outer wall instead of
     // walking to another wall that is only a few hits lower.
     const outer2 = { id: "outer2", hits: 20000, hitsMax: 100e6, pos: p(31, 31) };

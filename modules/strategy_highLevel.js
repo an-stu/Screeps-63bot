@@ -155,7 +155,8 @@ let pro = {
                 : energy < 150000 ? 3 : energy < 200000 ? 4 : 5;
         }
         // 特殊防守房（W31N51）在敌情下需要更多修墙工；storage 阶梯不覆盖。
-        let special = global.StationDefense?.repairWorkerCap?.(room) || 0;
+        let special = Math.max(global.StationDefense?.repairWorkerCap?.(room) || 0,
+            global.StationDefense?.workerTarget?.(room) || 0);
         return Math.max(cap, special);
     },
     workerManager(room) {
@@ -248,6 +249,7 @@ let pro = {
             // sites. Small incremental planner sites stay with one Worker.
             ? Math.min(3, 1 + Math.floor((room.constructionSite.length - 1) / 5))
             : StationDefense.getRepairWorkerLimit(room);
+        workerLimit = Math.max(workerLimit, global.StationDefense?.workerTarget?.(room) || 0);
         workerLimit = Math.min(workerLimit, pro.workerStorageCap(room));
         let EnergyOver = workerCount < workerLimit;
         let noWorker = workerCount < 1;
