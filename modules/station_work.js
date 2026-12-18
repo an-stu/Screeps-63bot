@@ -130,8 +130,15 @@ let pro={
             const special = defense?.specialConfig?.(room);
             const outer = s => !!special?.perimeterTiles?.has(s.pos.x + "," + s.pos.y);
             const rank = s => (s.hits < 20000 ? 0 : outer(s) ? 1 : 2);
-            target=(room.rampart||[]).filter(s=>s.hits < need(s) && !pro.inNukeBlast(room,s.pos))
-                .sort((a,b)=>rank(a)-rank(b) || a.hits-b.hits)[0];
+            const candidates = (room.rampart||[])
+                .filter(s=>s.hits < need(s) && !pro.inNukeBlast(room,s.pos))
+                .sort((a,b)=>rank(a)-rank(b) || a.hits-b.hits);
+            let chosen = candidates[0];
+            const kept = creep.memory?.recoveryWallTarget
+                && candidates.find(s=>s.id===creep.memory.recoveryWallTarget);
+            if (kept && chosen && rank(kept)===rank(chosen) && kept.hits<=chosen.hits+250000) chosen=kept;
+            if (chosen && creep.memory) creep.memory.recoveryWallTarget=chosen.id;
+            target = chosen;
         }
         let building=false;
         if (!target || (!core.includes(target) && target.hits>=20000)) {

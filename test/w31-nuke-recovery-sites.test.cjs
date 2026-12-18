@@ -192,7 +192,7 @@ const p = (x, y) => ({ x, y });
         Game: { time: 1 },
         StationDefense: {
             repairTargetForWall: () => 39000000,
-            specialConfig: () => ({ perimeterTiles: new Set(["45,28"]) }),
+            specialConfig: () => ({ perimeterTiles: new Set(["45,28", "31,31"]) }),
         },
     };
     sandbox.global = sandbox;
@@ -226,6 +226,15 @@ const p = (x, y) => ({ x, y });
     target = null;
     assert.ok(W.recoveryRepair(mate), "spare loaded worker repairs a rampart");
     assert.equal(target.id, "outer", "outer perimeter rampart ranks ahead of core cover");
+    // Sticky target: keep repairing the already-started outer wall instead of
+    // walking to another wall that is only a few hits lower.
+    const outer2 = { id: "outer2", hits: 20000, hitsMax: 100e6, pos: p(31, 31) };
+    room.rampart.push(outer2);
+    mate.memory = { recoveryWallTarget: "outer" };
+    target = null;
+    delete room._recoveryRepairer;
+    assert.ok(W.recoveryRepair(mate));
+    assert.equal(target.id, "outer", "outer target stays sticky within the 250k hysteresis");
 }
 
 console.log("w31 nuke recovery site order checks passed");

@@ -1,3 +1,7 @@
+## v0.78.730 — 重建修墙目标保持粘滞
+
+- 2026-12-18，W31N51 外围 rampart 血量接近（差几十到几百）时，recoveryRepair 每 tick 按最低血量选墙会让工人跨房来回换目标。现在同优先级内保留当前 `recoveryWallTarget`（滞回 25 万血），墙面升上来后不会立刻跑去另一面墙。
+
 ## v0.78.729 — 重建期保留施工手并优先修外围 rampart
 
 - 2026-12-18，W31N51 在 storage/terminal 建好后仍处于 safeRecovery；旧 recoveryRepair 在 recoverySite 消失后会把所有载货 worker 都拉去修墙，导致剩余 lab/extension/link 工地停摆。现在只要房内还有安全工地，第一只载货 buildConst worker 继续施工，其余载货 worker 修墙。
