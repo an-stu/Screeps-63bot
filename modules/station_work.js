@@ -130,16 +130,32 @@ let pro={
             target=(room.rampart||[]).filter(s=>s.hits < need(s) && !pro.inNukeBlast(room,s.pos))
                 .sort((a,b)=>a.hits-b.hits)[0];
         }
-        if (!target) return false;
-        // Leave one loaded builder on construction. Life-saving repairs
-        // and newly built ramparts below the safety floor still preempt it.
-        if (!core.includes(target) && target.hits>=20000 && room.creeps && pro.recoverySite(room)) {
-            const builders=room.creeps("worker").filter(c=>c.store.energy>0
-                && c.lastTask?.()?.taskName==="buildConst" && c.pos.roomName===room.name);
-            if (!builders.length || builders[0]===creep) return false;
+        let building=false;
+        if (!target || (!core.includes(target) && target.hits>=20000)) {
+            // Keep the first loaded worker on the core. Spend the maintenance
+            // slot on roads before adding more hits to already stable walls.
+            if (room.creeps && pro.recoverySite(room)) {
+                const builders=room.creeps("worker").filter(c=>c.store.energy>0
+                    && c.lastTask?.()?.taskName==="buildConst" && c.pos.roomName===room.name);
+                if (!builders.length || builders[0]===creep) return false;
+            }
+            if (room.level>=6 && room.spawn?.length && !(room.storage && room.terminal)) {
+                let road, ratio=0.75;
+                for (const s of room.find(FIND_STRUCTURES)) {
+                    if (s.structureType!=="road" || s.hits>=ratio*s.hitsMax || pro.inNukeBlast(room,s.pos)) continue;
+                    road=s;
+                    ratio=s.hits/s.hitsMax;
+                }
+                const site=ratio>0.5 && (room.constructionSite||[]).find(s=>s.my!==false
+                    && s.structureType==="road" && !pro.inNukeBlast(room,s.pos));
+                target=site || road || target;
+                building=!!site;
+            }
         }
+        if (!target) return false;
         room._recoveryRepairer=creep.name;
-        if (creep.repair(target)===ERR_NOT_IN_RANGE) creep.moveTo(target,{range:3});
+        const result=building ? creep.build(target) : creep.repair(target);
+        if (result===ERR_NOT_IN_RANGE) creep.moveTo(target,{range:3});
         return true;
     },
     generatorBuildTask(creep){
