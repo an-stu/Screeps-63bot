@@ -1400,7 +1400,10 @@ Creep.prototype.outerDefense = function () {
         // ≤3 格；贴身时用 heal 效率更高）。没有伤员时才自愈。唯一例外是近战
         // 贴脸出手的 tick（meleeStrike）：heal 会让 attack 被引擎跳过，所以那一 tick
         // 只 attack；打不到时的自愈/救人照旧。
-        let hurt = this.pos.findInRange(FIND_MY_CREEPS, 3, { filter: e => e.hits < e.hitsMax });
+        // 排除自己（e !== this）：否则守军打完 Keeper 自己掉血后会被当成「伤员」，
+        // 触发下面 `if (healingAlly || hurt.length) return;` 原地罚站 60~80t 回满血，
+        // 错过提前赶往最低冷却 keeperLair 蹲守（shard2 E56S26 t=78867408 实测）。
+        let hurt = this.pos.findInRange(FIND_MY_CREEPS, 3, { filter: e => e !== this && e.hits < e.hitsMax });
         let healingAlly = false;
         if (!meleeStrike) {
             if (hurt.length) {

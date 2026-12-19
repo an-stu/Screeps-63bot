@@ -89,6 +89,8 @@ const defCreep = (() => {
     const creepMod = fs.readFileSync(path.join(root, "modules", "prototype_creep.js"), "utf8");
     assert.ok(/StationSources\.outerHostileSafetyFlee\(this\)/.test(creepMod),
         "execLastTask 必须调用外矿通用避险");
+    assert.ok(/let hurt = this\.pos\.findInRange\(FIND_MY_CREEPS, 3, \{ filter: e => e !== this && e\.hits < e\.hitsMax \}\);/.test(defCreep),
+        "hurt 过滤必须排除守军自己（e !== this），否则打完 Keeper 会原地罚站回满而不提前蹲守最低冷却 lair");
     assert.ok(/if \(this\.hits < this\.hitsMax && this\.getActiveBodyparts\(HEAL\) > 0\) this\.heal\(this\);\s*\n\s*if \(wp && !this\.pos\.inRangeTo\(wp\.pos, standRange\)\)/.test(defCreep),
         "无敌人巡逻/蹲守窝点时必须边走边自愈");
     assert.ok(/t\.taskName == "buildOuterMineralContainer"/.test(code)

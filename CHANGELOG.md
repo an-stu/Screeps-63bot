@@ -1,3 +1,10 @@
+## v0.78.747 — 修复守军把自己算进伤员导致原地罚站、不提前蹲守最低冷却 lair
+
+- 用户 2026-12-19：发现 `shard2/E56S26` 守军 `shard2_78866899_4`（`4104 HP`）站在 `(6,37)` 不提前跑向最低冷却 lair `(42,45)`（`tts=32`）。
+- **根因**：`outerDefense()` 第 1403 行 `findInRange(FIND_MY_CREEPS, 3, { filter: e => e.hits < e.hitsMax })` 没排除自己，守军打完 Keeper 掉血后把 `this` 当成伤员置位 `healingAlly=true`，被第 1566 行 `if (healingAlly || hurt.length) return;` 截断，原地罚站 60–80t 回满才走。
+- **修复**：过滤条件补上 `e !== this`；现在守军边自愈（第 1412 行 `this.heal(this)`）边直接走去最低冷却 `keeperLair` 的 `range 1` 提前蹲守，仅在附近有其他受伤友军时留步治疗。
+- **回归**：`test/keeper-room-logic.test.cjs` 新增 `e !== this` 契约断言，9 项回归测试全部通过。
+
 ## v0.78.746 — 中九房近战收割者调至 [20M,21A,4H,5M] 并边回血边靠近（range 6）
 
 - 用户 2026-12-19：对比 `v21`（`22A/3H`）与 `v22`（`21A/4H` + 边回血边靠近）。
