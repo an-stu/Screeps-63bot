@@ -358,3 +358,19 @@ function makeContext(src) {
 }
 
 console.log("outer-carry-dock: OK");
+
+// Two approaching carriers must not reserve the same still-empty parking tile.
+{
+    const ctx=makeContext(), S=ctx.StationSources, name="E59S26";
+    const room={name,lookForAtArea:()=>[],getTerrain:()=>({get:()=>0}),find:()=>cars};
+    const dock={pos:new ctx.RoomPosition(22,20,name)};
+    const cars=["a","b"].map(name=>({name,room,pos:new ctx.RoomPosition(0,30,room.name),
+        memory:{},moveTo(){}}));
+    const park=c=>S.outerCarryHoldOffRoad(c,null,dock);
+    assert.ok(cars.every(park));
+    assert.notDeepEqual(cars[0].memory.holdPos,cars[1].memory.holdPos);
+    cars[1].memory.holdPos={...cars[0].memory.holdPos};
+    delete room._outerHoldClaims;
+    assert.ok(cars.every(park));
+    assert.notDeepEqual(cars[0].memory.holdPos,cars[1].memory.holdPos);
+}

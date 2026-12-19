@@ -5171,7 +5171,14 @@ let pro = {
         if (!creep || !creep.pos || !creep.room || !container) return false;
         let here = creep.pos;
         let mem = creep.memory.holdPos;
-        if (mem && mem.room == here.roomName && Game.time - mem.t < 60) {
+        // A tile reserved by an approaching carrier is still physically empty.
+        // Claim cached and new destinations alike, including during handoffs.
+        const holds = creep.room._outerHoldClaims ||= new Map();
+        const key = mem && mem.x * 50 + mem.y;
+        if (mem && mem.room == here.roomName && Game.time - mem.t < 60
+            && Math.max(Math.abs(container.pos.x-mem.x),Math.abs(container.pos.y-mem.y)) <= 4
+            && (!holds.has(key) || holds.get(key) === creep.name)) {
+            holds.set(key,creep.name);
             if (mem.x == here.x && mem.y == here.y) return true;   // 已经站好了：不再寻路
             creep.moveTo(new RoomPosition(mem.x, mem.y, mem.room), { reusePath: 20 });
             return true;
@@ -5198,9 +5205,15 @@ let pro = {
             if (st && OBSTACLE_OBJECT_TYPES.indexOf(st) >= 0) taken[o.x + "," + o.y + "#wall"] = true;
         });
         let terrain = creep.room.getTerrain();
+        for (const other of pro.defenseAllies(creep.room)) {
+            const p = other.memory?.holdPos;
+            if (other !== creep && p?.room === here.roomName && Game.time - p.t < 60)
+                taken[p.x + "," + p.y] = true;
+        }
         let tile = pro.outerCarryHoldTile(here, container.pos, roadSet, (x, y) =>
-            terrain.get(x, y) != TERRAIN_MASK_WALL && !taken[x + "," + y] && !taken[x + "," + y + "#wall"]);
+            !holds.has(x * 50 + y) && terrain.get(x, y) != TERRAIN_MASK_WALL && !taken[x + "," + y] && !taken[x + "," + y + "#wall"]);
         if (!tile) return false;
+        holds.set(tile.x * 50 + tile.y,creep.name);
         creep.memory.holdPos = { x: tile.x, y: tile.y, room: tile.roomName, t: Game.time };
         if (here.x == tile.x && here.y == tile.y) return true;
         creep.moveTo(new RoomPosition(tile.x, tile.y, tile.roomName), { reusePath: 20 });
