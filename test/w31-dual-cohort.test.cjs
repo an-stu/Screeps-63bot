@@ -1058,6 +1058,21 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     assert.equal(ctx.guardOrder(cfg).formation,"A1H1");
     ctx.Game.time+=15;
     assert.equal(ctx.guardOrder(cfg).formation,"A2H2");
+    const home=ctx.Game.rooms[cfg.roomName]={controller:{my:true},storage:{my:true},
+        terminal:{my:true},spawn:[{}],tower:[{}]};
+    const base="crossShardGuard_"+cfg.roomName;
+    ctx.Memory.crossShardBuilds={[cfg.roomName]:{pending:[]}};
+    assert.equal(ctx.guardOrder(cfg).formation,"A2H2","active relief retains its recovery formation");
+    delete ctx.Memory.crossShardBuilds[cfg.roomName];
+    assert.equal(ctx.guardOrder(cfg).formation,"A1H1","no flag after recovery defaults to a pair");
+    const flag={pos:{roomName:cfg.roomName,x:48,y:18}};
+    for(const [suffix,want] of [["","A2H2"],["_2A2H","A2H2"],["_1A1H","A1H1"]]){
+        ctx.Game.flags[base+suffix]=flag;
+        assert.equal(ctx.guardOrder(cfg).formation,want);
+        delete ctx.Game.flags[base+suffix];
+    }
+    home.terminal=undefined;
+    assert.equal(ctx.guardOrder(cfg).formation,"A2H2","incomplete reconstruction retains cover");
     const front={memory:{},getActiveBodyparts:()=>32},medic={getActiveBodyparts:()=>0};
     const target={id:"t",hits:5000,getActiveBodyparts:t=>t==="heal"?24:0};
     front.memory.guardStrike={id:"t",hits:5000,tick:ctx.Game.time-1,flat:4,attack:32,ranged:0,heal:24,support:0};

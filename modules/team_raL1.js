@@ -647,7 +647,14 @@ function guardOrder(cfg) {
     if (orders.length && !conflict) return {name:base+"_"+orders[0][0],formation:orders[0][1]};
     const recovery=cfg.recoveryImpact;
     const after=Number.isInteger(recovery) && Game.shard.name===cfg.targetShard && Game.time>recovery;
-    return {name:base,formation:after?"A2H2":"A1H1",conflict};
+    // A vanished size flag must not reactivate a historical post-impact
+    // quartet once the colony has its own core and no relief operation.
+    // Keep explicit orders, including a plain recovery flag, authoritative.
+    const home=after && Game.rooms[cfg.roomName];
+    const recovered=home?.controller?.my && home.storage?.my && home.terminal?.my
+        && home.spawn?.length && home.tower?.length && !Memory.crossShardBuilds?.[cfg.roomName];
+    const quartet=after && (!recovered || valid(base) || conflict || !gatePair(cfg));
+    return {name:base,formation:quartet?"A2H2":"A1H1",conflict};
 }
 
 // Two melee pairs share one four-slot wave, but move through one-wide
@@ -2849,7 +2856,7 @@ const garrisonPro = {
         });
         const scoutTtl=Math.max(0,...units.filter(c=>this.spec(c).taskName==="crossShardGarrisonScout").map(c=>c.ticksToLive??1500));
         const inRoom=fighters.filter(c=>c.room.name===postRoom);
-        cfg.audit={tick:Game.time,postRoom,phase:staged?(evacuating?"evacuate":after?"rebuild":"preserve"):undefined,routeClear,flag:order.name,formation:order.formation,flagConflict:order.conflict||undefined,safeMode:safe,safeModeAvailable:room.controller?.safeModeAvailable||0,
+        cfg.audit={tick:Game.time,postRoom,phase:staged?(evacuating?"evacuate":after?"rebuild":Game.time>impact?"guard":"preserve"):undefined,routeClear,flag:order.name,formation:order.formation,flagConflict:order.conflict||undefined,safeMode:safe,safeModeAvailable:room.controller?.safeModeAvailable||0,
             hostiles:hostiles.length,hostileOwners:[...new Set(hostiles.map(c=>c.owner?.username))].slice(0,4),
             hostileHeal:hostiles.reduce((n,c)=>n+c.getActiveBodyparts(HEAL),0),
             hostileRangedAttack:hostiles.reduce((n,c)=>n+c.getActiveBodyparts(RANGED_ATTACK),0),
