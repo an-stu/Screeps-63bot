@@ -417,4 +417,33 @@ function makeFixture({
     assert.equal(backup.memory.tasks.at(-1).taskName,"harvestEnergyOuterCarryRoadBuilder");
 }
 
+// Live t78870569: a loaded hauler crossed a pinned Keeper at range 4.
+{
+    const {ctx}=makeContext(), S=ctx.StationSources;
+    const name="E56S26", room={name};
+    ctx.Memory.rooms[name]={outerLairCount:4};
+    const hunter={owner:{username:"Source Keeper"},pos:makePos(34,11,name),getActiveBodyparts:()=>1};
+    const guard={memory:{role:"outerHarvestDefenser"},pos:{getRangeTo:()=>1}};
+    S.defenseAllies=()=>[guard];
+    let threat=true, steps=0;
+    const pos=makePos(33,15,name);
+    pos.findInRange=()=>threat?[hunter]:[];
+    S.defenseStep=(c,p)=>{assert.ok(p.y>15);steps++;};
+    const c={room,pos,store:{energy:500},memory:{role:"outerHarvestEnergyCarrier",tasks:[
+        {taskName:"harvestEnergyOuterCarry"},{taskName:"fillRes"},
+        {taskName:"harvestEnergyOuterCarryRoadBuilder",roadDir:1}]}};
+    assert.equal(S.outerHostileSafetyFlee(c),true);
+    assert.equal(steps,1);
+    assert.equal(c.store.energy,500);
+    assert.equal(c.memory.tasks.length,3);
+    threat=false;
+    assert.equal(S.outerHostileSafetyFlee(c),false);
+    assert.equal(c.memory.keeperFleeing,undefined);
+    threat=true;
+    c.memory.tasks.length=1;
+    assert.equal(S.outerHostileSafetyFlee(c),true);
+    c.memory={role:"harvestEnergyKeeper",tasks:[{taskName:"harvestEnergyOuterKeeper"}]};
+    assert.equal(S.outerHostileSafetyFlee(c),false);
+}
+
 console.log("keeper cpu checks passed");

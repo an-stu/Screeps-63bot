@@ -83,7 +83,7 @@ const defCreep = (() => {
     assert.ok(!/if \(hunter && !pro\.defenseAllies/.test(code),
         "矿工撤离不得因防守爬在附近而留在原地（Keeper 会先打死矿工）");
     assert.ok(/hunter\.owner && hunter\.owner\.username == "Source Keeper"[\s\S]{0,220}d\.pos\.getRangeTo\(hunter\.pos\) <= 1/.test(code),
-        "守军贴身（range<=1）且未回血撤退时，友方爬面对 Source Keeper 不逃跑继续作业");
+        "守军贴身（range<=1）且未回血撤退时，矿工面对 Source Keeper 继续作业，运输车仍避险");
     assert.ok(/swamp \? 100 : 0/.test(code), "撤离选格必须避开沼泽疲劳陷阱");
     assert.ok(/creep\.memory\.role == "harvestEnergyKeeper" && creep\.store/.test(code)
         && /creep\.drop\(RESOURCE_ENERGY\)/.test(code),

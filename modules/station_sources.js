@@ -5028,7 +5028,8 @@ let pro = {
         const threats = pro.defenseHostiles(room).filter(pro.outerHostileIsThreat);
         const carriers = pro.defenseAllies(room).filter(c => !c.spawning
             && c.memory?.tasks?.at(-1)?.taskName === "harvestEnergyOuterCarry"
-            && c.store.getFreeCapacity(RESOURCE_ENERGY) > 0 && !c.memory.keeperFleeing);
+            && c.store.getFreeCapacity(RESOURCE_ENERGY) > 0 && !c.memory.keeperFleeing
+            && !threats.some(h => c.pos.getRangeTo(h.pos) <= OUTER_KEEPER_FLEE_RANGE));
         const nearest = (pos, list) => {
             let best, distance = Infinity;
             for (const obj of list) {
@@ -6947,9 +6948,11 @@ let pro = {
             if (creep.memory.keeperFleeing) delete creep.memory.keeperFleeing;
             return false;
         }
-        // 有守军贴身（range <= 1）且不在回血撤退状态时，Keeper 已被守军钉住（4 拍击杀），
-        // 友方爬不逃跑、正常继续采集/搬运（仅针对 Source Keeper，不放松对 Invader/玩家的避险）。
-        if (hunter.owner && hunter.owner.username == "Source Keeper"
+        // A pinned Keeper can still switch targets and hit passing haulers.
+        // Keep the miner exemption, but protect cargo on both legs of the trip.
+        const hauling = tasks.some(t => t && (t.taskName === "harvestEnergyOuterCarry"
+            || t.taskName === "harvestEnergyOuterCarryRoadBuilder"));
+        if (!hauling && hunter.owner && hunter.owner.username == "Source Keeper"
             && pro.defenseAllies(creep.room).some(d => d && d.memory
                 && d.memory.role == "outerHarvestDefenser"
                 && !d.memory.keeperHealing
