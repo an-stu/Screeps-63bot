@@ -1586,6 +1586,7 @@ Creep.prototype.outerDefense = function () {
                 let slot = mates.indexOf(this.name);
                 if (slot >= 0) standRange = 1 + (slot % 3);
             }
+            if (this.hits < this.hitsMax && this.getActiveBodyparts(HEAL) > 0) this.heal(this);
             if (wp && !this.pos.inRangeTo(wp.pos, standRange)) {
                 this.moveTo(wp.pos, { range: standRange });
             }
@@ -6970,11 +6971,22 @@ let pro = {
             return stable[slot % stable.length];
         }
 
-        // 人比窝少：有 keeper 的窝优先（不清掉它，矿工就会被咬），否则按 dwell 轮换。
+        // 人比窝少：有 keeper 的窝优先（不清掉它，矿工就会被咬），
+        // 其次提前走到本组 ticksToSpawn 最小的窝蹲守（Overmind getNextTargetLair）。
+        // 因为 posts 已按 defenseGroup 拆分，不同组的守军不会扎堆同一个窝。
         if (hotPosts.length) {
             delete creep.memory.patrolIdx;
             delete creep.memory.patrolArrive;
             return hotPosts[0];
+        }
+        let soonest = stable
+            .filter(l => Number.isFinite(l.ticksToSpawn))
+            .sort((a, b) => (a.ticksToSpawn - b.ticksToSpawn)
+                || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[0];
+        if (soonest) {
+            delete creep.memory.patrolIdx;
+            delete creep.memory.patrolArrive;
+            return soonest;
         }
         // 轮换索引**只能在「已经到达并待够」之后才前进**。
         // 原写法是「只要不在 range 1 就先 idx+1 再走向新目标」⇒ 每 tick 目标在两个窝之间

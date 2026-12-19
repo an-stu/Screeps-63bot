@@ -1,3 +1,12 @@
+## v0.78.744 — 中九房守军提前蹲守最低冷却 lair 并边巡逻边自愈
+
+- 用户 2026-12-19：补齐 `outerDefensePatrolTarget()` 的最低 `ticksToSpawn` lair 提前蹲守（对齐 Overmind `getNextTargetLair()`）与无敌巡逻自愈。
+- **问题**：此前 `outerDefensePatrolTarget()` 注释写了按倒计时排序，但代码实际只做 `patrolIdx` + `dwell` 固定轮换，没有读 `ticksToSpawn`；且无敌人巡逻/蹲守分支没有调用 `this.heal(this)`。
+- **改动**：
+  - `outerDefensePatrolTarget()`：本组 `mates.length < stable.length`（1 只守军管 2 窝）时，活体 Keeper 窝仍最高优先；无活体 Keeper 时直接提前走到本组 `ticksToSpawn` 最小的窝（`id` 定序），因 `posts` 已按 `defenseGroup` 拆分不会扎堆；无有限倒计时时保留原 `dwell` 轮换兜底。
+  - `outerDefense()`：无敌人巡逻/蹲守窝点时，不满血且有 `HEAL` 部件即边走边自愈。
+- **回归**：`test/keeper-room-logic.test.cjs` 新增 `outerDefensePatrolTarget` 最低冷却蹲守与活体 keeper 优先 VM 用例。
+
 ## v0.78.743 — 中九房近战收割者改用 Overmind 接战纪律与 [20M,22A,3H,5M] 体型
 
 - 用户 2026-12-19：根据 vlab 对比与 Overmind `SourceReaperOverlord`（`sourceKeeperReeper.ts:122`）修正中九房近战守军。

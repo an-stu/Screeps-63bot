@@ -20,6 +20,7 @@ const method = (src, name) => {
 const count = method(code, "outerInvaderCount");
 const check = method(code, "outerRetreatCheck");
 const isKeeper = method(code, "isKeeperRoom");
+const patrolTarget = method(code, "outerDefensePatrolTarget");
 const quota = method(code, "outerDefenseQuota");
 const fleeStep = method(code, "outerKeeperFleeStep");
 const defenser = method(code, "trySpawnOuterDefenser");
@@ -87,6 +88,8 @@ const defCreep = (() => {
     const creepMod = fs.readFileSync(path.join(root, "modules", "prototype_creep.js"), "utf8");
     assert.ok(/StationSources\.outerHostileSafetyFlee\(this\)/.test(creepMod),
         "execLastTask 必须调用外矿通用避险");
+    assert.ok(/if \(this\.hits < this\.hitsMax && this\.getActiveBodyparts\(HEAL\) > 0\) this\.heal\(this\);\s*\n\s*if \(wp && !this\.pos\.inRangeTo\(wp\.pos, standRange\)\)/.test(defCreep),
+        "无敌人巡逻/蹲守窝点时必须边走边自愈");
     const invDef = fs.readFileSync(path.join(root, "modules", "strategy_outerInvaderDefense.js"), "utf8");
     assert.ok(/isKeeperRoom\?\.\(undefined, name\)/.test(invDef)
         && /task\.keeperReturning/.test(invDef),
@@ -261,6 +264,28 @@ function mkRoom(name, hostiles) {
     assert.equal(ctx.pro.isKeeperRoom(undefined, "W1N2"), true);
     ctx.Memory.rooms.W1N3 = {};
     assert.equal(ctx.pro.isKeeperRoom({ name: "W1N3", lairs: [] }, "W1N3"), false);
+}
+
+{
+    // outerDefensePatrolTarget：本组 1 只守军管 2 窝时，优先活体 keeper 窝，
+    // 无活体 keeper 时提前蹲守 ticksToSpawn 最小的窝（不再盲目轮换）。
+    const ctx = loadPro(count, [patrolTarget], { OUTER_DEFENSE_GUARD_RADIUS: 7 });
+    ctx.pro.defenseHostiles = () => [];
+    ctx.pro.defenseAllies = () => [{ name: "d1", memory: { role: "outerHarvestDefenser", defenseGroup: 0 } }];
+    const creep = { name: "d1", room: { name: "W1N1" }, pos: { inRangeTo: () => false }, memory: { defenseGroup: 0, patrolIdx: 0, patrolArrive: 100 } };
+    const lairA = { id: "la", pos: { getRangeTo: () => 20 }, ticksToSpawn: 180 };
+    const lairB = { id: "lb", pos: { getRangeTo: () => 20 }, ticksToSpawn: 42 };
+    const pick = ctx.pro.outerDefensePatrolTarget(creep, [lairA, lairB]);
+    assert.equal(pick.id, "lb", "无活体 keeper 时应提前走到 ticksToSpawn 最小的窝蹲守");
+    assert.equal(creep.memory.patrolIdx, undefined);
+    assert.equal(creep.memory.patrolArrive, undefined);
+    // 有活体 keeper 时（其窝 ticksToSpawn 为 undefined）仍优先打活体 keeper 窝
+    const hotCtx = loadPro(count, [patrolTarget], { OUTER_DEFENSE_GUARD_RADIUS: 7 });
+    hotCtx.pro.defenseHostiles = () => [{ owner: { username: "Source Keeper" }, pos: { getRangeTo: p => (p.id === "la" ? 2 : 25) } }];
+    hotCtx.pro.defenseAllies = () => [{ name: "d1", memory: { role: "outerHarvestDefenser", defenseGroup: 0 } }];
+    const hotA = { id: "la", pos: { id: "la", getRangeTo: () => 2 }, ticksToSpawn: undefined };
+    const hotB = { id: "lb", pos: { id: "lb", getRangeTo: () => 25 }, ticksToSpawn: 12 };
+    assert.equal(hotCtx.pro.outerDefensePatrolTarget(creep, [hotA, hotB]).id, "la", "活体 keeper 窝必须优先于低冷却窝");
 }
 
 console.log("keeper-room-logic: passed");
