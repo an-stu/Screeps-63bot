@@ -1,3 +1,17 @@
+## v0.78.758 — 中九房重治疗 Invader 小队专项 20RA(XKHO2) 与快速直接回收（directRecycle）
+
+- **vlab 真实 `@screeps/engine` 16/16 全胜实测（针对 `shard2/E56S26` 实时五人队：`2× 2T/5M/3R` 1000 HP + `1× 5H/5M` + `2× 5H(XLHO2)/5M`）**：
+  - 近战（`21A/4H` / `25A/0H`）全部被 `flee(3)` 风筝（0 击杀）；未强化 `20RA/5H` 打不动 `540 heal/t`（0 击杀）；`15RA(XKHO2)/10H` 僵局。
+  - **`20RA(XKHO2)/5H/25M` + 集火 3 格内低血攻击手 + `range 2` 追击**（`low_att_in3_r2`）：**16/16 胜率 100%，12~19 tick 无伤（5000/5000 HP）清场**，包括 3×`XLHO2`（`720 heal/t`）极限场景；对比旧 `repo_kiter` 在东侧开局被拉扯至 `73t` 提速 **5×**。
+- **新增专项逻辑（[station_sources.js](modules/station_sources.js)）**：
+  - `keeperInvaderSquadPlan()`：仅在中九房（SK）且存在 ≥3 只或治疗总量 ≥180/t 的 Invader 小队、无塔/墙/core、`cap >= 5500`、`StationLab.boostAble({XKHO2:600})` 且剩余 TTL 足够覆盖孵化+boost+赶路+回本余量（`>150+travel+320`）时触发，每房最多同时派 1 只（跨 spawn/boost/在途全程去重）。
+  - `outerDefenseKeeperInvaderRa()`：未接战前校验必须满 20 个 `XKHO2` RA（否则原地直接回收）；在途若目标房已无 Invader 立即原地回收；清场后**零静默等待**立即走 `directRecycle`。
+  - 注：传给 `StationLab.generatorBoostResTask` **不带 `requireFullT3: true`**（避免 5H/25M 未带 `X` 强化被 `station_lab.js:146` 误回收）。
+- **回收机制优化（[prototype_creep.js](modules/prototype_creep.js)）**：
+  - 核对引擎源码 `recycle-creep.js` → `_die(target, 1.0)` 与 `unboost-creep.js`：直接 `spawn.recycleCreep` 在 `TTL > 750` 退回更多 `XKHO2` 与能量且 0 lab 冷却（`unboost` 锁单座 lab `5,700t`）。
+  - `directRecycle` 标记将 `unboost` 阈值从 `700` 下调至 `500`（`TTL >= 500` 一律直接回收），并让跨房返回直接奔主房 `spawn`。
+- **新增单测**：`test/keeper-invader-ra.test.cjs`。
+
 ## v0.78.757 — 优化全外矿（含中九房）carrier 动态体型与需求计算（合入 v0.78.756 之上）
 
 - 用户 2026-12-19：同步至 `v0.78.756`（`9e4fc24`），保留其 `outerDockStage` / `outerPaverPlan` / `outerPaverBody`，叠加经 `vlab` 四组 2500t 对照实验（`v23`–`v26`）验证最优的 **`v24`** 动态需求与体型优化：

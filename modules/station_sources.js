@@ -1176,6 +1176,7 @@ Creep.prototype.outerDefense = function () {
     let task = this.headTask();
     const raid = global.OuterInvaderDefense;
     if (task?.outerInvaderOrder && raid) return raid.run(this, task);
+    if (task && task.keeperInvaderRa) return pro.outerDefenseKeeperInvaderRa(this, task);
     let retreat = task && pro.outerRetreatCheck(task.roomName);
     const atMine = task && this.room.name === task.roomName;
     if (task && raid && (retreat || task.rangedKiter || task.invaderDuoSpawn)) {
@@ -3856,6 +3857,135 @@ let pro = {
      *   · 目标在 3 格外时向它靠到 3 格，不贴脸。
      * 击杀顺序与体型由 getOuterHarDefenseBodyConfig 的 rangedKiter 分支决定。
      */
+    /**
+     * 中九房（SK）多怪/高治疗 Invader 小队专项防卫（如 shard2 E56S26 五人队：
+     * 2× 2T/5M/3R + 1× 5H/5M + 2× 5H(XLHO2)/5M）。
+     * vlab 真实 @screeps/engine 16/16 实测：
+     *   · 近战 / 未强化 20RA 全被风筝或奶住；
+     *   · 20RA(XKHO2)/5H/25M + 集火低血攻击手 + range 2 追击：
+     *     16/16 全部 12~19 tick 无伤（5000/5000 HP）清场，包括 3×XLHO2(720 heal/t)；
+     *   · 清场后**零静默等待直接回主房 spawn.recycleCreep**（directRecycle，
+     *     TTL≈1245 时退回 ~497 XKHO2 + ~4,484 E 且 0 lab 冷却；每多等 100t 多亏 ~2,222 E）。
+     */
+    keeperInvaderSquadBody() {
+        return {
+            body: ManagerCreeps.calcBodyPart([[RANGED_ATTACK, 20], [HEAL, 5], [MOVE, 25]]),
+            boostRes: { [BOOST_RES["rangedAttack"][2]]: 20 * 30 }, // 600 XKHO2
+        };
+    },
+    keeperInvaderSquadAssigned(targetName) {
+        if (!targetName || !Game.creeps) return false;
+        for (let name in Game.creeps) {
+            let c = Game.creeps[name];
+            if (!c || !c.memory || c.memory.role !== "outerHarvestDefenser") continue;
+            if (!c.memory.keeperInvaderRa) continue;
+            let tasks = c.memory.tasks;
+            if (Array.isArray(tasks) && tasks.some(t =>
+                t && t.taskName === "outerDefense" && t.roomName === targetName && t.keeperInvaderRa)) {
+                return true;
+            }
+        }
+        return false;
+    },
+    keeperInvaderSquadPlan(harRoom, spawnRoom, data) {
+        if (!harRoom || !spawnRoom) return null;
+        if (!pro.isKeeperRoom(harRoom, harRoom.name)) return null;
+        if (pro.defenseHostileStructures(harRoom)
+            .some(s => [STRUCTURE_TOWER, STRUCTURE_RAMPART, STRUCTURE_INVADER_CORE]
+                .includes(s.structureType))) return null;
+        let invaders = pro.defenseHostiles(harRoom)
+            .filter(c => c.owner && c.owner.username === "Invader" && pro.outerInvaderIsAggressive(c));
+        if (invaders.length < 2) return null;
+        let allInvaders = pro.defenseHostiles(harRoom)
+            .filter(c => c.owner && c.owner.username === "Invader");
+        let totalHeal = allInvaders.reduce((sum, c) => sum + pro.outerInvaderDuoStats(c).heal, 0);
+        // 只有 ≥3 只（含治疗小队）或治疗总量 ≥180/t 的重治疗 Invader 小队才值得动用 600 XKHO2。
+        if (allInvaders.length < 3 && totalHeal < 180) return null;
+        let targetName = harRoom.name;
+        if (pro.keeperInvaderSquadAssigned(targetName)) return null;
+        let cap = spawnRoom.getEnergyCapacityAvailable?.() ?? spawnRoom.energyCapacityAvailable;
+        if (Number.isFinite(cap) && cap < 5500) return null;
+        let cfg = pro.keeperInvaderSquadBody();
+        if (!global.StationLab || !StationLab.boostAble(spawnRoom, cfg.boostRes)) return null;
+        // 经济性门槛：估算「孵化(150t) + boost(~25t) + 赶路 + 战斗(~20t) + 最小回本余量(~300t)」，
+        // 只有剩余 TTL 够赚回直接回收成本（约 >600t，满波 1500t 净赚 3x~4.5x）才派兵。
+        let maxInvaderTtl = 0;
+        let hasFiniteTtl = false;
+        for (let c of allInvaders) {
+            if (Number.isFinite(c.ticksToLive)) {
+                hasFiniteTtl = true;
+                if (c.ticksToLive > maxInvaderTtl) maxInvaderTtl = c.ticksToLive;
+            }
+        }
+        let travel = (data && (data.keeperTravelTime || data.pathTime))
+            || Game.map.getRoomLinearDistance(spawnRoom.name, targetName) * 50 + 25;
+        if (hasFiniteTtl && cfg.body.length * 3 + travel + 320 >= maxInvaderTtl) return null;
+        return cfg;
+    },
+    retireKeeperInvaderRa(creep) {
+        if (!creep) return;
+        creep.memory.directRecycle = true;
+        return creep.popTask().addTask([UtilsTask.taskData("recycleCreep")]).execLastTask();
+    },
+    outerDefenseKeeperInvaderRa(creep, task) {
+        if (!creep || !task || !task.roomName) return;
+        // 必须带足 20 个 XKHO2 强化 RA（若 boost 失败/过期导致未强化满，未接战前立即原地回收，
+        // 绝不带半成品出门 timeout 白烧 TTL）。
+        if (!creep.memory.keeperInvaderRaEngaged) {
+            let xkho2Count = (creep.body || []).filter(p =>
+                p && p.type === RANGED_ATTACK && p.hits > 0 && p.boost === "XKHO2").length;
+            if (xkho2Count < 20) return pro.retireKeeperInvaderRa(creep);
+        }
+        let targetRoom = Game.rooms[task.roomName];
+        // 在途（甚至还在主房刚 boost 完）若目标房有视野且已无 Invader → 立刻回家/原地回收，省掉整段来回损耗。
+        if (creep.room.name !== task.roomName) {
+            if (targetRoom) {
+                let anyInv = pro.defenseHostiles(targetRoom)
+                    .some(c => c.owner && c.owner.username === "Invader");
+                if (!anyInv) return pro.retireKeeperInvaderRa(creep);
+            }
+            if (creep.hits < creep.hitsMax && creep.getActiveBodyparts(HEAL) > 0) creep.heal(creep);
+            let defenseData = Memory.rooms[task.roomName]
+                && Memory.rooms[task.roomName][pro.stationName]
+                && Memory.rooms[task.roomName][pro.stationName][task.id];
+            if (!defenseData || !pro.moveOuterCarrierOnRoad(creep, task, defenseData, -1)) {
+                creep.moveTo(new RoomPosition(25, 25, task.roomName));
+            }
+            return;
+        }
+        let live = pro.defenseHostiles(creep.room)
+            .filter(c => c.owner && c.owner.username === "Invader");
+        if (!live.length) {
+            // 清场即回收（零静默等待）：每多蹲 100t 多亏 ~40 XKHO2 + ~310 E（≈2,222 E）。
+            return pro.retireKeeperInvaderRa(creep);
+        }
+        creep.memory.keeperInvaderRaEngaged = true;
+        if (creep.getActiveBodyparts(HEAL) > 0) creep.heal(creep);
+        // vlab 16/16 实测最优策略（low_att_in3_r2）：
+        // 优先集火 3 格内低血攻击手（RANGED_ATTACK / ATTACK），追击到 range 2，
+        // 避免 repo_kiter 后退让残血攻击手逃出 3 格被 3 个治疗奶满。
+        let attackers = live.filter(h => (h.body || []).some(p =>
+            p && p.hits > 0 && (p.type === RANGED_ATTACK || p.type === ATTACK)));
+        let list = (attackers.length ? attackers : live).slice().sort((a, b) => {
+            let aIn3 = creep.pos.getRangeTo(a) <= 3 ? 0 : 1;
+            let bIn3 = creep.pos.getRangeTo(b) <= 3 ? 0 : 1;
+            if (aIn3 !== bIn3) return aIn3 - bIn3;
+            if (a.hits !== b.hits) return a.hits - b.hits;
+            return creep.pos.getRangeTo(a) - creep.pos.getRangeTo(b);
+        });
+        let target = list[0];
+        let r = creep.pos.getRangeTo(target);
+        if (r <= 3) {
+            creep.rangedAttack(target);
+        } else {
+            let in3 = live.filter(h => creep.pos.getRangeTo(h) <= 3)
+                .sort((a, b) => a.hits - b.hits);
+            if (in3.length) creep.rangedAttack(in3[0]);
+        }
+        if (r > 2) {
+            creep.moveTo(target, { range: 2, reusePath: 1, ignoreCreeps: false });
+        }
+    },
     outerDefenseRangedKiter(creep, task) {
         if (!creep || !task) return;
         if (creep.room.name != task.roomName) {
@@ -7625,12 +7755,26 @@ let pro = {
             const result = OuterInvaderDefense.dispatch(targetName, spawnRoom, harRoom, pro.generatorOuterHarDefenseTask);
             if (result.handled) return result.name;
         }
-        // Legacy dispatch cannot re-open a failed NPC pair or bypass visible
-        // group intel. A new single is eligible as soon as vision confirms it.
-        if (harRoom ? pro.outerInvaderCount(harRoom) > 0 : retreat?.npc || retreat?.count >= 2) return null;
         let sourceMemory = Memory.rooms[targetName];
         let data = sourceMemory && sourceMemory[pro.stationName]
             && _.values(sourceMemory[pro.stationName]).find(e => e && e.id);
+        const keeperRoom = pro.isKeeperRoom(harRoom, targetName);
+        if (harRoom && keeperRoom && data) {
+            let squadCfg = pro.keeperInvaderSquadPlan(harRoom, spawnRoom, data);
+            if (squadCfg) {
+                let tasks = pro.generatorOuterHarDefenseTask(data, { keeperInvaderRa: true });
+                tasks.push(StationLab.generatorBoostResTask(squadCfg.boostRes, spawnRoom).head());
+                let name = StationHive.trySpawn(spawnRoom, spawnRoom.name, squadCfg.body, "outerHarvestDefenser", tasks);
+                if (name && Game.creeps[name]) {
+                    Game.creeps[name].memory.keeperInvaderRa = true;
+                    Game.creeps[name].memory.directRecycle = true;
+                }
+                return name;
+            }
+        }
+        // Legacy dispatch cannot re-open a failed NPC pair or bypass visible
+        // group intel. A new single is eligible as soon as vision confirms it.
+        if (harRoom ? pro.outerInvaderCount(harRoom) > 0 : retreat?.npc || retreat?.count >= 2) return null;
         if (!data) return;
 
         // 在役 + 在途的防守爬（见 outerDefenseAssignments：必须按任务栈全局数，
@@ -7677,7 +7821,6 @@ let pro = {
         const defenseCapacity = spawnRoom.getEnergyCapacityAvailable?.() ?? spawnRoom.energyCapacityAvailable;
         // 中九房只有 Source Keeper：容量不足 4200 时只能凑出被削弱的守军，1v1 也打不过 5000 血 Keeper；
         // 不派兵、上层防守满员闸也不放矿工/搬运（RCL7 容量 5600 起才开）。
-        const keeperRoom = pro.isKeeperRoom(harRoom, targetName);
         if (keeperRoom && Number.isFinite(defenseCapacity)
             && defenseCapacity < OUTER_KEEPER_DEFENSE_CAPACITY) return null;
         let melee;

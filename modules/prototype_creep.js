@@ -989,9 +989,15 @@ Creep.prototype.recycleCreep = function () {
     let task = this.headTask();
     // if(!this.mainRoom())this.suicide()
     if (this.mainRoom().name != this.room.name) {
-        this.goTo(this.mainRoom().storage || this.mainRoom().controller);
+        let home = this.mainRoom();
+        let homeSpawn = home.spawn && typeof home.spawn.head === "function" ? home.spawn.head() : null;
+        this.goTo(homeSpawn || home.storage || home.controller);
     } else {
-        if (this.needUnBoost() && this.ticksToLive < 700) {
+        // directRecycle（如 20RA(XKHO2) SK Invader 专项防守）：
+        // TTL >= 500 时直接 spawn.recycleCreep 按比例退矿+能量且 0 lab 冷却，
+        // 避免单座 lab 被 5,700t unboost 冷却锁死（仅 TTL < 500 才考虑 unboost）。
+        const unboostMaxTtl = this.memory.directRecycle ? 500 : 700;
+        if (this.needUnBoost() && this.ticksToLive < unboostMaxTtl) {
             let taskUnboost = StationLab.generatorUnboostTask(this.mainRoom());
             if (taskUnboost.length) return this.addTask(taskUnboost).execLastTask();
         }
