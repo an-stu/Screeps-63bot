@@ -173,4 +173,28 @@ for (const reserved of [false, true]) {
     assert.equal(room.constructionSite.length,0);
 }
 
+// A new reservation raises capacity to 3000 while only 924 energy is left.
+{
+    const f=makeFixture({hasContainer:false,freeCapacity:36,sourceEnergy:924});
+    const {ctx,creep,source}=f, room=creep.room;
+    source.ticksToRegeneration=157;
+    ctx.FIND_MY_CONSTRUCTION_SITES=123;
+    const site={id:"site",structureType:"container",pos:creep.pos};
+    room.find=()=>[site];
+    f.run();
+    assert.equal(f.harvests(),1);
+    const task=creep.headTask();
+    task.taskName="harvestEnergyOuterCarry";
+    creep.headTask=()=>task;
+    creep.pos={x:0,y:30,roomName:room.name};
+    creep.ticksToLive=1400;
+    creep.storeEmpty=()=>true;
+    creep.getPartCnt=()=>0;
+    ctx.Game.rooms={};
+    let parked;
+    ctx.StationSources.outerCarryHoldOffRoad=(c,s,target)=>{parked=target;return true;};
+    ctx.Creep.prototype.harvestEnergyOuterCarry.call(creep);
+    assert.equal(parked,site,"an empty carrier must leave the exit while its dock is being built");
+}
+
 console.log("outer keeper sink gate checks passed");

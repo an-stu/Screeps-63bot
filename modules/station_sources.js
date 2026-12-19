@@ -515,8 +515,11 @@ Creep.prototype.harvestEnergyOuterKeeper = function () {
         // sink 等于恒真（W26N59 三个 link 常年 0 能量且从不接收）。
         let harvestSinkFree = this.store.getFreeCapacity(RESOURCE_ENERGY) > 0
             || !!(container && container.store.getFreeCapacity(RESOURCE_ENERGY) > 0);
-        if (source && harvestSinkFree
-            && (source.energy + 100) / source.energyCapacity > (source.ticksToRegeneration || 300) / 300 && source.energy) {
+        // Reservation can double capacity mid-cycle without adding energy.
+        // A miner constructing its own container needs that energy immediately.
+        const site = !container && pro.ensureOuterKeeperContainerSite(this, source);
+        if (source && harvestSinkFree && source.energy
+            && (site || (source.energy + 100) / source.energyCapacity > (source.ticksToRegeneration || 300) / 300)) {
             this.harvest(source);
         }
         // 站在容器上挖矿：store 满后的溢出能量自动进入脚下容器（Screeps
@@ -531,9 +534,6 @@ Creep.prototype.harvestEnergyOuterKeeper = function () {
                 this.transfer(container, RESOURCE_ENERGY);
             }
         }
-        // Neutral rooms can have an empty constructionSite cache even when
-        // FIND_MY_CONSTRUCTION_SITES already sees the source container.
-        const site = !container && pro.ensureOuterKeeperContainerSite(this, source);
         if (this.store.getFreeCapacity(RESOURCE_ENERGY) < this.getPartCnt(WORK) * 2) {
             const target = site || this.room.constructionSite?.find(e => e.pos.isNearTo(this));
             if (target) this.build(target);
@@ -2074,6 +2074,12 @@ Creep.prototype.harvestEnergyOuterCarry = function () {
         } else {
             let sm = rm[pro.stationName][this.headTask().id];
             let container = Game.getObjectById(sm[STRUCTURE_CONTAINER]);
+            if (!container && this.storeEmpty() && !lowForReturn) {
+                // A reopened mine can lose its container while carriers are
+                // already en route. Get off the exit and wait off the road.
+                const site = pro.outerSourceContainerSite(this.room, Game.getObjectById(task.id));
+                if (site && pro.outerCarryHoldOffRoad(this, sm, site)) return;
+            }
             if (container) {
                 // ── 干涸的矿点：空手搬运爬不许守在卸货口 / 矿区路线上 ──────────
                 //
@@ -2946,14 +2952,18 @@ let pro = {
             || l.x - r.x || l.y - r.y);
         return {x:candidates[0].x, y:candidates[0].y, roomName:room.name};
     },
+    outerSourceContainerSite(room, source) {
+        if (!source) return;
+        const sites = (typeof FIND_MY_CONSTRUCTION_SITES != "undefined" && typeof room.find == "function")
+            ? room.find(FIND_MY_CONSTRUCTION_SITES) || []
+            : room.constructionSite || [];
+        return sites.find(site => site.structureType == STRUCTURE_CONTAINER && site.pos.isNearTo(source.pos));
+    },
     /** 外矿 source 容器不存在时：把 keeper 定到优选格并在那里立容器工地。 */
     ensureOuterKeeperContainerSite(creep, source) {
         if (!creep || !source || !creep.room) return;
         let room = creep.room;
-        let sites = (typeof FIND_MY_CONSTRUCTION_SITES != "undefined" && typeof room.find == "function")
-            ? room.find(FIND_MY_CONSTRUCTION_SITES) || []
-            : room.constructionSite || [];
-        let existing = sites.find(site => site.structureType == STRUCTURE_CONTAINER && site.pos.isNearTo(source.pos));
+        const existing = pro.outerSourceContainerSite(room, source);
         if (existing) {
             if (!creep.pos.isEqualTo(existing.pos)) creep.moveTo(existing, {range:0});
             return existing;
