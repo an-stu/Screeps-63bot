@@ -1474,6 +1474,7 @@ Creep.prototype.outerDefense = function () {
                     let healing = !!this.memory.keeperHealing;
                     if (!winnable) healing = true;
                     else if (!healing && rangeToEm >= 4 && this.hits < this.hitsMax) healing = true;
+                    else if (!healing && em.hits >= 4500 && this.hits < 4800) healing = true;
                     else if (healing && winnable && this.hits >= this.hitsMax) healing = false;
                     if (!finishing && !healing && this.hits < this.hitsMax * 0.35) healing = true;
                     if (healing) this.memory.keeperHealing = Game.time;
@@ -1485,6 +1486,8 @@ Creep.prototype.outerDefense = function () {
                         if (rangeToEm < 6) {
                             let step = pro.outerKeeperFleeStep(this, em);
                             if (step) { this.memory.fleeStep = { x: step.x, y: step.y, t: Game.time }; pro.defenseStep(this, step, 0); }
+                        } else if (rangeToEm > 6) {
+                            pro.defenseStep(this, em, 6);
                         }
                         return;
                     }
@@ -6911,13 +6914,12 @@ let pro = {
      * 22 ATTACK 每次贴身同时打出 660 本体 + 660 反击 = 1320 伤害，约 4 tick 清一只
      * Keeper（RA kiter 保守风筝只有 ~75 伤害/tick，落后一个数量级）。四窝中九房编制 2 只，
      * 同房集火同一只 Keeper，避免两只同源 Keeper 贴脸时单只被反杀。
-     * body 顺序 [MOVE20, ATTACK22, HEAL3, MOVE5]（3760E，50 部件）：
-     * 前 20 MOVE 当缓冲保住前 3 拍满额 22 ATTACK 输出（1320/tick，4 拍清 5000 血 Keeper），
-     * 尾置 5 MOVE 保证即使被打到 ~2100 血仍有移动力安全脱离（绝不会像全前置 25M 那样原地罚站）；
-     * 3 HEAL = 36/tick 在脱战后回满血再战。
+     * body 顺序 [MOVE20, ATTACK21, HEAL4, MOVE5]（3930E，50 部件）：
+     * 前 20 MOVE 保住前 3 拍满额 21 ATTACK 输出（1260/tick，4×1260=5040 同样 4 拍击杀 5000 HP Keeper），
+     * 尾置 5 MOVE 防止受伤失速罚站；4 HEAL = 48/tick，脱战回满比 3 HEAL 快 20 tick（62t vs 82t 完整周期）。
      */
     outerKeeperMeleeDefenseBody() {
-        return ManagerCreeps.calcBodyPart([[MOVE, 20], [ATTACK, 22], [HEAL, 3], [MOVE, 5]]);
+        return ManagerCreeps.calcBodyPart([[MOVE, 20], [ATTACK, 21], [HEAL, 4], [MOVE, 5]]);
     },
     /**
      * 防守爬驻守站位（用户 2026-12-06）：道路/容器/贴边格都算堵路。

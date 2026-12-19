@@ -51,9 +51,9 @@ const defCreep = (() => {
         && /const keeperRoom = pro\.isKeeperRoom\(harRoom, targetName\);/.test(defenser)
         && /keeperRoom && Number\.isFinite\(defenseCapacity\)\s*&& defenseCapacity < OUTER_KEEPER_DEFENSE_CAPACITY\) return null;/.test(defenser),
         "中九房守军容量门槛 4200 必须在派兵入口拦截低 RCL");
-    assert.ok(/outerKeeperMeleeDefenseBody\(\) \{[\s\S]{0,280}\[\[MOVE, 20\], \[ATTACK, 22\], \[HEAL, 3\], \[MOVE, 5\]\]/.test(code)
+    assert.ok(/outerKeeperMeleeDefenseBody\(\) \{[\s\S]{0,280}\[\[MOVE, 20\], \[ATTACK, 21\], \[HEAL, 4\], \[MOVE, 5\]\]/.test(code)
         && /const meleeBody = \(\) => \(\{\s*\n?\s*body: ManagerCreeps\.calcBodyPart\(\[\[MOVE,12\],\[ATTACK,22\],\[HEAL,3\],\[MOVE,13\]\]\)/.test(code),
-        "中九房近战收割者用 25M/22A/3H 并前 20 MOVE 保输出 + 后 5 MOVE 保撤离；通用 meleeBody 也拆分 MOVE");
+        "中九房近战收割者用 25M/21A/4H 并前 20 MOVE 保输出 + 后 5 MOVE 保撤离；通用 meleeBody 也拆分 MOVE");
     assert.ok(/c\.memory\.keeperHealing \|\| c\.hits < c\.hitsMax \* 0\.7/.test(defCreep)
         && /!healing && rangeToEm >= 4 && this\.hits < this\.hitsMax/.test(defCreep)
         && /!finishing && !healing && this\.hits < this\.hitsMax \* 0\.35/.test(defCreep),
