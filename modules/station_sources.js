@@ -1988,7 +1988,13 @@ Creep.prototype.harvestEnergyOuterCarry = function () {
     let boundStation = task && rm && rm[pro.stationName] && rm[pro.stationName][task.id];
     let lowForReturn = !!(this.ticksToLive && boundStation
         && this.ticksToLive < pro.outerCarryReturnTicks(boundStation) + OUTER_CARRIER_LOAD_RETURN_MARGIN);
-    if (rm && rm[pro.stationName] && rm[pro.stationName][this.headTask().id]) {
+    // Decide before rebinding, parking or approaching the dock. A carrier
+    // filled away from its container must be able to leave immediately.
+    const keeperMine = boundStation && this.room.name === task.roomName && rm.outerLairCount > 0;
+    const returning = keeperMine && this.store[RESOURCE_ENERGY] > 0
+        && (lowForReturn || this.store.getFreeCapacity(RESOURCE_ENERGY) === 0);
+    if (keeperMine && !returning && !lowForReturn && pro.outerCarryKeeperLoot(this)) return;
+    if (boundStation && !returning) {
         // ── 动态平衡（0.78.225，用户 2026-11-08「carrier 有点不平衡，动态平衡」）──
         // 车与源**静态绑死**（生成时 taskOutView 写死源 id），负载不均或重启期会
         // 摆出「一个容器 1896 满仓压着 keeper 停采、另一个 16 空仓养着闲车」的
@@ -2131,9 +2137,9 @@ Creep.prototype.harvestEnergyOuterCarry = function () {
                         // 4758 / 6261 / 719 能量没人捡。引擎的 pickup 判定是
                         // |dx|<=1 && |dy|<=1（engine/src/processor/intents/creeps/pickup.js），
                         // 所以站在容器旁边就能直接捡走。
-                        let drop = pro.outerCarryNearbyDrop(this);
+                        // Keeper salvage already has one assigned vehicle per tile.
+                        let drop = keeperMine ? null : pro.outerCarryNearbyDrop(this);
                         if (drop) this.pickup(drop);
-                        if (pro.outerCarryKeeperLoot(this, container)) return;
                         if (this.store.getFreeCapacity(RESOURCE_ENERGY) > 0 && container.store[RESOURCE_ENERGY] > 0) {
                             let code = this.withdraw(container, RESOURCE_ENERGY)
                             if (code == ERR_NOT_IN_RANGE)
@@ -2162,7 +2168,7 @@ Creep.prototype.harvestEnergyOuterCarry = function () {
     // 不再做 8 格全房扫描（findInRange 是拿全房对象逐个算距离，贵得多）。
     // 路上速度 1 格/tick，踩到掉落/尸体那一格就能捡；周围几格的货留给下一只
     // 路过的空车，不为它偏离路线。寿命不够回程时也不捡，免得带一车能量死在路上。
-    if (!lowForReturn && this.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
+    if (!keeperMine && !lowForReturn && this.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
         let dropEnergy = this.pos.lookFor(LOOK_ENERGY).head();
         if (dropEnergy) this.pickup(dropEnergy);
         if (this.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
@@ -2189,7 +2195,7 @@ Creep.prototype.harvestEnergyOuterCarry = function () {
     // 只在**已到矿区**后才计等待：出库途中身上带着顺路捡的能量时
     // carryWait 也会累积，到上限就在半路掉头回家送几十能量、再重新出库，
     // 白跑一个往返（OUTER_CARRY_*_WAIT 的语义是"在容器边等"）。
-    if (task.roomName == this.room.name && this.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
+    if (!returning && task.roomName == this.room.name && this.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
         let cont = sm && Game.getObjectById(sm[STRUCTURE_CONTAINER]);
             let dry = !cont || !(cont.store[RESOURCE_ENERGY] > 0);
             this.memory.carryWait = (this.memory.carryWait || 0) + 1;
@@ -5006,39 +5012,80 @@ let pro = {
             filter: e => e.resourceType == RESOURCE_ENERGY && e.amount > 0
         }).maxBy(e => e.amount);
     },
-    /**
-     * 中九房搬运顺手捡取 Source Keeper 墓碑与掉落能量（每只约 ~600E）：
-     * - 贴身 range<=1 的墓碑直接收；
-     * - range 2..6 的墓碑/掉落（≥100E 且周围 3 格无威胁）仅在容器 <1500 时去捡，
-     *   防止容器满 2000 溢出停采时搬运还绕路（vlab v19/v20 对照实测）。
-     */
-    outerCarryKeeperLoot(creep, container) {
-        if (!creep || !container || !creep.room || creep.store.getFreeCapacity(RESOURCE_ENERGY) <= 0) return false;
-        if (!(Number(Memory.rooms?.[creep.room.name]?.outerLairCount) > 0)) return false;
-        if (!pro.isKeeperRoom(creep.room, creep.room.name)) return false;
-        let threats = pro.defenseHostiles(creep.room).filter(pro.outerHostileIsThreat);
-        let safe = p => !threats.some(h => p.getRangeTo(h.pos) <= 3);
-        let nearTomb = creep.pos.findInRange(FIND_TOMBSTONES, 1, {
-            filter: t => (t.store[RESOURCE_ENERGY] || 0) > 0
-        })[0];
-        if (nearTomb) { creep.withdraw(nearTomb, RESOURCE_ENERGY); return true; }
-        if ((container.store[RESOURCE_ENERGY] || 0) >= 1500) return false;
-        let tomb = container.pos.findInRange(FIND_TOMBSTONES, 6, {
-            filter: t => (t.store[RESOURCE_ENERGY] || 0) >= 100 && safe(t.pos)
-        }).sort((a, b) => (b.store[RESOURCE_ENERGY] || 0) - (a.store[RESOURCE_ENERGY] || 0))[0];
-        if (tomb) {
-            creep.moveTo(tomb.pos, { range: 1, reusePath: 4 });
-            return true;
+    // Assign by lair -> nearest energy source, never by container position.
+    // Room objects expire each tick. Recompute only once, so a dead, loaded
+    // or returning hauler cannot leave a persistent reservation behind.
+    keeperLootAssignments(room) {
+        if (room._keeperLoot) return room._keeperLoot;
+        const jobs = room._keeperLoot = new Map();
+        const lairs = pro.defenseLairs(room);
+        if (!lairs.length) return jobs;
+        const tombs = room.find(FIND_TOMBSTONES).filter(t => t.store[RESOURCE_ENERGY] > 0);
+        const drops = room.find(FIND_DROPPED_RESOURCES).filter(d => d.resourceType === RESOURCE_ENERGY && d.amount > 0);
+        if (!tombs.length && !drops.length) return jobs;
+        const sources = room.find(FIND_SOURCES);
+        const stations = Memory.rooms[room.name][pro.stationName];
+        const threats = pro.defenseHostiles(room).filter(pro.outerHostileIsThreat);
+        const carriers = pro.defenseAllies(room).filter(c => !c.spawning
+            && c.memory?.tasks?.at(-1)?.taskName === "harvestEnergyOuterCarry"
+            && c.store.getFreeCapacity(RESOURCE_ENERGY) > 0 && !c.memory.keeperFleeing);
+        const nearest = (pos, list) => {
+            let best, distance = Infinity;
+            for (const obj of list) {
+                const range = pos.getRangeTo(obj.pos);
+                if (range < distance || (range === distance && obj.id < best.id)) {
+                    best = obj;
+                    distance = range;
+                }
+            }
+            return best;
+        };
+        const assignedTiles = new Set();
+        const byLair = new Map(lairs.map(l => [l, nearest(l.pos, sources)]));
+        // The Keeper name includes the lair id. A ground pile has no owner,
+        // so use the closest lair and ignore unrelated distant road spills.
+        for (const loot of [...tombs.sort((a,b) => a.ticksToDecay - b.ticksToDecay),
+                             ...drops.sort((a,b) => b.amount - a.amount)]) {
+            const pos = loot.pos, tile = pos.x * 50 + pos.y;
+            if (assignedTiles.has(tile)) continue;
+            const origin = loot.creep?.owner?.username === "Source Keeper"
+                && lairs.find(l => loot.creep.name === "Keeper" + l.id);
+            const lair = origin || nearest(pos, lairs);
+            const source = byLair.get(lair);
+            const station = source && stations[source.id];
+            if (!station || lair.pos.getRangeTo(source.pos) > 6) continue; // mineral-only lair
+            const container = station.container && Game.getObjectById(station.container);
+            const atDock = container && pos.isNearTo(container.pos);
+            if (!origin && !atDock && pos.getRangeTo(lair.pos) > 6) continue;
+            if (threats.some(h => pos.getRangeTo(h.pos) <= OUTER_KEEPER_FLEE_RANGE)) continue;
+            let best, distance = Infinity;
+            for (const c of carriers) {
+                const task = c.memory.tasks.at(-1);
+                if (jobs.has(c.name) || task.id !== source.id || task.roomName !== room.name) continue;
+                const range = c.pos.getRangeTo(pos), walk = Math.max(0, range - 1);
+                if (walk && ((!atDock && (container?.store[RESOURCE_ENERGY] || 0) >= 1500)
+                    || (loot.store ? loot.store[RESOURCE_ENERGY] : loot.amount) < 100)) continue;
+                if (loot.ticksToDecay <= walk || (Number.isFinite(lair.ticksToSpawn) && lair.ticksToSpawn <= walk + 5)
+                    || c.ticksToLive < pro.outerCarryReturnTicks(station) + OUTER_CARRIER_LOAD_RETURN_MARGIN + walk) continue;
+                if (range < distance || (range === distance && c.name < best.name)) {
+                    best = c;
+                    distance = range;
+                }
+            }
+            if (best) {
+                jobs.set(best.name, loot);
+                assignedTiles.add(tile);
+            }
         }
-        let drop = container.pos.findInRange(FIND_DROPPED_RESOURCES, 6, {
-            filter: d => d.resourceType == RESOURCE_ENERGY && d.amount >= 100 && safe(d.pos)
-        }).sort((a, b) => b.amount - a.amount)[0];
-        if (drop) {
-            if (creep.pos.isNearTo(drop.pos)) creep.pickup(drop);
-            else creep.moveTo(drop.pos, { range: 1, reusePath: 4 });
-            return true;
+        return jobs;
+    },
+    outerCarryKeeperLoot(creep) {
+        const loot = pro.keeperLootAssignments(creep.room).get(creep.name);
+        if (!loot) return false;
+        if (creep.pos.isNearTo(loot.pos)) {
+            return (loot.store ? creep.withdraw(loot, RESOURCE_ENERGY) : creep.pickup(loot)) === OK;
         }
-        return false;
+        return creep.moveTo(loot.pos, {range:1, maxRooms:1, reusePath:4}) === OK;
     },
     /**
      * 干涸矿点上「空手等货」的待命格：离容器 2~4 格、**不在矿区路线上**、没人占。

@@ -316,4 +316,105 @@ function makeFixture({
         "the keeper's own free capacity is a valid sink: the gate must not fire early");
 }
 
+// E56S26: a pickup route must survive stepping away from the loading dock.
+{
+    const {ctx, objects} = makeContext();
+    const S = ctx.StationSources;
+    const name = "E56S26";
+    const pos = (x,y) => ({...makePos(x,y,name), getRangeTo(p) {
+        return Math.max(Math.abs(p.x-this.x), Math.abs(p.y-this.y));
+    }});
+    const lair = {id:"north", structureType:"keeperLair", pos:pos(33,10), ticksToSpawn:200};
+    const tomb = {pos:pos(34,11), store:{energy:622}, ticksToDecay:100,
+        creep:{name:"Keepernorth",owner:{username:"Source Keeper"}}};
+    const drop = {pos:tomb.pos, resourceType:"energy", amount:1425};
+    const stations = {a:{id:"a",container:"dock",pathTime:94},b:{id:"b",pathTime:133}};
+    objects.dock = {pos:pos(39,13),store:{energy:1032}};
+    const memory = ctx.Memory.rooms[name] = {outerLairCount:3, stationSources:stations};
+    const sources = [{id:"b",pos:pos(4,38)},{id:"a",pos:pos(38,13)}];
+    const hostiles = [];
+    const allies = [];
+    const drops = [drop,{pos:pos(7,6),resourceType:"energy",amount:2000}];
+    const finds = {
+        [ctx.FIND_SOURCES]:sources, [ctx.FIND_MY_CREEPS]:allies, [ctx.FIND_HOSTILE_CREEPS]:hostiles,
+        [ctx.FIND_TOMBSTONES]:[tomb], [ctx.FIND_DROPPED_RESOURCES]:drops,
+        [ctx.FIND_HOSTILE_STRUCTURES]:[lair,{...lair,id:"south",pos:pos(6,40)},{...lair,id:"mineral",pos:pos(7,6)}]
+    };
+    const room = {name,memory,find:k=>finds[k]};
+    function carrier(n,id,x,y) {
+        const task = {taskName:"harvestEnergyOuterCarry",roomName:name,id};
+        const c = {name:n,room,pos:pos(x,y),ticksToLive:420,memory:{tasks:[task]},
+            store:{energy:0,getFreeCapacity(){return 1650-this.energy;}},
+            headTask:()=>task,storeEmpty(){return !this.store.energy;},getPartCnt:()=>0,
+            mainRoom:()=>({storage:{id:"home"}}),addTask(ts){this.memory.tasks.push(...ts);}};
+        allies.push(c);
+        return c;
+    }
+    const wrong = carrier("wrong","b",34,12);
+    const backup = carrier("backup","a",43,13);
+    const c = carrier("chosen","a",38,12);
+    const jobs = () => {delete room._keeperLoot; return S.keeperLootAssignments(room);};
+    assert.equal(jobs().size,1);
+    assert.equal(jobs().get(c.name),tomb);
+    assert.equal(S.keeperLootAssignments(room),room._keeperLoot);
+    objects.dock.store.energy=1500;
+    assert.equal(jobs().size,0);
+    c.pos=pos(35,12);
+    assert.equal(jobs().get(c.name),tomb,"adjacent loot needs no detour even with a full dock");
+    c.pos=pos(38,12);
+    objects.dock.store.energy=0;
+    tomb.ticksToDecay=2;
+    assert.equal(jobs().get(c.name),drop,"do not chase a tomb that will expire before arrival");
+    tomb.ticksToDecay=100;
+    c.ticksToLive=145;
+    assert.equal(jobs().get(backup.name),tomb);
+    c.ticksToLive=420;
+    lair.ticksToSpawn=5;
+    assert.equal(jobs().size,0);
+    lair.ticksToSpawn=200;
+    hostiles.push({pos:pos(35,12),owner:{username:"Source Keeper"},getActiveBodyparts:()=>1});
+    assert.equal(jobs().size,0);
+    hostiles.pop();
+    drops.push({pos:pos(7,39),resourceType:"energy",amount:990});
+    assert.equal(jobs().get(wrong.name),drops[2],"south station owns its own lair");
+    drops.pop();
+    const actions=[];
+    S.outerRetreatCheck=()=>false;
+    S.outerRoadComplete=()=>true;
+    c.moveTo = p => {
+        assert.equal(p,tomb.pos);
+        c.pos = pos(c.pos.x-1,12);
+        actions.push("move");
+        return ctx.OK;
+    };
+    c.withdraw = t => {
+        assert.equal(t,tomb);
+        c.store.energy+=t.store.energy; t.store.energy=0;
+        actions.push("withdraw");
+        return ctx.OK;
+    };
+    c.pickup = d => {
+        assert.equal(d,drop);
+        d.amount-=c.store.getFreeCapacity(); c.store.energy=1650;
+        actions.push("pickup");
+        return ctx.OK;
+    };
+    for (let tick=0;tick<6;tick++) {
+        ctx.Game.time++;
+        delete room._keeperLoot;
+        ctx.Creep.prototype.harvestEnergyOuterCarry.call(c);
+    }
+    assert.deepEqual(actions,["move","move","move","withdraw","pickup"]);
+    assert.equal(drop.amount,397);
+    assert.equal(c.memory.tasks.at(-1).taskName,"harvestEnergyOuterCarryRoadBuilder");
+    assert.equal(jobs().get(backup.name),drop,"another carrier can collect the remainder");
+    assert.equal(jobs().has(wrong.name),false);
+    // A loaded carrier with just enough time to get home must not wait for more.
+    backup.store.energy=300;
+    backup.ticksToLive=140;
+    delete room._keeperLoot;
+    ctx.Creep.prototype.harvestEnergyOuterCarry.call(backup);
+    assert.equal(backup.memory.tasks.at(-1).taskName,"harvestEnergyOuterCarryRoadBuilder");
+}
+
 console.log("keeper cpu checks passed");

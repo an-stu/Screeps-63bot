@@ -102,9 +102,6 @@ const defCreep = (() => {
     assert.ok(/const OUTER_KEEPER_FLEE_RANGE = 4;/.test(code)
         && /const OUTER_KEEPER_FLEE_LATCH_RANGE = 6;/.test(code),
         "中九房避险半径应保持紧缩（4/6），避免矿工无效长跑");
-    assert.ok(/outerCarryKeeperLoot\(creep, container\)/.test(code)
-        && /\(container\.store\[RESOURCE_ENERGY\] \|\| 0\) >= 1500\) return false;/.test(code),
-        "搬运捡取 Keeper 墓碑/掉落必须带 container<1500 保护，防满容器绕路");
     assert.ok(/const keeperRoomInvaderFight = retreat && retreat\.invadersOnly && retreat\.count <= 2/.test(defCreep)
         && /if \(retreat && !keeperRoomInvaderFight && \(retreat\.count >= 2 \|\| task\.invaderDuoKey\)\)/.test(defCreep),
         "中九房遇 1~2 只 Invader 时近战收割者必须留房迎战，不随整房撤退");
