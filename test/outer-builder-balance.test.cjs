@@ -20,7 +20,7 @@ const needKnownBody = srcSrc.match(/\n {4}outerCarrierNeedKnown\(data\) \{[\s\S]
 const boundPartsBody = srcSrc.match(/\n {4}outerCarrierBoundParts\(home, data, except, includeQueued=true\) \{[\s\S]*?\n {4}\},/);
 const noteQueuedBody = srcSrc.match(/\n {4}noteOuterCarrierQueued\(home,\s*data,\s*body\) \{[\s\S]*?\n {4}\},/);
 const plainBodyBody = srcSrc.match(/\n {4}getOuterHarCarrierBodyConfig\(energy, maxPart, targetCarry\) \{[\s\S]*?\n {4}\},/);
-const buildBodyBody = srcSrc.match(/\n {4}getOuterHarCarrierBuildBodyConfig\(energy, maxPart\) \{[\s\S]*?\n {4}\},/);
+const buildBodyBody = srcSrc.match(/\n {4}getOuterHarCarrierBuildBodyConfig\(energy, maxPart, targetCarry\) \{[\s\S]*?\n {4}\},/);
 const tripCapacityBody = srcSrc.match(/\n {4}outerCarrierTripCapacity\(spawnRoom\) \{[\s\S]*?\n {4}\},/);
 const carryPartsBody = srcSrc.match(/\n {4}outerCarrierCarryParts\(spawnRoom, pureOnly=false\) \{[\s\S]*?\n {4}\},/);
 assert.ok(coversBody && needKnownBody && boundPartsBody && noteQueuedBody
@@ -297,8 +297,8 @@ function makeIdleCarrier(id, ttl) {
     });
     h.pro.outerMineWaitingByMine = () => 2000;
     const data = h.Memory.rooms.W26N59.stationSources.src1;
-    assert.equal(h.pro.outerCarrierDemand(h.__spawnRoom, data).carryParts, 28,
-        "the RCL6 scenario has a 28-CARRY total demand");
+    assert.equal(h.pro.outerCarrierDemand(h.__spawnRoom, data).carryParts, 29,
+        "the RCL6 scenario has a 29-CARRY total demand (pathTime 70 + 4t turnaround)");
     h.pro.trySpawnOuterHarCarrier("W26N59", h.__spawnRoom);
     assert.equal(h.__spawned.length, 1, "the remaining paved-road gap fits one hauler");
     assert.deepEqual(bodyCounts(h.__spawned[0].body), { carry: 30, move: 15, work: 0 },
@@ -320,8 +320,8 @@ function makeIdleCarrier(id, ttl) {
     });
     h.pro.outerMineWaitingByMine = () => 2000;
     const data = h.Memory.rooms.W26N59.stationSources.src1;
-    assert.equal(h.pro.outerCarrierDemand(h.__spawnRoom, data).carryParts, 70,
-        "the scenario has 70C total demand");
+    assert.equal(h.pro.outerCarrierDemand(h.__spawnRoom, data).carryParts, 71,
+        "the scenario has 71C total demand (pathTime 175 + 4t turnaround)");
     h.pro.trySpawnOuterHarCarrier("W26N59", h.__spawnRoom);
     assert.equal(h.__spawned.length, 1, "real backlog permits a single overlap");
     assert.deepEqual(bodyCounts(h.__spawned[0].body), { carry: 10, move: 5, work: 0 },
@@ -367,9 +367,9 @@ function makeIdleCarrier(id, ttl) {
         makeCarrier("small2", 0, 1000, 20),
         makeCarrier("small3", 0, 1000, 20),
     ] });
-    h.pro.outerMineWaitingByMine = () => 1650;
+    h.pro.outerMineWaitingByMine = () => 2000;
     h.pro.trySpawnOuterHarCarrier("W26N59", h.__spawnRoom);
-    assert.equal(h.__spawned.length, 1, "a full-trip backlog allows one explicit overlap");
+    assert.equal(h.__spawned.length, 1, "a 1.2x full-trip backlog allows one explicit overlap");
     const queued = makeCarrier("queued1", 0, 1500, 33);
     queued.spawning = true;
     h.__fleet.push(queued);

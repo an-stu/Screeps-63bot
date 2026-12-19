@@ -2453,12 +2453,15 @@ let pro = {
      * `[CARRY,MOVE,MOVE]` 尾组。50 部件满编因此是 31 CARRY + 17 MOVE + 2 WORK
      * （1,550 容量）；32 CARRY + 17 MOVE + 2 WORK 会超过 50 部件。
      */
-    getOuterHarCarrierBuildBodyConfig(energy, maxPart) {
+    getOuterHarCarrierBuildBodyConfig(energy, maxPart, targetCarry) {
         let partLimit = Math.min(50, Math.max(0, Math.floor(maxPart || 0)));
         let budget = Math.max(0, energy || 0);
         let workCost = BODYPART_COST[WORK] * 2;
         let groupCost = BODYPART_COST[CARRY] * 2 + BODYPART_COST[MOVE];
         let triples = Math.max(0, Math.min(Math.floor((partLimit - 2) / 3), 16));
+        if (Number.isFinite(targetCarry) && targetCarry > 0) {
+            triples = Math.min(triples, Math.max(1, Math.ceil(targetCarry / 2)));
+        }
         while (triples > 0 && triples * groupCost + workCost > budget) triples--;
         if (triples == 0) return [];
         let body = [WORK, WORK];
@@ -2467,7 +2470,8 @@ let pro = {
             else body.push(CARRY, CARRY, MOVE);
         }
         let extraMoveCost = BODYPART_COST[MOVE];
-        if (body.length + 1 <= partLimit && triples * groupCost + workCost + extraMoveCost <= budget) {
+        const needFullLast = !Number.isFinite(targetCarry) || targetCarry <= 0 || triples * 2 - 1 < targetCarry;
+        if (needFullLast && body.length + 1 <= partLimit && triples * groupCost + workCost + extraMoveCost <= budget) {
             // The extra MOVE replaces the fallback tail with a 2C2M final group.
             body.splice(body.length - 3, 3, CARRY, CARRY, MOVE, MOVE);
         }
@@ -5971,11 +5975,15 @@ let pro = {
         const body=pro.getHarvesterBodyConfig(home.getEnergyCapacityAvailable(),true,home.level,data);
         const harvestRate=body.filter(p=>p===WORK).length*HARVEST_POWER;
         const source=Game.getObjectById(data.id);
-        const regenRate=source ? source.energyCapacity/SOURCE_REGEN_TICKS : harvestRate;
-        const rate=Math.max(1,Math.min(harvestRate,regenRate)||10);
-        // Use the measured loaded-trip time, including fatigue before roads are built.
+        if (source && source.energyCapacity>0) data.sourceCap=source.energyCapacity;
+        const fallbackCap=Number.isFinite(data.sourceCap)&&data.sourceCap>0
+            ? data.sourceCap : (data.keeperSource ? 4000 : 3000);
+        const regenRate=(source ? source.energyCapacity : fallbackCap)/SOURCE_REGEN_TICKS;
+        const lootBonus=data.keeperSource ? 1.5 : 0;
+        const rate=Math.max(1,Math.min(harvestRate,regenRate)||10)+lootBonus;
+        // Use the measured loaded-trip time plus a small load/unload turnaround margin.
         const pathTime=Math.max(10,Math.min(data.pathTime||300,400));
-        return {carryParts:Math.ceil(pathTime*2*rate/50),pathTime};
+        return {carryParts:Math.ceil((pathTime*2+4)*rate/50),pathTime};
     },
     outerCarrierMineHasNoSupply(home, targetName, data) {
         // Only a visible ordinary mine with a usable endpoint can prove that
@@ -6623,8 +6631,8 @@ let pro = {
                     && pro.outerPaverPlan(spawnRoom,NeedCarryPartCnt,siteCount);
                 const mineCarCap=Math.max(plan?.slots || 1,Math.ceil(NeedCarryPartCnt/carrierCarryParts));
                 const waiting=gap>0&&assigned.size ? pro.outerMineWaitingByMine(spawnRoom,targetName,data) : 0;
-                const backlog=waiting>=pro.outerCarrierTripCapacity(spawnRoom);
-                const margin=Math.min(8,Math.ceil(carrierCarryParts/4));
+                const backlog=waiting>=Math.max(1800,Math.round(pro.outerCarrierTripCapacity(spawnRoom)*1.2));
+                const margin=Math.min(4,Math.ceil(carrierCarryParts/8));
                 // One overlap for succession or replacing undersized coverage.
                 // Ignore a small residual gap until a real load backs up.
                 let CarryPartCnt=physical.length<mineCarCap+1&&(assigned.size<mineCarCap||backlog)
@@ -6649,7 +6657,7 @@ let pro = {
                 // 但一只 100 容量的车会把 `carryAssigned` 记满、占 spawn 槽位
                 // 并跑满 1,500 tick；给到 10C 才能真的把积压运走。
                 const carrierTargetCarry = Math.max(OUTER_CARRIER_MIN_CARRY,
-                    Math.ceil(Math.min(share, gap) * 1.1));
+                    Math.ceil(Math.min(share, gap) * 1.05));
                 let maxPart = 50
                 // 出兵预算按**当前可用能量**算，而不是 hive 满容量。
                 //
@@ -6702,7 +6710,7 @@ let pro = {
                             if (longBareTail!==undefined) bootstrapBody=pro.getOuterBootstrapCarrierBody(spawnAvail,longBareTail);
                         }
                     }
-                    const carrierBody=paver || bootstrapBody || (needsBuilder ? pro.getOuterHarCarrierBuildBodyConfig(bodyBudget,maxPart)
+                    const carrierBody=paver || bootstrapBody || (needsBuilder ? pro.getOuterHarCarrierBuildBodyConfig(bodyBudget,maxPart,carrierTargetCarry)
                         : pro.getOuterHarCarrierBodyConfig(bodyBudget,maxPart,carrierTargetCarry));
                     // 非救急阶段付不起满配就等 hive 回充，绝不再产 450 能量的 9 部件小爬。
                     let carrierCost = 0;

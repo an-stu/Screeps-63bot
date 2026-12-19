@@ -1,3 +1,12 @@
+## v0.78.757 — 优化全外矿（含中九房）carrier 动态体型与需求计算（合入 v0.78.756 之上）
+
+- 用户 2026-12-19：同步至 `v0.78.756`（`9e4fc24`），保留其 `outerDockStage` / `outerPaverPlan` / `outerPaverBody`，叠加经 `vlab` 四组 2500t 对照实验（`v23`–`v26`）验证最优的 **`v24`** 动态需求与体型优化：
+  - `getOuterHarCarrierBuildBodyConfig(energy, maxPart, targetCarry)`：按需求缩 `2W` 修路搬运体型，同时保留两参调用满编语义；`needsBuilder` 分支传入 `carrierTargetCarry`。
+  - `outerCarrierDemand()`：缓存 `data.sourceCap`，无视野按 `sourceCap/300` 计算（消除盲房 `+20~33%` 虚高）；计入 `+4t` 装卸周转余量；中九房 `keeperSource` 计入 `+1.5 e/t` Keeper 墓碑/掉落收益。
+  - 车队均衡与防翻倍：`carrierTargetCarry` 系数 `1.1 → 1.05`，`margin` 收紧为 `min(4, ceil(carrierCarryParts/8))`，`backlog` 门槛抬至 `max(1800, round(tripCap*1.2))`。
+- **vlab 四组实测（`t>=1000`，`v24` 全面最优且 0 战斗死亡）**：总采能 `87.10 → 91.71 e/t`（`+4.61`），扣维护费净采 `66.88 → 69.90 e/t`（`+3.02`），`W1N6=100.0%`、`W2N5=99.6%`、`W3N5(SK)=32.72 e/t`（基线 `29.45`），`storage_end=170,499`（基线 `170,059`）。
+- **回归**：同步更新 `outer-builder-balance.test.cjs` / `outer-bootstrap-tail.test.cjs` 并通过全部 11 项相关单测。
+
 ## v0.78.756 — 普通外矿按容器进度和道路施工量调整运输车
 
 - 2026-12-19，重开矿点时旧容器 ID 不再长期授权派车。短暂失去视野可沿用最近 1500 tick 内确认过的容器。普通矿点工地至少完成 75%，在岗矿工余寿、可用能量与预计施工时间满足要求才可提前孵一辆车，完工前不补第二辆。

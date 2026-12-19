@@ -281,12 +281,12 @@ function cost(body) {
         getPartCnt: part => part === CARRY ? 31 : 0,
     };
     const h = makeHarness({
-        pathTime: 80, energy: 1700, roadComplete: true, site: false, spawnAvail: 1100,
+        pathTime: 80, energy: 2000, roadComplete: true, site: false, spawnAvail: 1100,
         roomCarriers: [big],
     });
     const data = h.Memory.rooms.W26N59.stationSources.src1;
-    assert.equal(h.pro.outerCarrierDemand(h.__spawnRoom, data).carryParts, 32,
-        "pathTime 80 at 10/tick needs 32 CARRY parts, so one 31C truck leaves a 1-part gap");
+    assert.equal(h.pro.outerCarrierDemand(h.__spawnRoom, data).carryParts, 33,
+        "pathTime 80 + 4t turnaround at 10/tick needs 33 CARRY parts, so one 31C truck leaves a 2-part gap");
     h.pro.trySpawnOuterHarCarrier("W26N59", h.__spawnRoom);
     assert.equal(h.__spawned.length, 1,
         "a backed-up container with a 1-part residual gap still refills the mine");
@@ -370,9 +370,9 @@ function cost(body) {
         h.pro.trySpawnOuterHarCarrier("W26N59",h.__spawnRoom);
         return h.__spawned.map(row=>counts(row.body));
     };
-    const first=truck("a",4,19);
-    assert.deepEqual(run([],20),[{work:4,carry:19,move:23}]);
-    assert.deepEqual(run([first],20),[{work:2,carry:19,move:21}]);
+    const first=truck("a",4,20);
+    assert.deepEqual(run([],20),[{work:4,carry:20,move:24}]);
+    assert.deepEqual(run([first],20),[{work:2,carry:20,move:22}]);
     assert.equal(run([],20,{reserves:45000})[0].work,6);
     assert.equal(run([truck("p",6,19)],20,{reserves:45000})[0].work,0);
     assert.equal(run([truck("p",4,17)],20,{pathTime:75})[0].work,2);
