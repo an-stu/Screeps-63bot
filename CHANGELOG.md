@@ -1,3 +1,14 @@
+## v0.78.743 — 中九房近战收割者改用 Overmind 接战纪律与 [20M,22A,3H,5M] 体型
+
+- 用户 2026-12-19：根据 vlab 对比与 Overmind `SourceReaperOverlord`（`sourceKeeperReeper.ts:122`）修正中九房近战守军。
+- **问题根因**：上一版 WIP（`v16`）前置仅 12 MOVE 导致第 2 拍开始损失 ATTACK，且在 1v1 对拼 `<70%` 血量时触发 `keeperHealing` 中途撤离（同时 `finishing` 漏算 `attackBackPower`），每只 Keeper 存活拖到 28–75t；更早的 `[25M,22A,3H]` 全前置 MOVE 在跌破 2500 HP 后失速原地罚站（`v11` 战死 1 只）。
+- **改动**：
+  - `outerKeeperMeleeDefenseBody()` 改为 `[[MOVE, 20], [ATTACK, 22], [HEAL, 3], [MOVE, 5]]`（50 部件 / 3760E）：前 20 MOVE 保住前 3 拍满额 22 ATTACK 输出（1320/tick，4 拍击杀 5000 HP Keeper），尾置 5 MOVE 防止失速罚站。
+  - `outerDefense()` 中九房接战纪律对齐 Overmind：接战前（`range >= 4`）不满血先回满；进入 `range <= 3` 且 `winnable` 时不中途 70% 退逃，直接收尾；仅多只打不过（`!winnable`）或 `<35%` 且未进入收尾时应急撤离；`finishing` 计入 `attackBackPower`。
+  - 通用近战 `meleeBody` 拆分前后置 MOVE（`[12M,22A,3H,13M]`）；`outerDefenseQuota()` 四窝中九房编制 `ceil(4/2)=2` 只近战收割者。
+- **vlab 验证（`e58-v17-final`，4293t）**：3000t 稳态窗 `W3N5` `34.06 e/t`（`85.1%`），旧守军退场后纯新版窗（`t=2000..4351`，2352t）达 **`35.07 e/t`（`87.7%`）**，`keeper_present` 降至 `23.5%`（`v16` 为 `56.3%`），`cont_full` 降至 `1.7%`，**0 战斗死亡**（守军最低血 `2340`），单只 Keeper 击杀降至 3–4t。
+- **回归**：更新 `test/keeper-room-logic.test.cjs` 与 `test/edge-link.test.cjs`，连同 `v0.78.741`/`v0.78.742` 合并保留。
+
 ## v0.78.742 — RCL<8 upgrader 硬上限 4 只，超编转 worker 修建筑
 
 - 2026-12-19，按用户要求检查 shard2/E41S19：RCL7、storage 146,950 能量，现场有 9 只 upgrader（8 在岗+1 孵化），旧动态除数在 ≥15 万时每 1.5 万能量加 1 只，导致过度堆叠、升级效率很低。现在 RCL<8 的 upgrader 硬上限为 4 只（无论能量多少），超出按剩余寿命保留 4 只，其余自动转为 `worker` 并清空升级任务，转去修墙/修建筑；RCL8 逻辑不变。

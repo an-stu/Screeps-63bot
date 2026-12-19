@@ -49,25 +49,28 @@ const defCreep = (() => {
         && /const keeperRoom = pro\.isKeeperRoom\(harRoom, targetName\);/.test(defenser)
         && /keeperRoom && Number\.isFinite\(defenseCapacity\)\s*&& defenseCapacity < OUTER_KEEPER_DEFENSE_CAPACITY\) return null;/.test(defenser),
         "中九房守军容量门槛 4200 必须在派兵入口拦截低 RCL");
-    assert.ok(/const OUTER_KEEPER_RANGED_DEFENSE_CAPACITY = 6000;/.test(code)
-        && /outerKeeperRangedDefenseBody\(\) \{[\s\S]{0,260}\[\[RANGED_ATTACK, 15\], \[HEAL, 10\], \[MOVE, 25\]\]/.test(code),
-        "中九房 RCL8 单只远程守军必须是 15RA/10HEAL/25MOVE（Overmind hydralisk 体型），MOVE 垫底保风筝");
-    assert.ok(/if \(dist < 3 \|\| \(dist === 3 && ret === OK\)\)/.test(defCreep)
-        && /let away = pro\.outerKeeperFleeStep\(this, em\);/.test(defCreep),
-        "远程守军必须打完射程 3 立刻后撤 1 格，绝不能贴脸吃 Keeper 400/发近战");
+    assert.ok(/outerKeeperMeleeDefenseBody\(\) \{[\s\S]{0,280}\[\[MOVE, 20\], \[ATTACK, 22\], \[HEAL, 3\], \[MOVE, 5\]\]/.test(code)
+        && /const meleeBody = \(\) => \(\{\s*\n?\s*body: ManagerCreeps\.calcBodyPart\(\[\[MOVE,12\],\[ATTACK,22\],\[HEAL,3\],\[MOVE,13\]\]\)/.test(code),
+        "中九房近战收割者用 25M/22A/3H 并前 20 MOVE 保输出 + 后 5 MOVE 保撤离；通用 meleeBody 也拆分 MOVE");
+    assert.ok(/c\.memory\.keeperHealing \|\| c\.hits < c\.hitsMax \* 0\.7/.test(defCreep)
+        && /!healing && rangeToEm >= 4 && this\.hits < this\.hitsMax/.test(defCreep)
+        && /!finishing && !healing && this\.hits < this\.hitsMax \* 0\.35/.test(defCreep),
+        "守军接战前（range>=4）未满血先回满；已投入（range<=3）且 winnable 时收尾不中途 70% 退逃，极低血 <35% 才应急撤离");
+    assert.ok(/let step = pro\.outerKeeperFleeStep\(this, em\);[\s\S]{0,180}pro\.defenseStep\(this, step, 0\)/.test(defCreep)
+        && /this\.memory\.keeperHealing = Game\.time/.test(defCreep)
+        && /this\.hits >= this\.hitsMax\) healing = false/.test(defCreep)
+        && /rangeToEm < 6/.test(defCreep),
+        "近战守军退守必须 flee 到 6 格外并用 keeperHealing 滞回回满血再战");
+    assert.ok(/const keeperMelee = keeperRoom && !otherKeeperRoomThreat;/.test(defenser)
+        && /const cfg = keeperMelee\s*\n?\s*\? \{ body: pro\.outerKeeperMeleeDefenseBody\(\)/.test(defenser),
+        "无 Invader/玩家混入的中九房必须派近战收割者，而不是慢速 RA kiter");
     assert.ok(/\[\[WORK, num \* 2\], \[CARRY, carry\],\s*\n?\s*\.\.\.\(keeperHeal \? \[\[HEAL, keeperHeal\]\] : \[\]\),\s*\n?\s*\[MOVE, num \* movesPerGroup \+ extraMove\]\]/.test(code)
         && /const movesPerGroup = keeperMobility \? 2 : 1;/.test(code)
         && /const keeperHeal = keeperMobility \? 1 : 0;/.test(code),
         "矿工 body 必须把 MOVE 放最后（引擎从 body[0] 起损血），中九矿工双倍 MOVE+1 HEAL");
-    assert.ok(/const keeperRoomRanged =/.test(code) || /const keeperRanged = keeperRoom && !otherKeeperRoomThreat/.test(defenser)
-        && /const cfg = keeperRanged\s*\n?\s*\? \{ body: pro\.outerKeeperRangedDefenseBody\(\)/.test(defenser),
-        "RCL8 且无 Invader/玩家时中九房派兵必须选单只远程体型");
-    assert.ok(/nearKeeperCnt >= 3 \? 0\.9 : 0\.4/.test(defCreep)
-        && /let keeperFight = keeperOnly && em\.owner && em\.owner\.username == "Source Keeper"/.test(defCreep),
-        "远程守军对 1~2 只 Keeper 不能 90% 血就后撤；3 只以上贴身才 90% 提前撤");
-    assert.ok(/outerDefenseQuota\(room, roomName, spawnRoom\)/.test(code)
-        && /if \(lairs\) return keeperRanged \? 1 :/.test(code),
-        "中九房 RCL8 单只远程守军编制必须为 1");
+    assert.ok(/outerDefenseQuota\(room, roomName\)/.test(code)
+        && /if \(lairs\) return Math\.max\(base, Math\.min\(4, Math\.ceil\(lairs \/ 2\)\)\);/.test(code),
+        "四窝中九房编制必须为 ceil(4/2)=2 只近战收割者");
     assert.ok(/outerKeeperFleeStep\(creep, hunter\)/.test(code)
         && /creep\.memory\.keeperFleeing = Game\.time/.test(code)
         && /OUTER_KEEPER_FLEE_LATCH_RANGE/.test(code),
@@ -132,7 +135,6 @@ function loadPro(countSrc, extraMethods = [], extraCtx = {}) {
         LOOK_CREEPS: "creep",
         ATTACK: "attack", RANGED_ATTACK: "ranged_attack", HEAL: "heal",
         OUTER_DEFENSE_TARGET_CNT: 2,
-        OUTER_KEEPER_RANGED_DEFENSE_CAPACITY: 6000,
         ...extraCtx,
     };
     ctx.global = ctx;
@@ -208,20 +210,13 @@ function mkRoom(name, hostiles) {
 }
 
 {
-    // 编制：RCL8 富余容量 + 中九房 + 无其他威胁 => 1 只远程；RCL7 容量不够 => 旧 2 只口径。
+    // 编制：四窝中九房 => 2 只近战收割者（一爬管两窝）；与普通外矿基线一致。
     const ctx = loadPro(count, [quota]);
     ctx.Memory.rooms.W1N2 = { outerLairCount: 4 };
-    const rcl8 = { name: "W1N5", getEnergyCapacityAvailable() { return 12900; }, find() { return []; } };
-    const rcl7 = { name: "W1N5", getEnergyCapacityAvailable() { return 5600; }, find() { return []; } };
-    assert.equal(ctx.pro.outerDefenseQuota(undefined, "W1N2", rcl8), 1, "RCL8 中九房单只远程守军");
-    assert.equal(ctx.pro.outerDefenseQuota(undefined, "W1N2", rcl7), 2, "RCL7 付不起单远程 6000 时维持 2 只近战");
-    assert.equal(ctx.pro.outerDefenseQuota(undefined, "W1N2"), 2, "未传 spawnRoom 时保持旧编制");
-    // 有玩家/Invader 混入时退回旧编制
-    const inv = invader("i1");
-    const roomWithInv = { name: "W1N5", hostiles: [inv, keeper("k1")],
-        find(t) { return t === "hostile" ? this.hostiles : Array.from({ length: 4 }, () => ({ structureType: "keeperLair" })); } };
-    assert.equal(ctx.pro.outerDefenseQuota(roomWithInv, "W1N5", rcl8), 2,
-        "有 Invader 混入时不启用单远程编制，维持 2 只守军");
+    assert.equal(ctx.pro.outerDefenseQuota(undefined, "W1N2"), 2, "四窝中九房编制 = ceil(4/2) = 2");
+    ctx.Memory.rooms.W1N3 = { outerLairCount: 1 };
+    assert.equal(ctx.pro.outerDefenseQuota(undefined, "W1N3"), 2, "少于 4 窝仍受 base=2 兜底");
+    assert.equal(ctx.pro.outerDefenseQuota(undefined, "W1N1"), 1, "普通无视野无威胁房仍 1 只");
 }
 {
     // 撤离步：选离猎手最远的相邻格，受可走性与占位约束。

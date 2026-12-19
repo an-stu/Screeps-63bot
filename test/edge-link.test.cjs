@@ -1069,8 +1069,8 @@ function defenceGateFixture(defenders) {
     };
     const melee = ctx.StationSources.getOuterHarDefenseBodyConfig(true, room).body;
     assert.equal(melee.join("+"),
-        Array(25).fill(CONSTANTS.MOVE).concat(Array(22).fill(CONSTANTS.ATTACK), Array(3).fill(CONSTANTS.HEAL)).join("+"),
-        "Source Keeper 默认体型是 MOVE(25) → ATTACK(22) → HEAL(3)：保留 22 ATTACK 输出，且由 MOVE 先承伤");
+        Array(12).fill(CONSTANTS.MOVE).concat(Array(22).fill(CONSTANTS.ATTACK), Array(3).fill(CONSTANTS.HEAL), Array(13).fill(CONSTANTS.MOVE)).join("+"),
+        "Source Keeper 默认体型是 MOVE(12) → ATTACK(22) → HEAL(3) → MOVE(13)：前 12 MOVE 承伤，后 13 MOVE 保证重伤仍能撤离自愈");
 
     // 按敌情算出来的体型也必须把 MOVE 放最前
     const keeper = {

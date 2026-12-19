@@ -11,8 +11,6 @@ const OUTER_DEFENSE_REPLACE_TTL = 250;
 const OUTER_DEFENSE_TARGET_CNT = 2;
 /** 中九房守军最低满编容量：22A/3H/25M 实际造价 3760，按 4200 预算门槛（RCL7 容量 5600 起）。 */
 const OUTER_KEEPER_DEFENSE_CAPACITY = 4200;
-/** 中九房单只远程守军：Overmind sourceKeeper hydralisk 体型 15RA/10HEAL/25MOVE（实价 6000E，RCL8 12900 才付得起）。 */
-const OUTER_KEEPER_RANGED_DEFENSE_CAPACITY = 6000;
 /**
  * 防守爬生成耗时（tick）：50 部件 × 3。
  * 接替兵的提前量至少要覆盖它 + 行军时间，见 outerDefenseReplaceLead。
@@ -1337,6 +1335,8 @@ Creep.prototype.outerDefense = function () {
                     // 打（用户确认的语义），不另派人。
                     || (c.memory.targetId && c.memory.targetId != h.id
                         && c.pos.getRangeTo(h.pos) > OUTER_DEFENSE_ENGAGE_SPREAD)
+                    // 有人重伤退守/回血时，他锁定的 Keeper 不再归他专享，健康守军可接手收尾
+                    || c.memory.keeperHealing || c.hits < c.hitsMax * 0.7
                     || c.pos.getRangeTo(h.pos) >= d);
             });
         }
@@ -1451,21 +1451,33 @@ Creep.prototype.outerDefense = function () {
                         + 10 * c.getActiveBodyparts(RANGED_ATTACK);
                 });
                 let winnable = incoming < ours;
-                let hurt = this.hits < this.hitsMax / 2;
-                // 收尾例外：目标再两 tick 就能打死（≤2×我们的输出）→ 照打。
-                // 否则会出现「两只 keeper 一起守着 → 两只防守爬都退到 4 格干等」
-                // 的死局（前面打残的那只没人去收）。
-                let finishing = em.hits <= 30 * this.getPartCnt(ATTACK) * 2;
-                if (keeper && !finishing && (hurt || !winnable)) {
-                    // 不追人的对手 + 这场账算下来赢不了 → 退到 range 4 只自愈
-                    //（这里连 attack 都不调；meleeStrike 的 tick 上面没奶，补在这里）
-                    // 注意判据是 getRangeTo < 4：`inRangeTo(em, 4)` 在**贴身时也为真**
-                    //（range 1 ≤ 4），原来那句等于「永远不后退」—— 重伤的防守爬其实一直
-                    // 站在原地挨 400/发、自愈 132/发，净 -268/tick，只是看起来在「退守」。
-                    if (meleeStrike && this.hits < this.hitsMax
-                        && this.getActiveBodyparts(HEAL) > 0) this.heal(this);
-                    if (this.pos.getRangeTo(em.pos) < 4) pro.defenseStep(this, em, 4);
-                    return;
+                // Overmind SourceReaper 接战纪律（sourceKeeperReeper.ts:122）：
+                //   - 接战前（range >= 4）：只要不满血就原地/退后自愈到满血（hits == hitsMax）；
+                //   - 已经投入战斗（range <= 3）且本场 winnable：直接贴脸收掉（不在 70% 血量中途逃跑，
+                //     否则前几版每只 Keeper 都被拖到 40~60 tick 才死）；
+                //   - 仅当算下来打不过（多只 Keeper）或极低血（<35%）且未进入收尾时才撤退回血。
+                // finishing 计入 attackBackPower（对阵近战 Keeper 实际每秒伤害翻倍）。
+                let meleeDps = 30 * partCnt(this, ATTACK) * (keeper ? 2 : 1);
+                let finishing = em.hits <= meleeDps * 2;
+                if (keeper) {
+                    let rangeToEm = this.pos.getRangeTo(em.pos);
+                    let healing = !!this.memory.keeperHealing;
+                    if (!winnable) healing = true;
+                    else if (!healing && rangeToEm >= 4 && this.hits < this.hitsMax) healing = true;
+                    else if (healing && winnable && this.hits >= this.hitsMax) healing = false;
+                    if (!finishing && !healing && this.hits < this.hitsMax * 0.35) healing = true;
+                    if (healing) this.memory.keeperHealing = Game.time;
+                    else delete this.memory.keeperHealing;
+                    if (!finishing && healing) {
+                        if (meleeStrike && this.hits < this.hitsMax
+                            && this.getActiveBodyparts(HEAL) > 0) this.heal(this);
+                        // 远离目标必须用 flee 步：moveTo(em,{range:4}) 在已贴身时不后退。
+                        if (rangeToEm < 6) {
+                            let step = pro.outerKeeperFleeStep(this, em);
+                            if (step) { this.memory.fleeStep = { x: step.x, y: step.y, t: Game.time }; pro.defenseStep(this, step, 0); }
+                        }
+                        return;
+                    }
                 }
                 // 账算得赢（或对手会追人退不掉）→ 贴脸对拼，输出最大化
                 let ret = this.attack(em);
@@ -2494,10 +2506,12 @@ let pro = {
         return !!(p && p.n === 2 && p.ranged > 0 && p.heal === 0 && !p.boosted);
     },
     getOuterHarDefenseBodyConfig(isInvader, harRoom, roomName) {
-        // MOVE 先承伤，保住近战输出。Keeper 单挑保持 22 ATTACK；贴身攻击
-        // 那一拍本来也不能治疗，留 3 HEAL 用于接战前后，并把 25 MOVE 留足。
+        // 近战 reaper（Overmind zerglings.sourceKeeper 同源思路）：前 12 MOVE 承伤、
+        // ATTACK 居中保住输出、HEAL 放最后，后置 13 MOVE 保护到重伤阶段（仍 0.5 速
+        // 快过 Keeper 0.33 速可退到 range 4 自愈）。旧版 25 MOVE 全在前排，掉血超
+        // 2500 后 MOVE 全灭原地被 Keeper 磨死（vlab t723 首次派兵实测）。
         const meleeBody = () => ({
-            body: ManagerCreeps.calcBodyPart([[MOVE,25],[ATTACK,22],[HEAL,3]]), boostRes: {}});
+            body: ManagerCreeps.calcBodyPart([[MOVE,12],[ATTACK,22],[HEAL,3],[MOVE,13]]), boostRes: {}});
         const smallBody = () => ({body: ManagerCreeps.calcBodyPart({[MOVE]: 10, [ATTACK]: 9, [HEAL]: 1}), boostRes: {}});
         if (!harRoom) {
             // 无视野：优先按最后目击画像选体型，不要动不动就回 50 部件近战。
@@ -6821,13 +6835,19 @@ let pro = {
         return true;
     },
     /**
-     * 中九房单只远程守军（Overmind 的 sourceKeeper hydralisk 体型：15RA/10HEAL/25MOVE）。
-     * 引擎从 body[0] 起损血：RANGED_ATTACK 在前、HEAL 居中、MOVE 垫底。
-     * Keeper 近战 300/发 + 远程 100/发，被贴脸 400/发 几拍就死，所以守军必须
-     * 全程风筝：射程 3 打完立刻后撤 1 格到 4 格（Keeper 打不到），MOVE 必须活到最后。
+     * 中九房近战收割者：参考 Overmind SourceReaperOverlord 的 zerglings.sourceKeeper
+     * （25MOVE/20ATTACK/5HEAL，RCL7 起），调整为 25MOVE/22ATTACK/3HEAL——满速 50 部件、
+     * 更高 ATTACK 抢在 Keeper 咬死前打完。近战对拼时引擎会结算 attackBackPower：
+     * 22 ATTACK 每次贴身同时打出 660 本体 + 660 反击 = 1320 伤害，约 4 tick 清一只
+     * Keeper（RA kiter 保守风筝只有 ~75 伤害/tick，落后一个数量级）。四窝中九房编制 2 只，
+     * 同房集火同一只 Keeper，避免两只同源 Keeper 贴脸时单只被反杀。
+     * body 顺序 [MOVE20, ATTACK22, HEAL3, MOVE5]（3760E，50 部件）：
+     * 前 20 MOVE 当缓冲保住前 3 拍满额 22 ATTACK 输出（1320/tick，4 拍清 5000 血 Keeper），
+     * 尾置 5 MOVE 保证即使被打到 ~2100 血仍有移动力安全脱离（绝不会像全前置 25M 那样原地罚站）；
+     * 3 HEAL = 36/tick 在脱战后回满血再战。
      */
-    outerKeeperRangedDefenseBody() {
-        return ManagerCreeps.calcBodyPart([[RANGED_ATTACK, 15], [HEAL, 10], [MOVE, 25]]);
+    outerKeeperMeleeDefenseBody() {
+        return ManagerCreeps.calcBodyPart([[MOVE, 20], [ATTACK, 22], [HEAL, 3], [MOVE, 5]]);
     },
     /**
      * 防守爬驻守站位（用户 2026-12-06）：道路/容器/贴边格都算堵路。
@@ -7158,7 +7178,7 @@ let pro = {
         if (!creep.memory.idleSince) { creep.memory.idleSince = Game.time; return false; }
         return Game.time - creep.memory.idleSince > OUTER_DEFENDER_IDLE_RECYCLE;
     },
-    outerDefenseQuota(room, roomName, spawnRoom) {
+    outerDefenseQuota(room, roomName) {
         // 基线可用 Memory.marketSettings.outerDefenseBase 覆盖（缺省 2）：
         // 设成 1 = 只留一只防守爬兜整个房间。逐 tick 模拟（含地形/现有道路/受伤降速）
         // 显示单只走完 4 个窝的闭环只要 168 tick / 300（44% 余量）——**来得及**，
@@ -7169,22 +7189,12 @@ let pro = {
             || OUTER_DEFENSE_TARGET_CNT;
         base = Math.max(1, Math.min(4, base));
         roomName = roomName || (room && room.name);
-        // 中九房 + 出兵房付得起 Overmind 风格远程体型（15RA/10H/25M，6750）且没有
-        // 玩家/Invader 混入时，单只远程守军即可无伤风筝 2 只同源 Keeper。
-        let keeperRanged = false;
-        if (spawnRoom && pro.isKeeperRoom(room, roomName)) {
-            let cap = spawnRoom.getEnergyCapacityAvailable
-                ? spawnRoom.getEnergyCapacityAvailable() : spawnRoom.energyCapacityAvailable;
-            let otherThreat = room && pro.defenseHostiles(room)
-                .some(c => c.owner?.username !== "Source Keeper" && pro.outerHostileIsThreat(c));
-            keeperRanged = Number.isFinite(cap) && cap >= OUTER_KEEPER_RANGED_DEFENSE_CAPACITY && !otherThreat;
-        }
         if (!room) {
             let mem = (roomName && Memory.rooms[roomName]) || {};
             // **keeper 房优先按缓存的窝数算**：顺序颠倒的话，「看到过 1 只 invader ⇒ 1」
             // 会把中九房（4 窝）压到 1 只 —— 那套编制逻辑属于普通外矿房，不能混用。
             let lairs = Number(mem.outerLairCount) || 0;
-            if (lairs) return keeperRanged ? 1 : Math.max(base, Math.min(4, Math.ceil(lairs / 2)));
+            if (lairs) return Math.max(base, Math.min(4, Math.ceil(lairs / 2)));
             // 普通外矿房（没有 lair 记录）：一只防守就够，不凭想象加派。
             // 「没视野」正是外矿最常见状态，旧实现退回 base=2 ⇒ 单 invader 房间长期派 2 只。
             return 1;
@@ -7220,7 +7230,7 @@ let pro = {
         // 实测 W34N55 开局 3 只 keeper ⇒ 派了 3 只，清到只剩 1 只后第 3 只就白站（且没有退役逻辑）。
         // 4 lair ⇒ ceil(4/2) = 2 只，正好是「一只盯两窝」的原始设计。
         let lairs = room.find(FIND_STRUCTURES).filter(s2 => s2.structureType == STRUCTURE_KEEPER_LAIR).length;
-        if (lairs) return keeperRanged ? 1 : Math.max(base, Math.min(4, Math.ceil(lairs / 2)));
+        if (lairs) return Math.max(base, Math.min(4, Math.ceil(lairs / 2)));
         // 没视野 / 拿不到 lair 数据时按 Source Keeper 数退回旧口径。
         let keepers = hostiles.filter(c => c.owner && c.owner.username == "Source Keeper").length;
         let otherFoes = hostiles.some(c => !(c.owner && c.owner.username == "Invader"));
@@ -7381,7 +7391,7 @@ let pro = {
         let defensers = pro.outerDefenseAssignments(targetName).slice();
         defensers.sort((a, b) => (a.ticksToLive || 9999) - (b.ticksToLive || 9999));
         let front = defensers.head();
-        let quota = pro.outerDefenseQuota(harRoom, targetName, spawnRoom);
+        let quota = pro.outerDefenseQuota(harRoom, targetName);
 
         let needSpawn = false;
         let replacingFront = false;
@@ -7433,10 +7443,9 @@ let pro = {
         });
         const otherKeeperRoomThreat = keeperRoom && harRoom && pro.defenseHostiles(harRoom)
             .some(c => c.owner?.username !== "Source Keeper" && pro.outerHostileIsThreat(c));
-        const keeperRanged = keeperRoom && !otherKeeperRoomThreat && Number.isFinite(defenseCapacity)
-            && defenseCapacity >= OUTER_KEEPER_RANGED_DEFENSE_CAPACITY;
-        const cfg = keeperRanged
-            ? { body: pro.outerKeeperRangedDefenseBody(), boostRes: {} }
+        const keeperMelee = keeperRoom && !otherKeeperRoomThreat;
+        const cfg = keeperMelee
+            ? { body: pro.outerKeeperMeleeDefenseBody(), boostRes: {} }
             : pro.fitOuterDefenseBody(pro.getOuterHarDefenseBodyConfig(isInvader,harRoom,targetName),
                 defenseCapacity,meleeTargets);
         if (!cfg) return;
