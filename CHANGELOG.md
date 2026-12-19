@@ -1,3 +1,9 @@
+## v0.78.748 — 守军贴身接战 Source Keeper 时友方爬不逃跑
+
+- 用户 2026-12-19：有 `outerHarvestDefenser` 与 Source Keeper 战斗时，友方爬不要逃跑、正常完成任务。
+- **改动**：`outerHostileSafetyFlee()` 中，当 `hunter` 为 `Source Keeper` 且房内有 `outerHarvestDefenser` 处于 `range <= 1` 贴身交战且 `!keeperHealing` 时，清除 `keeperFleeing` 并放行（仅针对 Source Keeper，不放松对 Invader/玩家的避险）。
+- **回归**：`test/keeper-room-logic.test.cjs` 新增断言并通过全部 9 项测试。仅推送 `origin/main`，未部署。
+
 ## v0.78.747 — 修复守军把自己算进伤员导致原地罚站、不提前蹲守最低冷却 lair
 
 - 用户 2026-12-19：发现 `shard2/E56S26` 守军 `shard2_78866899_4`（`4104 HP`）站在 `(6,37)` 不提前跑向最低冷却 lair `(42,45)`（`tts=32`）。

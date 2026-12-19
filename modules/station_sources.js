@@ -6898,6 +6898,16 @@ let pro = {
             if (creep.memory.keeperFleeing) delete creep.memory.keeperFleeing;
             return false;
         }
+        // 有守军贴身（range <= 1）且不在回血撤退状态时，Keeper 已被守军钉住（4 拍击杀），
+        // 友方爬不逃跑、正常继续采集/搬运（仅针对 Source Keeper，不放松对 Invader/玩家的避险）。
+        if (hunter.owner && hunter.owner.username == "Source Keeper"
+            && pro.defenseAllies(creep.room).some(d => d && d.memory
+                && d.memory.role == "outerHarvestDefenser"
+                && !d.memory.keeperHealing
+                && d.pos && d.pos.getRangeTo(hunter.pos) <= 1)) {
+            if (creep.memory.keeperFleeing) delete creep.memory.keeperFleeing;
+            return false;
+        }
         creep.memory.keeperFleeing = Game.time;
         // 矿工最多带 50 能量；背着它移动重量 +1，8W/8M 的净速度会从 1 格/tick
         // 掉到 0.5 格/tick，被出窝 Keeper 从 2 格贴脸连咬 9 口（实测 900 血）。
