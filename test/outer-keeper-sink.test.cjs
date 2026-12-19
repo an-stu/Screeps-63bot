@@ -147,4 +147,30 @@ function makeFixture({ containerEnergy = 0, containerCap = 2000, freeCapacity = 
     assert.equal(f.harvests(), 0, "gate stays closed for the whole tick");
 }
 
+// Live E59S26: the engine rejects isEqualTo({x,y,roomName}) and the
+// room cache stayed empty after createConstructionSite returned OK.
+for (const reserved of [false, true]) {
+    const f = makeFixture({hasContainer:false, ttl:1400});
+    const {ctx,creep,actions} = f;
+    const room = creep.room;
+    room.memory = ctx.Memory.rooms[room.name];
+    ctx.FIND_MY_CONSTRUCTION_SITES = 123;
+    const sites = [];
+    room.find = type => type === ctx.FIND_MY_CONSTRUCTION_SITES ? sites : [];
+    const point = {x:10, y:10, roomName:room.name};
+    if (reserved) room.memory.stationSources.src.containerPos = point;
+    ctx.StationSources.preferredOuterSourceContainerPosition = () => reserved ? undefined : point;
+    creep.pos.isEqualTo = (x,y) => x === 10 && y === 10 || x === creep.pos;
+    const calls = [];
+    room.createConstructionSite = (x,y,type) => calls.push([x,y,type]);
+    f.run();
+    assert.deepEqual(calls, [[10,10,"container"]]);
+    assert.equal(actions.length,0);
+    sites.push({id:"new-site",structureType:"container",pos:creep.pos});
+    f.run();
+    assert.deepEqual(actions,[["build","new-site"]]);
+    assert.equal(calls.length,1);
+    assert.equal(room.constructionSite.length,0);
+}
+
 console.log("outer keeper sink gate checks passed");

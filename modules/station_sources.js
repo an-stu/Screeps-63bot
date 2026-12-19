@@ -531,14 +531,12 @@ Creep.prototype.harvestEnergyOuterKeeper = function () {
                 this.transfer(container, RESOURCE_ENERGY);
             }
         }
-        if (!container) pro.ensureOuterKeeperContainerSite(this, source);
+        // Neutral rooms can have an empty constructionSite cache even when
+        // FIND_MY_CONSTRUCTION_SITES already sees the source container.
+        const site = !container && pro.ensureOuterKeeperContainerSite(this, source);
         if (this.store.getFreeCapacity(RESOURCE_ENERGY) < this.getPartCnt(WORK) * 2) {
-            let constructionSite = this.room.constructionSite ? this.room.constructionSite.filter(e => e.pos.isNearTo(this)).head() : undefined;
-            // let inBuild=false;
-            if (constructionSite) {
-                this.build(constructionSite);
-                // inBuild=true;
-            }
+            const target = site || this.room.constructionSite?.find(e => e.pos.isNearTo(this));
+            if (target) this.build(target);
         }
 
         if (container && (global.taskDispatchThrottle === false || this.ticksToLive % 7 < 2)) {
@@ -2957,8 +2955,8 @@ let pro = {
             : room.constructionSite || [];
         let existing = sites.find(site => site.structureType == STRUCTURE_CONTAINER && site.pos.isNearTo(source.pos));
         if (existing) {
-            if (!creep.pos.isEqualTo(existing)) creep.moveTo(existing, {range:0});
-            return;
+            if (!creep.pos.isEqualTo(existing.pos)) creep.moveTo(existing, {range:0});
+            return existing;
         }
         let pos = pro.preferredOuterSourceContainerPosition(room, source);
         // 路书已经把 source 邻格定为 container 位（road 终点退到 2 格外），优先用它。
@@ -2972,8 +2970,9 @@ let pro = {
             }
             return;
         }
-        if (!creep.pos.isEqualTo(pos)) {
-            creep.moveTo(pos, {range:0});
+        // Both planned and inferred positions are plain coordinates.
+        if (!creep.pos.isEqualTo(pos.x, pos.y)) {
+            creep.moveTo(pos.x, pos.y, {range:0});
             return;
         }
         if (creep.ticksToLive % 7 == 0 && typeof room.createConstructionSite == "function") {
