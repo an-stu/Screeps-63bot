@@ -2319,7 +2319,9 @@ let pro = {
         // 内被打死（vlab 实测 t1048/1383/1722）；8 MOVE 可 1 格/tick 甩开。
         const keeperMobility = !!(isOutRoom && data && data.keeperSource);
         const movesPerGroup = keeperMobility ? 2 : 1;
-        const keeperHeal = keeperMobility ? 1 : 0;
+        // 中九房单守军循环已实测稳定（v0.78.747 连续 ~600t 三矿工全程 1900/1900 满血），
+        // 移除矿工 1 HEAL 及配套 1 MOVE，省造价。
+        const keeperHeal = 0;
         const extraMove = keeperHeal; // HEAL 也计入移速重量：MOVE 数 = WORK+HEAL
         const groupCost = BODYPART_COST[WORK] * 2 + BODYPART_COST[MOVE] * movesPerGroup;
         const carryFor = groups => !isOutRoom && groups === LARGE_HOME_KEEPER_GROUPS

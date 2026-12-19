@@ -109,13 +109,13 @@ assert.equal(keeperSource.data.keeperSource, true,
 const keeperAt1550 = bodyFor({shard: "shard2", saveCpu: true}, 1550, true, 8, keeperSource.data);
 const keeperAt1050 = bodyFor({shard: "shard2", saveCpu: true}, 1050, true, 8, keeperSource.data);
 const keeperAt800 = bodyFor({shard: "shard2", saveCpu: true}, 800, true, 8, keeperSource.data);
-assert.deepEqual(counts(keeperAt1550), {work: 8, move: 9, carry: 1},
-    "a keeper source earns double MOVE + 1 HEAL (8W/9M/1H) at 1,550 energy to outrun/heal after Keeper bites");
-assert.equal(keeperAt1550.filter(p => p === "heal").length, 1, "keeper source body includes 1 HEAL");
-assert.deepEqual(counts(keeperAt1050), {work: 4, move: 5, carry: 1},
+assert.deepEqual(counts(keeperAt1550), {work: 8, move: 8, carry: 1},
+    "a keeper source earns double MOVE (8W/8M/1C) without extra HEAL once the solo reaper loop is stable");
+assert.equal(keeperAt1550.filter(p => p === "heal").length, 0, "keeper source body no longer includes extra HEAL");
+assert.deepEqual(counts(keeperAt1050), {work: 6, move: 6, carry: 1},
     "a keeper source shrinks by whole double-MOVE groups when 1,550 energy is not available");
-assert.deepEqual(counts(keeperAt800), {work: 2, move: 3, carry: 1},
-    "a keeper source stays double-MOVE + HEAL and shrinks groups by budget");
+assert.deepEqual(counts(keeperAt800), {work: 4, move: 4, carry: 1},
+    "a keeper source stays double-MOVE and shrinks groups by budget");
 const ordinarySource = sourceData({energyCapacity: 3000, hasController: false});
 assert.equal(ordinarySource.data.keeperSource, undefined,
     "ordinary controllerless sources must not receive the keeper-source marker");

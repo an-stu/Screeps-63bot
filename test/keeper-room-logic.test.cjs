@@ -68,8 +68,8 @@ const defCreep = (() => {
         "无 Invader/玩家混入的中九房必须派近战收割者，而不是慢速 RA kiter");
     assert.ok(/\[\[WORK, num \* 2\], \[CARRY, carry\],\s*\n?\s*\.\.\.\(keeperHeal \? \[\[HEAL, keeperHeal\]\] : \[\]\),\s*\n?\s*\[MOVE, num \* movesPerGroup \+ extraMove\]\]/.test(code)
         && /const movesPerGroup = keeperMobility \? 2 : 1;/.test(code)
-        && /const keeperHeal = keeperMobility \? 1 : 0;/.test(code),
-        "矿工 body 必须把 MOVE 放最后（引擎从 body[0] 起损血），中九矿工双倍 MOVE+1 HEAL");
+        && /const keeperHeal = 0;/.test(code),
+        "矿工 body 必须把 MOVE 放最后（引擎从 body[0] 起损血），中九矿工双倍 MOVE、已移除多余 HEAL");
     assert.ok(/outerDefenseQuota\(room, roomName\)/.test(code)
         && /if \(lairs\) return Math\.max\(base, Math\.min\(4, Math\.ceil\(lairs \/ 2\)\)\);/.test(code),
         "四窝中九房编制必须为 ceil(4/2)=2 只近战收割者");
