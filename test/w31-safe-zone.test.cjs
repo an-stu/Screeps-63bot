@@ -271,6 +271,37 @@ const armed = {getActiveBodyparts: type => type === "attack" ? 1 : 0};
         "受保护民用的 $moveTo 必须切到受限入口");
 }
 
+// Alert fallback must not bypass the room's tower top-up threshold.
+{
+    const ctx=load(), room=makeRoom(ctx,[armed]);
+    room.memory.towerRefillAt=400;
+    room.tower=[{pos:pos(39,37),store:{energy:800,getFreeCapacity:()=>200}}];
+    const c=makeCreep(ctx,"carrier",38,36,room,null,null);
+    c.store={energy:100,getCapacity:()=>100};
+    let filled;
+    c.transfer=t=>{filled=t;};
+    ctx.StationTower={needsRefill:(r,t)=>t.store.energy<=r.memory.towerRefillAt};
+    ctx.StationDefense.safeZoneTick(c);
+    assert.equal(filled,undefined);
+    room.tower[0].store.energy=400;
+    ctx.StationDefense.safeZoneTick(c);
+    assert.equal(filled,room.tower[0]);
+}
+
+// Storage and its immediate neighbours have no closer walkable inner stand.
+for (const [x,y] of [[38,37],[39,38]]) {
+    const ctx=load(), wall={id:"core",structureType:"rampart",my:true,pos:pos(x,y),hits:10000,hitsMax:30000000};
+    const room=makeRoom(ctx,[armed],[wall]);
+    room.level=7;
+    const c=makeCreep(ctx,"worker",38,36,room,{roomName:room.name},null);
+    c.store={energy:50};
+    assert.equal(ctx.StationDefense.safeZoneTick(c),true);
+    assert.deepEqual(c.repairCalls,[wall]);
+    c.pos=pos(30,36);
+    ctx.StationDefense.safeZoneTick(c);
+    assert.equal(c.repairCalls.length,1,"still fence civilians outside the core");
+}
+
 // Being within repair range is not enough: a worker on the outward-facing side
 // must move to a core-side stand. If no walkable inside stand exists, it idles
 // at the core anchor instead of falling back to arbitrary range-3 repair.

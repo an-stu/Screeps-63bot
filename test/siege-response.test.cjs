@@ -44,6 +44,14 @@ function run(name,shard){
     api.prepare(room);
     assert.equal(api.towerRepair(room,tower),true,'empty worker does not reserve repairs');
     assert.equal(api.towerRepair(room,{...tower,store:store(120)}),false);
+    gate.hits=25000000;
+    room.storage.store=store(0);ctx.Game.time++;
+    assert.equal(api.towerRepair(room,tower),false,"preserve scarce energy on a stable wall");
+    room.storage.store=store(50000);ctx.Game.time++;
+    assert.equal(api.towerRepair(room,tower),true);
+    room.storage.store=store(0);gate.hits=40000;ctx.Game.time++;
+    assert.equal(api.towerRepair(room,tower),true,"urgent repairs remain enabled");
+    gate.hits=400000;room.storage.store=store(50000);
     damage=4000;ctx.Game.time++;
     api.prepare(room);
     assert.equal(spawns.length,1);

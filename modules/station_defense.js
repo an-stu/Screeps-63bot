@@ -479,7 +479,9 @@ function safeZoneLogistics(creep, info, room) {
         : Math.max(0, (s && s.energyCapacity || 0) - energyOf(s));
     let usable = s => !!(s && s.pos && !s._used && pro.inSafeZone(room, s.pos));
     // 用户 2026-12-03：「不要一直补塔，先补 hive」；hive 满了才补塔。
-    let fillTowers = (room.tower || []).filter(t => usable(t) && freeOf(t) > 0)
+    let fillTowers = (room.tower || []).filter(t => usable(t) && freeOf(t) > 0
+        && (!Number.isFinite(room.memory?.towerRefillAt) || !global.StationTower?.needsRefill
+            || StationTower.needsRefill(room,t)))
         .sort((a, b) => energyOf(a) - energyOf(b));
     let hive = [];
     for (let list of [room.spawn || [], room.extension || []]) {
@@ -667,10 +669,15 @@ let pro = {
                 // 允许同修一面墙，站位仍由 repairWallApproachPos 分开。
                 creep.memory.repairWallTarget = rampart.id;
                 let base = room.storage || room.controller;
-                let coreSide = !!(base && base.pos
-                    && creep.pos.getRangeTo(base.pos) < rampart.pos.getRangeTo(base.pos));
+                // There is no walkable tile strictly closer than Storage to
+                // its own cover or an adjacent terminal. Both positions have
+                // already passed the safe-zone and threat checks above.
+                const coreDistance = base?.pos && rampart.pos.getRangeTo(base.pos);
+                const coreSide = coreDistance <= 1 || (base?.pos
+                    && creep.pos.getRangeTo(base.pos) < coreDistance);
                 let inRepairRange = creep.pos.getRangeTo(rampart.pos) <= 3;
                 if (coreSide && inRepairRange) creep.repair(rampart);
+                else if (coreDistance <= 1 && !inRepairRange) creep.moveTo(anchor, {range: 1, reusePath: 0});
                 else {
                     let stand = pro.repairWallApproachPos(creep, rampart);
                     if (stand) creep.moveTo(stand, {range: 0, reusePath: 0});

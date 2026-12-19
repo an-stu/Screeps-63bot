@@ -266,6 +266,9 @@ function towerRepair(room,tower) {
     const s=get(room);
     const job=s?.targets.find(o=>o.damage>(o.committed||0));
     if (!job || !job.damage || stock(tower)<(job.ttl<30?100:450)) return false;
+    // Preserve the last energy for healing and lethal shots when the
+    // existing wall could outlast a full enemy lifetime without repairs.
+    if (job.ttl>1500 && stock(room.storage)+stock(room.terminal)<10000) return false;
     if (tower.repair(job.wall)!==OK) return false;
     const d=distance(tower.pos,job.wall.pos);
     job.committed=(job.committed||0)+Math.floor((TOWER_POWER_REPAIR-40*Math.min(15,Math.max(0,d-5)))*WarDamageCal.towerMultiplier(tower));
