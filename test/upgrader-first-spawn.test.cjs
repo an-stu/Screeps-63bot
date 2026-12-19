@@ -78,7 +78,7 @@ const outBody = srcSrc.match(/\n {4}trySpawnOuterHarCarrier\(roomName, spawnRoom
 assert.ok(outBody, "trySpawnOuterHarCarrier 必须存在");
 const carrierBudgetBody = srcSrc.match(/\n {4}outerCarrierSpawnBudget\(spawnRoom, spawnAvail\) \{[\s\S]*?\n {4}\},/);
 assert.ok(carrierBudgetBody, "outerCarrierSpawnBudget 必须存在");
-const carrierHelpers = ["outerCarrierCovers", "noteOuterCarrierQueued"].map(name => {
+const carrierHelpers = ["outerDockStage", "outerCarrierCovers", "noteOuterCarrierQueued"].map(name => {
     const method = srcSrc.match(new RegExp("\\n {4}" + name + "\\([^\\n]*\\) \\{[\\s\\S]*?\\n {4}\\},"));
     assert.ok(method, name + " 必须存在");
     return method[0];

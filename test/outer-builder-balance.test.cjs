@@ -130,6 +130,9 @@ function makeHarness(opts) {
         + "var OUTER_CARRIER_PRESPAWN = 100; var OUTER_CARRIER_TRIP = 1650;"
         + "var OUTER_CARRIER_MIN_CARRY = 10; var pro = {"
         + plainBodyBody[0] + buildBodyBody[0] + tripCapacityBody[0] + carryPartsBody[0]
+        + srcSrc.match(/\n {4}outerDockStage\([^\n]*\) \{[\s\S]*?\n {4}\},/)[0]
+        + srcSrc.match(/\n {4}outerPaverPlan\([^\n]*\) \{[\s\S]*?\n {4}\},/)[0]
+        + srcSrc.match(/\n {4}outerPaverBody\([^\n]*\) \{[\s\S]*?\n {4}\},/)[0]
         + budgetBody[0] + coversBody[0] + needKnownBody[0] + demandBody[0] + noSupplyBody[0] + boundPartsBody[0] + noteQueuedBody[0]
         + (opts.mutate ? opts.mutate(outBody[0]) : outBody[0]) + "\n};",
         harness, { filename: "trySpawnOuterHarCarrier.js" });

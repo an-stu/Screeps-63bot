@@ -5981,7 +5981,7 @@ let pro = {
         // Only a visible ordinary mine with a usable endpoint can prove that
         // there is nothing to haul. A blind route or a Keeper mine is not dry intel.
         if (targetName===home.name || !Game.rooms[targetName]?.controller) return false;
-        const container=Game.getObjectById(data.container);
+        const container=data.container && Game.getObjectById(data.container);
         if (!container?.store || container.store[RESOURCE_ENERGY]>0) return false;
         if (home._outerKeepersQueued?.has(data.id)) return false;
         const assigned=c=> {
@@ -6301,6 +6301,54 @@ let pro = {
             }
         }
     },
+    // Resolve the actual dock before buying transport. A long-abandoned
+    // container ID can survive until the first miner restores vision.
+    outerDockStage(home, name, data, fleet) {
+        const room = Game.rooms?.[name];
+        if (data.container && Game.getObjectById(data.container)) return "open";
+        if (!room) {
+            const age = Game.time - data.containerSeen;
+            return data.container && age >= 0 && age <= 1500 ? "open" : "wait";
+        }
+        if (name === home.name || !room.controller || room.controller.owner) return "wait";
+        const source = Game.getObjectById(data.id);
+        const site = source && pro.outerSourceContainerSite(room,source);
+        if (!site || site.progress < site.progressTotal * 0.75 || fleet.some(c => {
+            const t=c.headTask?.();
+            return t?.roomName===name && t.id===data.id;
+        })) return "wait";
+        const miner = room.find(FIND_MY_CREEPS).find(c => c.memory?.role==="harvestEnergyKeeper"
+            && c.headTask()?.id===data.id && c.pos.isNearTo(site) && !c.spawning);
+        if (!miner) return "wait";
+        // Harvest and build alternate. Reserve a tick per load for rounding
+        // and do not project income across a source regeneration gap.
+        const work = miner.getActiveBodyparts(WORK);
+        const remaining = site.progressTotal - site.progress;
+        const load = miner.store.getCapacity(RESOURCE_ENERGY);
+        if (!work || !load || source.energy + miner.store[RESOURCE_ENERGY] < remaining) return "wait";
+        const eta = Math.ceil(remaining / (work * HARVEST_POWER)) + Math.ceil(remaining / (work * BUILD_POWER))
+            + Math.ceil(remaining / load);
+        return miner.ticksToLive > eta && eta <= Math.min(data.pathTime,150) ? "first" : "wait";
+    },
+    // High construction demand splits a long lane into two smaller loads.
+    // When reserves are tight one truck keeps delivering during paving.
+    outerPaverPlan(home, need, sites) {
+        if (sites < 8) return;
+        if (sites < 16 || need < 30) return {slots:1,work:[4]};
+        const reserves=(home.storage?.store?.[RESOURCE_ENERGY] || 0)
+            + Math.max(0,(home.terminal?.store?.[RESOURCE_ENERGY] || 0)-30000);
+        return {slots:2,work:reserves<60000 ? [6] : [4,2]};
+    },
+    // Size a road crew for the visible backlog, leaving transport headroom.
+    outerPaverBody(budget, targetCarry, work, bare) {
+        const moveRatio = bare ? 1 : 2;
+        for (let carry=Math.min(31,Math.max(OUTER_CARRIER_MIN_CARRY,targetCarry)); carry>=OUTER_CARRIER_MIN_CARRY; carry--) {
+            const move=Math.ceil((work+carry)/moveRatio);
+            if (work+carry+move>50 || work*BODYPART_COST[WORK]+carry*BODYPART_COST[CARRY]
+                +move*BODYPART_COST[MOVE]>budget) continue;
+            return [...Array(work).fill(WORK),...Array(carry).fill(CARRY),...Array(move).fill(MOVE)];
+        }
+    },
     trySpawnOuterHarCarrier(roomName, spawnRoom) {
         let targetName = roomName.name || roomName;
         // 记忆直接从 Memory 取（room.memory 本就是 Memory.rooms[name] 的
@@ -6500,9 +6548,9 @@ let pro = {
                     return;
                 }
             }
-            // container 不可见时仍可按缓存 ID / 坐标孵化；carrier 抵达矿区后
-            // 再解析对象即可。否则 keeper 死后失去视野会再次把外矿锁死。
-            if (pathTime && data["container"]) {
+            if (!(pathTime>0)) return;
+            const stage=pro.outerDockStage(spawnRoom,targetName,data,roomCarriers);
+            if (stage==="open" || (stage==="first" && !stockRecovery)) {
                 let storedCarryCreeps = data.carryCreeps || [];
                 // Validate registrations against the live assignment before using them
                 // for replacement demand. This prunes duplicates and stale source IDs
@@ -6565,8 +6613,15 @@ let pro = {
                 // A finished road permits pure haulers. Dividing by the smaller
                 // WORK body's capacity here can split one affordable car into two.
                 const carrierCarryParts=pro.outerCarrierCarryParts(spawnRoom,data.roadComplete===true);
-                const mineCarCap=Math.max(1,Math.ceil(NeedCarryPartCnt/carrierCarryParts));
                 const gap=NeedCarryPartCnt-assignedCarry;
+                let siteCount;
+                const hasRoadSites=()=>(siteCount ??= pro.outerRoadSiteCount(data,true))>0;
+                const mine=Game.rooms?.[targetName];
+                const plan=gap>0 && !stockRecovery && data.roadPathStr && mine?.controller && !mine.controller.owner
+                    && (data.roadComplete!==true || !carrierBuildCreep)
+                    && spawnRoom.getEnergyCapacityAvailable()>=1800 && hasRoadSites()
+                    && pro.outerPaverPlan(spawnRoom,NeedCarryPartCnt,siteCount);
+                const mineCarCap=Math.max(plan?.slots || 1,Math.ceil(NeedCarryPartCnt/carrierCarryParts));
                 const waiting=gap>0&&assigned.size ? pro.outerMineWaitingByMine(spawnRoom,targetName,data) : 0;
                 const backlog=waiting>=pro.outerCarrierTripCapacity(spawnRoom);
                 const margin=Math.min(8,Math.ceil(carrierCarryParts/4));
@@ -6577,9 +6632,8 @@ let pro = {
                 // Don't spend a scarce spawn slot to wait at a proven empty mine
                 // without a keeper. Also avoid sending a dedicated WORK body that
                 // would have no energy to build; its site/route maintenance above remains.
-                const hasRoadSites=()=>pro.outerRoadSiteCount(data,true)>0;
                 if ((CarryPartCnt>0 || !stockRecovery && !carrierBuildCreep && physical.length<=mineCarCap && hasRoadSites())
-                    && pro.outerCarrierMineHasNoSupply(spawnRoom,targetName,data)) {
+                    && stage==="open" && pro.outerCarrierMineHasNoSupply(spawnRoom,targetName,data)) {
                     why("wait:keeperOrCargo@"+data.x+","+data.y);
                     return;
                 }
@@ -6623,12 +6677,22 @@ let pro = {
                     why("try:carry" + CarryPartCnt + ",avail" + spawnAvail + ",budget" + bodyBudget);
                     const needsBuilder=!carrierBuildCreep
                         && (!data.roadPathStr || !pro.outerRoadComplete(data) || hasRoadSites());
+                    let paver;
+                    if (plan && bodyBudget>=1800) {
+                        const builders=[...assigned.values()].filter(c=>c.getPartCnt(WORK)>0).length;
+                        const work=plan.work[builders];
+                        if (work) {
+                            const bare=pro.outerBootstrapNeedsMoreMove(data);
+                            if (bare!==undefined) paver=pro.outerPaverBody(bodyBudget,
+                                Math.ceil(share*1.1),work,bare);
+                        }
+                    }
                     let bootstrapBody;
-                    if (needsBuilder && !stockRecovery && !physical.length && !assigned.size
+                    if (paver && paver.reduce((n,p)=>n+BODYPART_COST[p],0)>spawnAvail) paver=undefined;
+                    if (!paver && needsBuilder && !stockRecovery && !physical.length && !assigned.size
                         && targetName!==spawnRoom.name && data.roadPathStr && spawnAvail>=850
                         && !spawnRoom._outerBootstrapQueued && !roomCarriers.some(c=>c.headTask?.()?.roadBootstrap)
-                        && (Game.getObjectById(data.container)?.store?.[RESOURCE_ENERGY]||0)>=800) {
-                        const mine=Game.rooms[targetName];
+                        && data.container && (Game.getObjectById(data.container)?.store?.[RESOURCE_ENERGY]||0)>=800) {
                         if (mine?.controller && !mine.controller.owner && hasRoadSites()
                             && spawnRoom.creeps("carrier",false).some(c=>!c.spawning)
                             && spawnRoom.creeps("harvestEnergyKeeper",false).filter(c=>!c.spawning
@@ -6638,7 +6702,7 @@ let pro = {
                             if (longBareTail!==undefined) bootstrapBody=pro.getOuterBootstrapCarrierBody(spawnAvail,longBareTail);
                         }
                     }
-                    const carrierBody=bootstrapBody || (needsBuilder ? pro.getOuterHarCarrierBuildBodyConfig(bodyBudget,maxPart)
+                    const carrierBody=paver || bootstrapBody || (needsBuilder ? pro.getOuterHarCarrierBuildBodyConfig(bodyBudget,maxPart)
                         : pro.getOuterHarCarrierBodyConfig(bodyBudget,maxPart,carrierTargetCarry));
                     // 非救急阶段付不起满配就等 hive 回充，绝不再产 450 能量的 9 部件小爬。
                     let carrierCost = 0;
@@ -6676,9 +6740,9 @@ let pro = {
                     }
                     }
                 }
-                // One WORK truck per mine, and only add a dedicated one for
-                // a real visible road site. Never add both bodies in one pass.
-                if (!stockRecovery && !spawnedForMine && !fleetFull() && !carrierBuildCreep
+                // With transport covered, only add a dedicated builder for
+                // a visible site if the mine has no WORK carrier at all.
+                if (stage==="open" && !stockRecovery && !spawnedForMine && !fleetFull() && !carrierBuildCreep
                     && physical.length<=mineCarCap && hasRoadSites()) {
                     const body=pro.getOuterHarCarrierBuildBodyConfig(bodyBudget,maxPart);
                     const cost=body.reduce((n,p)=>n+(BODYPART_COST[p]||0),0);
@@ -6689,7 +6753,7 @@ let pro = {
                             pro.noteOuterCarrierQueued(spawnRoom,data,body);
                     }
                 }
-            }
+            } else why("wait:container@"+data.x+","+data.y);
         })
     },
     /**
@@ -7801,6 +7865,8 @@ let pro = {
                 tmp[e.id].keeperSource=true;
             else delete tmp[e.id].keeperSource;
             tmp[e.id]["container"] = container ? container.id : undefined;
+            if (container && !room.controller?.my) tmp[e.id].containerSeen=Game.time;
+            else delete tmp[e.id].containerSeen;
             tmp[e.id]["link"] = links[0] ? links[0].id : undefined;
             tmp[e.id]["link2"] = links[1] ? links[1].id : undefined;
         });

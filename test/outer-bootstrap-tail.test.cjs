@@ -14,7 +14,7 @@ function method(name) {
 }
 
 const helpers = [
-    "outerCarrierSpawnBudget", "outerCarrierCovers", "outerCarrierNeedKnown",
+    "outerDockStage", "outerSourceContainerSite", "outerPaverPlan", "outerPaverBody", "outerCarrierSpawnBudget", "outerCarrierCovers", "outerCarrierNeedKnown",
     "outerCarrierDemand", "outerCarrierMineHasNoSupply", "outerCarrierBoundParts", "noteOuterCarrierQueued",
     "outerRoadSiteCount", "outerBootstrapNeedsMoreMove", "getOuterBootstrapCarrierBody",
     "getOuterHarCarrierBodyConfig", "trySpawnOuterHarCarrier",
@@ -57,7 +57,7 @@ function makeHarness(opts = {}) {
         name: "W26N58",
         my: true,
         level: 8,
-        storage: { id: "storage" },
+        storage: { id: "storage", store:{energy:opts.reserves ?? 120000} },
         source: [{ id: "home-src-1" }, { id: "home-src-2" }],
         spawn: Array.from({ length: opts.spawnCount || 1 }, () => ({
             spawning: opts.busy ? { name: "busy" } : null,
@@ -97,7 +97,7 @@ function makeHarness(opts = {}) {
         LOOK_STRUCTURES: "structures",
         STRUCTURE_ROAD: "road",
         STRUCTURE_CONTAINER: "container",
-        FIND_MY_CONSTRUCTION_SITES: "mySites",
+        FIND_MY_CONSTRUCTION_SITES: "mySites", FIND_MY_CREEPS: "mineCreeps", BUILD_POWER: 5,
         FIND_HOSTILE_CREEPS: "hostiles",
         StationHive: {
             trySpawn(room, name, body, role, tasks) {
@@ -112,7 +112,7 @@ function makeHarness(opts = {}) {
         },
         HelperError: { catchError: fn => fn() },
         UtilsTask: { task: () => ({}), taskOutView: () => ({}) },
-        __spawnRoom: spawnRoom,
+        __byId: byId, __spawnRoom: spawnRoom,
         __attempts: attempts,
         __spawned: spawned,
         __path: roadPath,
@@ -314,4 +314,80 @@ function cost(body) {
         "full coverage means no spawn — the 10C floor only sizes a body that is already warranted");
 }
 
+// Reopening a long-idle mine must not use an old container id as proof.
+{
+    const h=makeHarness({pathTime:80,spawnAvail:3000,route:makePath(12)});
+    const mine=h.Game.rooms.W26N59, home=h.__spawnRoom;
+    const data=h.Memory.rooms.W26N59.stationSources.src1;
+    const stage=()=>h.pro.outerDockStage(home,mine.name,data,home.creeps("outerHarvestEnergyCarrier"));
+    const dispatch=()=>h.pro.trySpawnOuterHarCarrier(mine.name,home);
+    delete h.__byId.cid;
+    delete h.Game.rooms.W26N59;
+    dispatch();
+    assert.equal(h.__spawned.length,0);
+    data.containerSeen=h.Game.time-1501;
+    assert.equal(stage(),"wait");
+    data.containerSeen=h.Game.time-30;
+    assert.equal(stage(),"open","a short vision gap preserves a recently confirmed dock");
+    h.Game.rooms.W26N59=mine;
+    assert.equal(stage(),"wait","vision overrides a recent cache");
+    const source=h.__byId.src1;
+    source.pos={}; source.energy=1000;
+    const site={structureType:"container",pos:{isNearTo:p=>p===source.pos},progressTotal:5000,progress:1860};
+    const miner={memory:{role:"harvestEnergyKeeper"},headTask:()=>({id:source.id}),
+        pos:{isNearTo:t=>t===site},ticksToLive:1000,store:{energy:0,getCapacity:()=>50},getActiveBodyparts:()=>6};
+    const roads=h.__path.slice(0,18).map(pos=>({structureType:"road",pos}));
+    mine.find=k=>k==="mySites"?[...roads,site]:k==="mineCreeps"?[miner]:[];
+    dispatch();
+    assert.equal(h.__spawned.length,0,"a real road backlog cannot bypass an early container");
+    site.progress=4000;
+    assert.equal(stage(),"wait","estimated construction exceeds the travel window");
+    site.progress=4700;
+    source.energy=100;
+    assert.equal(stage(),"wait","no projected income without an available source");
+    source.energy=800;
+    miner.ticksToLive=15;
+    assert.equal(stage(),"wait");
+    miner.ticksToLive=1000;
+    delete data.container;
+    assert.equal(stage(),"first");
+    dispatch();
+    assert.equal(h.__spawned.length,1);
+    assert.equal(counts(h.__spawned[0].body).work,4);
+    home.creeps("outerHarvestEnergyCarrier").push({spawning:true,headTask:()=>({roomName:mine.name,id:data.id})});
+    assert.equal(stage(),"wait","one early truck per source including spawning trucks");
+}
+// Test real road backlog and demand through the spawn path. An already
+// assigned truck counts even before it registers at the remote container.
+{
+    const truck=(id,work,carry)=>({id,spawning:true,headTask:()=>({roomName:"W26N59",id:"src1"}),
+        getPartCnt:p=>p===WORK?work:p===CARRY?carry:0});
+    const run=(fleet,n,extra={})=>{
+        const h=makeHarness({pathTime:84,spawnAvail:3000,energy:100,route:makePath(12),
+            roomCarriers:fleet,...extra});
+        h.Game.rooms.W26N59.find=k=>k==="mySites"
+            ? h.__path.slice(0,n).map(pos=>({structureType:"road",pos})) : [];
+        h.pro.trySpawnOuterHarCarrier("W26N59",h.__spawnRoom);
+        return h.__spawned.map(row=>counts(row.body));
+    };
+    const first=truck("a",4,19);
+    assert.deepEqual(run([],20),[{work:4,carry:19,move:23}]);
+    assert.deepEqual(run([first],20),[{work:2,carry:19,move:21}]);
+    assert.equal(run([],20,{reserves:45000})[0].work,6);
+    assert.equal(run([truck("p",6,19)],20,{reserves:45000})[0].work,0);
+    assert.equal(run([truck("p",4,17)],20,{pathTime:75})[0].work,2);
+    assert.equal(run([first],3)[0].work,0,"small maintenance jobs do not need a second builder");
+    assert.equal(run([first,truck("b",2,19)],20).length,0,"do not overspawn with enough capacity");
+    assert.equal(run([],0,{roadComplete:true})[0].work,0);
+    assert.equal(run([],20,{fleetCap:1,roomCarriers:[first]}).length,0);
+    const h=makeHarness();
+    for(const energy of [0,500,1000,1800,2300,3000,12900])
+        for(const work of [2,4,6]) for(const bare of [true,false]) {
+            const body=h.pro.outerPaverBody(energy,40,work,bare);
+            if(!body)continue;
+            const b=counts(body);
+            assert.ok(body.length<=50 && cost(body)<=energy && b.carry>=10);
+            assert.ok(b.move*(bare?1:2)>=b.work+b.carry);
+        }
+}
 console.log("outer bootstrap tail: OK");
