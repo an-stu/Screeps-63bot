@@ -327,8 +327,16 @@ function dispatch(name, home, room, makeTasks) {
     if (op.names.length >= plan.bodies.length) return handled;
     const remaining = plan.bodies.slice(op.names.length).reduce((n,body) => n + body.length * 3, 0);
     const boostRes = plan.boostRes && Object.keys(plan.boostRes).length ? plan.boostRes : null;
-    const extraMargin = boostRes ? 205 : 0;
-    if (Game.time + remaining + travel + Math.ceil(plan.rounds * 1.4) + FIGHT_MARGIN + extraMargin >= until) {
+    const isCheapT1Boost = !!(boostRes && Object.keys(boostRes).every(k => k === "KO" || k === "LO" || k === "UH" || k === "GO"));
+    // 强化兵必须通过最后一次视野计算出的有效寿命（until 与 expireAt 取较小值）确认回本：
+    //   T1 便宜强化（如 KO）：boost(50t) + 至少挽回 250t 采矿 = 300t 额外余量；
+    //   T2/T3 强化（KHO2/XKHO2）：boost(50t) + 至少挽回 550t 采矿 = 600t 额外余量。
+    const extraMargin = boostRes ? (isCheapT1Boost ? 300 : 600) : 0;
+    let effectiveUntil = until;
+    for (const exp of [mem.outerInvaderSeen?.expireAt, mem.outerRetreat?.expireAt]) {
+        if (Number.isFinite(exp) && exp < effectiveUntil) effectiveUntil = exp;
+    }
+    if (Game.time + remaining + travel + Math.ceil(plan.rounds * 1.4) + FIGHT_MARGIN + extraMargin >= effectiveUntil) {
         if (op.names.length) finish(op, "late-to-assemble");
         return handled;
     }
@@ -1008,7 +1016,7 @@ function run(creep,task) {
     if (!op || op.id !== order.id) {
         return backToGarrisonOrRecycle(creep,task);
     }
-    if (!op.engaged && !hasRequiredBoosts(creep)) {
+    if (!op.engaged && creep.memory?.boostDoneTime !== Game.time && !hasRequiredBoosts(creep)) {
         finish(op, "boost-incomplete");
         return recycle(creep, task, false);
     }

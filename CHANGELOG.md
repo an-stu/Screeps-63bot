@@ -1,3 +1,12 @@
+## v0.78.761 — 修复 boostCreep 同 tick 误判回收并收紧强化防守寿命回本门槛
+
+- **根因定位（`shard2_78873711_2` `XKHO2: 796→196→792`）**：
+  - `station_lab.js:192` 在 `lab.boostCreep(this, boostCnt) == OK` 后**同 tick 立即 `execLastTask()`**；由于引擎在下一 tick 才更新 `creep.body[i].boost`，下一任务读到未生效的旧 `body`，误判为 `xkho2Count < 20` 并在 `TTL≈1490` 原地送去 `recycleCreep`（回收 `596/600 XKHO2`）。
+  - 修复：[station_lab.js](modules/station_lab.js) 改为 `this.popTask(); return;`（留到下一 tick 生效后再执行任务）；同时在 `outerDefenseKeeperInvaderRa` 与 `OuterInvaderDefense.run` 中跳过 `boostDoneTime === Game.time` 当 tick 的强化校验。
+- **强化防守寿命回本门槛（依据最后一次视野计算的 `until` 与 `expireAt`）**：
+  - [station_sources.js](modules/station_sources.js) `keeperInvaderSquadPlan()`：未知 TTL 一律不派；寿命取 `intel.units.until` 与 `outerInvaderSeen/outerRetreat.expireAt` 的最小值；`travel` 取房内全部源点最大值；要求扣除孵化(`150`)+boost(`50`)+最远赶路+战斗(`30`)后仍能挽回 **`≥600t`** 采矿时间（如 `E56S26` 需 `>962t`，此前 `612t` 残余波不再盲派）。
+  - [strategy_outerInvaderDefense.js](modules/strategy_outerInvaderDefense.js) `dispatch()`：同样对 `expireAt` 取小；T1 廉价强化（`KO`/`LO`/`UH`/`GO`）要求额外 `300t` 余量，T2/T3 要求额外 `600t` 余量。
+
 ## v0.78.760 — 全面补齐普通外矿 Invader 防守矩阵（无强化优先 + 强化后即 directRecycle）及 shard2 RCL8 常驻升级刷 GCL
 
 - **普通外矿 Invader 全覆盖（[strategy_outerInvaderPlan.js](modules/strategy_outerInvaderPlan.js)、[strategy_outerInvaderDefense.js](modules/strategy_outerInvaderDefense.js)）**：

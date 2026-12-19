@@ -213,6 +213,23 @@ function setupDispatch(boostAble) {
     D.run(halfBoost, halfBoost.headTask());
     assert.strictEqual(halfBoost.headTask().taskName, "recycleCreep", "Incomplete boost must abort to directRecycle");
     assert.strictEqual(sandbox.Memory.rooms.E52S26.outerInvaderOperation.result, "boost-incomplete");
+
+    // On boostDoneTime === Game.time, must NOT falsely trigger boost-incomplete
+    const justBoosted = {
+        name: "b3",
+        room: activeRoom,
+        body: Array.from({ length: 10 }, () => ({ type: "ranged_attack", hits: 100 })),
+        hits: 1000, hitsMax: 1000,
+        memory: { boostDoneTime: sandbox.Game.time, directRecycle: true, requiredBoostRes: { KO: 600 }, tasks: [{ taskName: "outerDefense", roomName: "E52S26", outerInvaderOrder: { id: "op3", size: 1 } }] },
+        headTask() { return this.memory.tasks[this.memory.tasks.length - 1]; },
+        popTask() { this.memory.tasks.pop(); return this; },
+        addTask(t) { this.memory.tasks.push(...(Array.isArray(t) ? t : [t])); return this; },
+        getActiveBodyparts() { return 10; },
+    };
+    sandbox.Memory.rooms.E52S26.outerInvaderOperation = { id: "op3", names: ["b3"], roster: ["r1", "h1"], until: 2200, choice: { plan: { key: "general-ranged-ko", kind: "ranged" } } };
+    sandbox.Game.creeps = { b3: justBoosted };
+    D.run(justBoosted, justBoosted.headTask());
+    assert.notStrictEqual(sandbox.Memory.rooms.E52S26.outerInvaderOperation.result, "boost-incomplete", "Must NOT abort boost-incomplete on boostDoneTime tick");
 }
 
 // 6. shard2 RCL8 upgrade gate stays open when ticksToDowngrade == 190000; shard3 still waits for < 80000

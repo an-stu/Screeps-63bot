@@ -3899,6 +3899,7 @@ let pro = {
         let totalHeal = 0;
         let maxInvaderTtl = 0;
         let hasFiniteTtl = false;
+        let mem = Memory.rooms && Memory.rooms[targetName];
         if (harRoom) {
             if (pro.defenseHostileStructures(harRoom)
                 .some(s => [STRUCTURE_TOWER, STRUCTURE_RAMPART, STRUCTURE_INVADER_CORE]
@@ -3918,7 +3919,6 @@ let pro = {
         } else {
             // 全房撤退后常无视野（Game.rooms[targetName] 为 undefined），改读落盘情报 outerInvaderIntel。
             // 注：中九房因含 keeperLair 会把 intel.mixed 置 true，故只校验 !unknown 与有效 unit。
-            let mem = Memory.rooms && Memory.rooms[targetName];
             let intel = mem && mem.outerInvaderIntel;
             if (!intel || intel.unknown || !Array.isArray(intel.units) || !intel.units.length) return null;
             if (mem.invaderCore && mem.invaderCore.lastSeen && Game.time - mem.invaderCore.lastSeen <= 3000) return null;
@@ -3932,16 +3932,41 @@ let pro = {
                 if (ttl > maxInvaderTtl) maxInvaderTtl = ttl;
             }
         }
+        // 与最后一次视野记录的 expireAt 对齐（防止过时/偏大的 until 放行残余波）。
+        if (mem) {
+            for (let exp of [mem.outerInvaderSeen && mem.outerInvaderSeen.expireAt, mem.outerRetreat && mem.outerRetreat.expireAt]) {
+                if (Number.isFinite(exp)) {
+                    let ttl = exp - Game.time;
+                    if (!hasFiniteTtl || ttl < maxInvaderTtl) {
+                        maxInvaderTtl = ttl;
+                        hasFiniteTtl = true;
+                    }
+                }
+            }
+        }
         if (aggCount < 2) return null;
         // 只有 ≥3 只（含治疗小队）或治疗总量 ≥180/t 的重治疗 Invader 小队才值得动用 600 XKHO2。
         if (invCount < 3 && totalHeal < 180) return null;
+        // 必须从最后一次视野确认到明确剩余寿命，未知寿命一律不盲派强化兵。
+        if (!hasFiniteTtl) return null;
         let cfg = pro.keeperInvaderSquadBody();
         if (!global.StationLab || !StationLab.boostAble(spawnRoom, cfg.boostRes)) return null;
-        // 经济性门槛：估算「孵化(150t) + boost(~25t) + 赶路 + 战斗(~20t) + 最小回本余量(~300t)」，
-        // 只有剩余 TTL 够赚回直接回收成本（约 >600t，满波 1500t 净赚 3x~4.5x）才派兵。
-        let travel = (data && (data.keeperTravelTime || data.pathTime))
+        // 经济性门槛：用最远矿点 travel（而非第一个源点），要求扣除
+        // 孵化(150t) + boost(50t) + 赶路(maxTravel) + 战斗(30t) 后仍能挽回 ≥600t 采矿时间
+        // （按 24 e/t 约 14,400 E，即便低能价 E=50 也稳赚），否则等待 Invader 自然过期。
+        let travel = 0;
+        let ss = mem && mem[pro.stationName];
+        if (ss && typeof ss === "object") {
+            for (let sid in ss) {
+                let sd = ss[sid];
+                if (!sd || typeof sd !== "object") continue;
+                let t = sd.keeperTravelTime || sd.pathTime || 0;
+                if (t > travel) travel = t;
+            }
+        }
+        if (!travel) travel = (data && (data.keeperTravelTime || data.pathTime))
             || Game.map.getRoomLinearDistance(spawnRoom.name, targetName) * 50 + 25;
-        if (hasFiniteTtl && cfg.body.length * 3 + travel + 320 >= maxInvaderTtl) return null;
+        if (cfg.body.length * 3 + 50 + travel + 30 + 600 >= maxInvaderTtl) return null;
         return cfg;
     },
     retireKeeperInvaderRa(creep) {
@@ -3953,7 +3978,7 @@ let pro = {
         if (!creep || !task || !task.roomName) return;
         // 必须带足 20 个 XKHO2 强化 RA（若 boost 失败/过期导致未强化满，未接战前立即原地回收，
         // 绝不带半成品出门 timeout 白烧 TTL）。
-        if (!creep.memory.keeperInvaderRaEngaged) {
+        if (!creep.memory.keeperInvaderRaEngaged && creep.memory.boostDoneTime !== Game.time) {
             let xkho2Count = (creep.body || []).filter(p =>
                 p && p.type === RANGED_ATTACK && p.hits > 0 && p.boost === "XKHO2").length;
             if (xkho2Count < 20) return pro.retireKeeperInvaderRa(creep);

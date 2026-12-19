@@ -186,10 +186,14 @@ Creep.prototype.boostCreepBodyPart = function () {
             delete data[resType];
             // this.memory.dontPullMe = false;
             // The successful Lab intent updates body boosts on the next tick.
+            // 不能同 tick 立刻 execLastTask()：否则下一任务会读到「尚未生效的旧 body」
+            // 把刚强化完的满配爬误判成未强化并当场送进 recycleCreep
+            // （2026-12-20 shard2_78873711_2 实测：796→196→792，TTL≈1490 原地回收）。
             if(!task.requireFullT3 && !nextBoostCompound(data)) {
                 // 用户 2026-12-02：boost 完成后才开始计 pathTime。
                 this.memory.boostDoneTime = Game.time;
-                this.popTask().execLastTask();
+                this.popTask();
+                return;
             }
         }
         else data[resType]-=boostCnt*30;

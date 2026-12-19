@@ -253,20 +253,35 @@ function setupRooms(squad, opts = {}) {
     return { home, target, spawnObj };
 }
 
-// 1. keeperInvaderSquadPlan matches live 5-man squad at TTL=875 and rejects unsafe/unprofitable cases
+// 1. keeperInvaderSquadPlan matches live 5-man squad at fresh TTL=1200 and rejects marginal/unsafe cases
 {
-    const { home, target } = setupRooms(makeE56Squad(875));
+    const { home, target } = setupRooms(makeE56Squad(1200));
     const plan = SS.keeperInvaderSquadPlan(target, home, Memory.rooms.E56S26.stationSources.s1);
-    assert(plan, "Should plan 20RA(XKHO2) for live 5-man E56S26 squad at TTL=875");
+    assert(plan, "Should plan 20RA(XKHO2) for live 5-man E56S26 squad at TTL=1200");
     assert.strictEqual(plan.body.length, 50);
     assert.strictEqual(plan.body.filter(p => p === "ranged_attack").length, 20);
     assert.strictEqual(plan.body.filter(p => p === "heal").length, 5);
     assert.strictEqual(plan.body.filter(p => p === "move").length, 25);
     assert.strictEqual(JSON.stringify(plan.boostRes), JSON.stringify({ XKHO2: 600 }));
 
-    // Reject low TTL (< 150 + 110 + 320 = 580)
+    // Reject marginal/dying waves (150 + 50 + 110 + 30 + 600 = 940 required)
+    const r612 = setupRooms(makeE56Squad(612));
+    assert.strictEqual(SS.keeperInvaderSquadPlan(r612.target, r612.home, Memory.rooms.E56S26.stationSources.s1), null, "612t dying wave must NOT spawn");
+    const r875 = setupRooms(makeE56Squad(875));
+    assert.strictEqual(SS.keeperInvaderSquadPlan(r875.target, r875.home, Memory.rooms.E56S26.stationSources.s1), null, "875t marginal wave must NOT spawn");
     const rLow = setupRooms(makeE56Squad(500));
     assert.strictEqual(SS.keeperInvaderSquadPlan(rLow.target, rLow.home, Memory.rooms.E56S26.stationSources.s1), null);
+    // expireAt from last vision caps TTL even if live/intel reports higher
+    const rCap = setupRooms(makeE56Squad(1400));
+    Memory.rooms.E56S26.outerInvaderSeen = { expireAt: Game.time + 600 };
+    assert.strictEqual(SS.keeperInvaderSquadPlan(rCap.target, rCap.home, Memory.rooms.E56S26.stationSources.s1), null, "outerInvaderSeen.expireAt must cap TTL");
+    // maxTravel across all sources (132 > 91 -> needs > 962t)
+    const rMaxT = setupRooms(makeE56Squad(955));
+    Memory.rooms.E56S26.stationSources.s2 = { id: "s2", roomName: "E56S26", keeperTravelTime: 132 };
+    assert.strictEqual(SS.keeperInvaderSquadPlan(rMaxT.target, rMaxT.home, Memory.rooms.E56S26.stationSources.s1), null, "Must use maxTravel across sources");
+    // Unknown TTL must NOT spawn blindly
+    const rNoTtl = setupRooms(makeE56Squad(1400).map(u => Object.assign({}, u, { ticksToLive: undefined })));
+    assert.strictEqual(SS.keeperInvaderSquadPlan(rNoTtl.target, rNoTtl.home, Memory.rooms.E56S26.stationSources.s1), null, "Unknown TTL must NOT spawn");
 
     // Reject when boost unavailable (never spawn unboosted 20RA)
     const rNoBoost = setupRooms(makeE56Squad(1400), { boostAble: false });
@@ -292,7 +307,7 @@ function setupRooms(squad, opts = {}) {
 
 // 2. trySpawnOuterDefenser spawns 1 boosted 20RA without requireFullT3 and prevents double-spawn while boosting
 {
-    const { home } = setupRooms(makeE56Squad(875));
+    const { home } = setupRooms(makeE56Squad(1200));
     const name = SS.trySpawnOuterDefenser("E56S26", home, true);
     assert.strictEqual(name, "def_ra_1");
     assert(sandbox._spawned, "Should spawn keeperInvaderRa defender");
@@ -334,6 +349,17 @@ function setupRooms(squad, opts = {}) {
     SS.outerDefenseKeeperInvaderRa(cleared, cleared.headTask());
     assert.strictEqual(cleared.headTask().taskName, "recycleCreep");
     assert.strictEqual(cleared.memory.directRecycle, true);
+
+    // Same tick as lab.boostCreep == OK (boostDoneTime === Game.time): must NOT misjudge as unboosted!
+    setupRooms(makeE56Squad(1200));
+    const sameTickBoost = makeCreep("d_boost_now", {
+        body: makeBody([["ranged_attack", 20], ["heal", 5], ["move", 25]]),
+        room: Game.rooms.E58S26,
+        pos: makePos(20, 20, "E58S26"),
+        memory: { boostDoneTime: Game.time },
+    });
+    SS.outerDefenseKeeperInvaderRa(sameTickBoost, sameTickBoost.headTask());
+    assert.strictEqual(sameTickBoost.headTask().taskName, "outerDefense", "Must NOT recycle on boostDoneTime tick");
 }
 
 // 4. outerDefenseKeeperInvaderRa combat: heals self, focuses lowest-HP attacker in range 3, chases to range 2
@@ -407,18 +433,18 @@ function setupRooms(squad, opts = {}) {
 
 // 6. Blind room (all creeps evacuated) uses outerInvaderIntel and bypasses OuterInvaderDefense.dispatch
 {
-    const { home } = setupRooms(makeE56Squad(650));
+    const { home } = setupRooms(makeE56Squad(1200));
     delete Game.rooms.E56S26; // no vision!
     Memory.rooms.E56S26.outerInvaderIntel = {
         at: Game.time - 5,
         mixed: true, // keeperLair marks mixed=true in SK rooms
         unknown: false,
         units: [
-            { id: "r1", until: Game.time + 650, attack: 0, ranged: 30, heal: 0 },
-            { id: "r2", until: Game.time + 650, attack: 0, ranged: 30, heal: 0 },
-            { id: "h0", until: Game.time + 650, attack: 0, ranged: 0, heal: 60 },
-            { id: "h1", until: Game.time + 650, attack: 0, ranged: 0, heal: 240 },
-            { id: "h2", until: Game.time + 650, attack: 0, ranged: 0, heal: 240 },
+            { id: "r1", until: Game.time + 1200, attack: 0, ranged: 30, heal: 0 },
+            { id: "r2", until: Game.time + 1200, attack: 0, ranged: 30, heal: 0 },
+            { id: "h0", until: Game.time + 1200, attack: 0, ranged: 0, heal: 60 },
+            { id: "h1", until: Game.time + 1200, attack: 0, ranged: 0, heal: 240 },
+            { id: "h2", until: Game.time + 1200, attack: 0, ranged: 0, heal: 240 },
         ],
     };
     let dispCalled = false;
