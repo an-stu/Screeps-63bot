@@ -2665,7 +2665,10 @@ const garrisonPro = {
             && garrisonWatchRooms(cfg).includes(room.name) ? garrisonTripwire(room,cfg) : null;
     },
     nextTripwire(cfg, room) {
-        if (!cfg || cfg.active===false || room.controller?.safeMode) return;
+        // Worker recruitment consults this same query before yielding a spawn.
+        if (!cfg || cfg.active===false || room.controller?.safeMode || !hasGuardFlag(cfg)) return;
+        if (Memory.crossShardBuilds?.[room.name]?.requireKeeperPost && !room.storage
+            && (room.energyAvailable<350 || !room.creeps("worker").length)) return;
         return garrisonWatchRooms(cfg).find(n=>!Game.rooms[n]
             && Game.time-(cfg.tripwireSentAt?.[n] ?? -Infinity)>150);
     },
@@ -2834,10 +2837,8 @@ const garrisonPro = {
             .filter(freshTripwire);
         const tripwire=reports.some(r=>w31Garrison(cfg)?r.assembled:r.hydralisk);
         const staging=reports.some(r=>r.preparing);
-        const scoutRoom=flagPresent ? this.nextTripwire(cfg,room) : undefined;
-        const restoring=Memory.crossShardBuilds?.[room.name]?.requireKeeperPost && !room.storage;
-        if(scoutRoom&&global.StationHive&&room.spawn&&room.spawn.length
-            && (!restoring || room.energyAvailable>=350 && room.creeps("worker").length)){
+        const scoutRoom=this.nextTripwire(cfg,room);
+        if(scoutRoom&&global.StationHive&&room.spawn&&room.spawn.length){
             room.spawnFailure=false;
             const scout=StationHive.trySpawn(room,cfg.roomName,[MOVE],"outerInvaderScout",
                 [{taskName:"outerInvaderScout",roomName:scoutRoom,home:cfg.roomName,

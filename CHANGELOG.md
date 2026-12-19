@@ -1,3 +1,7 @@
+## v0.78.763 — 无驻守旗时释放侦察预留的孵化位
+
+- 2026-12-20，W31N51 删旗停派后，侦察查询仍返回 W30N51，导致本地 worker 补员长期让位。现在补员和实际侦察共用旗帜与援建条件。无旗或尚缺首个本地工人且正在援建时不占用孵化位。保留删旗停派。官服仅发布此驻守修复，外矿让路改动留在 GitHub。
+
 ## v0.78.762 — 外矿 carrier 低能量容器单调让路（杜绝换位与堵路，仅推送未部署）
 
 - [station_sources.js](modules/station_sources.js)：新增 `outerCarryYieldToLoader(creep, container, task)`，接在 `outerCarryShouldHold` 之后、`!this.pos.isNearTo(container)` 之前。

@@ -1367,6 +1367,28 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
     assert.equal(sourceCfg.remote.open, false, "arming does not imply dispatch readiness");
 }
 
+// A scout that cannot be sent must not reserve the local worker spawn.
+{
+    const ctx=load({shard:"shard2"});
+    const guard=cfg(ctx,{roomName:"E11S11",scoutRoom:"E10S11"});
+    const home={name:guard.roomName,controller:{my:true},energyAvailable:800,creeps:()=>[]};
+    ctx.Game.flags={};
+    const next=()=>ctx.CrossShardGarrison.nextTripwire(guard,home);
+    assert.equal(next(),undefined);
+    ctx.Game.flags.crossShardGuard_E11S11_1A1H={pos:{roomName:home.name,x:10,y:10}};
+    assert.equal(next(),"E10S11");
+    ctx.Memory.crossShardBuilds={E11S11:{requireKeeperPost:true}};
+    assert.equal(next(),undefined,"let the first local worker spawn before the scout");
+    home.creeps=()=>[{}];
+    assert.equal(next(),"E10S11");
+    home.energyAvailable=300;
+    assert.equal(next(),undefined);
+    home.storage={};
+    assert.equal(next(),"E10S11");
+    delete ctx.Game.flags.crossShardGuard_E11S11_1A1H;
+    assert.equal(next(),undefined,"removing the flag releases the slot immediately");
+}
+
 // 22. An observed hydralisk spawn in a watched corridor prepares at the source
 // but does not open the portal. Current visible spawn state outranks remembered hints.
 {
