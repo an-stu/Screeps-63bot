@@ -9,6 +9,8 @@ let MAX_GCL = 150;
  * 50 够覆盖孵出来的爬从 spawn 走到控制器 + 落位选格。
  */
 let UPGRADER_REPLACE_PRESPAWN = 50;
+/** RCL<8 硬上限：升级爬超过 4 只只会挤占 link/容器，多余转 worker 修建筑。 */
+const MAX_UPGRADERS_LOW_RCL = 4;
 let CONTROLLER_SIGN_VERSION = 2;
 /** 低库存时只有控制器进入该降级余量内才允许继续孵 upgrader。 */
 const UPGRADER_LOW_STOCK_DOWNGRADE_TICKS = 5000;
@@ -895,6 +897,22 @@ let pro = {
         const downgrade = room.controller?.ticksToDowngrade;
         return stock < floor && !(downgrade !== undefined && downgrade < UPGRADER_LOW_STOCK_DOWNGRADE_TICKS);
     },
+    demoteExcessUpgraders(room) {
+        if (!room || room.level >= 8 || typeof room.creeps !== "function") return 0;
+        const list = room.creeps("upgrader", false).filter(c => c && !c.spawning && c.memory);
+        if (list.length <= MAX_UPGRADERS_LOW_RCL) return 0;
+        list.sort((a,b)=>(b.ticksToLive||0)-(a.ticksToLive||0));
+        let demoted = 0;
+        for (const creep of list.slice(MAX_UPGRADERS_LOW_RCL)) {
+            if (creep.memory.role !== "upgrader") continue;
+            creep.memory.role = "worker";
+            creep.memory.tasks = [];
+            delete creep.memory.upgradeWaitTile;
+            delete creep.memory.needUnboost;
+            demoted++;
+        }
+        return demoted;
+    },
     spawnUpgrader(room) {
         // 用户 2026-12-04：房间到达 RCL8 后删除「upgrader 个数旗」（RCL8 不再
         // 按个数控制升级爬，只按降级计时/GCL 补一只）。放在所有早退之前，
@@ -910,6 +928,8 @@ let pro = {
         pro.rescueIdleUpgraders(room);
         if (!sm) return; // 等 stationUpgrade.update 建好站点，再派升级爬。
         if (!sm["creeps"]) sm["creeps"] = []
+        pro.demoteExcessUpgraders(room);
+        if (room.level < 8 && room.creeps("upgrader", false).length >= MAX_UPGRADERS_LOW_RCL) return;
         // 容器被拆/退化时，只要升级 link 还在，upgradeKeeper 仍能取能量升级；
         // 只有 container 和 link 都没了才放弃本 tick，等 stationUpgrade.update 重建。
         if (!Game.getObjectById(sm["container"]) && !Game.getObjectById(sm["link"])) return;

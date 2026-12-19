@@ -133,10 +133,16 @@ function extractMethod(text, header) {
     S.spawnUpgrader(mkRoom({ storageEnergy: 120000, upgraders: 3 }));
     assert.equal(attempts.length, 1, "storage 12 万（≥8 万档）：按 2 万盈余 1 只，应补到第 4 只 upgrader");
 
-    // ≥15 万档：除数 1.5 万
+    // RCL<8 硬上限 4 只：能量再多也不再补 upgrader
     attempts.length = 0;
     S.spawnUpgrader(mkRoom({ storageEnergy: 160000, upgraders: 7 }));
-    assert.equal(attempts.length, 1, "storage 16 万（≥15 万档）：按 1.5 万盈余 1 只，应补到第 8 只 upgrader");
+    assert.equal(attempts.length, 0, "storage 16 万也不允许超过 4 只 upgrader");
+    attempts.length = 0;
+    S.spawnUpgrader(mkRoom({ storageEnergy: 160000, upgraders: 4 }));
+    assert.equal(attempts.length, 0, "4 只 upgrader 已到 RCL<8 硬上限");
+    attempts.length = 0;
+    S.spawnUpgrader(mkRoom({ storageEnergy: 300000, upgraders: 3 }));
+    assert.equal(attempts.length, 1, "能量再多也只补到第 4 只 upgrader");
 
     // 低能量房维持原口径（除数 3 万）：60k → (60-35)/30=0.83 ≤ 1 只已有 → 不再补
     attempts.length = 0;
@@ -146,6 +152,8 @@ function extractMethod(text, header) {
     // 源码 pin：三档除数都在
     assert.ok(raw.includes("storageEnergy >= 150000 ? 15000 : storageEnergy >= 80000 ? 20000 : 30000"),
         "upgrader 除数必须按 storage 能量分档（1.5 万 / 2 万 / 3 万）");
+    assert.ok(raw.includes("MAX_UPGRADERS_LOW_RCL = 4") && raw.includes("demoteExcessUpgraders"),
+        "RCL<8 upgrader 必须有 4 只硬上限和超编转 worker 逻辑");
 }
 
 // ── ③ resourceBalance 能量比价 / 富余 / 售卖（VM 提取真实方法）──────────────
