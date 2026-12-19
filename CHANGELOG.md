@@ -1,3 +1,15 @@
+## v0.78.745 — 中九房 3 能量窝单守军最优配置、Keeper 掉落搬运与 1–2 Invader 留房迎战
+
+- 用户 2026-12-19：基于 `vlab` `v18`/`v19`/`v20` 三组 2500t 实测对照与 `shard2/E56S26` 现场 2 只 `1000 HP` 强化 Invader 导致整房停摆事件定稿。
+- **改动**：
+  - `defenseLairsForWork()`：不开 mineral 时排除远离所有能量源（`>6` 格）的仅守矿窝（如 `E56S26` 的 `(7,6)`），`outerDefenseQuota()` 在仅 3 个能量窝活跃时派 **1 只** `[20M,22A,3H,5M]` 近战收割者（`v19` 实测 `src_k=8.1%`、`0` 死亡、比 2 守军多净赚能量且省 `11.5%` spawn；`v20` 实测 1 守军守 4 窝 `src_k=42.6%/72.9%` 来不及）。开启 mineral 时恢复 4 窝 2 守军，并保留中九矿爬 `[22W,2C,1H,25M]`、矿物容器工兵 `[12W,13C,25M]` 与 `buildOuterMineralContainer` 避险。
+  - `OUTER_KEEPER_FLEE_RANGE: 8 → 4`、`OUTER_KEEPER_FLEE_LATCH_RANGE: 14 → 6`：避免矿工无效长跑，让守军及时清场。
+  - `outerCarryKeeperLoot()`：中九房搬运顺手捡取 Source Keeper 墓碑/掉落能量（每只约 ~600E）；贴身 `range<=1` 直接捡，`range 2..6`（≥100E 且周围 3 格无威胁）仅在容器 `<1500` 时去捡，防止满容器溢出停采（`v20` 实测 `cont_full` 从 `30.4%` 降至 `9.6%`、`storage_end` 达最高 `160,091`）。
+  - **中九房 Invader 策略（Overmind `SourceReaperOverlord`）**：`outerDefense()` 在中九房遇 `1–2` 只 Invader 时（`keeperRoomInvaderFight`），不拉回近战收割者，留房直接击杀（矿工/搬运照旧避险）；`≥3` 只或非 Invader 强队才走常规撤退/专项流程。
+  - 恢复 `shouldHarvestRemoteMineral()` 默认 `120` 价格门槛，低价矿（如 `U`）默认停采以启用 3 能量窝单守军模式；高价矿（`H`/`X`/`L`）或调低 `minRemoteMineralPrice` 自动切回 4 窝 2 守军。
+- **vlab 总验收（`e58-v21-final-2500`，2500t，零补丁）**：**0 战斗死亡**、0 运行时错误；`E58S26` `storage_end=162,315`（+42,315，全场最高）、`spawn_busy_after400=55.1%`；稳态窗（`t>=1800`）`W3N5` 采能达 **`36.04 e/t`（`90.1%`）**、`src_k=9.8%`、`cont_full=9.4%`、`def_min=2376`。
+- **回归**：`test/keeper-room-logic.test.cjs` 及 9 项 SK/外矿/升级/修墙单测全部通过。
+
 ## v0.78.744 — 中九房守军提前蹲守最低冷却 lair 并边巡逻边自愈
 
 - 用户 2026-12-19：补齐 `outerDefensePatrolTarget()` 的最低 `ticksToSpawn` lair 提前蹲守（对齐 Overmind `getNextTargetLair()`）与无敌巡逻自愈。

@@ -37,8 +37,9 @@ const defCreep = (() => {
     assert.ok(/otherThreats/.test(count) && /liveInfo\.otherThreats/.test(check),
         "outerRetreatCheck 必须使用 otherThreats，而不是把 Keeper 计入 otherHostiles");
     assert.ok(/defenseThreats\.every\(e => e\.owner && e\.owner\.username == "Source Keeper"\)/.test(defCreep)
-        && /let hostileCreeps = keeperOnly \? defenseThreats :/.test(defCreep),
-        "Keeper-only 房间必须把全房 Keeper 作为同一战场，不按窝区半径裁剪");
+        && /let activeLairs = keeperOnly \? pro\.defenseLairsForWork\(this\.room\) : allLairs;/.test(defCreep)
+        && /let hostileCreeps = keeperOnly/.test(defCreep),
+        "Keeper-only 房间必须按 activeLairs（关 mineral 时跳过仅守矿窝）作为统一战场");
     assert.ok(/if \(hostileCreeps\.length && !keeperOnly\) \{/.test(defCreep),
         "Keeper-only 不套普通外矿的窝组纪律");
     assert.ok(/\(a\.hits - b\.hits\)\s*\|\|\s*String\(a\.id\)\.localeCompare\(String\(b\.id\)\)/.test(defCreep),
@@ -90,6 +91,24 @@ const defCreep = (() => {
         "execLastTask 必须调用外矿通用避险");
     assert.ok(/if \(this\.hits < this\.hitsMax && this\.getActiveBodyparts\(HEAL\) > 0\) this\.heal\(this\);\s*\n\s*if \(wp && !this\.pos\.inRangeTo\(wp\.pos, standRange\)\)/.test(defCreep),
         "无敌人巡逻/蹲守窝点时必须边走边自愈");
+    assert.ok(/t\.taskName == "buildOuterMineralContainer"/.test(code)
+        && /getMineralHarvesterBodyConfig\(energy, keeperRoom\)/.test(code)
+        && /\[\[WORK, 22\], \[CARRY, 2\], \[HEAL, 1\], \[MOVE, 25\]\]/.test(code),
+        "中九房矿物爬与容器工兵必须具备 1:1 MOVE 满速与 Keeper 避险");
+    assert.ok(/const OUTER_KEEPER_FLEE_RANGE = 4;/.test(code)
+        && /const OUTER_KEEPER_FLEE_LATCH_RANGE = 6;/.test(code),
+        "中九房避险半径应保持紧缩（4/6），避免矿工无效长跑");
+    assert.ok(/outerCarryKeeperLoot\(creep, container\)/.test(code)
+        && /\(container\.store\[RESOURCE_ENERGY\] \|\| 0\) >= 1500\) return false;/.test(code),
+        "搬运捡取 Keeper 墓碑/掉落必须带 container<1500 保护，防满容器绕路");
+    assert.ok(/const keeperRoomInvaderFight = retreat && retreat\.invadersOnly && retreat\.count <= 2/.test(defCreep)
+        && /if \(retreat && !keeperRoomInvaderFight && \(retreat\.count >= 2 \|\| task\.invaderDuoKey\)\)/.test(defCreep),
+        "中九房遇 1~2 只 Invader 时近战收割者必须留房迎战，不随整房撤退");
+    assert.ok(/let activeLairs = pro\.defenseLairsForWork\(room\)\.length;\s*\n\s*if \(activeLairs === 3\) return 1;/.test(quota),
+        "关 mineral 且仅剩 3 个能量窝时编制应为 1 只近战收割者");
+    const outerHarMod = fs.readFileSync(path.join(root, "modules", "strategy_outerHarvest.js"), "utf8");
+    assert.ok(/let threshold = Number\(Memory\.marketSettings && Memory\.marketSettings\.minRemoteMineralPrice \|\| 120\);/.test(outerHarMod),
+        "默认保持 120 价格门槛，低价矿停采以启用 3 能量窝单守军模式");
     const invDef = fs.readFileSync(path.join(root, "modules", "strategy_outerInvaderDefense.js"), "utf8");
     assert.ok(/isKeeperRoom\?\.\(undefined, name\)/.test(invDef)
         && /task\.keeperReturning/.test(invDef),
@@ -213,12 +232,16 @@ function mkRoom(name, hostiles) {
 }
 
 {
-    // 编制：四窝中九房 => 2 只近战收割者（一爬管两窝）；与普通外矿基线一致。
+    // 编制：四窝中九房开 mineral => 2 只近战收割者；关 mineral（≤4 窝）=> 1 只。
     const ctx = loadPro(count, [quota]);
+    ctx.pro.outerMineralOff = () => false;
     ctx.Memory.rooms.W1N2 = { outerLairCount: 4 };
-    assert.equal(ctx.pro.outerDefenseQuota(undefined, "W1N2"), 2, "四窝中九房编制 = ceil(4/2) = 2");
+    assert.equal(ctx.pro.outerDefenseQuota(undefined, "W1N2"), 2, "四窝中九房开 mineral 编制 = ceil(4/2) = 2");
+    ctx.pro.outerMineralOff = () => true;
+    assert.equal(ctx.pro.outerDefenseQuota(undefined, "W1N2"), 1, "四窝中九房关 mineral（无视野）编制 = 1");
     ctx.Memory.rooms.W1N3 = { outerLairCount: 1 };
-    assert.equal(ctx.pro.outerDefenseQuota(undefined, "W1N3"), 2, "少于 4 窝仍受 base=2 兜底");
+    ctx.pro.outerMineralOff = () => false;
+    assert.equal(ctx.pro.outerDefenseQuota(undefined, "W1N3"), 2, "少于 4 窝且开 mineral 受 base=2 兜底");
     assert.equal(ctx.pro.outerDefenseQuota(undefined, "W1N1"), 1, "普通无视野无威胁房仍 1 只");
 }
 {
@@ -271,6 +294,8 @@ function mkRoom(name, hostiles) {
     // 无活体 keeper 时提前蹲守 ticksToSpawn 最小的窝（不再盲目轮换）。
     const ctx = loadPro(count, [patrolTarget], { OUTER_DEFENSE_GUARD_RADIUS: 7 });
     ctx.pro.defenseHostiles = () => [];
+    ctx.pro.defenseLairs = () => [lairA, lairB];
+    ctx.pro.defenseLairsForWork = () => [lairA, lairB];
     ctx.pro.defenseAllies = () => [{ name: "d1", memory: { role: "outerHarvestDefenser", defenseGroup: 0 } }];
     const creep = { name: "d1", room: { name: "W1N1" }, pos: { inRangeTo: () => false }, memory: { defenseGroup: 0, patrolIdx: 0, patrolArrive: 100 } };
     const lairA = { id: "la", pos: { getRangeTo: () => 20 }, ticksToSpawn: 180 };
@@ -282,6 +307,8 @@ function mkRoom(name, hostiles) {
     // 有活体 keeper 时（其窝 ticksToSpawn 为 undefined）仍优先打活体 keeper 窝
     const hotCtx = loadPro(count, [patrolTarget], { OUTER_DEFENSE_GUARD_RADIUS: 7 });
     hotCtx.pro.defenseHostiles = () => [{ owner: { username: "Source Keeper" }, pos: { getRangeTo: p => (p.id === "la" ? 2 : 25) } }];
+    hotCtx.pro.defenseLairs = () => [hotA, hotB];
+    hotCtx.pro.defenseLairsForWork = () => [hotA, hotB];
     hotCtx.pro.defenseAllies = () => [{ name: "d1", memory: { role: "outerHarvestDefenser", defenseGroup: 0 } }];
     const hotA = { id: "la", pos: { id: "la", getRangeTo: () => 2 }, ticksToSpawn: undefined };
     const hotB = { id: "lb", pos: { id: "lb", getRangeTo: () => 25 }, ticksToSpawn: 12 };

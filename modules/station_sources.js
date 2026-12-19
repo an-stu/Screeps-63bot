@@ -32,9 +32,9 @@ const OUTER_DEFENSE_REPLACE_OVERLAP = 100;
 /** 拿不到路线缓存时的行军时间保守估计（tick） */
 const OUTER_DEFENSE_TRAVEL_FALLBACK = 150;
 /** keeper 撤离触发距离：敌对爬进入该半径且无防守爬接战就撤（Overmind flee 语义） */
-const OUTER_KEEPER_FLEE_RANGE = 8;
+const OUTER_KEEPER_FLEE_RANGE = 4;
 /** 已进入撤离状态后的脱离距离：Keeper 射程 3，留足余量并不因边界抖动立刻回矿。 */
-const OUTER_KEEPER_FLEE_LATCH_RANGE = 14;
+const OUTER_KEEPER_FLEE_LATCH_RANGE = 6;
 /**
  * 外矿撤退政策（用户 2026-11-26 / 2026-11-29）：
  *  · 任何 Invader 在场 ⇒ 所有采运爬撤到矿区房外等待，defenser 留场清理；
@@ -1197,7 +1197,13 @@ Creep.prototype.outerDefense = function () {
         if (pro.healOuterAfterInvader(this)) return;
         delete this.memory.outerHealAfterInvader;
     }
-    if (retreat && (retreat.count >= 2 || task.invaderDuoKey)) {
+    // Overmind SourceReaperOverlord 策略：中九房遇 1~2 只 Invader 时，
+    // 不整房拉回近战收割者，留房直接击杀（矿工/搬运照旧避险）；
+    // ≥3 只或非 Invader 强队才走常规撤退/专项流程。
+    const keeperRoomInvaderFight = retreat && retreat.invadersOnly && retreat.count <= 2
+        && pro.isKeeperRoom(undefined, task.roomName)
+        && this.getActiveBodyparts(ATTACK) >= 15;
+    if (retreat && !keeperRoomInvaderFight && (retreat.count >= 2 || task.invaderDuoKey)) {
         if (task.invaderDuoKey && task.invaderDuoAbandoned === task.invaderDuoKey) {
             return pro.outerRetreatMove(this, false);
         }
@@ -1297,7 +1303,11 @@ Creep.prototype.outerDefense = function () {
         // 不按窝区半径裁剪，也不走普通外矿的 Invader 分组纪律；两只守军成对集火。
         let keeperOnly = defenseThreats.length > 0
             && defenseThreats.every(e => e.owner && e.owner.username == "Source Keeper");
-        let hostileCreeps = keeperOnly ? defenseThreats : defenseThreats.filter(e => {
+        let activeLairs = keeperOnly ? pro.defenseLairsForWork(this.room) : allLairs;
+        let hostileCreeps = keeperOnly
+            ? defenseThreats.filter(e => activeLairs.some(l => e.pos.getRangeTo(l.pos) <= OUTER_DEFENSE_GUARD_RADIUS)
+                || allies.some(c => c.pos.getRangeTo(e.pos) <= OUTER_DEFENSE_HELP_RADIUS))
+            : defenseThreats.filter(e => {
                 // 带攻击部件的 Invader 全房可打；只剩 heal-only Invader 视为安全，
                 // 不追着奶妈打（用户 2026-11-29）。
                 if (e.owner && e.owner.username == "Invader") return true;
@@ -2117,6 +2127,7 @@ Creep.prototype.harvestEnergyOuterCarry = function () {
                         // 所以站在容器旁边就能直接捡走。
                         let drop = pro.outerCarryNearbyDrop(this);
                         if (drop) this.pickup(drop);
+                        if (pro.outerCarryKeeperLoot(this, container)) return;
                         if (this.store.getFreeCapacity(RESOURCE_ENERGY) > 0 && container.store[RESOURCE_ENERGY] > 0) {
                             let code = this.withdraw(container, RESOURCE_ENERGY)
                             if (code == ERR_NOT_IN_RANGE)
@@ -2371,7 +2382,12 @@ let pro = {
         const sharedSpawnBuffer = spawnRoom.spawn?.length === 1 ? Math.min(spawnTicks, 30) : 0;
         return Math.min(travel, KEEPER_TRAVEL_CAP) + spawnTicks + margin + sharedSpawnBuffer;
     },
-    getMineralHarvesterBodyConfig(energy) {
+    getMineralHarvesterBodyConfig(energy, keeperRoom) {
+        if (keeperRoom) {
+            // 中九房矿爬：50 部件（3800E），1:1 MOVE 保证满载平原 1 格/tick，
+            // 1 HEAL 处理 Keeper 远程溅射，MOVE 垫底防受伤失速。
+            return ManagerCreeps.calcBodyPart([[WORK, 22], [CARRY, 2], [HEAL, 1], [MOVE, 25]]);
+        }
         return ManagerCreeps.calcBodyPart({ [MOVE]: 15, [WORK]: 30, [CARRY]: 4 });
     },
     getReverserBodyConfig(energy) {
@@ -4983,6 +4999,40 @@ let pro = {
         }).maxBy(e => e.amount);
     },
     /**
+     * 中九房搬运顺手捡取 Source Keeper 墓碑与掉落能量（每只约 ~600E）：
+     * - 贴身 range<=1 的墓碑直接收；
+     * - range 2..6 的墓碑/掉落（≥100E 且周围 3 格无威胁）仅在容器 <1500 时去捡，
+     *   防止容器满 2000 溢出停采时搬运还绕路（vlab v19/v20 对照实测）。
+     */
+    outerCarryKeeperLoot(creep, container) {
+        if (!creep || !container || !creep.room || creep.store.getFreeCapacity(RESOURCE_ENERGY) <= 0) return false;
+        if (!(Number(Memory.rooms?.[creep.room.name]?.outerLairCount) > 0)) return false;
+        if (!pro.isKeeperRoom(creep.room, creep.room.name)) return false;
+        let threats = pro.defenseHostiles(creep.room).filter(pro.outerHostileIsThreat);
+        let safe = p => !threats.some(h => p.getRangeTo(h.pos) <= 3);
+        let nearTomb = creep.pos.findInRange(FIND_TOMBSTONES, 1, {
+            filter: t => (t.store[RESOURCE_ENERGY] || 0) > 0
+        })[0];
+        if (nearTomb) { creep.withdraw(nearTomb, RESOURCE_ENERGY); return true; }
+        if ((container.store[RESOURCE_ENERGY] || 0) >= 1500) return false;
+        let tomb = container.pos.findInRange(FIND_TOMBSTONES, 6, {
+            filter: t => (t.store[RESOURCE_ENERGY] || 0) >= 100 && safe(t.pos)
+        }).sort((a, b) => (b.store[RESOURCE_ENERGY] || 0) - (a.store[RESOURCE_ENERGY] || 0))[0];
+        if (tomb) {
+            creep.moveTo(tomb.pos, { range: 1, reusePath: 4 });
+            return true;
+        }
+        let drop = container.pos.findInRange(FIND_DROPPED_RESOURCES, 6, {
+            filter: d => d.resourceType == RESOURCE_ENERGY && d.amount >= 100 && safe(d.pos)
+        }).sort((a, b) => b.amount - a.amount)[0];
+        if (drop) {
+            if (creep.pos.isNearTo(drop.pos)) creep.pickup(drop);
+            else creep.moveTo(drop.pos, { range: 1, reusePath: 4 });
+            return true;
+        }
+        return false;
+    },
+    /**
      * 干涸矿点上「空手等货」的待命格：离容器 2~4 格、**不在矿区路线上**、没人占。
      *
      * 为什么要有这个：外矿的卸货口只有容器的相邻格，而 keeper 必须站**容器那一格**
@@ -5504,7 +5554,9 @@ let pro = {
                 return t && t.roomName == harRoom.name;
             });
             if (harCreeps.length == 0) {
-                let harBody = pro.getMineralHarvesterBodyConfig(spawnRoom.getEnergyCapacityAvailable());
+                let harBody = pro.getMineralHarvesterBodyConfig(
+                    spawnRoom.getEnergyCapacityAvailable(),
+                    pro.isKeeperRoom(harRoom, harRoom.name));
                 let tasks = pro.generatorOuterMineTask(data);
                 StationHive.trySpawn(spawnRoom, spawnRoom.name, harBody, "harvestMineralOuterKeeper", tasks);
             }
@@ -5634,7 +5686,9 @@ let pro = {
         });
         if (builders.length) return;
         if (!spawnRoom.storage) return;   // 没有 storage 就没有取能量的地方
-        let body = ManagerCreeps.calcBodyPart({ [WORK]: 16, [CARRY]: 17, [MOVE]: 17 });
+        let body = pro.isKeeperRoom(undefined, targetName)
+            ? ManagerCreeps.calcBodyPart([[WORK, 12], [CARRY, 13], [MOVE, 25]])
+            : ManagerCreeps.calcBodyPart({ [WORK]: 16, [CARRY]: 17, [MOVE]: 17 });
         if (Utils.getBodyEnergyNeed(body) > spawnRoom.getEnergyCapacityAvailable()) {
             body = StationWork.getMiddleLevelWorkerBodyConfig(spawnRoom);
         }
@@ -6714,6 +6768,20 @@ let pro = {
         }
         return lairs;
     },
+    /**
+     * 当前需要守卫的 keeperLair：不开 mineral 时排除远离所有能量源的仅守矿窝
+     * （如 E56S26 的 (7,6)），使单只近战收割者专注清理 3 个能量窝。
+     */
+    defenseLairsForWork(room) {
+        let lairs = pro.defenseLairs(room);
+        if (!room || lairs.length <= 1) return lairs;
+        if (pro.outerMineralOff(room.name)) {
+            let sources = room.find(FIND_SOURCES);
+            let active = lairs.filter(l => sources.some(s => l.pos.getRangeTo(s.pos) <= 6));
+            if (active.length) return active;
+        }
+        return lairs;
+    },
     /** 中九房（Source Keeper 房）：有 Keeper Lair；无视野时退回缓存的窝数。 */
     isKeeperRoom(room, roomName) {
         if (room && pro.defenseLairs(room).length) return true;
@@ -6813,7 +6881,8 @@ let pro = {
         let outerTask = tasks.some(t => t && (
             t.taskName == "harvestEnergyOuterKeeper" || t.taskName == "harvestEnergyOuterCarry"
             || t.taskName == "harvestEnergyOuterCarryRoadBuilder"
-            || t.taskName == "harvestMineralOuterKeeper" || t.taskName == "harvestMineralOuterCarry"));
+            || t.taskName == "harvestMineralOuterKeeper" || t.taskName == "harvestMineralOuterCarry"
+            || t.taskName == "buildOuterMineralContainer"));
         if (!outerTask) return false;
         let fleeLatched = creep.memory.keeperFleeing && Game.time - creep.memory.keeperFleeing <= 200;
         let hunter = creep.pos.findInRange(FIND_HOSTILE_CREEPS,
@@ -6945,6 +7014,10 @@ let pro = {
      * 返回要贴的窝；返回 null 表示「本 tick 原地不动」（轮换取到 dwell 没到时）。
      */
     outerDefensePatrolTarget(creep, posts) {
+        let activeLairs = pro.defenseLairsForWork(creep.room);
+        if (activeLairs.length && activeLairs.length < pro.defenseLairs(creep.room).length) {
+            posts = activeLairs;
+        }
         let hot = Object.create(null);
         pro.defenseHostiles(creep.room).forEach(h => {
             if (!h.owner || h.owner.username != "Source Keeper") return;
@@ -7206,7 +7279,7 @@ let pro = {
             // **keeper 房优先按缓存的窝数算**：顺序颠倒的话，「看到过 1 只 invader ⇒ 1」
             // 会把中九房（4 窝）压到 1 只 —— 那套编制逻辑属于普通外矿房，不能混用。
             let lairs = Number(mem.outerLairCount) || 0;
-            if (lairs) return Math.max(base, Math.min(4, Math.ceil(lairs / 2)));
+            if (lairs) return (pro.outerMineralOff(roomName) && lairs <= 4) ? 1 : Math.max(base, Math.min(4, Math.ceil(lairs / 2)));
             // 普通外矿房（没有 lair 记录）：一只防守就够，不凭想象加派。
             // 「没视野」正是外矿最常见状态，旧实现退回 base=2 ⇒ 单 invader 房间长期派 2 只。
             return 1;
@@ -7241,6 +7314,8 @@ let pro = {
         // 一个 source keeper 房是 **4 个 lair / 3 个源** —— 按源数或按 keeper 数都会算错：
         // 实测 W34N55 开局 3 只 keeper ⇒ 派了 3 只，清到只剩 1 只后第 3 只就白站（且没有退役逻辑）。
         // 4 lair ⇒ ceil(4/2) = 2 只，正好是「一只盯两窝」的原始设计。
+        let activeLairs = pro.defenseLairsForWork(room).length;
+        if (activeLairs === 3) return 1;
         let lairs = room.find(FIND_STRUCTURES).filter(s2 => s2.structureType == STRUCTURE_KEEPER_LAIR).length;
         if (lairs) return Math.max(base, Math.min(4, Math.ceil(lairs / 2)));
         // 没视野 / 拿不到 lair 数据时按 Source Keeper 数退回旧口径。
