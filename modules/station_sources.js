@@ -3887,36 +3887,58 @@ let pro = {
         }
         return false;
     },
-    keeperInvaderSquadPlan(harRoom, spawnRoom, data) {
-        if (!harRoom || !spawnRoom) return null;
-        if (!pro.isKeeperRoom(harRoom, harRoom.name)) return null;
-        if (pro.defenseHostileStructures(harRoom)
-            .some(s => [STRUCTURE_TOWER, STRUCTURE_RAMPART, STRUCTURE_INVADER_CORE]
-                .includes(s.structureType))) return null;
-        let invaders = pro.defenseHostiles(harRoom)
-            .filter(c => c.owner && c.owner.username === "Invader" && pro.outerInvaderIsAggressive(c));
-        if (invaders.length < 2) return null;
-        let allInvaders = pro.defenseHostiles(harRoom)
-            .filter(c => c.owner && c.owner.username === "Invader");
-        let totalHeal = allInvaders.reduce((sum, c) => sum + pro.outerInvaderDuoStats(c).heal, 0);
-        // 只有 ≥3 只（含治疗小队）或治疗总量 ≥180/t 的重治疗 Invader 小队才值得动用 600 XKHO2。
-        if (allInvaders.length < 3 && totalHeal < 180) return null;
-        let targetName = harRoom.name;
+    keeperInvaderSquadPlan(harRoom, spawnRoom, data, targetName) {
+        targetName = targetName || (harRoom && harRoom.name);
+        if (!targetName || !spawnRoom) return null;
+        if (!pro.isKeeperRoom(harRoom, targetName)) return null;
         if (pro.keeperInvaderSquadAssigned(targetName)) return null;
         let cap = spawnRoom.getEnergyCapacityAvailable?.() ?? spawnRoom.energyCapacityAvailable;
         if (Number.isFinite(cap) && cap < 5500) return null;
+        let invCount = 0;
+        let aggCount = 0;
+        let totalHeal = 0;
+        let maxInvaderTtl = 0;
+        let hasFiniteTtl = false;
+        if (harRoom) {
+            if (pro.defenseHostileStructures(harRoom)
+                .some(s => [STRUCTURE_TOWER, STRUCTURE_RAMPART, STRUCTURE_INVADER_CORE]
+                    .includes(s.structureType))) return null;
+            let allInvaders = pro.defenseHostiles(harRoom)
+                .filter(c => c.owner && c.owner.username === "Invader");
+            let invaders = allInvaders.filter(c => pro.outerInvaderIsAggressive(c));
+            invCount = allInvaders.length;
+            aggCount = invaders.length;
+            totalHeal = allInvaders.reduce((sum, c) => sum + pro.outerInvaderDuoStats(c).heal, 0);
+            for (let c of allInvaders) {
+                if (Number.isFinite(c.ticksToLive)) {
+                    hasFiniteTtl = true;
+                    if (c.ticksToLive > maxInvaderTtl) maxInvaderTtl = c.ticksToLive;
+                }
+            }
+        } else {
+            // 全房撤退后常无视野（Game.rooms[targetName] 为 undefined），改读落盘情报 outerInvaderIntel。
+            // 注：中九房因含 keeperLair 会把 intel.mixed 置 true，故只校验 !unknown 与有效 unit。
+            let mem = Memory.rooms && Memory.rooms[targetName];
+            let intel = mem && mem.outerInvaderIntel;
+            if (!intel || intel.unknown || !Array.isArray(intel.units) || !intel.units.length) return null;
+            if (mem.invaderCore && mem.invaderCore.lastSeen && Game.time - mem.invaderCore.lastSeen <= 3000) return null;
+            let liveUnits = intel.units.filter(u => u && Number.isFinite(u.until) && u.until > Game.time);
+            invCount = liveUnits.length;
+            aggCount = liveUnits.filter(u => (u.attack || 0) > 0 || (u.ranged || 0) > 0).length;
+            totalHeal = liveUnits.reduce((sum, u) => sum + (u.heal || 0), 0);
+            for (let u of liveUnits) {
+                hasFiniteTtl = true;
+                let ttl = u.until - Game.time;
+                if (ttl > maxInvaderTtl) maxInvaderTtl = ttl;
+            }
+        }
+        if (aggCount < 2) return null;
+        // 只有 ≥3 只（含治疗小队）或治疗总量 ≥180/t 的重治疗 Invader 小队才值得动用 600 XKHO2。
+        if (invCount < 3 && totalHeal < 180) return null;
         let cfg = pro.keeperInvaderSquadBody();
         if (!global.StationLab || !StationLab.boostAble(spawnRoom, cfg.boostRes)) return null;
         // 经济性门槛：估算「孵化(150t) + boost(~25t) + 赶路 + 战斗(~20t) + 最小回本余量(~300t)」，
         // 只有剩余 TTL 够赚回直接回收成本（约 >600t，满波 1500t 净赚 3x~4.5x）才派兵。
-        let maxInvaderTtl = 0;
-        let hasFiniteTtl = false;
-        for (let c of allInvaders) {
-            if (Number.isFinite(c.ticksToLive)) {
-                hasFiniteTtl = true;
-                if (c.ticksToLive > maxInvaderTtl) maxInvaderTtl = c.ticksToLive;
-            }
-        }
         let travel = (data && (data.keeperTravelTime || data.pathTime))
             || Game.map.getRoomLinearDistance(spawnRoom.name, targetName) * 50 + 25;
         if (hasFiniteTtl && cfg.body.length * 3 + travel + 320 >= maxInvaderTtl) return null;
@@ -7750,17 +7772,12 @@ let pro = {
                 .some(c => c.owner && c.owner.username == "Invader");
             if (!hasInvader) return null;
         }
-        let retreat = pro.outerRetreatState(targetName);
-        if (global.OuterInvaderDefense) {
-            const result = OuterInvaderDefense.dispatch(targetName, spawnRoom, harRoom, pro.generatorOuterHarDefenseTask);
-            if (result.handled) return result.name;
-        }
         let sourceMemory = Memory.rooms[targetName];
         let data = sourceMemory && sourceMemory[pro.stationName]
             && _.values(sourceMemory[pro.stationName]).find(e => e && e.id);
         const keeperRoom = pro.isKeeperRoom(harRoom, targetName);
-        if (harRoom && keeperRoom && data) {
-            let squadCfg = pro.keeperInvaderSquadPlan(harRoom, spawnRoom, data);
+        if (keeperRoom && data) {
+            let squadCfg = pro.keeperInvaderSquadPlan(harRoom, spawnRoom, data, targetName);
             if (squadCfg) {
                 let tasks = pro.generatorOuterHarDefenseTask(data, { keeperInvaderRa: true });
                 tasks.push(StationLab.generatorBoostResTask(squadCfg.boostRes, spawnRoom).head());
@@ -7771,6 +7788,11 @@ let pro = {
                 }
                 return name;
             }
+        }
+        let retreat = pro.outerRetreatState(targetName);
+        if (global.OuterInvaderDefense) {
+            const result = OuterInvaderDefense.dispatch(targetName, spawnRoom, harRoom, pro.generatorOuterHarDefenseTask);
+            if (result.handled) return result.name;
         }
         // Legacy dispatch cannot re-open a failed NPC pair or bypass visible
         // group intel. A new single is eligible as soon as vision confirms it.

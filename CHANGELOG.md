@@ -1,3 +1,9 @@
+## v0.78.759 — 修复中九房撤退无视野时无法派 20RA(XKHO2) 及 dispatch 抢先拦截
+
+- 线上实测 `shard2/E56S26` 在全员撤退后 `Game.rooms.E56S26 === undefined`，且 `OuterInvaderDefense.dispatch` 会在 `trySpawnOuterDefenser` 之前拦截并返回 `{handled: true}`。
+- `keeperInvaderSquadPlan()` 补齐 `!harRoom` 盲房分支：直接读取 `Memory.rooms[targetName].outerInvaderIntel`（忽略中九房因 `keeperLair` 置位的 `mixed: true`，仍校验 `!unknown`、无近期 `invaderCore`、`aggCount >= 2`、`invCount >= 3 || heal >= 180`、TTL 回本门槛与 `boostAble`）。
+- `trySpawnOuterDefenser()` 中 `keeperInvaderSquadPlan` 判定提前到 `OuterInvaderDefense.dispatch` 之前。
+
 ## v0.78.758 — 中九房重治疗 Invader 小队专项 20RA(XKHO2) 与快速直接回收（directRecycle）
 
 - **vlab 真实 `@screeps/engine` 16/16 全胜实测（针对 `shard2/E56S26` 实时五人队：`2× 2T/5M/3R` 1000 HP + `1× 5H/5M` + `2× 5H(XLHO2)/5M`）**：

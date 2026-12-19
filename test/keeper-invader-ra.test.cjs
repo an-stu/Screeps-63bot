@@ -405,4 +405,33 @@ function setupRooms(squad, opts = {}) {
     assert.strictEqual(cAway._actions.goTo[0], spawnObj, "Should return straight toward spawn");
 }
 
+// 6. Blind room (all creeps evacuated) uses outerInvaderIntel and bypasses OuterInvaderDefense.dispatch
+{
+    const { home } = setupRooms(makeE56Squad(650));
+    delete Game.rooms.E56S26; // no vision!
+    Memory.rooms.E56S26.outerInvaderIntel = {
+        at: Game.time - 5,
+        mixed: true, // keeperLair marks mixed=true in SK rooms
+        unknown: false,
+        units: [
+            { id: "r1", until: Game.time + 650, attack: 0, ranged: 30, heal: 0 },
+            { id: "r2", until: Game.time + 650, attack: 0, ranged: 30, heal: 0 },
+            { id: "h0", until: Game.time + 650, attack: 0, ranged: 0, heal: 60 },
+            { id: "h1", until: Game.time + 650, attack: 0, ranged: 0, heal: 240 },
+            { id: "h2", until: Game.time + 650, attack: 0, ranged: 0, heal: 240 },
+        ],
+    };
+    let dispCalled = false;
+    sandbox.OuterInvaderDefense = { dispatch: () => { dispCalled = true; return { handled: true, name: null }; } };
+    const name = SS.trySpawnOuterDefenser("E56S26", home, true);
+    assert.strictEqual(name, "def_ra_1", "Should dispatch 20RA(XKHO2) from outerInvaderIntel even without vision");
+    assert.strictEqual(dispCalled, false, "Must run before OuterInvaderDefense.dispatch");
+    delete sandbox.OuterInvaderDefense;
+
+    // Also reject blind room if recent invaderCore exists
+    Game.creeps = {};
+    Memory.rooms.E56S26.invaderCore = { lastSeen: Game.time - 100 };
+    assert.strictEqual(SS.keeperInvaderSquadPlan(undefined, home, Memory.rooms.E56S26.stationSources.s1, "E56S26"), null);
+}
+
 console.log("keeper-invader-ra.test.cjs PASSED");
