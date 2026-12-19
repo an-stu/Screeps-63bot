@@ -1,3 +1,9 @@
+## v0.78.762 — 外矿 carrier 低能量容器单调让路（杜绝换位与堵路，仅推送未部署）
+
+- [station_sources.js](modules/station_sources.js)：新增 `outerCarryYieldToLoader(creep, container, task)`，接在 `outerCarryShouldHold` 之后、`!this.pos.isNearTo(container)` 之前。
+  - 当同源 `range <= 6` 内多只正在执行 `harvestEnergyOuterCarry`（`lastTask()`）的 carrier 争抢同一容器且 `container.store.energy <= 前序车辆剩余容量总和` 时，按严格单调序（已贴身 → 已装能量多 → 名字字典序小）让后车通过 `outerCarryHoldOffRoad()` 退至道路外 `2~4` 格独占待命格；能量充足时正常并行装货；带部分能量的让路车仍正常累加 `carryWait`。
+- 更新 [outer-carry-dock.test.cjs](test/outer-carry-dock.test.cjs) 覆盖 5 组让路/防抖/并行/避路断言，全部相关单测通过。**仅同步 GitHub，攒批部署。**
+
 ## v0.78.761 — 修复 boostCreep 同 tick 误判回收并收紧强化防守寿命回本门槛
 
 - **根因定位（`shard2_78873711_2` `XKHO2: 796→196→792`）**：

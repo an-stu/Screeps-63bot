@@ -2111,6 +2111,20 @@ Creep.prototype.harvestEnergyOuterCarry = function () {
                     this.memory.holdWait = (this.memory.holdWait || 0) + 1;
                     return;
                 }
+                // 容器能量不足以喂饱优先级更高的同源搬运爬时，退到路线外待命格让路，
+                // 避免两只搬运爬在干/低容器旁来回换位（且不占路、不挡矿工进出）。
+                if (pro.outerCarryYieldToLoader(this, container, task)
+                    && pro.outerCarryHoldOffRoad(this, sm, container)) {
+                    this.memory.holdWait = (this.memory.holdWait || 0) + 1;
+                    if (this.store[RESOURCE_ENERGY] > 0) {
+                        this.memory.carryWait = (this.memory.carryWait || 0) + 1;
+                        let keeperAlive = sm && sm["creeps"] && Game.getObjectById(sm["creeps"][0]);
+                        let limit = (keeperAlive || container.store[RESOURCE_ENERGY] > 0) ? OUTER_CARRY_FILL_WAIT : OUTER_CARRY_DRY_WAIT;
+                        if (this.memory.carryWait < limit) return;
+                    } else {
+                        return;
+                    }
+                }
                 if (this.memory.holdPos) delete this.memory.holdPos;
                 if (this.memory.holdWait) this.memory.holdWait = 0;
                 // 等货结束（卸货口重新有货）：把上一轮的等待计数归零。旧版本把空车的
@@ -5338,6 +5352,58 @@ let pro = {
         if (container.store[RESOURCE_ENERGY] > 0) return false;   // 卸货口有货：去装
         if (creep.store[RESOURCE_ENERGY] > 0) return false;       // 带半车货的不许退开
         return true;
+    },
+    /**
+     * 两只及以上外矿搬运爬同时盯住同一个 container、且容器能量不够喂饱前面的车时，
+     * 返回 true 表示当前爬应当退到路线外待命格让路，杜绝来回换位与堵路。
+     *
+     * 排序严格单调（防抖、不可能互换）：
+     *   1. 已贴身（range <= 1）的优先（正在装货的不赶走）；
+     *   2. 身上已有能量多的优先（半车先装满走人，尽快腾位置）；
+     *   3. 名字字典序小的优先（稳定全序，绝不来回翻）。
+     *
+     * 容器能量 > 前序所有车辆剩余容量总和时返回 false，两边正常并行装货、不损失吞吐。
+     */
+    outerCarryYieldToLoader(creep, container, task) {
+        if (!creep || !creep.pos || !creep.room || !creep.store || !container || !container.pos || !container.store) return false;
+        if (!task || !task.id || !task.roomName) return false;
+        if (typeof FIND_MY_CREEPS === "undefined" || typeof creep.room.find !== "function") return false;
+        let containerEnergy = container.store[RESOURCE_ENERGY] || 0;
+        let allies = pro.defenseAllies(creep.room) || [];
+        let peers = [];
+        for (let i = 0; i < allies.length; i++) {
+            let c = allies[i];
+            if (!c || c.spawning || !c.pos || !c.store || !c.memory) continue;
+            let t = typeof c.lastTask === "function" ? c.lastTask()
+                : (Array.isArray(c.memory.tasks) ? c.memory.tasks[c.memory.tasks.length - 1] : null);
+            if (!t || t.taskName !== "harvestEnergyOuterCarry") continue;
+            if (t.id !== task.id || t.roomName !== task.roomName) continue;
+            if (c.pos.getRangeTo(container.pos) > 6) continue;
+            let free = typeof c.store.getFreeCapacity === "function"
+                ? (c.store.getFreeCapacity(RESOURCE_ENERGY) || 0) : 0;
+            if (free <= 0) continue;
+            peers.push({
+                creep: c,
+                near: c.pos.getRangeTo(container.pos) <= 1 ? 0 : 1,
+                used: c.store[RESOURCE_ENERGY] || 0,
+                free: free,
+                name: c.name || "",
+            });
+        }
+        if (peers.length < 2) return false;
+        peers.sort((a, b) => {
+            if (a.near !== b.near) return a.near - b.near;
+            if (a.used !== b.used) return b.used - a.used;
+            return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+        });
+        let reserved = 0;
+        for (let i = 0; i < peers.length; i++) {
+            if (peers[i].creep === creep) {
+                return i > 0 && containerEnergy <= reserved;
+            }
+            reserved += peers[i].free;
+        }
+        return false;
     },
     /**
      * 把「等货的空车」挪到 `outerCarryHoldTile` 选出的待命格；已经在待命格就不动。

@@ -374,3 +374,67 @@ console.log("outer-carry-dock: OK");
     assert.ok(cars.every(park));
     assert.notDeepEqual(cars[0].memory.holdPos,cars[1].memory.holdPos);
 }
+
+// ── ⑥ 两车争抢低能量容器：单调排序让路，不换位也不堵路 ──────────────────
+{
+    const ctx = makeContext(), S = ctx.StationSources, name = "E56S26";
+    const task = { taskName: "harvestEnergyOuterCarry", id: "src1", roomName: name };
+    const mkCar = (n, x, y, used, cap = 1500, t = task) => ({
+        name: n,
+        room,
+        pos: new ctx.RoomPosition(x, y, name),
+        store: {
+            [ctx.RESOURCE_ENERGY]: used,
+            getFreeCapacity: () => cap - used,
+        },
+        memory: { tasks: [t] },
+        lastTask() { return this.memory.tasks[this.memory.tasks.length - 1]; },
+        moveTo() {},
+    });
+    const dock = { pos: new ctx.RoomPosition(20, 20, name), store: { [ctx.RESOURCE_ENERGY]: 100 } };
+    let cars = [];
+    const room = { name, lookForAtArea: () => [], getTerrain: () => ({ get: () => 0 }), find: () => cars };
+
+    // 1. 两只空车都在 range 3、容器只有 100E (<1500)：字典序靠前的 a 先装，b 让路
+    cars = [mkCar("b", 23, 20, 0), mkCar("a", 17, 20, 0)];
+    assert.equal(S.outerCarryYieldToLoader(cars[1], dock, task), false, "优先级高的 a 应继续去装");
+    assert.equal(S.outerCarryYieldToLoader(cars[0], dock, task), true, "能量不足时 b 必须让路");
+
+    // 2. 已贴身（range<=1）优先于远处，绝不赶走正在装货的车
+    delete room._defAllyCache;
+    cars = [mkCar("a", 16, 20, 500), mkCar("b", 21, 20, 0)];
+    assert.equal(S.outerCarryYieldToLoader(cars[1], dock, task), false, "贴身的 b 不许被赶走");
+    assert.equal(S.outerCarryYieldToLoader(cars[0], dock, task), true, "未贴身的 a 退到待命格");
+
+    // 3. 都在 range 1（同时到达后容器掉到 100E）：带能量多的先装满离开，空的退到路线外
+    delete room._defAllyCache;
+    cars = [mkCar("a", 19, 20, 0), mkCar("b", 21, 20, 400)];
+    assert.equal(S.outerCarryYieldToLoader(cars[1], dock, task), false, "半车的 b 先装满走人");
+    assert.equal(S.outerCarryYieldToLoader(cars[0], dock, task), true, "空车 a 退到路线外让路");
+
+    // 4. 容器能量充足（2000 > 前车剩余 1000）：两车并行装货，不误让路
+    delete room._defAllyCache;
+    dock.store[ctx.RESOURCE_ENERGY] = 2000;
+    cars = [mkCar("a", 19, 20, 500), mkCar("b", 23, 20, 0)];
+    assert.equal(S.outerCarryYieldToLoader(cars[0], dock, task), false);
+    assert.equal(S.outerCarryYieldToLoader(cars[1], dock, task), false, "能量够两车时不该让路");
+
+    // 5. 让路后退到路线外 2~4 格（不堵单格路）
+    delete room._defAllyCache;
+    dock.store[ctx.RESOURCE_ENERGY] = 100;
+    const road = { roadPathStr: "" };
+    const roadSet = new Set(["21,20", "22,20", "23,20", "24,20"]);
+    S.getOuterRoadPath = () => Array.from(roadSet).map(k => {
+        const [x, y] = k.split(",").map(Number);
+        return { x, y, roomName: name };
+    });
+    const waiter = mkCar("b", 22, 20, 0);
+    cars = [mkCar("a", 21, 20, 300), waiter];
+    assert.equal(S.outerCarryYieldToLoader(waiter, dock, task), true);
+    assert.equal(S.outerCarryHoldOffRoad(waiter, road, dock), true);
+    assert.ok(waiter.memory.holdPos, "让路车必须拿到待命格");
+    assert.ok(!roadSet.has(waiter.memory.holdPos.x + "," + waiter.memory.holdPos.y), "待命格不能落在道路上");
+    const dist = Math.max(Math.abs(waiter.memory.holdPos.x - 20), Math.abs(waiter.memory.holdPos.y - 20));
+    assert.ok(dist >= 2 && dist <= 4, "待命格必须在 2~4 格环上");
+}
+console.log("outer-carry-dock yield: OK");
