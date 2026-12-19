@@ -663,6 +663,13 @@ function gateColumn(t) {
     return t?.formation==="A1H1" || t?.formation==="A2H2" && t.gateColumn===true;
 }
 function columnKey(t) { return t.slot>=2 ? t.wave+":rear" : t.wave; }
+function hasGuardFlag(cfg) {
+    if (!cfg || !Game.flags) return false;
+    const base = cfg.guardFlag || "crossShardGuard_" + cfg.roomName;
+    if (Game.flags[base]) return true;
+    return ["1A1H", "2A2H", "InRoomA1H1Team", "A1H1Team", "A2H2Team"]
+        .some(s => !!Game.flags[base + "_" + s]);
+}
 function guardFlagName(cfg) { return guardOrder(cfg).name; }
 function guardFlag(room,cfg) {
     if (!cfg || !Game.shard || cfg.targetShard!==Game.shard.name || !validGuardPost(room,cfg) || cfg.active===false) return;
@@ -2799,16 +2806,20 @@ const garrisonPro = {
         }
         if(!guardRoom(room,cfg))return;
         if (portal) cfg.portalSeen=true;
-        if (cfg.keeper && !cfg.guardFlagCreated && Game.flags) {
+        // 用户 2026-12-20：跨 shard 驻守严格由旗帜控制，不再自动重建旗帜。
+        // 仅当显式配置 autoCreateGuardFlag: true 时才允许自动建旗。
+        if (cfg.keeper && cfg.autoCreateGuardFlag === true && !cfg.guardFlagCreated && Game.flags) {
             const name=guardFlagName(cfg);
             const point=gatePair(cfg)?defaultGuardPost(room,cfg):new RoomPosition(cfg.keeper.x,cfg.keeper.y,room.name);
             if (Game.flags[name] || point?.createFlag?.(name,COLOR_CYAN,COLOR_GREEN)===name)
                 cfg.guardFlagCreated=true;
         }
+        const flagPresent=hasGuardFlag(cfg);
         const routeClear=this.aidRouteClear(cfg);
         const safeLead=garrisonSafeLead(cfg);
         const waiting=(room.controller?.safeMode||0)>safeLead;
         if(cfg.audit&&Game.time-cfg.audit.tick<20 && cfg.audit.routeClear===routeClear
+            && cfg.audit.flagPresent===flagPresent
             && ((cfg.audit.safeMode||0)>safeLead)===waiting
             && !!cfg.audit.safeMode===!!room.controller?.safeMode)return;
         const order=guardOrder(cfg);
@@ -2823,7 +2834,7 @@ const garrisonPro = {
             .filter(freshTripwire);
         const tripwire=reports.some(r=>w31Garrison(cfg)?r.assembled:r.hydralisk);
         const staging=reports.some(r=>r.preparing);
-        const scoutRoom=this.nextTripwire(cfg,room);
+        const scoutRoom=flagPresent ? this.nextTripwire(cfg,room) : undefined;
         const restoring=Memory.crossShardBuilds?.[room.name]?.requireKeeperPost && !room.storage;
         if(scoutRoom&&global.StationHive&&room.spawn&&room.spawn.length
             && (!restoring || room.energyAvailable>=350 && room.creeps("worker").length)){
@@ -2838,9 +2849,11 @@ const garrisonPro = {
         const armedPlayer=hostiles.some(c=>c.owner?.username!=="Invader"
             && c.owner?.username!=="Source Keeper"&&garrisonArmed(c));
         // Guard transit is allowed near expiry. Civilian release stays closed.
-        const open=!waiting && !evacuating && (keeper ? true : w31Garrison(cfg)
+        // 用户 2026-12-20：没有 crossShardGuard_<ROOM>（及 _1A1H/_2A2H 等后缀）旗帜时，
+        // 一律停派（open/prepare = false），不再硬编码常驻。
+        const open=flagPresent && !waiting && !evacuating && (keeper ? true : w31Garrison(cfg)
             ? armedPlayer||tripwire : hostiles.length>0||tripwire);
-        const prepare=!waiting && !evacuating && (open||w31Garrison(cfg)&&staging);
+        const prepare=flagPresent && !waiting && !evacuating && (open||w31Garrison(cfg)&&staging);
         const postRoom=guardPostRoom(cfg);
         const fighters=units.filter(c=>this.spec(c).taskName==="crossShardGarrison");
         const members=fighters.map(c=>{
@@ -2856,7 +2869,7 @@ const garrisonPro = {
         });
         const scoutTtl=Math.max(0,...units.filter(c=>this.spec(c).taskName==="crossShardGarrisonScout").map(c=>c.ticksToLive??1500));
         const inRoom=fighters.filter(c=>c.room.name===postRoom);
-        cfg.audit={tick:Game.time,postRoom,phase:staged?(evacuating?"evacuate":after?"rebuild":Game.time>impact?"guard":"preserve"):undefined,routeClear,flag:order.name,formation:order.formation,flagConflict:order.conflict||undefined,safeMode:safe,safeModeAvailable:room.controller?.safeModeAvailable||0,
+        cfg.audit={tick:Game.time,postRoom,flagPresent,phase:staged?(evacuating?"evacuate":after?"rebuild":Game.time>impact?"guard":"preserve"):undefined,routeClear,flag:order.name,formation:order.formation,flagConflict:order.conflict||undefined,safeMode:safe,safeModeAvailable:room.controller?.safeModeAvailable||0,
             hostiles:hostiles.length,hostileOwners:[...new Set(hostiles.map(c=>c.owner?.username))].slice(0,4),
             hostileHeal:hostiles.reduce((n,c)=>n+c.getActiveBodyparts(HEAL),0),
             hostileRangedAttack:hostiles.reduce((n,c)=>n+c.getActiveBodyparts(RANGED_ATTACK),0),

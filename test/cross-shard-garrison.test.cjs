@@ -1006,6 +1006,8 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
 {
     const ctx = load({shard: "shard2"});
     cfg(ctx);
+    ctx.Game.flags = ctx.Game.flags || {};
+    ctx.Game.flags.crossShardGuard_W31N51 = {pos: new ctx.RoomPosition(41, 35, "W31N51")};
     const makeRoom = (name, hostiles = []) => {
         const room = combatRoom(ctx, {hostiles});
         room.name = name;
@@ -1370,6 +1372,8 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
 {
     const ctx = load({shard: "shard2"});
     cfg(ctx);
+    ctx.Game.flags = ctx.Game.flags || {};
+    ctx.Game.flags.crossShardGuard_W31N51 = {pos: new ctx.RoomPosition(41, 35, "W31N51")};
     const targetRoom = combatRoom(ctx, {safeMode: 0, hostiles: []});
     ctx.Game.rooms.W31N51 = targetRoom;
     const spawn = {owner: {username: "Enemy"}, structureType: "spawn",
@@ -1402,6 +1406,8 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
 {
     const ctx = load({shard: "shard2"});
     cfg(ctx);
+    ctx.Game.flags = ctx.Game.flags || {};
+    ctx.Game.flags.crossShardGuard_W31N51 = {pos: new ctx.RoomPosition(41, 35, "W31N51")};
     const targetRoom = combatRoom(ctx, {safeMode: 0, hostiles: []});
     ctx.Game.rooms.W31N51 = targetRoom;
     const makeThreat = (name, x) => {

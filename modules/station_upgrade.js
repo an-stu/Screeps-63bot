@@ -1030,9 +1030,11 @@ let pro = {
         // 见其注释：用户 2026-10-19 明确「在位就必须工作，能量低/快降级是不派，不是暂停」）。
         // RCL8 只在降级计时器 < 80000 时补 1 只 —— 这样既不会闲置在职者，也不会为了
         // 还很久才降级的控制器持续供养新爬（E41S23/E41S32 曾降到 51k 的那次教训仍在）。
+        // 用户 2026-12-20：shard2 的 RCL8 房常驻 1 只 15W（贴合 RCL8 15 e/t 上限）持续升级刷 GCL；
+        // shard3 仍只在降级计时器 < 80000 时补 1 只。
         else if (checkGCL()
             && room.energyAvailable >= (room.controller.ticksToDowngrade < 5000 ? 2000 : 2500)
-            && room.controller.ticksToDowngrade < 80000
+            && (Game.shard?.name === "shard2" || room.controller.ticksToDowngrade < 80000)
             && (room.creeps("upgrader", false).length == 0 || Game.time - sm["spawnTime"] + unboostTime > 1500)) { // RCL8 在降级前 8 万 tick 内补 1 只
             // room.creeps("upgrader",false).filter(e=>!e.ticksToLive||e.ticksToLive>e.body.length*3).length==0)
             spawn()

@@ -809,6 +809,99 @@ function oipLightWave(units) {
     return null;
 }
 
+/**
+ * 通用外矿 Invader 小队（2..5 只）反制选型（经 vlab 真实 @screeps/engine 实测标定）：
+ *   1. 无纯远程风筝怪（仅近战/混编/治疗）：优先无强化 [25M, 22A, 3H]（5010E，0 化合物），
+ *      实测对 Y1+2H3(480 heal/t) 37t 全胜、对 Y3+4H3(960 heal/t) 11t 全胜；
+ *   2. 含远程风筝怪、无 TOUGH 强化且治疗 ≤180/t：优先无强化 [20RA, 25M, 5H]（5500E，0 化合物），
+ *      实测对 2R0+2H0(120 heal/t) 39t 无伤全胜、对 Y0+R0+3H0(180 heal/t) 92t 无伤全胜；
+ *   3. 其余重治疗 / 强化远程小队：按最低成本强化档位递进（KO → KHO2 → XKHO2 → XKHO2+LHO2 → XKHO2+XLHO2），
+ *      全部标记 boostRes + directRecycle，战斗结束零静默等待立即回主房 spawn.recycleCreep；
+ *   4. 若房间能量容量不足或缺少对应化合物，由上层正常 hold 等待 Invader 自然消失。
+ */
+function oipGeneralSquadCandidate(profiles, capacity) {
+    if (!Array.isArray(profiles) || profiles.length < 2 || profiles.length > 5) return null;
+    if (profiles.some(p => !p || p.unsupported.length > 0 || p.hp <= 0 || p.hp > 1000 || p.m > 5)) return null;
+    if (!profiles.some(p => p.a > 0 || p.r > 0)) return null;
+    const totalHeal = profiles.reduce((s, p) => s + (p.heal || 0), 0);
+    const totalRanged = profiles.reduce((s, p) => s + (p.ranged || 0), 0);
+    const totalAttack = profiles.reduce((s, p) => s + (p.attack || 0), 0);
+    const totalIncoming = totalRanged + totalAttack;
+    const hasRanger = profiles.some(p => p.a === 0 && p.r > 0);
+    const hasToughBoost = profiles.some(p => (p.boostProvenance || []).some(u => u.type === OIP_PART.TOUGH));
+
+    if (!hasRanger) {
+        if (totalIncoming <= 220 && totalHeal <= 960) {
+            if (oipFinite(capacity) && capacity < 5010) return null;
+            const plan = oipPlan("general-melee-unboosted", "melee", [
+                [OIP_PART.MOVE, 25], [OIP_PART.ATTACK, 22], [OIP_PART.HEAL, 3]
+            ], "attack", true);
+            plan.noFallback = true;
+            plan.estimatedRounds = 38;
+            return plan;
+        }
+        return null;
+    }
+
+    if (oipFinite(capacity) && capacity < 5500) return null;
+
+    if (!hasToughBoost && totalHeal <= 180 && totalIncoming <= 120) {
+        const plan = oipPlan("general-ranged-unboosted", "ranged", [
+            [OIP_PART.RANGED_ATTACK, 20], [OIP_PART.MOVE, 25], [OIP_PART.HEAL, 5]
+        ], "ranged", true);
+        plan.noFallback = true;
+        plan.chaseRanged = true;
+        plan.estimatedRounds = totalHeal > 120 ? 95 : 45;
+        return plan;
+    }
+
+    let plan = null;
+    if ((totalHeal <= 360 && totalIncoming <= 180 && (!hasToughBoost || totalHeal === 0))
+        || (totalHeal === 0 && totalIncoming <= 260)) {
+        plan = oipPlan("general-ranged-ko", "ranged", [
+            [OIP_PART.RANGED_ATTACK, 20], [OIP_PART.MOVE, 25], [OIP_PART.HEAL, 5]
+        ], "ranged", true);
+        plan.boostRes = { KO: 600 };
+        plan.estimatedRounds = 50;
+    } else if (totalHeal <= 480 && totalIncoming <= 180) {
+        plan = oipPlan("general-ranged-kho2", "ranged", [
+            [OIP_PART.RANGED_ATTACK, 20], [OIP_PART.MOVE, 25], [OIP_PART.HEAL, 5]
+        ], "ranged", true);
+        plan.boostRes = { KHO2: 600 };
+        plan.estimatedRounds = 35;
+    } else if (totalHeal <= 720 && totalIncoming <= 120) {
+        plan = oipPlan("general-ranged-xkho2", "ranged", [
+            [OIP_PART.RANGED_ATTACK, 20], [OIP_PART.MOVE, 25], [OIP_PART.HEAL, 5]
+        ], "ranged", true);
+        plan.boostRes = { XKHO2: 600 };
+        plan.estimatedRounds = 25;
+    } else if (totalHeal <= 720 && totalIncoming <= 260) {
+        plan = oipPlan("general-ranged-xkho2-lho2", "ranged", [
+            [OIP_PART.RANGED_ATTACK, 20], [OIP_PART.MOVE, 25], [OIP_PART.HEAL, 5]
+        ], "ranged", true);
+        plan.boostRes = { XKHO2: 600, LHO2: 150 };
+        plan.estimatedRounds = 30;
+    } else if (totalHeal <= 720 && totalIncoming <= 360) {
+        plan = oipPlan("general-ranged-xkho2-xlho2", "ranged", [
+            [OIP_PART.RANGED_ATTACK, 22], [OIP_PART.MOVE, 25], [OIP_PART.HEAL, 3]
+        ], "ranged", true);
+        plan.boostRes = { XKHO2: 660, XLHO2: 90 };
+        plan.estimatedRounds = 45;
+    }
+    if (!plan) return null;
+    plan.noFallback = true;
+    plan.chaseRanged = true;
+    plan.directRecycle = true;
+    return plan;
+}
+
+function oipIsGeneralSquad(units) {
+    if (!Array.isArray(units) || units.length < 2 || units.length > 5) return false;
+    const normalized = units.map(oipNormalize);
+    if (normalized.some(p => !p)) return false;
+    return !!oipGeneralSquadCandidate(normalized, 12900);
+}
+
 function oipChoose(units, capacity) {
     if (!Array.isArray(units) || units.length < 1 || units.length > 5 ||
         !oipFinite(capacity) || capacity < 0 || !globalThis.Game ||
@@ -821,11 +914,14 @@ function oipChoose(units, capacity) {
     let candidate;
     if (profiles.length > 2) {
         const key=oipLightWave(profiles);
-        if (!key) return null;
-        candidate=key==="light-wave-ranged"
-            ? oipPlan(key,"ranged",[[OIP_PART.MOVE,25],[OIP_PART.RANGED_ATTACK,23],[OIP_PART.HEAL,2]],"ranged",true)
-            : oipPlan(key,"melee",[[OIP_PART.MOVE,25],[OIP_PART.ATTACK,25]],"attack",true);
-        candidate.noFallback=true;
+        if (key) {
+            candidate=key==="light-wave-ranged"
+                ? oipPlan(key,"ranged",[[OIP_PART.MOVE,25],[OIP_PART.RANGED_ATTACK,23],[OIP_PART.HEAL,2]],"ranged",true)
+                : oipPlan(key,"melee",[[OIP_PART.MOVE,25],[OIP_PART.ATTACK,25]],"attack",true);
+            candidate.noFallback=true;
+        } else {
+            candidate = oipGeneralSquadCandidate(profiles, capacity);
+        }
     } else if (profiles.length === 1) {
         const profile = profiles[0];
         if (profile.attack <= 0 && profile.ranged <= 0) {
@@ -848,7 +944,10 @@ function oipChoose(units, capacity) {
                 [OIP_PART.MOVE,15],[OIP_PART.ATTACK,14],[OIP_PART.HEAL,1]
             ],"attack",true);
             candidate.noFallback=true;
-        } else candidate = oipTwoCandidate(profiles, capacity);
+        } else {
+            candidate = oipTwoCandidate(profiles, capacity);
+            if (!candidate) candidate = oipGeneralSquadCandidate(profiles, capacity);
+        }
     }
     if (!candidate) return null;
 
@@ -871,22 +970,28 @@ function oipChoose(units, capacity) {
         ? recommended.filter(part => part === OIP_PART.ATTACK).length * 30
         : recommended.filter(part => part === OIP_PART.RANGED_ATTACK).length * 10;
     // Include contact gaps and boosted TOUGH measured in sim/outer-light-wave.cjs.
-    const rounds = profiles.length>2 ? (profiles.length===3 ? 40 : 90) : oipRounds(profiles, offense);
+    const rounds = candidate.estimatedRounds
+        || (profiles.length>2 ? (profiles.length===3 ? 40 : 90) : oipRounds(profiles, offense));
     if (!oipFinite(rounds) || rounds < 1) return null;
 
-    return {
+    const result = {
         key: candidate.key,
         kind: candidate.kind,
         bodies: candidate.bodies,
         rounds,
         allowContact: candidate.allowContact
     };
+    if (candidate.boostRes) result.boostRes = candidate.boostRes;
+    if (candidate.chaseRanged) result.chaseRanged = true;
+    if (candidate.directRecycle) result.directRecycle = true;
+    return result;
 }
 
 global.OuterInvaderPlan = {
     profile: oipProfile,
     choose: oipChoose,
     lightWave: oipLightWave,
+    isGeneralSquad: oipIsGeneralSquad,
     isTestedRangerPair: oipIsTestedRangerPair,
     isTestedHybridPair: oipIsTestedHybridPair,
     isTestedFighterHealerPair: oipIsTestedFighterHealerPair,

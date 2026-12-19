@@ -1,3 +1,19 @@
+## v0.78.760 — 全面补齐普通外矿 Invader 防守矩阵（无强化优先 + 强化后即 directRecycle）及 shard2 RCL8 常驻升级刷 GCL
+
+- **普通外矿 Invader 全覆盖（[strategy_outerInvaderPlan.js](modules/strategy_outerInvaderPlan.js)、[strategy_outerInvaderDefense.js](modules/strategy_outerInvaderDefense.js)）**：
+  - 保留原有全部 Tier 1 方案不动，新增 `oipGeneralSquadCandidate()` 覆盖其余 `2..5` 只外矿 Invader 小队（经 `vlab` 真实 `@screeps/engine` 20 场压测标定）：
+    - 无纯远程风筝怪（仅近战/混编/治疗）：无强化 `[25M, 22A, 3H]`（`5010E`、0 化合物），实测对 `Y1+2H3(480 heal/t)` `37t` 胜、对 `Y3+4H3(960 heal/t)` `11t` 胜；
+    - 含远程风筝怪、无 TOUGH 强化且治疗 `≤180/t`：无强化 `[20RA, 25M, 5H]`（`5500E`、0 化合物），实测对 `2R0+2H0(120 heal/t)` `39t` 无伤胜、对 `Y0+R0+3H0(180 heal/t)` `92t` 无伤胜；
+    - 重治疗 / 强化远程小队：按最低成本强化档位自动选型 **`KO` → `KHO2` → `XKHO2` → `XKHO2+LHO2` → `XKHO2+XLHO2`**（实测廉价 T1 `KO` 即可赢下 `2R3` `14t`、`R0H3` `19t`、`2R1+3H1` `47t`、`Y1+R1+3H1` `50t`；`20RA(XKHO2)+5H(LHO2)` `25t` 无伤清满配 `2R3+3H3`；`22RA(XKHO2)+3H(XLHO2)` `28t` 胜 `Y3+R3+3H3`）。
+  - 所有强化防守爬**一律不传 `requireFullT3: true`**，挂 `directRecycle: true` + `requiredBoostRes`，未接战前校验强化是否齐全（否则原地回收）；**清场 / 退队后零静默等待立即回主房 `spawn.recycleCreep`**（绝不驻守烧化合物）。
+  - 若房间容量不足、缺少对应化合物或剩余 TTL 不划算 → 正常 `hold`（`insufficient-boost` 等）等待 Invader 自然消失。
+  - `chaseRanged: true` 复用已验证的 `low_att_in3_r2`（集火 3 格内低血攻击手 + `range 2` 追击）。
+- **shard2 RCL8 持续升级刷 GCL（[station_upgrade.js](modules/station_upgrade.js)）**：
+  - `shard2` 上 RCL8 房移除 `ticksToDowngrade < 80000` 门控，常驻 **1 只** `[8M, 15W, 2C]` 贴合引擎 `CONTROLLER_MAX_UPGRADE_PER_TICK = 15 e/t` 上限（不叠第 2 只避免浪费能量与 CPU）；`shard3` 保持原逻辑不变。
+- **跨 shard 驻守严格由旗帜控制（[team_raL1.js](modules/team_raL1.js)）**：
+  - 移除无旗帜仍凭 `Memory.crossShardGarrisons[room].active` 持续派兵与自动建旗逻辑（此前 `shard2/W31N51` 删旗后 `Memory.crossShardGarrisons.W31N51.active` 仍为 `true`，导致 `shard3/W31N55` 继续派兵）。
+  - 现在**只有目标 shard 房间存在 `crossShardGuard_<ROOM>`（或 `_1A1H` / `_2A2H` / `_A1H1Team` / `_A2H2Team` / `_InRoomA1H1Team` 后缀）旗帜时**才置 `open/prepare=true` 并派侦察/驻守；删旗即停（不写死房间名）。
+
 ## v0.78.759 — 修复中九房撤退无视野时无法派 20RA(XKHO2) 及 dispatch 抢先拦截
 
 - 线上实测 `shard2/E56S26` 在全员撤退后 `Game.rooms.E56S26 === undefined`，且 `OuterInvaderDefense.dispatch` 会在 `trySpawnOuterDefenser` 之前拦截并返回 `{handled: true}`。

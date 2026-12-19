@@ -28,7 +28,9 @@ const testedGroup = intel => !intel.mixed && !intel.unknown && intel.units.every
         // 用户 2026-12-07：其余多怪组合也按严格 profile 验证放行。
         || OuterInvaderPlan.isTestedMeleePair?.(intel.units)
         || OuterInvaderPlan.isTestedRangedHybridPair?.(intel.units)
-        || OuterInvaderPlan.isTestedRangedHealerPair?.(intel.units));
+        || OuterInvaderPlan.isTestedRangedHealerPair?.(intel.units)
+        || OuterInvaderPlan.isGeneralSquad?.(intel.units));
+const isGeneralPlan = plan => typeof plan?.key === "string" && plan.key.startsWith("general-");
 const testedGroupPlan = (plan, intel) => plan?.bodies?.length===1
     && ((plan.key==="light-wave-ranged" || plan.key==="light-wave-melee")
             && OuterInvaderPlan.lightWave?.(intel?.units)===plan.key
@@ -45,7 +47,8 @@ const testedGroupPlan = (plan, intel) => plan?.bodies?.length===1
         || (plan.key==="two-melee" && !!OuterInvaderPlan.isTestedMeleePair?.(intel?.units))
         || (plan.key==="melee-plus-healer" && !!OuterInvaderPlan.isTestedFighterHealerPair?.(intel?.units))
         || (plan.key==="ranged-plus-hybrid" && !!OuterInvaderPlan.isTestedRangedHybridPair?.(intel?.units))
-        || (plan.key==="ranged-plus-healer" && !!OuterInvaderPlan.isTestedRangedHealerPair?.(intel?.units)));
+        || (plan.key==="ranged-plus-healer" && !!OuterInvaderPlan.isTestedRangedHealerPair?.(intel?.units))
+        || (isGeneralPlan(plan) && !!OuterInvaderPlan.isGeneralSquad?.(intel?.units)));
 const liveGroupStillCovered = (op, intel) => {
     if (!op?.names?.length || intel.mixed || intel.unknown || !Array.isArray(op.choice?.rated)) return false;
     const intelRated = {units: op.choice.rated};
@@ -323,7 +326,9 @@ function dispatch(name, home, room, makeTasks) {
     }
     if (op.names.length >= plan.bodies.length) return handled;
     const remaining = plan.bodies.slice(op.names.length).reduce((n,body) => n + body.length * 3, 0);
-    if (Game.time + remaining + travel + Math.ceil(plan.rounds * 1.4) + FIGHT_MARGIN >= until) {
+    const boostRes = plan.boostRes && Object.keys(plan.boostRes).length ? plan.boostRes : null;
+    const extraMargin = boostRes ? 205 : 0;
+    if (Game.time + remaining + travel + Math.ceil(plan.rounds * 1.4) + FIGHT_MARGIN + extraMargin >= until) {
         if (op.names.length) finish(op, "late-to-assemble");
         return handled;
     }
@@ -332,10 +337,23 @@ function dispatch(name, home, room, makeTasks) {
     const cost=OuterInvaderPlan.cost(body);
     if (!Number.isFinite(cap) || cost === null || cost > cap
         || (home.currentEnergyAvailable ?? home.energyAvailable) < cost) return handled;
+    if (boostRes && (!global.StationLab || !StationLab.boostAble(home, boostRes))) {
+        const row = report(op);
+        if (row && !op.names.length) { row.plan = "hold"; row.holdReason = "insufficient-boost"; }
+        return handled;
+    }
     home.spawnFailure = false;
     const order = {id:op.id, home:home.name, slot:op.names.length, size:plan.bodies.length};
-    const nameSpawned = StationHive.trySpawn(home, home.name, body, ROLE, makeTasks(data, {outerInvaderOrder:order}));
+    const tasks = makeTasks(data, {outerInvaderOrder:order});
+    if (boostRes && global.StationLab?.generatorBoostResTask) {
+        tasks.push(StationLab.generatorBoostResTask(boostRes, home).head());
+    }
+    const nameSpawned = StationHive.trySpawn(home, home.name, body, ROLE, tasks);
     if (nameSpawned) {
+        if (boostRes && Game.creeps[nameSpawned]) {
+            Game.creeps[nameSpawned].memory.directRecycle = true;
+            Game.creeps[nameSpawned].memory.requiredBoostRes = boostRes;
+        }
         if (retry) {
             const row = history(name, intel);
             row.retryOf = retryOf;
@@ -426,7 +444,25 @@ function safeEntryPos(creep, targetRoom) {
     };
 }
 
+function isBoostedDefender(creep) {
+    return !!(creep && (creep.memory?.directRecycle
+        || creep.memory?.requiredBoostRes
+        || (Array.isArray(creep.body) && creep.body.some(p => p && p.boost))));
+}
+
+function hasRequiredBoosts(creep) {
+    const req = creep && creep.memory && creep.memory.requiredBoostRes;
+    if (!req) return true;
+    for (const compound in req) {
+        const need = Math.floor((req[compound] || 0) / 30);
+        const have = (creep.body || []).filter(p => p && p.hits > 0 && p.boost === compound).length;
+        if (have < need) return false;
+    }
+    return true;
+}
+
 function recycle(creep, task, retreat) {
+    if (isBoostedDefender(creep)) creep.memory.directRecycle = true;
     if (retreat && creep.room.name === task.roomName && global.StationSources?.outerRetreatMove) {
         if (healParts(creep)) creep.heal(creep);
         return StationSources.outerRetreatMove(creep, false);
@@ -554,6 +590,8 @@ function tryGarrison(creep, task) {
  * 走回矿房驻守；矿房仍有危险时才按原逻辑撤退/回收。
  */
 function backToGarrisonOrRecycle(creep, task) {
+    // 用户 2026-12-20：强化的防守爬打完必须立即回主房 directRecycle，绝不驻守消耗 TTL/化合物。
+    if (isBoostedDefender(creep)) return recycle(creep, task, false);
     if (creep.room.name === task.roomName) {
         if (tryGarrison(creep, task)) return;
         return recycle(creep, task, true);
@@ -741,7 +779,7 @@ function fightSingle(creep, task, op, plan, enemies) {
         return retreatNoContact(creep,task,op,enemies);
     }
     // Melee can kill the incoming hybrid before chasing its passive escorts.
-    const fighter = plan.key==="light-wave-melee" && enemies.find(e=>e.unit.a);
+    const fighter = (plan.key==="light-wave-melee" || plan.key==="general-melee-unboosted") && enemies.find(e=>e.unit.a);
     const target = fighter ? fighter.creep : focus(op, creep, enemies);
     const maxRange = plan.kind === "melee" ? 1 : 3;
     const d = range(creep.pos,target.pos);
@@ -782,6 +820,28 @@ function fightSingle(creep, task, op, plan, enemies) {
         }
         if (healParts(creep) && creep.hits < creep.hitsMax) creep.heal(creep);
         creep.moveTo(target, {range:1, maxRooms:1, reusePath:4});
+        return;
+    }
+    if (plan.chaseRanged) {
+        if (healParts(creep)) creep.heal(creep);
+        const attackers = enemies.filter(e => e.unit.a > 0 || e.unit.r > 0);
+        const pool = (attackers.length ? attackers : enemies).slice().sort((a, b) => {
+            const aIn3 = range(creep.pos, a.creep.pos) <= 3 ? 0 : 1;
+            const bIn3 = range(creep.pos, b.creep.pos) <= 3 ? 0 : 1;
+            if (aIn3 !== bIn3) return aIn3 - bIn3;
+            if (a.creep.hits !== b.creep.hits) return a.creep.hits - b.creep.hits;
+            return range(creep.pos, a.creep.pos) - range(creep.pos, b.creep.pos);
+        });
+        const aim = pool[0].creep;
+        const aimDist = range(creep.pos, aim.pos);
+        if (aimDist <= 3) {
+            if (creep.rangedAttack(aim) === OK) contact(op, aim);
+        } else {
+            const in3 = enemies.filter(e => range(creep.pos, e.creep.pos) <= 3)
+                .sort((a, b) => a.creep.hits - b.creep.hits);
+            if (in3.length && creep.rangedAttack(in3[0].creep) === OK) contact(op, in3[0].creep);
+        }
+        if (aimDist > 2) creep.moveTo(aim, { range: 2, maxRooms: 1, reusePath: 1 });
         return;
     }
     const melee = plan.allowContact === false ? enemies.filter(e => e.unit.a > 0) : [];
@@ -941,11 +1001,16 @@ function run(creep,task) {
     const activeMember = op && order && op.id === order.id
         && Array.isArray(op.names) && op.names.includes(creep.name);
     if (atMine && !activeMember) {
+        if (isBoostedDefender(creep) && !liveInvaderDanger(creep.room)) return recycle(creep, task, false);
         engageOrGarrison(creep, task);
         return;
     }
     if (!op || op.id !== order.id) {
         return backToGarrisonOrRecycle(creep,task);
+    }
+    if (!op.engaged && !hasRequiredBoosts(creep)) {
+        finish(op, "boost-incomplete");
+        return recycle(creep, task, false);
     }
     if (hasUnclearedGroup(intel, atMine)
         && !((testedGroup(intel) && testedGroupPlan(op.choice?.plan, intel))
@@ -954,6 +1019,8 @@ function run(creep,task) {
         return recycle(creep,task,true);
     }
     if (atMine && (!intel || !intel.unknown && !intel.mixed && intel.units.length === 0)) {
+        // 用户 2026-12-20：强化的防守爬清场后必须立刻回主房 directRecycle，绝不驻守消耗 TTL/化合物。
+        if (isBoostedDefender(creep)) return recycle(creep, task, false);
         // 用户 2026-12-04：胜利后原地驻守，不回收、不离开房间；
         // 2026-12-06 补充：驻守必须找得到不堵路的站位，找不到就回收；
         // 2026-12-07 补充：只原地治疗，不追伤员（追人会一直移动）。
