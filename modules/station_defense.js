@@ -320,10 +320,39 @@ function roomMemory(roomName, room) {
         || (room && (room.memory = {}));
 }
 
+// 用户 2026-12-20：W31N51 等特殊防守房在有健康跨 shard 驻守（A1H1/A2H2）时保持正常运营，
+// 不因敌军进房就暂停民用补员或把矿工/搬运/升级工赶回 safeZone。
+// 无驻守、真实破墙 siege 或核弹撤离时仍维持原有保护。
+function hasActiveGarrison(room) {
+    if (!room || !room.name) return false;
+    if (room._hasActiveGarrison && room._hasActiveGarrison.tick === Game.time) {
+        return room._hasActiveGarrison.ok;
+    }
+    let ok = false;
+    if (global.CrossShardGarrison?.keeperStatus?.(room)?.ready === true) {
+        ok = true;
+    } else if (typeof FIND_MY_CREEPS !== "undefined" && typeof room.find === "function") {
+        let creeps = room.find(FIND_MY_CREEPS) || [];
+        let atk = 0, heal = 0;
+        for (const c of creeps) {
+            if (!c || c.spawning || typeof c.getActiveBodyparts !== "function") continue;
+            const tasked = (c.memory?.tasks || []).some(t => t?.taskName === "crossShardGarrison"
+                && (t.garrisonRoom || t.roomName) === room.name);
+            if (!tasked) continue;
+            if (c.getActiveBodyparts(ATTACK) > 0 || c.getActiveBodyparts(RANGED_ATTACK) > 0) atk++;
+            if (c.getActiveBodyparts(HEAL) > 0) heal++;
+        }
+        ok = atk >= 1 && heal >= 1;
+    }
+    room._hasActiveGarrison = {tick: Game.time, ok};
+    return ok;
+}
+
 function safeZoneAlertActive(room, roomName) {
     roomName = roomName || (room && room.name);
     if (global.StationSiege?.get(room)) return true;
     if (!specialDefense(roomName)) return false;
+    if (room && hasActiveGarrison(room)) return false;
     let memory = roomMemory(roomName, room);
     if (room && pro.armedHostiles(room).length) {
         memory[SAFE_ZONE_ALERT_MEMORY] = Game.time + SAFE_ZONE_ALERT_TICKS;

@@ -1,3 +1,8 @@
+## v0.78.769 — 特殊防守房有驻守时保持正常运营（仅推送未部署）
+
+- [station_defense.js](modules/station_defense.js)：新增 `hasActiveGarrison(room)`（命中 `CrossShardGarrison.keeperStatus(room)?.ready` 或本房在场 `crossShardGarrison` 至少含 `1` 武装 + `1` 治疗活爬时为 `true`）。当房间有驻守且非 `StationSiege` 破墙/非核弹撤离时，`safeZoneAlertActive()` 返回 `false`，不再暂停矿工/搬运/升级补员，也不再把民用爬锁回 `safeZone`。无驻守时仍维持原有保护。
+- 仅同步 GitHub，等待攒批部署。
+
 ## v0.78.768 — 修复 A2H2 驻防小队面对 2A2H 敌军时前后脱节、原地不打的问题
 
 - [team_raL1.js](modules/team_raL1.js)：
