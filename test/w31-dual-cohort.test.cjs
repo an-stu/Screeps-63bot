@@ -1362,3 +1362,34 @@ console.log("w31-dual-cohort.test.cjs: ok");
     assert.deepEqual(wave.map(c=>c.dest),[[4,32],[5,34],[4,33],[6,35]]);
     assert.ok(wave.every(c=>c._gateChainTick===ctx.Game.time));
 }
+
+// 78893004: both A2H2 fronts crossed an alternate exit while their medics
+// stayed behind. A marked gate column has the same two-person crossing rules.
+{
+    const {ctx,spawnCalls}=load(),api=ctx.CrossShardGarrison;
+    const cfg=configure(ctx,{singleSquad:true,keeper:{x:46,y:18,firstWave:1}});
+    cfg.remote.formation="A2H2";
+    ctx.Game.rooms.W31N55=makeRoom("W31N55");api.ensure(cfg);
+    const moves=[];
+    const from=ctx.Game.rooms.W30N50={name:"W30N50",find:k=>k===1?[{x:22,y:0}]:[]};
+    const foe={pos:{x:12,y:39,roomName:"W30N51"},getActiveBodyparts:t=>t===ctx.ATTACK?30:0};
+    const dest=ctx.Game.rooms.W30N51={name:"W30N51",find:()=>[],getHostileCreeps:()=>[foe]};
+    ctx.Game.map.findExit=()=>1;
+    const pair=spawnCalls.slice(2,4).map(({name},i)=>{
+        const c=ctx.Game.creeps[name];c.memory.tasks.pop();c.spawning=false;c.room=i?from:dest;
+        c.pos={x:22,y:i?1:48,roomName:c.room.name,isEqualTo:()=>false,isNearTo:()=>true,isBorder:()=>false};
+        c.moveTo=p=>moves.push([p.x,p.y]);c.lastTask=()=>c.memory.tasks[0];return c;
+    });
+    const task=api.spec(pair[1]);
+    assert.equal(task.gateColumn,true);
+    assert.equal(ctx.originGuardLane(dest,task),true);
+    ctx.Game.shard.name="shard2";
+    const step=()=>ctx.garrisonRejoinStep(pair[1],task,pair,true);
+    assert.equal(step(),true);
+    assert.deepEqual(moves,[[22,0]]);
+    assert.equal(step(),false,"another medic cannot claim the same tile this tick");
+    delete from._guardRejoinExits;
+    foe.pos.x=22;foe.pos.y=45;assert.equal(step(),false);
+    foe.pos.x=12;dest.controller={owner:{username:"enemy"}};assert.equal(step(),false);
+    delete dest.controller;pair[0].body[0].hits=0;assert.equal(step(),false);
+}

@@ -1915,7 +1915,7 @@ function garrisonCorridorAuthorized(roomName,task) {
 // Only fully boosted melee columns can take an alternate crossing.
 // Keep the civilian route closed until the armed camp actually clears.
 function originGuardLane(room,task) {
-    return task.formation==="A1H1" && task.originShard===Game.shard.name &&
+    return gateColumn(task) && task.originShard===Game.shard.name &&
         task.originRoute?.includes(room?.name) && room.name!==task.homeRoom && !room.controller?.owner &&
         !room.find(FIND_HOSTILE_POWER_CREEPS).length &&
         !room.find(FIND_HOSTILE_STRUCTURES,{filter:s=>s.structureType===STRUCTURE_TOWER || s.structureType==="invaderCore"}).length;
@@ -2340,7 +2340,9 @@ function garrisonRejoinStep(creep,task,crew,arrived) {
         // If a split pair loses roomExit, rejoin at the partner's actual
         // crossing instead of waiting for a distant hostile to disappear.
         const dest=Game.rooms[next],partner=crew.find(c=>c.room===dest);
-        const landingLane=arrived && task.formation==="A1H1" && next!==task.roomName
+        // A2H2 moves as two pairs. A broad bypass can cross before the
+        // leader writes roomExit. Keep the same checks for either column.
+        const landingLane=arrived && gateColumn(task) && next!==task.roomName
             && dest && !dest.controller?.owner && !dest.find(FIND_HOSTILE_POWER_CREEPS).length
             && !dest.find(FIND_HOSTILE_STRUCTURES,{filter:s=>s.structureType===STRUCTURE_TOWER
                 || s.structureType==="invaderCore"}).length;
@@ -2352,9 +2354,19 @@ function garrisonRejoinStep(creep,task,crew,arrived) {
             return q && garrisonRange(q,partner)<=(arrived?2:4) &&
                 !garrisonHostiles(dest).some(e=>garrisonArmed(e) && garrisonRange(e,q)<=(arrived?6:4));
         });
-        const exit=exits && exits.sort((a,b)=>garrisonRange(a,creep)-garrisonRange(b,creep))[0];
-        if(!exit)return false;
-        garrisonTravel(creep,next,exit);
+        if(!exits?.length)return false;
+        exits.sort((a,b)=>garrisonRange(a,creep)-garrisonRange(b,creep));
+        // Two columns can reach the same alternative gate in the same tick.
+        // Keep their trailing medics from competing for one border tile.
+        if(task.gateColumn) {
+            const claimed=creep.room._guardRejoinExits ||= new Set();
+            const chosen=exits.find(p=>!claimed.has(p.x*50+p.y));
+            if(!chosen)return false;
+            claimed.add(chosen.x*50+chosen.y);
+            garrisonTravel(creep,next,chosen);
+            return true;
+        }
+        garrisonTravel(creep,next,exits[0]);
         return true;
     }
     const gate=arrived?undefined:GARRISON_W31_GATES[creep.room.name];
