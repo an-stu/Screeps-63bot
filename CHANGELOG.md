@@ -1,3 +1,11 @@
+## v0.78.790 — crossShardGarrison 落单治疗继续跟随小队支援战斗不挂机（仅推送未部署）
+
+- [team_raL1.js](modules/team_raL1.js)：
+  - 新增 `assistSquadAsHealer()` 并接入 `garrisonSoloCombat()`：纯 `HEAL` 爬配对阵亡后不再原地发呆，优先自保（`<65%` 自奶），否则贴身跟随并跨队治疗本房受伤/承伤的友方战斗爬；若本房已无友军则在敌军 `≤5` 格内主动后撤风筝。
+  - `runGateColumnSquad()` 额外吸纳队内落单存活的 `HEAL`，一起参与跨队治疗并跟随剩余前排推进。
+  - `travelPair()` 落地重聚时若原配对阵亡，落单 `HEAL` 自动改跟同波其余存活前排。
+- 仅同步 GitHub，与 `v0.78.786–0.78.789` 等待攒批部署。
+
 ## v0.78.789 — 扩充要塞房主防 T3 并纳入常用 LH 修墙/建造化合物囤料（仅推送未部署）
 
 - [strategy_resourceBalance.js](modules/strategy_resourceBalance.js)：按 `shard2` 全局余量进一步抬高要塞房 `EMERGENCY_DEFENSE_BOOSTS` 并保持只进不出：`XUH2O: 18000`、`XGHO2: 6000`、`XZHO2: 9000`、`XLHO2: 12000`、`XKHO2: 6000`，新增 `XLH2O: 12000`、`LH2O: 6000`、`LH: 12000`（实测 `W31N51` 的 `XLH2O/LH2O` 原先为 `0`，而全局库存分别为 `53k/13.5k/320k`）。

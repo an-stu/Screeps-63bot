@@ -195,6 +195,55 @@ vm.runInContext(fnCode, ctx);
     lCtx.runGateColumnSquad(neutralRoom, cfg, new Map([[1, [invA1, invH1]], ["1:rear", [invA2, invH2]]]), [southTf], true);
     assert.deepEqual(invA1.actions, [["move", "40,21"]], "attacker swaps forward onto medic's tile");
     assert.deepEqual(invH1.actions, [["heal", "ih1"], ["move", "40,20"]], "medic swaps back behind attacker");
+
+    // 4e) runGateColumnSquad folds a lone surviving medic into cross-healing and following
+    const lm = mkU("lm", 45, 22, {heal: 29});
+    const fa1 = mkU("fa1", 46, 25, {attack: 25}, 3800);
+    const fh1 = mkU("fh1", 46, 24, {heal: 29});
+    const fa2 = mkU("fa2", 47, 25, {attack: 25});
+    const fh2 = mkU("fh2", 47, 24, {heal: 29});
+    const zf = mkU("zf", 46, 26, {attack: 30});
+    lCtx.runGateColumnSquad(neutralRoom, cfg, new Map([[1, [fa1, fh1]], ["1:rear", [fa2, fh2]], ["old", [null, lm]]]), [zf], true);
+    assert.deepEqual(lm.actions, [["rangedHeal", "fa1"], ["moveTo", 46, 25]], "lone medic heals wounded front and follows");
+}
+
+// 5) assistSquadAsHealer: pure medic with dead partner follows ally instead of idling
+{
+    const aStart = src.indexOf("function assistSquadAsHealer(");
+    const aEnd = src.indexOf("\nfunction garrisonSoloCombat(", aStart);
+    assert.ok(aStart > 0 && aEnd > aStart);
+    const mkP = (x, y) => ({
+        x, y, roomName: "W30N50",
+        isNearTo: o => Math.max(Math.abs(x - (o.pos || o).x), Math.abs(y - (o.pos || o).y)) <= 1,
+        inRangeTo: (o, r) => Math.max(Math.abs(x - (o.pos || o).x), Math.abs(y - (o.pos || o).y)) <= r,
+        isBorder: () => false, walkable: () => true,
+        getDirectionTo: o => `${(o.pos || o).x},${(o.pos || o).y}`,
+        nearPos: () => [mkP(x + 1, y), mkP(x - 1, y)],
+    });
+    const mkC = (name, x, y, parts, hits = 5000) => {
+        const actions = [];
+        return {
+            name, pos: mkP(x, y), hits, hitsMax: 5000, spawning: false, fatigue: 0, memory: {tasks: []},
+            getActiveBodyparts: t => parts[t] || 0,
+            heal: t => { actions.push(["heal", t.name]); return 0; },
+            rangedHeal: t => { actions.push(["rangedHeal", t.name]); return 0; },
+            move: d => { actions.push(["move", d]); return 0; },
+            moveTo: p => { actions.push(["moveTo", p.x, p.y]); return 0; },
+            actions,
+        };
+    };
+    const medic = mkC("m1", 10, 10, {heal: 29});
+    const ally = mkC("a1", 13, 10, {attack: 25}, 3500);
+    const foe = mkC("e1", 14, 10, {attack: 30});
+    const ctx5 = vm.createContext({
+        FIND_MY_CREEPS: 1, ATTACK: "attack", RANGED_ATTACK: "ranged_attack", HEAL: "heal",
+        garrisonHostiles: () => [foe],
+        garrisonRange: (a, b) => Math.max(Math.abs((a.pos || a).x - (b.pos || b).x), Math.abs((a.pos || a).y - (b.pos || b).y)),
+        avoidPortalTiles: (_r, _n, m) => m,
+    });
+    vm.runInContext(src.slice(aStart, aEnd), ctx5);
+    assert.equal(ctx5.assistSquadAsHealer(medic, {find: () => [medic, ally]}), true);
+    assert.deepEqual(medic.actions, [["rangedHeal", "a1"], ["moveTo", 13, 10]]);
 }
 
 console.log("a2h2 squad combat checks passed");

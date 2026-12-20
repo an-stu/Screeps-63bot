@@ -1622,6 +1622,19 @@ function runGateColumnSquad(room, cfg, groups, visible, corridorMode = false) {
     if (participating.length < 2) return false;
     const attackers = participating.map(p => p[0]);
     const medics = participating.map(p => p[1]);
+    // Also fold in any lone surviving medic (whose paired attacker died) so it keeps
+    // cross-healing and following the remaining squad instead of sitting idle.
+    const loneMedics = [];
+    for (const pair of groups.values()) {
+        if (!pair || pair.acted) continue;
+        const [a, h] = pair;
+        if (a && !a.spawning && a.room === room) continue;
+        if (!h || h.spawning || h.room !== room || !h.getActiveBodyparts(HEAL)) continue;
+        if (medics.includes(h)) continue;
+        pair.acted = true;
+        medics.push(h);
+        loneMedics.push(h);
+    }
     const avgDist = c => attackers.reduce((s, a) => s + garrisonRange(a, c), 0) / attackers.length;
     const byTarget = (a, b) => (a.hits / (a.hitsMax || 1)) - (b.hits / (b.hitsMax || 1))
         || avgDist(a) - avgDist(b) || String(a.id).localeCompare(String(b.id));
@@ -1711,6 +1724,16 @@ function runGateColumnSquad(room, cfg, groups, visible, corridorMode = false) {
         const mv = a.originMoveTo || a.moveTo;
         const rc = mv.call(a, focus.pos, {range: 1, maxRooms: 1, ignoreCreeps: false, reusePath: 0, costCallback: noBorder});
         if (rc === OK) m.move(m.pos.getDirectionTo(a));
+    }
+    for (const lm of loneMedics) {
+        if (lm.fatigue || lm.pos.isBorder?.()) continue;
+        const follow = attackers.filter(c => c.hits < c.hitsMax || exposedScore(c).threat > 0)
+            .sort((x, y) => x.hits - y.hits || garrisonRange(lm, x) - garrisonRange(lm, y))[0]
+            || attackers.slice().sort((x, y) => garrisonRange(lm, x) - garrisonRange(lm, y))[0];
+        if (follow && garrisonRange(lm, follow) > 1) {
+            const mv = lm.originMoveTo || lm.moveTo;
+            mv.call(lm, follow.pos, {range: 1, maxRooms: 1, ignoreCreeps: false, reusePath: 0, costCallback: noBorder});
+        }
     }
     return true;
 }
@@ -2650,9 +2673,65 @@ function garrisonContactGoals(room,crew,closed,terrain) {
         .map(c=>({pos:c.pos,range:3}));
 }
 
+// Lone surviving medic (partner died): never sit idle. Stay alive, cross-heal
+// wounded/exposed friendly fighters, follow the squad from range 1, or kite
+// away if no friendly fighters remain in the room.
+function assistSquadAsHealer(healer, room) {
+    if (!healer || !room || !healer.getActiveBodyparts?.(HEAL)) return false;
+    const isCombat = c => c && c !== healer && !c.spawning && (
+        c.getActiveBodyparts?.(ATTACK) > 0 || c.getActiveBodyparts?.(RANGED_ATTACK) > 0
+        || (c.memory?.tasks || []).some(t => t?.taskName === "crossShardGarrison" || t?.taskName === "raL1"));
+    const allMy = typeof room.find === "function" && typeof FIND_MY_CREEPS !== "undefined"
+        ? (room.find(FIND_MY_CREEPS) || []) : [];
+    const allies = allMy.filter(isCombat);
+    const hostiles = typeof garrisonHostiles === "function" ? garrisonHostiles(room).filter(c => !c.spawning) : [];
+    const armed = hostiles.filter(c => c.getActiveBodyparts?.(ATTACK) > 0 || c.getActiveBodyparts?.(RANGED_ATTACK) > 0);
+    const hurtAllies = allies.filter(c => c.hits < c.hitsMax)
+        .sort((a, b) => a.hits / (a.hitsMax || 1) - b.hits / (b.hitsMax || 1) || garrisonRange(healer, a) - garrisonRange(healer, b));
+    const exposed = allies.filter(c => armed.some(e => garrisonRange(c, e) <= 2))
+        .sort((a, b) => a.hits / (a.hitsMax || 1) - b.hits / (b.hitsMax || 1) || garrisonRange(healer, a) - garrisonRange(healer, b));
+
+    let healed = false;
+    if (healer.hits < healer.hitsMax * 0.65) {
+        healer.heal(healer);
+        healed = true;
+    } else {
+        const p1 = hurtAllies.find(c => garrisonRange(healer, c) <= 1) || exposed.find(c => garrisonRange(healer, c) <= 1);
+        const p3 = hurtAllies.find(c => garrisonRange(healer, c) <= 3);
+        if (p1) { healer.heal(p1); healed = true; }
+        else if (healer.hits < healer.hitsMax) { healer.heal(healer); healed = true; }
+        else if (p3) { healer.rangedHeal(p3); healed = true; }
+        else if (allies.length && garrisonRange(healer, allies[0]) <= 1) { healer.heal(allies[0]); healed = true; }
+        else { healer.heal(healer); healed = true; }
+    }
+
+    if (!healer.fatigue) {
+        const anchor = hurtAllies[0] || exposed[0] || allies.slice().sort((a, b) => garrisonRange(healer, a) - garrisonRange(healer, b))[0];
+        if (anchor && garrisonRange(healer, anchor) > 1) {
+            const mv = healer.originMoveTo || healer.moveTo;
+            mv.call(healer, anchor.pos, {range: 1, maxRooms: 1, reusePath: 1, ignoreCreeps: false,
+                costCallback: (n, m) => (typeof avoidPortalTiles === "function" ? avoidPortalTiles(room, n, m) : m)});
+        } else if (!anchor && armed.length && typeof healer.pos?.nearPos === "function") {
+            const cur = Math.min(...armed.map(e => garrisonRange(healer, e)));
+            if (cur <= 5) {
+                const choices = healer.pos.nearPos(1).filter(p => !p.isBorder?.() && p.walkable?.(true));
+                choices.sort((a, b) => Math.min(...armed.map(e => garrisonRange(b, e))) - Math.min(...armed.map(e => garrisonRange(a, e))));
+                if (choices.length && Math.min(...armed.map(e => garrisonRange(choices[0], e))) >= cur) {
+                    healer.move(healer.pos.getDirectionTo(choices[0]));
+                }
+            }
+        }
+    }
+    return healed;
+}
+
 function garrisonSoloCombat(creep,room) {
     const hostiles=garrisonHostiles(room).filter(c=>!c.spawning);
     if(!hostiles.length)return false;
+    if(creep.getActiveBodyparts(HEAL)>0
+        && !creep.getActiveBodyparts(ATTACK) && !creep.getActiveBodyparts(RANGED_ATTACK)) {
+        return assistSquadAsHealer(creep, room);
+    }
     if(creep.hits<creep.hitsMax*0.6&&creep.getActiveBodyparts(HEAL)>0)creep.heal(creep);
     const inRange=hostiles.filter(e=>garrisonFirepower(garrisonWeapon(creep),garrisonRange(creep,e))>0);
     if(!inRange.length)return false;
@@ -3837,7 +3916,12 @@ const garrisonPro = {
         }
         if (transit && room.name===task.landingRoom && !task.roomExit
             && (crew.length<2 || crew.every(c=>c.room===room) && !crew[0].pos.isNearTo(crew[1]))) {
-            return regroupLanding(creep,crew.find(c=>c!==creep && c.room===room),room);
+            let partner=crew.find(c=>c!==creep && c.room===room);
+            if (!partner && creep.getActiveBodyparts(HEAL)>0 && !creep.getActiveBodyparts(ATTACK)) {
+                partner=waveCrew.find(c=>c!==creep && c.room===room && !c.spawning && c.getActiveBodyparts(ATTACK)>0)
+                    || waveCrew.find(c=>c!==creep && c.room===room && !c.spawning);
+            }
+            return regroupLanding(creep,partner,room);
         }
         if (transit && crew.length===2 && crew.every(c=>c.room===room)
             && garrisonHostiles(room).some(c=>garrisonArmed(c)&&crew.some(u=>garrisonRange(c,u)<=
