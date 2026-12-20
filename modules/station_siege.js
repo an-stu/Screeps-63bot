@@ -17,7 +17,12 @@ function build(room) {
     for (const c of enemies) {
         if (c.spawning) continue;
         const p = WarDamageCal.power(c);
-        const dismantle = p.work && attacks.some(e=>e.objectId===c.id && e.data.attackType===EVENT_ATTACK_TYPE_DISMANTLE);
+        const workParts = c.getActiveBodyparts?.(WORK) || 0;
+        const owner = c.owner?.username;
+        const isDismantleBody = workParts > 0 && owner !== "Invader" && owner !== "Source Keeper"
+            && (workParts >= 5 || c.body?.some(pt => pt.type === WORK && pt.hits > 0 && pt.boost && pt.boost.includes("ZH")));
+        const dismantle = p.work && (isDismantleBody
+            || attacks.some(e=>e.objectId===c.id && e.data.attackType===EVENT_ATTACK_TYPE_DISMANTLE));
         if (p.melee || p.ranged || dismantle)
             threats.push({pos:c.pos, reach:p.ranged ? 3 : 1, power:p, dismantle});
     }
@@ -262,9 +267,26 @@ function civilian(c,s) {
     return false;
 }
 
+// True when a worker is already assigned to repair `wall` and the wall is not
+// critically about to fall — lets towers stay 100% focused on combat/healing.
+function isWorkerCovering(room, wall) {
+    if (!wall || wall.hits < 20000) return false;
+    const s = get(room);
+    if (!s) return false;
+    const target = s.targets.find(o => o.wall === wall || o.wall?.id === wall.id);
+    if (target && target.ttl < 30) return false;
+    const jobs = s.repairs?.jobs;
+    if (!jobs?.size) return false;
+    for (const [worker, assigned] of jobs) {
+        if ((assigned === wall || assigned?.id === wall.id)
+            && stock(worker) >= (worker.getActiveBodyparts?.(WORK) || 1)) return true;
+    }
+    return false;
+}
+
 function towerRepair(room,tower) {
     const s=get(room);
-    const job=s?.targets.find(o=>o.damage>(o.committed||0));
+    const job=s?.targets.find(o=>o.damage>(o.committed||0) && !isWorkerCovering(room,o.wall));
     if (!job || !job.damage || stock(tower)<(job.ttl<30?100:450)) return false;
     // Preserve the last energy for healing and lethal shots when the
     // existing wall could outlast a full enemy lifetime without repairs.
@@ -274,4 +296,4 @@ function towerRepair(room,tower) {
     job.committed=(job.committed||0)+Math.floor((TOWER_POWER_REPAIR-40*Math.min(15,Math.max(0,d-5)))*WarDamageCal.towerMultiplier(tower));
     return true;
 }
-global.StationSiege={get,prepare,civilian,cost,allowed,towerRepair};
+global.StationSiege={get,prepare,civilian,cost,allowed,towerRepair,isWorkerCovering};

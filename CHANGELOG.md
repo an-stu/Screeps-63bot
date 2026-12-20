@@ -1,3 +1,17 @@
+## v0.78.792 — 主防防贴墙拆/修塔减耗优化与要塞终端排空直灌 storage
+
+- 在 `W31N51` 实时地图上跑通 11 场景多 tick 主防仿真（含 `30W XZH2O` 拆墙机 + 双 `transfuser`、贴墙滑步、西门支援、东门 `(45,28)`、友军挡格、双拆墙机分拆、`emergencyRepair` 与 `worker` 协同）：`wallDelta` 普遍降低 `43%–58%`（双拆墙机从 `-9000` 变为 **`+1400` 净回血**），11 场景塔修浪费 **`twRep=0`**。
+- [strategy_meleeDefense.js](modules/strategy_meleeDefense.js)：
+  - 新增 `isDismantlerCreep()`：非 NPC 敌方 `≥5 WORK` 或带 `ZH` 系列拆墙 boost 的单位**见敌即识别为威胁**，不再等第一锤砸墙进 `eventLog` 才启动主防与支援；
+  - `intercept()` 对 `≤2` 格内逼近的 `WORK` 拆墙机提前占位贴防（不改变远距离 `ATTACK` 不诱离岗位的约束），且优先居中站位；
+  - 放行 `_gateSupport` 支援哨兵在同扇区内跟随拦截移动敌军。
+- [station_siege.js](modules/station_siege.js) & [station_tower.js](modules/station_tower.js)：
+  - `StationSiege` 同步按 `isDismantleBody` 提前识别 `WORK` 拆墙机；
+  - 新增 `isWorkerCovering(room, wall)`：当已有携带能量（`≥ WORK`）的 `worker` 负责维修且墙体未处于危急（`hits ≥ 20k`、`ttl ≥ 30`）时，塔的 `towerRepair()` 与 `emergencyRepair` 均跳过该 rampart，确保**有 `worker` 修墙时塔 100% 配合主防战斗/治疗**。
+- [strategy_resourceBalance.js](modules/strategy_resourceBalance.js)：
+  - `drainTerminal` 专属 carrier 只要 `terminal` 能量 `>50k` 且 `storage` 有空余就持续排入 `storage`（不再被 `tm.free < 100k` 闸门提前停下）；
+  - 指派 `drainCarrier` 时优先选择空闲且距离 `terminal` 最近的 carrier。
+
 ## v0.78.791 — A2H2 四人队多 tick 竞技场仿真验证与战斗逻辑全面修复
 
 - 搭建精确多 tick Screeps 战斗仿真（含 `XGHO2/XUH2O/XLHO2/XKHO2/XZHO2` 逐部件 `TOUGH` 减伤与反伤、同时结算攻击/治疗/移动冲突及 3 塔援护），覆盖 11 个实战场景（正面对决、风筝 `transfuser`、切后排奶妈、虫洞散落集结、前后排颠倒、`W31N51` 3 塔主防、`98%` 奶妈预奶、`2× hydralisk + 2× transfuser`、中途残血、`3A3H` 换班交接、`1A2H` 减员），实测由 `1 WIN / 2 LOSS / 8 TIMEOUT` 提升至 `6 WIN / 0 LOSS / 5 TIMEOUT`（其余 5 项均为无限空地风筝/逃跑追逐，零阵亡或重创敌军）。

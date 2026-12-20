@@ -123,11 +123,15 @@ Creep.prototype.balanceTerminalResource = function () {
             return;
         }
     }
-    // 终端快满（<30k 空位）或专属排空 carrier 且 storage 富余时，优先把 terminal 多余能量（>50k）
-    // 或超额储备（如 XUH2O >3000）排入 storage，立刻腾出市场直购/收货空间。
-    const drainCap = this.memory?.drainTerminal ? 100000 : 30000;
+    // 终端快满（<30k 空位）或专属排空 carrier（只要 terminal 能量 >50k 或空位 <100k）
+    // 且 storage 仍有空余时，优先把 terminal 多余能量（>50k）或超额储备（如 XUH2O >3000）
+    // 排入 storage，尽可能把 storage 塞满并腾出市场直购/收货空间。
+    const isDrain = this.memory?.drainTerminal === true;
+    const drainCap = isDrain ? 100000 : 30000;
+    const needDrainNow = (this.room.terminal.store.getFreeCapacity?.() ?? Infinity) < drainCap
+        || (isDrain && tE > 50000);
     if (this.ticksToLive > 30 && this.store.getResTypeList().length == 0
-        && this.room.storage && (this.room.terminal.store.getFreeCapacity?.() ?? Infinity) < drainCap
+        && this.room.storage && needDrainNow
         && (this.room.storage.store.getFreeCapacity?.() ?? 0) >= 1000) {
         let drainE = tE - 50000;
         let drainRes = drainE > 0 ? RESOURCE_ENERGY
@@ -852,7 +856,9 @@ let pro = {
             if (!drainCarrier) {
                 drainCarrier = allCarriers
                     .filter(e => e.storeEmpty() && e.ticksToLive > 120)
-                    .sort((a, b) => (b.ticksToLive || 0) - (a.ticksToLive || 0))[0];
+                    .sort((a, b) => Number(b.isFree?.() === true) - Number(a.isFree?.() === true)
+                        || (a.pos.getRangeTo?.(room.terminal) ?? 0) - (b.pos.getRangeTo?.(room.terminal) ?? 0)
+                        || (b.ticksToLive || 0) - (a.ticksToLive || 0))[0];
                 if (drainCarrier) drainCarrier.memory.drainTerminal = true;
             }
             if (drainCarrier && drainCarrier.isFree() && drainCarrier.storeEmpty() && drainCarrier.ticksToLive > 60) {

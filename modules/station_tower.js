@@ -481,7 +481,8 @@ let pro={
                             || (room.memory.deferNukeRebuild && global.StationWork?.inNukeBlast?.(room,s.pos))) continue;
                         const hit=event.data.damage||0;
                         if (s.hitsMax-s.hits<Math.min(480,s.hitsMax*0.4) && s.hits>hit*3) continue;
-                        if (s.structureType==="rampart" && s.hits>Math.max(20000,hit*20)) continue;
+                        if (s.structureType==="rampart" && (s.hits>Math.max(20000,hit*20)
+                            || global.StationSiege?.isWorkerCovering?.(room,s))) continue;
                         if (!casualty || types.indexOf(s.structureType)<types.indexOf(casualty.structureType))
                             casualty=s;
                     }
