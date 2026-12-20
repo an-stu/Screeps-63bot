@@ -1,3 +1,11 @@
+## v0.78.767 — 终端节点恢复后要塞房优先调拨主防 T3 并大量买能（仅推送未部署）
+
+- [strategy_resourceBalance.js](modules/strategy_resourceBalance.js)：为启用 `meleeDefense.enabled === true` 且连通（`Utils.terminalLinked`）的房间新增紧急主防补给优先级：
+  - 优先调拨 `XGHO2:180`、`XUH2O:2220`、`XZHO2:600`（不再受普通 `3×3000=9000` 平衡线限制；发送方保留 `900` 缓冲，实测 `shard2` 多座 RCL8 可立即供料）；
+  - 当要塞房 `terminal` 能量 `<2000` 且总能量 `<20k` 时，先从连通房发 `5000 E` 种子能量用于 `market.deal` 付运费。
+- [strategy_market.js](modules/strategy_market.js)：`autoBuyLowRclEnergy()` 中，启用 `meleeDefense` 的要塞房（`credits >= 50M`）能量目标抬升至 **`300k`**；当要塞房或 `<50k` 饥饿房的 `terminal` 已连通且有 `≥1000 E` 底火时，直接 `Game.market.deal` 价格合理（`≤max(avg×1.35, 100)`）的连通能量卖单加速恢复。
+- 仅同步 GitHub，等待攒批部署。
+
 ## v0.78.766 — 新增无强化 20RA/25M/5H 一体机旗帜前缀 raL7（仅推送未部署）
 
 - 现有 `raL3` 为 `20RA/25M/5H` + `raBoost3()`（`KO:150`），无对应不 boost 档位。

@@ -777,6 +777,8 @@ let pro = {
         let rooms = ManagerRooms.getNormalRoom().filter(e => e.my && e.terminal?.my && e.terminal.isActive()
             && ((e.level < 8 && e.controller && e.controller.progress < e.controller.progressTotal)
                 || StationCarry.roomMassStoreCnt(e, RESOURCE_ENERGY) < 50000
+                || (e.memory?.meleeDefense?.enabled === true && Game.market.credits >= 50000000
+                    && StationCarry.roomMassStoreCnt(e, RESOURCE_ENERGY) < 300000)
                 || energyOrderRooms.has(e.name)));
         if (!rooms.length) return;
         // getAllOrders includes our own orders. Bidding 5% above any of those
@@ -788,20 +790,51 @@ let pro = {
         // 挂单价要有竞争力才有人卖给你：跟到最高买价 × 1.05 或最低卖价 × 1.02，
         // 取较高者——低于最低卖价的买单会永远挂着没人理。
         // 信用点 83.8B 远超门槛，能量才是升级瓶颈。
-        let sellLow = StrategyMarket.getAllOrdersCacheList(RESOURCE_ENERGY, ORDER_SELL)
-            .reduce((min, o) => isExternalQuote(o) ? Math.min(min, o.price) : min, Infinity);
+        let sellOrders = StrategyMarket.getAllOrdersCacheList(RESOURCE_ENERGY, ORDER_SELL)
+            .filter(isExternalQuote);
+        let sellLow = sellOrders.reduce((min, o) => Math.min(min, o.price), Infinity);
         let desiredPrice = Math.max(
             Math.max(maxBuy * 1.05, isFinite(sellLow) ? sellLow * 1.02 : 0),
             avg);
         // **RCL<8 升级中房间 target = 120k**（用户 11-05：能量不要买太多，容器都满了；
-        // 减少量，确保正常运营）。300k 在 W26N58 实测把 storage+terminal 灌到 ~290k、
-        // 容器全满，存款采掘又占着 CPU —— 120k 足够 50/tick 消耗 ~2300 tick 的缓冲，
-        // 低于目标再小批量补，平时靠本矿收入。
+        // 减少量，确保正常运营）。启用了 meleeDefense 的要塞房（如断链后刚恢复终端节点
+        // 的 W31N51）且信用点充裕（≥50M）时目标抬至 300k，并直接吃进连通的便宜卖单加速补能。
         rooms.forEach(room => {
+            let isFortress = room.memory?.meleeDefense?.enabled === true;
             let activelyUpgrading = room.level < 8 && room.controller
                 && room.controller.progress < room.controller.progressTotal;
-            let target = activelyUpgrading ? 120000 : (room.name === "E53S21" && room.level < 8 ? 800000 : 100000);
+            let target = (isFortress && Game.market.credits >= 50000000) ? 300000
+                : (activelyUpgrading ? 120000 : (room.name === "E53S21" && room.level < 8 ? 800000 : 100000));
             let energyCnt = StationCarry.roomMassStoreCnt(room, RESOURCE_ENERGY);
+            // 终端节点连通且 terminal 有付运费底火时，直接 deal 价格合理的卖单加速恢复。
+            if ((isFortress || energyCnt < 50000) && Game.market.credits >= 50000000
+                && !room.terminal.cooldown && (room.terminal.store?.[RESOURCE_ENERGY] || 0) >= 1000
+                && energyCnt < target) {
+                let maxDealPrice = Math.max((avg || 0) * 1.35, 100);
+                let freeCap = room.terminal.store?.getFreeCapacity?.() ?? 0;
+                let reachable = sellOrders
+                    .filter(o => o.amount >= 1000 && isTerminalMarketOrder(o)
+                        && o.price <= maxDealPrice && marketTerminalLinked(room.name, o.roomName))
+                    .sort((a, b) => a.price - b.price);
+                if (freeCap >= 1000 && reachable.length) {
+                    let tmE = room.terminal.store?.[RESOURCE_ENERGY] || 0;
+                    for (let o of reachable.slice(0, 10)) {
+                        let amt = Math.min(o.amount, target - energyCnt, Math.floor(freeCap * 0.9), 25000);
+                        let cost = Game.market.calcTransactionCost ? Game.market.calcTransactionCost(amt, room.name, o.roomName) : 0;
+                        if (cost > 0 && cost >= amt) continue;
+                        if (cost > tmE && cost > 0) amt = Math.floor(amt * tmE / cost * 0.95);
+                        if (amt >= 1000) {
+                            let code = Game.market.deal(o.id, amt, room.name);
+                            if (code === OK) {
+                                let actualCost = Game.market.calcTransactionCost
+                                    ? Game.market.calcTransactionCost(amt, room.name, o.roomName) : 0;
+                                energyCnt += Math.max(0, amt - actualCost);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
             let orders = _.values(ownOrders).filter(e => e.remainingAmount > 0
                 && e.resourceType == RESOURCE_ENERGY && e.type == ORDER_BUY && e.roomName == room.name);
             // 同房间只保留一个 energy buy 单；历史遗留/重复单会互相干扰计价。

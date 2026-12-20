@@ -19,6 +19,14 @@ function evacRank(res) {
     if (/_bar$/.test(res)) return 3;
     return 1;
 }
+// 启用了本地主防（meleeDefense）的要塞房紧急 T3 调拨目标（2× 单只 meleeSentry 满编，供战损无缝接替）
+const EMERGENCY_DEFENSE_BOOSTS = {
+    XGHO2: 180,   // 2 × 3 × 30
+    XUH2O: 2220,  // 2 × 37 × 30
+    XZHO2: 600,   // 2 × 10 × 30
+};
+const EMERGENCY_DEFENSE_BOOST_KEEP = 900; // 发送方至少保留自身 1× 缓冲余量
+
 let STORAGE_MIN_CAP_CNT = 10000
 let NOT_FULL_SEND_RES_SET = [RESOURCE_ENERGY, "U", "L", "K", "Z", "X", "O", "H", "G"].toSet()
 // 运费预算：发送端 terminal 至少保留这么多能量（运费 + 留给市场 deal 的底火）
@@ -500,6 +508,48 @@ let pro = {
                     return a[1] - b[1];
                 }).map(e => e[0])
             let targetRooms = targetInfo;
+
+            // 紧急要塞补给（无硬编码房名，按 meleeDefense.enabled === true 识别）：
+            // 终端节点刚恢复连通时，优先从所有连通且有余量的己方房调拨 XUH2O / XGHO2 / XZHO2
+            // （不再受 3×3000=9000 普通平衡线限制），并在要塞 terminal 缺启动能量时先送一笔种子能量用于 market.deal 付运费。
+            for (let targetRoom of targetRooms) {
+                if (targetRoom.memory?.meleeDefense?.enabled !== true) continue;
+                if (typeof targetRoom.terminal.isActive === "function" && !targetRoom.terminal.isActive()) continue;
+                if (typeof Utils !== "undefined" && Utils.terminalLinked
+                    && !Utils.terminalLinked(room.name, targetRoom.name)) continue;
+                let targetFree = targetRoom.terminal.store.getFreeCapacity?.() ?? Infinity;
+                if (targetFree < 100) continue;
+                for (let resType in EMERGENCY_DEFENSE_BOOSTS) {
+                    let targetNeed = EMERGENCY_DEFENSE_BOOSTS[resType];
+                    let have = StationCarry.roomMassStoreCnt(targetRoom, resType);
+                    if (have >= targetNeed) continue;
+                    let senderTotal = StationCarry.roomMassStoreCnt(room, resType);
+                    let senderTm = room.terminal.store[resType] || 0;
+                    let spare = senderTotal - EMERGENCY_DEFENSE_BOOST_KEEP;
+                    if (senderTm < 90 || spare <= 0) continue;
+                    let amount = Math.floor(Math.min(targetNeed - have, senderTm, spare, targetFree));
+                    amount = pro.freightBudget(room, targetRoom.name, resType, amount);
+                    if (amount < 90) continue;
+                    if (room.terminal.send(resType, amount, targetRoom.name) === OK) {
+                        room.terminal._send = true;
+                        (pro.resRoomBalanceCache[room.name] = pro.resRoomBalanceCache[room.name] || {})[resType] = 1;
+                        (pro.resRoomBalanceCache[targetRoom.name] = pro.resRoomBalanceCache[targetRoom.name] || {})[resType] = 1;
+                        Logger.log("Resource", "fortress boost send : " + room.name + " -> " + targetRoom.name + " = (" + amount + ", " + resType + ")");
+                        return;
+                    }
+                }
+                let targetTmE = targetRoom.terminal.store[RESOURCE_ENERGY] || 0;
+                if (targetTmE < 2000 && StationCarry.roomMassStoreCnt(targetRoom, RESOURCE_ENERGY) < 20000
+                    && (room.terminal.store[RESOURCE_ENERGY] || 0) >= 20000) {
+                    let seedAmt = pro.freightBudget(room, targetRoom.name, RESOURCE_ENERGY, Math.min(5000, targetFree));
+                    if (seedAmt >= 1000 && room.terminal.send(RESOURCE_ENERGY, seedAmt, targetRoom.name) === OK) {
+                        room.terminal._send = true;
+                        room._energyTransferTick = Game.time;
+                        Logger.log("Resource", "fortress seed energy : " + room.name + " -> " + targetRoom.name + " = " + seedAmt);
+                        return;
+                    }
+                }
+            }
 
             let sendAble = {} // 计算哪些可以发送
             for (let resType of _.keys(RES_BALANCE_ROOM)) {

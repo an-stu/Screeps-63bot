@@ -72,8 +72,8 @@ function makeCtx(terminalEnergy, costPerUnit) {
 // 源码级：全部 terminal.send 调用点都必须先过运费预算
 const sends = raw.match(/\.terminal\.send\(/g) || [];
 const budgets = raw.match(/freightBudget\(/g) || [];
-assert.equal(sends.length, 5, "resourceBalance 的发送点数量变化时请同步接运费预算");
-assert.ok(budgets.length >= 6, "freightBudget 必须存在且被各发送点调用（1 定义 + 5 调用）");
+assert.equal(sends.length, 7, "resourceBalance 的发送点数量变化时请同步接运费预算");
+assert.ok(budgets.length >= 8, "freightBudget 必须存在且被各发送点调用（1 定义 + 7 调用）");
 assert.ok(raw.indexOf("freightBudget(fromRoom") > 0 || raw.indexOf("freightBudget(room") > 0,
     "freightBudget 必须以方法形式挂在 pro 上");
 
