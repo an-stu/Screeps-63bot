@@ -774,11 +774,19 @@ let pro = {
         let energyOrderRooms = new Set(_.values(ownOrders)
             .filter(o => o.remainingAmount > 0 && o.resourceType == RESOURCE_ENERGY && o.type == ORDER_BUY)
             .map(o => o.roomName));
+        const fortressEnergyTarget = room => {
+            const stFree = room.storage?.store?.getFreeCapacity?.();
+            const tmFree = room.terminal?.store?.getFreeCapacity?.();
+            const curE = StationCarry.roomMassStoreCnt(room, RESOURCE_ENERGY);
+            if (stFree == null && tmFree == null) return 900000;
+            const totalFree = (stFree ?? 0) + (tmFree ?? 0);
+            return Math.max(300000, Math.min(1150000, curE + Math.max(0, totalFree - 100000)));
+        };
         let rooms = ManagerRooms.getNormalRoom().filter(e => e.my && e.terminal?.my && e.terminal.isActive()
             && ((e.level < 8 && e.controller && e.controller.progress < e.controller.progressTotal)
                 || StationCarry.roomMassStoreCnt(e, RESOURCE_ENERGY) < 50000
                 || (e.memory?.meleeDefense?.enabled === true && Game.market.credits >= 50000000
-                    && StationCarry.roomMassStoreCnt(e, RESOURCE_ENERGY) < 300000)
+                    && StationCarry.roomMassStoreCnt(e, RESOURCE_ENERGY) < fortressEnergyTarget(e))
                 || energyOrderRooms.has(e.name)));
         if (!rooms.length) return;
         // getAllOrders includes our own orders. Bidding 5% above any of those
@@ -798,12 +806,13 @@ let pro = {
             avg);
         // **RCL<8 升级中房间 target = 120k**（用户 11-05：能量不要买太多，容器都满了；
         // 减少量，确保正常运营）。启用了 meleeDefense 的要塞房（如断链后刚恢复终端节点
-        // 的 W31N51）且信用点充裕（≥50M）时目标抬至 300k，并直接吃进连通的便宜卖单加速补能。
+        // 的 W31N51）且信用点充裕（≥50M）时按 storage+terminal 剩余容量尽量囤满（预留 100k
+        // 给 boost/矿物/终端周转，上限 1.15M），并直接吃进大额连通卖单（单笔最多 100k）。
         rooms.forEach(room => {
             let isFortress = room.memory?.meleeDefense?.enabled === true;
             let activelyUpgrading = room.level < 8 && room.controller
                 && room.controller.progress < room.controller.progressTotal;
-            let target = (isFortress && Game.market.credits >= 50000000) ? 300000
+            let target = (isFortress && Game.market.credits >= 50000000) ? fortressEnergyTarget(room)
                 : (activelyUpgrading ? 120000 : (room.name === "E53S21" && room.level < 8 ? 800000 : 100000));
             let energyCnt = StationCarry.roomMassStoreCnt(room, RESOURCE_ENERGY);
             // 终端节点连通且 terminal 有付运费底火时，直接 deal 价格合理的卖单加速恢复。
@@ -812,6 +821,7 @@ let pro = {
                 && energyCnt < target) {
                 let maxDealPrice = Math.max((avg || 0) * 1.35, 100);
                 let freeCap = room.terminal.store?.getFreeCapacity?.() ?? 0;
+                let maxDealAmt = isFortress ? 100000 : 25000;
                 let reachable = sellOrders
                     .filter(o => o.amount >= 1000 && isTerminalMarketOrder(o)
                         && o.price <= maxDealPrice && marketTerminalLinked(room.name, o.roomName))
@@ -819,7 +829,7 @@ let pro = {
                 if (freeCap >= 1000 && reachable.length) {
                     let tmE = room.terminal.store?.[RESOURCE_ENERGY] || 0;
                     for (let o of reachable.slice(0, 10)) {
-                        let amt = Math.min(o.amount, target - energyCnt, Math.floor(freeCap * 0.9), 25000);
+                        let amt = Math.min(o.amount, target - energyCnt, Math.floor(freeCap * 0.9), maxDealAmt);
                         let cost = Game.market.calcTransactionCost ? Game.market.calcTransactionCost(amt, room.name, o.roomName) : 0;
                         if (cost > 0 && cost >= amt) continue;
                         if (cost > tmE && cost > 0) amt = Math.floor(amt * tmE / cost * 0.95);

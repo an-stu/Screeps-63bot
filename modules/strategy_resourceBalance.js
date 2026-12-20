@@ -19,11 +19,13 @@ function evacRank(res) {
     if (/_bar$/.test(res)) return 3;
     return 1;
 }
-// 启用了本地主防（meleeDefense）的要塞房紧急 T3 调拨目标（2× 单只 meleeSentry 满编，供战损无缝接替）
+// 启用了本地主防（meleeDefense）的要塞房高额囤料目标（主防 T3 优先囤足多轮战损，兼顾治疗与远程备用）
 const EMERGENCY_DEFENSE_BOOSTS = {
-    XGHO2: 180,   // 2 × 3 × 30
-    XUH2O: 2220,  // 2 × 37 × 30
-    XZHO2: 600,   // 2 × 10 × 30
+    XUH2O: 9000,  // 主防攻击（8× 37A meleeSentry）
+    XGHO2: 3000,  // 主防减伤（16× 3T meleeSentry / A2H2）
+    XZHO2: 3000,  // 主防移速（10× 10M meleeSentry / A2H2）
+    XLHO2: 6000,  // 治疗 T3 备用
+    XKHO2: 3000,  // 远程 T3 备用
 };
 const EMERGENCY_DEFENSE_BOOST_KEEP = 900; // 发送方至少保留自身 1× 缓冲余量
 
@@ -539,9 +541,10 @@ let pro = {
                     }
                 }
                 let targetTmE = targetRoom.terminal.store[RESOURCE_ENERGY] || 0;
-                if (targetTmE < 2000 && StationCarry.roomMassStoreCnt(targetRoom, RESOURCE_ENERGY) < 20000
+                if (targetTmE < 5000 && StationCarry.roomMassStoreCnt(targetRoom, RESOURCE_ENERGY) < 50000
                     && (room.terminal.store[RESOURCE_ENERGY] || 0) >= 20000) {
-                    let seedAmt = pro.freightBudget(room, targetRoom.name, RESOURCE_ENERGY, Math.min(5000, targetFree));
+                    let seedAmt = pro.freightBudget(room, targetRoom.name, RESOURCE_ENERGY,
+                        Math.min(15000, (room.terminal.store[RESOURCE_ENERGY] || 0) - 5000, targetFree));
                     if (seedAmt >= 1000 && room.terminal.send(RESOURCE_ENERGY, seedAmt, targetRoom.name) === OK) {
                         room.terminal._send = true;
                         room._energyTransferTick = Game.time;
@@ -552,8 +555,11 @@ let pro = {
             }
 
             let sendAble = {} // 计算哪些可以发送
+            // 要塞房（meleeDefense.enabled === true）优先囤料：普通平衡不再把主防 T3 和能量往外调出
+            const senderIsFortress = room.memory?.meleeDefense?.enabled === true;
             for (let resType of _.keys(RES_BALANCE_ROOM)) {
                 if (resType == RESOURCE_ENERGY) continue; // 能量走下面的专用规则
+                if (senderIsFortress && Object.prototype.hasOwnProperty.call(EMERGENCY_DEFENSE_BOOSTS, resType)) continue;
                 let StorageCnt = room.storage ? room.storage.store[resType] : 0
                 if (room.terminal.store[resType] + StorageCnt > RES_BALANCE_ROOM[resType] * 3
                     && room.terminal.store[resType] >= RES_BALANCE_ROOM[resType]) {
@@ -566,18 +572,18 @@ let pro = {
             // 满级且墙满的富余房（energySurplus）另外按超过留存线的量加大额度。
             let roomEnergyTotal = (room.storage ? room.storage.store[RESOURCE_ENERGY] || 0 : 0)
                 + (room.terminal.store[RESOURCE_ENERGY] || 0);
-            if (roomEnergyTotal > RES_BALANCE_ROOM[RESOURCE_ENERGY] * 3
+            if (!senderIsFortress && roomEnergyTotal > RES_BALANCE_ROOM[RESOURCE_ENERGY] * 3
                 && room.terminal.store[RESOURCE_ENERGY] >= 20000) {
                 sendAble[RESOURCE_ENERGY] = RES_BALANCE_ROOM[RESOURCE_ENERGY];
             }
-            let energySurplus = pro.energySurplus(room);
+            let energySurplus = senderIsFortress ? 0 : pro.energySurplus(room);
             if (energySurplus > 0) {
                 sendAble[RESOURCE_ENERGY] = Math.max(sendAble[RESOURCE_ENERGY] || 0, energySurplus);
             }
             // 紧急能量援助：目标房能量见底时，即使本房总量没到 3 倍标准，
             // 只要 terminal 能量 >=20000 且 storage+terminal 合计 >60000，
             // 也允许向缺能房间发送最多 30000 能量（E53S21 恢复用）。
-            if (sendAble[RESOURCE_ENERGY] === undefined) {
+            if (!senderIsFortress && sendAble[RESOURCE_ENERGY] === undefined) {
                 let eStorage = room.storage ? (room.storage.store[RESOURCE_ENERGY] || 0) : 0;
                 let eTerminal = room.terminal.store[RESOURCE_ENERGY] || 0;
                 // 能量不充裕时不做普通房间间搬运（每次 send 都会消耗 transaction energy）。

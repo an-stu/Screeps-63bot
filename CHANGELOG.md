@@ -1,3 +1,12 @@
+## v0.78.770 — 终端恢复后要塞房高额囤料：主防 T3 扩仓、禁外流、能量尽量囤满（仅推送未部署）
+
+- [strategy_resourceBalance.js](modules/strategy_resourceBalance.js)：
+  - 提升要塞房（`meleeDefense.enabled === true`）紧急调拨目标：`XUH2O: 9000`、`XGHO2: 3000`、`XZHO2: 3000`、`XLHO2: 6000`、`XKHO2: 3000`（发送方仍保留 `900` 缓冲，走 `freightBudget`）；
+  - 种子能量触发抬升为 `targetTmE < 5000 && total < 50000`、单笔最多 `15000 E`；
+  - 普通平衡禁止将要塞房的主防 T3 与能量往外调出，确保囤料只进不出。
+- [strategy_market.js](modules/strategy_market.js)：`autoBuyLowRclEnergy()` 新增 `fortressEnergyTarget(room)`，按 `storage + terminal` 剩余容量尽量囤满能量（预留 `100k` 给 boost/矿物/终端周转，上限 `1.15M`），要塞房直购单笔上限从 `25k` 提至 `100k`。
+- 仅同步 GitHub，与 `v0.78.769` 攒批等待部署。
+
 ## v0.78.769 — 特殊防守房有驻守时保持正常运营（仅推送未部署）
 
 - [station_defense.js](modules/station_defense.js)：新增 `hasActiveGarrison(room)`（命中 `CrossShardGarrison.keeperStatus(room)?.ready` 或本房在场 `crossShardGarrison` 至少含 `1` 武装 + `1` 治疗活爬时为 `true`）。当房间有驻守且非 `StationSiege` 破墙/非核弹撤离时，`safeZoneAlertActive()` 返回 `false`，不再暂停矿工/搬运/升级补员，也不再把民用爬锁回 `safeZone`。无驻守时仍维持原有保护。
