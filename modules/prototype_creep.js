@@ -765,6 +765,22 @@ Creep.prototype.carryEnergyAuto = function () {
         if (!selected && task.allowStorage && room.storage && room.storage.store[RESOURCE_ENERGY] > 2000) {
             selected = {object:room.storage, available:room.storage.store[RESOURCE_ENERGY] - 2000, type:"storage"};
         }
+        // A depleted hive can consume every free carrier before the normal
+        // link shuttle runs. Drain the central link first, then accept a
+        // partial source load for critical refills only.
+        if (!selected && room.my && room.storage && !room.storage.store[RESOURCE_ENERGY]
+            && !(room.terminal?.store[RESOURCE_ENERGY] > 0) && !room._siege) {
+            const parent = this.memory.tasks.at(-2);
+            const tower = parent?.taskName === "fillRes" && parent.resType === RESOURCE_ENERGY
+                && Game.getObjectById(parent.id)?.structureType === STRUCTURE_TOWER;
+            if (tower || parent?.taskName === "fillHive") {
+                const id = room.memory.stationCarry?.link;
+                const link = id && !room.used[id] && Game.getObjectById(id);
+                if (link?.store?.[RESOURCE_ENERGY] > 0)
+                    selected = {object:link, available:link.store[RESOURCE_ENERGY], type:"link"};
+                else selected = candidates.find(item => item.type === "container" && item.available >= Math.min(load, 200));
+            }
+        }
         if (!selected || selected.available <= 0) return this.popTask().execLastTask();
         target = selected.object;
         task.sourceId = target.id;

@@ -290,3 +290,25 @@ console.log("carrier CPU regressions passed");
     Creep.prototype.goToNearPop.call(worker);
     assert.deepEqual(moves,[[1,false,0],"cached"]);
 }
+
+// Post-siege: empty storage, no full container loads, central link backed up.
+for(const [parent,used,siege,want] of [
+    [{taskName:"fillHive"},false,false,"hub"],
+    [{taskName:"fillRes",resType:"energy",id:"tower"},false,false,"hub"],
+    [{taskName:"fillHive"},true,false,"source"],
+    [{taskName:"fillHive"},false,true,null],
+    [{taskName:"fillRes",resType:"energy",id:"lab"},false,false,null],
+    [null,false,false,null],
+]){
+    const {Creep,objects}=loadCreep();
+    const {creep}=makeCarryResCreep(Creep,objects,{near:true,amount:760,capacity:1650});
+    objects.hub={id:"hub",structureType:"link",store:{energy:725}};
+    objects.tower={structureType:"tower"};
+    creep.room={my:true,storage:{store:{energy:0}},used:{hub:used},_siege:siege,
+        memory:{stationCarry:{link:"hub"},stationSources:{mine:{container:"source"}}}};
+    creep.memory.tasks=[parent,{taskName:"carryEnergyAuto",allowStorage:parent?.taskName==="fillHive"}].filter(Boolean);
+    let taken=null;
+    creep.withdraw=(target,res,n)=>{taken=target.id;assert.equal(n,target.store.energy);return 0;};
+    Creep.prototype.carryEnergyAuto.call(creep);
+    assert.equal(taken,want);
+}
