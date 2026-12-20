@@ -297,6 +297,25 @@ function refreshRoom(room) {
     assert.equal(sb.StationWork.generatorBuildTask(creep).length, 0, "only in-blast sites left -> no safe build task");
 }
 
+// Covering an existing storage is different from constructing an exposed building.
+{
+    const {sb}=loadRuntime(), W=sb.StationWork;
+    sb.LOOK_STRUCTURES="structures";
+    const cover=site("shield","rampart",38,37,0,1);
+    cover.pos.lookFor=()=>[{my:true,structureType:"storage"}];
+    const room=makeRoom(sb,"W31N51",{nukes:[{pos:cover.pos}],sites:[cover],
+        storage:{my:true},terminal:{my:true},spawns:[{}]});
+    const worker={room,pos:cover.pos,lastTaskObj:()=>cover};
+    assert.equal(W.generatorBuildTask(worker).id,cover.id);
+    assert.equal(W.recoveryRepair(worker),false);
+    room.memory.deferNukeRebuild=true;
+    assert.equal(W.constructionNeedBuild(room),false);
+    assert.equal(W.generatorBuildTask(worker).length,0);
+    delete room.memory.deferNukeRebuild;
+    cover.pos.lookFor=()=>[{my:true,structureType:"extension"}];
+    assert.equal(W.constructionNeedBuild(room),false);
+}
+
 // 5. Cross-shard dispatch runs every tick on shard2 even if taskDispatchThrottle
 // is set; the 5-tick cadence is shard3-only CPU saving.
 {

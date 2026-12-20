@@ -80,6 +80,14 @@ let pro={
         return pro.nukesInRoom(room).some(nuke => nuke && nuke.pos
             && Math.max(Math.abs(nuke.pos.x - pos.x), Math.abs(nuke.pos.y - pos.y)) <= 2);
     },
+    // Defense creates these sites to absorb the blast. Only cover over
+    // an existing strategic building is useful before impact.
+    nukeCoverSite(room, site) {
+        if (site?.structureType!=="rampart" || site.my===false || room.memory?.deferNukeRebuild
+            || !pro.inNukeBlast(room,site.pos)) return false;
+        return !!site.pos.lookFor?.(LOOK_STRUCTURES).some(s=>s.my &&
+            ["storage","terminal","spawn","factory","powerSpawn","lab","nuker","tower"].includes(s.structureType));
+    },
     // A mature colony can lose all its buildings without losing RCL. Share one
     // order across local workers, the alerted core and cross-shard builders.
     recoverySite(room, inside) {
@@ -116,6 +124,7 @@ let pro={
     },
     recoveryRepair(creep) {
         const room=creep.room;
+        if (pro.nukeCoverSite(room,creep.lastTaskObj?.())) return false;
         const multiRepair=(global.StationDefense?.workerTarget?.(room) || 0) >= 3;
         if (!room.my || !room.memory?.safeRecovery || (!multiRepair && room._recoveryRepairer)
             || !creep.store.energy || (!room.controller.safeMode && room.getHostileCreeps().length)) return false;
@@ -187,6 +196,10 @@ let pro={
         let home = creep.mainRoom ? creep.mainRoom() : null;
         let room = (home && home.constructionSite && home.constructionSite.length) ? home : creep.room;
         if (!room) return [];
+        if (room.my && pro.nukesInRoom(room).length) {
+            const cover = room.find(FIND_CONSTRUCTION_SITES).find(s=>pro.nukeCoverSite(room,s));
+            if (cover) return UtilsTask.task(cover,"buildConst","registerStationBuild");
+        }
         const recovery = pro.recoverySite(room);
         if (recovery) return UtilsTask.task(recovery,"buildConst","registerStationBuild");
         if (room.level >= 4) {
@@ -214,7 +227,7 @@ let pro={
 
     },
     constructionNeedBuild(room){
-        return room.constructionSite && room.constructionSite.length != 0
+        return room.constructionSite?.some(s=>!pro.inNukeBlast(room,s.pos) || pro.nukeCoverSite(room,s))
     },
     exec(room){
         let objs=room.memory[pro.stationName];

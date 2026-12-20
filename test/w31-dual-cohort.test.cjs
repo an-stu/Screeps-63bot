@@ -1344,3 +1344,21 @@ console.log("w31-dual-cohort.test.cjs: ok");
     assert.equal(step(),false);
     dest.find=()=>[];task.formation="A2H2";assert.equal(step(),false);
 }
+
+// Replay 78884124: both medics remain behind the two alternating fronts.
+{
+    const {ctx}=load(), room={name:"W30N51",getHostileCreeps:()=>[]};
+    const wave=[[4,33],[6,35],[5,34],[5,35]].map(([x,y])=>({
+        room,hits:5000,hitsMax:5000,pos:{x,y,roomName:room.name,isBorder:()=>false,
+            findPathTo:()=>[{x:4,y:32}],getDirectionTo:(a,b)=>[a,b]},
+        move(p){this.dest=p;}
+    }));
+    const step=()=>ctx.advanceGateChain(room,wave,{x:0,y:18});
+    wave[1].fatigue=1;assert.equal(step(),false);wave[1].fatigue=0;
+    room.getHostileCreeps=()=>[{pos:{x:6,y:30},getActiveBodyparts:()=>1}];
+    assert.equal(step(),false);
+    room.getHostileCreeps=()=>[];
+    assert.equal(step(),true);
+    assert.deepEqual(wave.map(c=>c.dest),[[4,32],[5,34],[4,33],[6,35]]);
+    assert.ok(wave.every(c=>c._gateChainTick===ctx.Game.time));
+}

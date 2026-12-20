@@ -1726,6 +1726,41 @@ function garrisonLandmarks(cfg) {
     return {path:cfg.path.path,landingRoom,route,originRoute};
 }
 
+// Two adjacent columns can exchange front tiles forever while each
+// medic waits behind the other front. In a safe transit room, advance
+// the compact group as one chain until the pairs separate cleanly.
+function advanceGateChain(room, wave, exit) {
+    if (wave.length!==4 || wave.some(c=>c.room!==room || c.fatigue || c.pos.isBorder()
+        || c.hits!==c.hitsMax || garrisonRange(c,exit)<=1)) return false;
+    const fronts=[wave[0],wave[2]];
+    if (garrisonRange(...fronts)>1 || garrisonRange(wave[0],wave[1])<=1
+        && garrisonRange(wave[2],wave[3])<=1) return false;
+    if (garrisonHostiles(room).some(h=>garrisonArmed(h)&&wave.some(c=>garrisonRange(c,h)<=12))) return false;
+    const chain=(path,rest)=>{
+        if (!rest.length) return path;
+        for (const c of rest) if (garrisonRange(path.at(-1),c)===1) {
+            const order=chain([...path,c],rest.filter(o=>o!==c));
+            if (order) return order;
+        }
+    };
+    fronts.sort((a,b)=>garrisonRange(a,exit)-garrisonRange(b,exit));
+    for (const front of fronts) {
+        const order=chain([front],wave.filter(o=>o!==front));
+        if (!order) continue;
+        const step=front.pos.findPathTo(exit,{range:0,maxRooms:1,maxOps:600,ignoreCreeps:false,
+            costCallback:(n,m)=>avoidPortalTiles(room,n,m)})[0];
+        if (!step || wave.some(c=>garrisonRange(c,step)===0) || step.x===0 || step.y===0
+            || step.x===49 || step.y===49) continue;
+        for (let i=0;i<4;i++) {
+            const c=order[i], p=i ? order[i-1].pos : step;
+            c._gateChainTick=Game.time;
+            c.move(c.pos.getDirectionTo(p.x,p.y));
+        }
+        return true;
+    }
+    return false;
+}
+
 function garrisonTravel(creep,nextRoom,chosen) {
     const exit = Game.map.findExit(creep.room.name,nextRoom);
     if (exit < 0) return;
@@ -3360,6 +3395,13 @@ const garrisonPro = {
         if (creep.getActiveBodyparts(HEAL)) {
             const patient = crew.find(c=>c.room===room && c.hits<c.hitsMax && creep.pos.isNearTo(c));
             creep.heal(patient || creep);
+        }
+        if (transit && task.gateColumn && task.formation==="A2H2" && cfg?.entryGate
+            && guardPostRoom(cfg)===task.roomName && task.landingRoute.at(-2)===room.name && task.landingRoute.at(-1)===task.roomName
+            && waveCrew.length===4 && !waveCrew.some(c=>this.spec(c)?.roomExit)) {
+            if (creep._gateChainTick===Game.time) return;
+            const gate=cfg.entryGate;
+            if (advanceGateChain(room,waveCrew,new RoomPosition(gate.x,gate.y,room.name))) return;
         }
         if (crew.length!==2 || crew.some(c=>c.room!==room)) {
             // A broad exit may transfer the leader before roomExit is
