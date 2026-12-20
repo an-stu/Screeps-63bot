@@ -1444,6 +1444,28 @@ function escortStep(api,cfg,task) {
     return true;
 }
 
+// Assign the 4 tiles of a 2x2 square using squared Euclidean distance so both
+// attackers always take the two front tiles facing `target` and both medics
+// take the two rear tiles directly behind them (no Chebyshev diagonal ties).
+function squareSlotsForTarget(topLeft, target, attackers, medics, roomName) {
+    const tiles = [
+        new RoomPosition(topLeft.x, topLeft.y, roomName),
+        new RoomPosition(topLeft.x + 1, topLeft.y, roomName),
+        new RoomPosition(topLeft.x, topLeft.y + 1, roomName),
+        new RoomPosition(topLeft.x + 1, topLeft.y + 1, roomName),
+    ];
+    if (target) {
+        const tp = target.pos || target;
+        const d2 = p => (p.x - tp.x) * (p.x - tp.x) + (p.y - tp.y) * (p.y - tp.y);
+        tiles.sort((a, b) => d2(a) - d2(b) || garrisonRange(a, tp) - garrisonRange(b, tp)
+            || a.y - b.y || a.x - b.x);
+    }
+    const ordered = attackers.concat(medics);
+    const slotOf = new Map();
+    for (let i = 0; i < ordered.length && i < 4; i++) slotOf.set(ordered[i], tiles[i]);
+    return slotOf;
+}
+
 // Landing-room 2x2 square ("方阵") flee-and-rally for A2H2 (gateColumn) squads.
 // When enemies camp the W30N50 portal, flee far away to a single safe 2x2 corner
 // while avoiding portals, borders, and enemy attack rings. Once all 4 form the
@@ -1463,8 +1485,10 @@ function landingSquareRally(room, cfg, waveCrew, groups, wave) {
         && Math.max(...ys) - Math.min(...ys) <= 1
         && inRoom.every(c => !c.pos.isBorder?.());
 
-    // Once the 2x2 square is tightly formed and healthy, fight normally as a coordinated squad.
-    const healthy = inRoom.every(c => c.hits >= c.hitsMax * 0.7);
+    // Once the 2x2 square is tightly formed and healthy (or finishing a low-HP enemy healer), fight as a squad.
+    const finishingHealer = inRoom.every(c => c.hits >= c.hitsMax * 0.5)
+        && combat.some(e => e.getActiveBodyparts(HEAL) > 0 && e.hits <= 2000);
+    const healthy = inRoom.every(c => c.hits >= c.hitsMax * 0.7) || finishingHealer;
     if (formed && healthy && groups?.size) {
         if (runGateColumnSquad(room, cfg, groups, combat.length ? combat : armed, true)) {
             for (const c of inRoom) c._landingSquareTick = Game.time;
@@ -1523,20 +1547,12 @@ function landingSquareRally(room, cfg, waveCrew, groups, wave) {
     }
     if (!bestSq) return false;
 
-    // Assign the 4 square slots: attackers on the side facing nearest enemy, medics behind.
+    // Assign the 4 square slots: attackers on the two tiles facing nearest enemy, medics directly behind.
     const cx = bestSq.x + 0.5, cy = bestSq.y + 0.5;
     const nearest = armed.slice().sort((a, b) => garrisonRange({x: cx, y: cy}, a) - garrisonRange({x: cx, y: cy}, b))[0];
-    const sqTiles = [
-        new RoomPosition(bestSq.x, bestSq.y, room.name),
-        new RoomPosition(bestSq.x + 1, bestSq.y, room.name),
-        new RoomPosition(bestSq.x, bestSq.y + 1, room.name),
-        new RoomPosition(bestSq.x + 1, bestSq.y + 1, room.name),
-    ].sort((a, b) => garrisonRange(a, nearest) - garrisonRange(b, nearest));
     const attackers = inRoom.filter(c => c.getActiveBodyparts(ATTACK) > 0).sort((a, b) => a.name.localeCompare(b.name));
     const medics = inRoom.filter(c => !c.getActiveBodyparts(ATTACK)).sort((a, b) => a.name.localeCompare(b.name));
-    const ordered = attackers.concat(medics);
-    const slotOf = new Map();
-    for (let i = 0; i < ordered.length && i < 4; i++) slotOf.set(ordered[i], sqTiles[i]);
+    const slotOf = squareSlotsForTarget(bestSq, nearest, attackers, medics, room.name);
 
     const evadeCost = (name, matrix) => {
         if (name !== room.name) return false;
@@ -1682,6 +1698,14 @@ function runGateColumnSquad(room, cfg, groups, visible, corridorMode = false) {
                 const mv = m.originMoveTo || m.moveTo;
                 mv.call(m, hot.pos, {range: 1, maxRooms: 1, ignoreCreeps: false, reusePath: 0, costCallback: noBorder});
             }
+            continue;
+        }
+        // Protect fragile medics: if a medic ended up strictly closer to the focus
+        // than its paired attacker, swap them so the attacker shields the front line.
+        if (a.pos.isNearTo(m) && garrisonRange(m, focus) < garrisonRange(a, focus)
+            && garrisonRange(m, focus) <= 2) {
+            a.move(a.pos.getDirectionTo(m));
+            m.move(m.pos.getDirectionTo(a));
             continue;
         }
         const mv = a.originMoveTo || a.moveTo;
@@ -3901,7 +3925,12 @@ const garrisonPro = {
                 if (task.formation==="A1H1" && !escortManifest(this,cfg,waveCrew,p)) return;
                 const manifest=cfg.portalStage.manifest;
                 delete cfg.portalStage;
-                cfg.portalCrew={wave:task.wave,names:waveCrew.map(c=>c.name),ordered:true,manifest};
+                cfg.portalCrew={
+                    wave:task.wave,
+                    names:waveCrew.slice().sort((a,b)=>this.spec(a).slot-this.spec(b).slot).map(c=>c.name),
+                    ordered:true,
+                    manifest,
+                };
                 for(const c of waveCrew)this.spec(c).portalReleased=true;
                 return this.startPortal(creep,task,"member");
             }

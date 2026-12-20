@@ -1,3 +1,11 @@
+## v0.78.788 — 完善四人队过虫洞顺序、方阵正反面朝向与前排换位保护
+
+- [team_raL1.js](modules/team_raL1.js)：
+  - 过虫洞按槽位严格排序（`0→1→2→3`）生成 `portalCrew.names`，杜绝乱序导致 `slot !== tag.slot` 永久卡门，确保快速一个一个按「攻-奶-攻-奶」依次过门；
+  - 新增 `squareSlotsForTarget()` 用平方欧氏距离排布 `2×2` 方阵站位，消除斜向切比雪夫平局，确保两只 `ATTACK` 始终占朝向敌军的前排两格、两只 `HEAL` 始终紧贴后排两格；
+  - `runGateColumnSquad()` 增加前后换位保护：若 `medic` 意外比配对 `attacker` 更靠近 `focus`（`range ≤ 2`），立刻对换位置让前排顶在前面；
+  - `landingSquareRally()` 补刀宽限：敌方 `HEAL ≤ 2000 HP` 且全队 `≥ 50%` 时继续集火斩杀不中途撤退。
+
 ## v0.78.787 — A2H2 四人队出虫洞后远离敌方集结 2×2 方阵再协同接战（仅推送未部署）
 
 - [team_raL1.js](modules/team_raL1.js)：

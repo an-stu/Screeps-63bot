@@ -97,9 +97,9 @@ vm.runInContext(fnCode, ctx);
 // 4) landingSquareRally: scattered A2H2 in W30N50 flees portal camp to a shared 2x2 square,
 //    then fights together via runGateColumnSquad(..., corridorMode=true) once formed
 {
-    const lStart = src.indexOf("function landingSquareRally(");
+    const lStart = src.indexOf("function squareSlotsForTarget(");
     const lEnd = src.indexOf("\n// Coordinated combat for a real A2H2", lStart);
-    assert.ok(lStart > 0 && lEnd > lStart, "landingSquareRally must exist");
+    assert.ok(lStart > 0 && lEnd > lStart, "squareSlotsForTarget and landingSquareRally must exist");
     const lCode = `${src.slice(lStart, lEnd)}\n${fnCode}`;
     const mkFullPos = (x, y, rn = "W30N50") => {
         const p = {
@@ -180,6 +180,21 @@ vm.runInContext(fnCode, ctx);
     assert.equal(neutralRoom._a2h2SquadTarget.name, "tf1", "formed 2x2 square focuses transfuser first");
     assert.equal(f1._landingSquareTick, 100, "must mark all 4 acted to prevent overwrite on same tick");
     assert.equal(f4._landingSquareTick, 100);
+
+    // 4c) squareSlotsForTarget puts both attackers in the front row facing target (no diagonal tie)
+    const sq = lCtx.squareSlotsForTarget({x: 20, y: 20}, {x: 20, y: 10}, [f1, f3], [f2, f4], "W30N50");
+    assert.deepEqual([sq.get(f1).y, sq.get(f3).y], [20, 20], "both attackers must occupy north front row facing (20,10)");
+    assert.deepEqual([sq.get(f2).y, sq.get(f4).y], [21, 21], "both medics must occupy south rear row");
+
+    // 4d) runGateColumnSquad swaps inverted medic/attacker when medic is closer to focus (range<=2)
+    const invA1 = mkU("ia1", 40, 20, {attack: 25});
+    const invH1 = mkU("ih1", 40, 21, {heal: 29});
+    const invA2 = mkU("ia2", 41, 20, {attack: 25});
+    const invH2 = mkU("ih2", 41, 21, {heal: 29});
+    const southTf = mkU("stf", 40, 22, {heal: 30});
+    lCtx.runGateColumnSquad(neutralRoom, cfg, new Map([[1, [invA1, invH1]], ["1:rear", [invA2, invH2]]]), [southTf], true);
+    assert.deepEqual(invA1.actions, [["move", "40,21"]], "attacker swaps forward onto medic's tile");
+    assert.deepEqual(invH1.actions, [["heal", "ih1"], ["move", "40,20"]], "medic swaps back behind attacker");
 }
 
 console.log("a2h2 squad combat checks passed");
