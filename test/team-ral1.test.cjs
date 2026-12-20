@@ -356,5 +356,59 @@ function makeCombatFixture({ currentRoom = "battle", flagRoom = currentRoom, foc
     assert.equal(f2.memory.creepName, undefined);
 }
 
+{
+    // _keeper 一体机在中立通道房空闲时默认贴近 terminalNode（range: 1），节点随机重生无需挪旗
+    const raSrc = fs.readFileSync(path.join(__dirname, "../modules/team_raL1.js"), "utf8");
+    const fnStart = raSrc.indexOf("Creep.prototype.raL1=function () {");
+    const fnEnd = raSrc.indexOf("\nlet pro = {", fnStart);
+    assert.ok(fnStart > 0 && fnEnd > fnStart);
+    const moves = [];
+    const nodePos = {x: 41, y: 7, roomName: "W31N52"};
+    const mkRoom = (owner) => ({
+        name: "W31N52",
+        controller: owner ? {owner: {username: owner}} : undefined,
+        tower: [],
+        find: (t, opts) => t === "structures" ? [{structureType: "terminalNode", pos: nodePos}] : [],
+    });
+    const runRaL1 = (flagName, owner) => {
+        moves.length = 0;
+        const flag = {name: flagName, pos: {x: 29, y: 1, roomName: "W31N52", lookFor: () => []}, memory: {}};
+        const room = mkRoom(owner);
+        const creep = {
+            room, hits: 5000, hitsMax: 5000, body: [{type: "ranged_attack", hits: 100}, {type: "heal", hits: 100}],
+            memory: {},
+            pos: {
+                x: 29, y: 1, roomName: "W31N52",
+                findClosestByPath: () => undefined,
+                findInRange: () => Object.assign([], {head: () => undefined}),
+                isEqualTo: p => p.x === 29 && p.y === 1,
+                inRangeTo: (p, r) => Math.max(Math.abs(p.x - 29), Math.abs(p.y - 1)) <= r,
+                coverRampart: () => false,
+            },
+            headTask: () => ({id: flagName}),
+            heal() {},
+            moveTo(pos, opts) { moves.push([pos.x, pos.y, opts?.range]); return 0; },
+        };
+        const ctx = vm.createContext({
+            Creep: {prototype: {}},
+            Game: {time: 100, flags: {[flagName]: flag}, getObjectById: () => undefined},
+            global: {},
+            FIND_STRUCTURES: "structures", FIND_HOSTILE_STRUCTURES: "h_struct", FIND_HOSTILE_CREEPS: "h_creep",
+            FIND_HOSTILE_POWER_CREEPS: "h_pc", FIND_HOSTILE_CONSTRUCTION_SITES: "h_site", FIND_EXIT: "exit",
+            LOOK_STRUCTURES: "l_struct", STRUCTURE_CONTAINER: "container", STRUCTURE_WALL: "wall",
+            STRUCTURE_RAMPART: "rampart", STRUCTURE_POWER_BANK: "pb", STRUCTURE_SPAWN: "spawn",
+            STRUCTURE_INVADER_CORE: "ic", STRUCTURE_CONTROLLER: "ctrl",
+            RANGED_ATTACK: "ranged_attack", ATTACK: "attack", HEAL: "heal", TOUGH: "tough", OK: 0,
+            ERR_NOT_IN_RANGE: -9, raL1Target: "", isCpuFeatureEnabled: () => false,
+        });
+        vm.runInContext(raSrc.slice(fnStart, fnEnd), ctx);
+        ctx.Creep.prototype.raL1.call(creep);
+        return moves.slice();
+    };
+    const neutralFlag = "raL7_W31N55_crossShard&s3W30N50-s2W30N50_keeper_1";
+    assert.deepEqual(runRaL1(neutralFlag, null), [[41, 7, 1]], "neutral _keeper must guard terminalNode at range 1");
+    assert.deepEqual(runRaL1(neutralFlag, "enemyPlayer"), [], "enemy-owned room must keep flag position instead of terminalNode");
+}
+
 console.log("raL1 dead-team flag checks passed");
 console.log("raL1 cross-shard dispatch checks passed");

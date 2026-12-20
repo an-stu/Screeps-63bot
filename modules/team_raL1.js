@@ -208,8 +208,8 @@ Creep.prototype.raL1=function () {
             if(!this.pos.inRangeTo(em,1)){
                 this.moveTo(em)
             }
-        } else if(!em&&!this.pos.isEqualTo(tarPos)){
-            this.moveTo(tarPos);
+        } else if(!em && (tarIsNode ? !this.pos.inRangeTo(tarPos, 1) : !this.pos.isEqualTo(tarPos))){
+            this.moveTo(tarPos, tarIsNode ? {range: 1} : undefined);
         }
         if(this.hits+1002<this.hitsMax){
             let exit=this.pos.findClosestByPath(FIND_EXIT);
@@ -287,7 +287,21 @@ Creep.prototype.raL1=function () {
     }
 
     if(!flag)return;
-    let tarPos =flag.pos;
+    let tarPos = flag.pos;
+    let tarIsNode = false;
+    // 用户 2026-12-20：中立通道里的 _keeper 一体机防守爬默认贴近本房 terminalNode 驻守，
+    // 节点被拆后随机重生在新坐标时自动跟随，无需手动挪旗。
+    if (flag.name.indexOf("_keeper") >= 0 && this.room.name === flag.pos.roomName
+        && (!this.room.controller || !this.room.controller.owner)) {
+        const node = this.room._terminalNode !== undefined ? this.room._terminalNode
+            : (this.room._terminalNode = (typeof this.room.find === "function"
+                ? this.room.find(FIND_STRUCTURES, {filter: s => s.structureType === "terminalNode"})[0]
+                : null) || null);
+        if (node && node.pos) {
+            tarPos = node.pos;
+            tarIsNode = true;
+        }
+    }
     if(this.room.name!=flag.pos.roomName) {
         let inner=pos=> pos.x>2&&pos.x<47&&pos.y>2&&pos.y<47;
         if(this.hits+1002<this.hitsMax&&!inner(this.pos)&&!this.room.tower.find(e=>!e.my)){
