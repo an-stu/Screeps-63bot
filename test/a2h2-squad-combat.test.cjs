@@ -244,6 +244,40 @@ vm.runInContext(fnCode, ctx);
     vm.runInContext(src.slice(aStart, aEnd), ctx5);
     assert.equal(ctx5.assistSquadAsHealer(medic, {find: () => [medic, ally]}), true);
     assert.deepEqual(medic.actions, [["rangedHeal", "a1"], ["moveTo", 13, 10]]);
+
+    // 5b) Adjacent undamaged ally[1] must be pre-healed even when ally[0] is far away
+    const farAlly = mkC("far", 30, 30, {attack: 25}, 5000);
+    const adjAlly = mkC("adj", 11, 10, {attack: 25}, 5000);
+    const calmMedic = mkC("cm", 10, 10, {heal: 29}, 5000);
+    assert.equal(ctx5.assistSquadAsHealer(calmMedic, {find: () => [farAlly, adjAlly, calmMedic]}), true);
+    assert.deepEqual(calmMedic.actions, [["heal", "adj"]]);
+}
+
+// 6) Double-30A threat: 98%-HP medics must NOT self-heal; both must focus-heal the same threatened attacker
+{
+    const a1 = mkCreep("a1", 15, 20, {room, hits: 5000, parts: {attack: 25}});
+    const h1 = mkCreep("h1", 15, 19, {room, hits: 4900, parts: {heal: 29}});
+    const a2 = mkCreep("a2", 16, 20, {room, hits: 5000, parts: {attack: 25}});
+    const h2 = mkCreep("h2", 16, 19, {room, hits: 4900, parts: {heal: 29}});
+    const z1 = mkCreep("z1", 15, 21, {room, parts: {attack: 30}});
+    const z2 = mkCreep("z2", 16, 21, {room, parts: {attack: 30}});
+    const groups = new Map([[1, [a1, h1]], ["1:rear", [a2, h2]]]);
+    assert.equal(ctx.runGateColumnSquad(room, cfg, groups, [z1, z2]), true);
+    assert.deepEqual(h1.actions.find(a => a[0] === "heal"), ["heal", "a1"], "h1 pre-heals threatened a1 over its own 100-HP scratch");
+    assert.deepEqual(h2.actions.find(a => a[0] === "heal"), ["heal", "a1"], "h2 locks onto the same double-threatened focusTank instead of splitting");
+}
+
+// 7) Corridor mode accepts a lone surviving pair (1A+1H) and folds lone attacker without returning false
+{
+    const cRoom = {name: "W30N50", controller: undefined};
+    const a1 = mkCreep("a1", 15, 20, {room: cRoom, hits: 4200, parts: {attack: 25}});
+    const h1 = mkCreep("h1", 15, 19, {room: cRoom, hits: 5000, parts: {heal: 29}});
+    const loneA = mkCreep("la", 16, 20, {room: cRoom, hits: 4500, parts: {attack: 25}});
+    const z1 = mkCreep("z1", 15, 21, {room: cRoom, parts: {attack: 30}});
+    const groups = new Map([[1, [a1, h1]], ["1:rear", [loneA, null]]]);
+    assert.equal(ctx.runGateColumnSquad(cRoom, cfg, groups, [z1], true), true);
+    assert.deepEqual(a1.actions[0], ["attack", "z1"]);
+    assert.deepEqual(loneA.actions[0], ["attack", "z1"], "lone surviving attacker keeps focus-firing with the squad");
 }
 
 console.log("a2h2 squad combat checks passed");

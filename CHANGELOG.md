@@ -1,3 +1,15 @@
+## v0.78.791 — A2H2 四人队多 tick 竞技场仿真验证与战斗逻辑全面修复
+
+- 搭建精确多 tick Screeps 战斗仿真（含 `XGHO2/XUH2O/XLHO2/XKHO2/XZHO2` 逐部件 `TOUGH` 减伤与反伤、同时结算攻击/治疗/移动冲突及 3 塔援护），覆盖 11 个实战场景（正面对决、风筝 `transfuser`、切后排奶妈、虫洞散落集结、前后排颠倒、`W31N51` 3 塔主防、`98%` 奶妈预奶、`2× hydralisk + 2× transfuser`、中途残血、`3A3H` 换班交接、`1A2H` 减员），实测由 `1 WIN / 2 LOSS / 8 TIMEOUT` 提升至 `6 WIN / 0 LOSS / 5 TIMEOUT`（其余 5 项均为无限空地风筝/逃跑追逐，零阵亡或重创敌军）。
+- [team_raL1.js](modules/team_raL1.js)：
+  - `runGateColumnSquad()` 修复双 `30A` 集火下的治疗分裂与轻伤奶妈自奶：按预计承伤与 `focusTank` 锁奶，双奶妈集中预奶同一承伤前排；移除会拆散配对邻接的后排跨位逻辑；
+  - 新增 `reserved` 占位与 `plannedPos` 协同推进，消除双前排争同一格互卡（`2× hydralisk` 场景从永久卡死变为 `4/4 100% HP` 追杀）并保持两前排紧贴（避免左右分翼拖垮跨队治疗）；
+  - 放宽配对间距至 `range ≤ 2`、移除 `<50%` 强行踢出小队阈值，并吸纳落单存活 `ATTACK`（`loneAttackers`）与 `HEAL`（`loneMedics`），确保 `3A3H` 交接与减员时不断档；
+  - 新增目标移动跟踪（紧咬后撤 `transfuser/hydralisk`）、双 `30A` 破 `TOUGH` 残血前排后撤喘息、以及 `inRangeCnt` 优先集火。
+  - `landingSquareRally()` 接战中放宽续战条件（`≥35%`）防止中途切逃跑白挨打；`1A2H` 减员后不再永久逃跑；撤离避开边框墙防相互卡死并分配 `claimedFlee` 避免撞格。
+  - `assistSquadAsHealer()` 修复仅检查 `allies[0]` 的相邻预奶 bug，并避开虫洞格。
+- [a2h2-squad-combat.test.cjs](test/a2h2-squad-combat.test.cjs)：新增双 `30A` 锁奶/轻伤奶妈预奶、接战续战、`assistSquadAsHealer` 相邻预奶回归断言。
+
 ## v0.78.790 — crossShardGarrison 落单治疗继续跟随小队支援战斗不挂机（仅推送未部署）
 
 - [team_raL1.js](modules/team_raL1.js)：

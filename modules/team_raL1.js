@@ -1485,11 +1485,17 @@ function landingSquareRally(room, cfg, waveCrew, groups, wave) {
         && Math.max(...ys) - Math.min(...ys) <= 1
         && inRoom.every(c => !c.pos.isBorder?.());
 
-    // Once the 2x2 square is tightly formed and healthy (or finishing a low-HP enemy healer), fight as a squad.
+    // Once the 2x2 square is tightly formed and healthy (or finishing a low-HP enemy healer,
+    // or already in melee contact), fight as a squad instead of aborting mid-fight and fleeing.
     const finishingHealer = inRoom.every(c => c.hits >= c.hitsMax * 0.5)
         && combat.some(e => e.getActiveBodyparts(HEAL) > 0 && e.hits <= 2000);
-    const healthy = inRoom.every(c => c.hits >= c.hitsMax * 0.7) || finishingHealer;
-    if (formed && healthy && groups?.size) {
+    const inContact = inRoom.some(c => armed.some(e => garrisonRange(c, e) <= 2));
+    const healthy = inRoom.every(c => c.hits >= c.hitsMax * 0.7)
+        || finishingHealer
+        || (inContact && inRoom.every(c => c.hits >= c.hitsMax * 0.35));
+    const hasAtkAndHeal = inRoom.some(c => c.getActiveBodyparts(ATTACK) > 0)
+        && inRoom.some(c => c.getActiveBodyparts(HEAL) > 0);
+    if (groups?.size && ((formed && healthy) || (inRoom.length < 4 && hasAtkAndHeal && inContact))) {
         if (runGateColumnSquad(room, cfg, groups, combat.length ? combat : armed, true)) {
             for (const c of inRoom) c._landingSquareTick = Game.time;
             return true;
@@ -1571,24 +1577,32 @@ function landingSquareRally(room, cfg, waveCrew, groups, wave) {
         return matrix;
     };
 
+    const claimedFlee = new Set();
     for (const c of inRoom) {
         c._landingSquareTick = Game.time;
         if (c.fatigue) continue;
         const goal = slotOf.get(c);
         if (!goal) continue;
         if (c.pos.isEqualTo(goal)) continue;
-        // If an enemy is right on top of this creep, take the fastest step away while heading toward goal.
+        // If an enemy is right on top of this creep, take the fastest safe step away
+        // while staying off border walls (x/y <= 1 or >= 48) so creeps never pin each other.
         const closeEnemy = armed.filter(e => garrisonRange(c, e) <= 5);
         if (closeEnemy.length) {
-            const choices = (c.pos.nearPos?.(1) || []).filter(p => !p.isBorder() && p.walkable?.(true)
+            const avail = (checkCreeps) => (c.pos.nearPos?.(1) || []).filter(p =>
+                !p.isBorder() && p.walkable?.(checkCreeps)
+                && !claimedFlee.has(p.y * 50 + p.x)
                 && !portals.some(o => garrisonRange(p, o) === 0));
+            let choices = avail(true);
+            if (!choices.length) choices = avail(false);
             const curSafe = Math.min(...closeEnemy.map(e => garrisonRange(c, e)));
             const scoreStep = p => {
                 const safe = Math.min(...closeEnemy.map(e => garrisonRange(p, e)));
-                return Math.min(safe, 8) * 20 - garrisonRange(p, goal);
+                const edgePen = (p.x <= 1 || p.x >= 48 || p.y <= 1 || p.y >= 48) ? 30 : 0;
+                return Math.min(safe, 8) * 20 - garrisonRange(p, goal) - edgePen;
             };
             choices.sort((a, b) => scoreStep(b) - scoreStep(a));
             if (choices.length && (curSafe <= 3 || scoreStep(choices[0]) > scoreStep(c.pos))) {
+                claimedFlee.add(choices[0].y * 50 + choices[0].x);
                 c.move(c.pos.getDirectionTo(choices[0]));
                 continue;
             }
@@ -1615,28 +1629,36 @@ function runGateColumnSquad(room, cfg, groups, visible, corridorMode = false) {
         const [a, h] = pair;
         if (!a || !h || a.room !== room || h.room !== room || a.spawning || h.spawning) continue;
         if (!a.memory?.tasks?.some(t => t.formation === "A2H2" && t.gateColumn === true)) continue;
-        if (!a.getActiveBodyparts(ATTACK) || !h.getActiveBodyparts(HEAL) || !a.pos.isNearTo(h)) continue;
-        if (a.hits < a.hitsMax * 0.5 || h.hits < h.hitsMax * 0.5) continue;
+        if (!a.getActiveBodyparts(ATTACK) || !h.getActiveBodyparts(HEAL) || garrisonRange(a, h) > 2) continue;
         participating.push(pair);
     }
-    if (participating.length < 2) return false;
+    const minPairs = corridorMode ? 1 : 2;
+    if (participating.length < minPairs) return false;
     const attackers = participating.map(p => p[0]);
     const medics = participating.map(p => p[1]);
-    // Also fold in any lone surviving medic (whose paired attacker died) so it keeps
-    // cross-healing and following the remaining squad instead of sitting idle.
+    // Also fold in any lone surviving medic or attacker (whose partner died) so
+    // they keep cross-healing and focus-firing with the squad instead of idling.
     const loneMedics = [];
+    const loneAttackers = [];
     for (const pair of groups.values()) {
         if (!pair || pair.acted) continue;
         const [a, h] = pair;
-        if (a && !a.spawning && a.room === room) continue;
-        if (!h || h.spawning || h.room !== room || !h.getActiveBodyparts(HEAL)) continue;
-        if (medics.includes(h)) continue;
-        pair.acted = true;
-        medics.push(h);
-        loneMedics.push(h);
+        const aAlive = a && !a.spawning && a.room === room && a.getActiveBodyparts(ATTACK) > 0;
+        const hAlive = h && !h.spawning && h.room === room && h.getActiveBodyparts(HEAL) > 0;
+        if (!aAlive && hAlive && !medics.includes(h)) {
+            pair.acted = true;
+            medics.push(h);
+            loneMedics.push(h);
+        } else if (aAlive && !hAlive && !attackers.includes(a)) {
+            pair.acted = true;
+            attackers.push(a);
+            loneAttackers.push(a);
+        }
     }
     const avgDist = c => attackers.reduce((s, a) => s + garrisonRange(a, c), 0) / attackers.length;
-    const byTarget = (a, b) => (a.hits / (a.hitsMax || 1)) - (b.hits / (b.hitsMax || 1))
+    const inRangeCnt = c => attackers.filter(a => garrisonRange(a, c) <= 1).length;
+    const byTarget = (a, b) => (inRangeCnt(b) - inRangeCnt(a))
+        || (a.hits / (a.hitsMax || 1)) - (b.hits / (b.hitsMax || 1))
         || avgDist(a) - avgDist(b) || String(a.id).localeCompare(String(b.id));
     const healers = visible.filter(c => c.getActiveBodyparts(HEAL) > 0).sort(byTarget);
     const armed = visible.filter(c => c.getActiveBodyparts(ATTACK) > 0
@@ -1662,30 +1684,66 @@ function runGateColumnSquad(room, cfg, groups, visible, corridorMode = false) {
         }
     }
 
-    // 2. Cross-heal the most wounded or exposed friendly attacker.
+    // 2. Projected cross-heal: focus heals on the wounded/exposed tank so two
+    // medics never split heals across two full-HP attackers (causing a 2-tick
+    // death under double-30A focus fire). When all threatened attackers are
+    // undamaged and capped at 1v1 melee, spread heals normally.
     const enemyAtk = visible.filter(c => c.getActiveBodyparts(ATTACK) > 0);
-    const exposedScore = c => {
-        const ratio = c.hits / (c.hitsMax || 1);
-        const threat = enemyAtk.reduce((n, e) => n + (garrisonRange(c, e) <= 1 ? 1 : 0), 0);
-        return {ratio, threat, isAtk: c.getActiveBodyparts(ATTACK) > 0 ? 1 : 0};
+    const enemyRanged = visible.filter(c => c.getActiveBodyparts(RANGED_ATTACK) > 0);
+    const threatCount = c => enemyAtk.reduce((n, e) => n + (garrisonRange(c, e) <= 1 ? 1 : 0), 0);
+    const incomingEst = c => {
+        const meleeHits = threatCount(c);
+        // 2x 30A breaks 15T XGHO2 on tick 1 (~3700 dmg); 1x 30A deals ~1080.
+        const meleeDmg = meleeHits >= 2 ? 3600 : meleeHits === 1 ? 1080 : 0;
+        const rangedDmg = enemyRanged.reduce((n, e) => n + (garrisonRange(c, e) <= 3 ? 300 : 0), 0);
+        return meleeDmg + rangedDmg;
     };
+    const assignedHeal = new Map();
+    const healPower = m => Math.max(12, (m.getActiveBodyparts(HEAL) || 0) * 48);
     const friendlies = attackers.concat(medics);
+    const maxDoubleThreat = enemyAtk.length >= 2 && attackers.some(c => threatCount(c) >= 2);
+    // In a double-30A threat, lock BOTH medics onto the single most-damaged (or
+    // lowest-slot tiebreak) threatened attacker — an enemy pair can only double-
+    // focus one creep per tick, never both attackers simultaneously.
+    const focusTank = maxDoubleThreat
+        ? attackers.filter(c => threatCount(c) >= 2)
+            .sort((x, y) => (x.hits / (x.hitsMax || 1)) - (y.hits / (y.hitsMax || 1))
+                || String(x.id).localeCompare(String(y.id)))[0]
+        : null;
+    const projHp = c => c.hits - incomingEst(c) + (maxDoubleThreat ? 0 : (assignedHeal.get(c) || 0));
     for (const m of medics) {
-        const cands = friendlies.filter(c => c.hits < c.hitsMax || exposedScore(c).threat > 0)
-            .sort((x, y) => {
-                const sx = exposedScore(x), sy = exposedScore(y);
-                return (sx.ratio < 1 || sy.ratio < 1 ? sx.ratio - sy.ratio : 0)
-                    || (sy.threat - sx.threat) || (sy.isAtk - sx.isAtk)
-                    || garrisonRange(m, x) - garrisonRange(m, y);
-            });
-        const patient = cands.find(c => garrisonRange(m, c) <= 1)
-            || cands.find(c => garrisonRange(m, c) <= 3) || m;
-        if (m.pos.isNearTo(patient) || patient === m) m.heal(patient);
-        else if (m.pos.inRangeTo(patient, 3)) m.rangedHeal(patient);
-        else m.heal(m);
+        let patient;
+        if (focusTank && (focusTank.hits < focusTank.hitsMax || threatCount(focusTank) >= 2)
+            && garrisonRange(m, focusTank) <= 1
+            && !friendlies.some(c => c !== focusTank && c.hits < focusTank.hits * 0.65 && garrisonRange(m, c) <= 1)) {
+            patient = focusTank;
+        } else {
+            const cands = friendlies.filter(c => c.hits < c.hitsMax || incomingEst(c) > 0)
+                .sort((x, y) => {
+                    const px = projHp(x) / (x.hitsMax || 1), py = projHp(y) / (y.hitsMax || 1);
+                    return px - py
+                        || (threatCount(y) - threatCount(x))
+                        || ((y.getActiveBodyparts(ATTACK) > 0 ? 1 : 0) - (x.getActiveBodyparts(ATTACK) > 0 ? 1 : 0))
+                        || garrisonRange(m, x) - garrisonRange(m, y)
+                        || String(x.id).localeCompare(String(y.id));
+                });
+            patient = cands.find(c => garrisonRange(m, c) <= 1)
+                || cands.find(c => garrisonRange(m, c) <= 3) || m;
+        }
+        if (m.pos.isNearTo(patient) || patient === m) {
+            m.heal(patient);
+            assignedHeal.set(patient, (assignedHeal.get(patient) || 0) + healPower(m));
+        } else if (m.pos.inRangeTo(patient, 3)) {
+            m.rangedHeal(patient);
+            assignedHeal.set(patient, (assignedHeal.get(patient) || 0) + Math.round(healPower(m) / 3));
+        } else {
+            m.heal(m);
+        }
     }
 
-    // 3. Coordinated advance on focus while keeping pairs adjacent.
+    // 3. Coordinated movement with reserved tiles so attackers never collide on
+    // the same tile, never step forward into melee with medics behind them, and
+    // rotate/step a broken-TOUGH tank out of double-30A contact.
     const noBorder = (name, matrix) => {
         if (name !== room.name) return false;
         if (portalPost(cfg)) avoidPortalTiles(room, name, matrix);
@@ -1695,6 +1753,37 @@ function runGateColumnSquad(room, cfg, groups, visible, corridorMode = false) {
         }
         return matrix;
     };
+    const reserved = new Set();
+    const plannedPos = new Map();
+    const reserve = p => reserved.add(p.y * 50 + p.x);
+    const posOf = u => plannedPos.get(u) || u.pos;
+    const stepFree = (p, selfPos) => {
+        if (!p || p.isBorder?.()) return false;
+        if (reserved.has(p.y * 50 + p.x)) return false;
+        if (p.walkable && !p.walkable(false)) return false;
+        if (selfPos && p.x === selfPos.x && p.y === selfPos.y) return false;
+        return true;
+    };
+    const tileOccupiedByUnmoving = (p, ignoreSet) => {
+        const list = typeof room.find === "function" && typeof FIND_MY_CREEPS !== "undefined"
+            ? (room.find(FIND_MY_CREEPS) || []) : [];
+        return list.some(c => c.pos.x === p.x && c.pos.y === p.y && !ignoreSet.has(c));
+    };
+    const pickBestAdjStep = (unit, wantFn) => {
+        if (typeof unit.pos?.nearPos !== "function") return null;
+        const cands = unit.pos.nearPos(1).filter(p => stepFree(p, unit.pos)
+            && !visible.some(e => e.pos.x === p.x && e.pos.y === p.y)
+            && !tileOccupiedByUnmoving(p, new Set([unit])));
+        if (!cands.length) return null;
+        cands.sort((a, b) => wantFn(b) - wantFn(a));
+        return cands[0];
+    };
+    const noBorderReserved = (name, matrix) => {
+        if (noBorder(name, matrix) === false) return false;
+        for (const k of reserved) matrix.set(k % 50, (k / 50) | 0, 255);
+        return matrix;
+    };
+
     for (const pair of participating) {
         pair.acted = true;
         const [a, m] = pair;
@@ -1703,36 +1792,138 @@ function runGateColumnSquad(room, cfg, groups, visible, corridorMode = false) {
             continue;
         }
         if (m.pos.isBorder?.() || a.fatigue || m.fatigue) continue;
+
+        // Re-attach if medic drifted to range 2 (never drop the pair out of combat).
+        if (!a.pos.isNearTo(m)) {
+            const mv = m.originMoveTo || m.moveTo;
+            mv.call(m, a.pos, {range: 1, maxRooms: 1, ignoreCreeps: false, reusePath: 0, costCallback: noBorderReserved});
+            if (garrisonRange(a, focus) <= 1) continue;
+        }
+
+        // Survival step-back: if an attacker is facing >=2 adjacent 30A attackers
+        // and TOUGH is already broken/hurt, pull back 1 tile to let medics top it off
+        // (unless focus is about to die this tick).
+        if (threatCount(a) >= 2 && a.hits < a.hitsMax * 0.9 && focus.hits > 3000) {
+            const back = pickBestAdjStep(a, p => {
+                const tc = enemyAtk.reduce((n, e) => n + (garrisonRange(p, e) <= 1 ? 1 : 0), 0);
+                const nearM = garrisonRange(p, m) <= 1 ? 20 : 0;
+                const nearF = garrisonRange(p, focus) <= 1 ? 10 : 0;
+                return (2 - tc) * 100 + nearM + nearF - garrisonRange(p, focus);
+            });
+            if (back && enemyAtk.reduce((n, e) => n + (garrisonRange(back, e) <= 1 ? 1 : 0), 0) < threatCount(a)) {
+                reserve(back);
+                const rc = a.move(a.pos.getDirectionTo(back));
+                if (rc === OK && a.pos.isNearTo(m)) {
+                    reserve(a.pos);
+                    m.move(m.pos.getDirectionTo(a));
+                }
+                continue;
+            }
+        }
+
         if (garrisonRange(a, focus) <= 1) {
-            // Stay glued to the focus or move a redundant medic closer to the exposed tank.
-            const hot = attackers.filter(c => exposedScore(c).threat > 0 || c.hits < c.hitsMax)
-                .sort((x, y) => x.hits - y.hits || garrisonRange(m, x) - garrisonRange(m, y))[0];
-            if (hot && !m.pos.isNearTo(hot) && (!a.pos.isNearTo(m) || medics.some(o => o !== m && o.pos.isNearTo(a)))) {
+            // Track whether focus actually moved since last tick so we stick to
+            // kiting transfusers/hydralisks without moving needlessly on tick 1.
+            const prev = a._a2h2FocusPos;
+            const focusMoved = prev && prev.id === focus.id && (prev.x !== focus.pos.x || prev.y !== focus.pos.y);
+            a._a2h2FocusPos = {id: focus.id, x: focus.pos.x, y: focus.pos.y};
+            if (focusMoved && (focusHasHeal || focus.getActiveBodyparts(RANGED_ATTACK) > 0)
+                && !focus.pos.isBorder?.() && focus.pos.walkable?.(false) !== false
+                && !reserved.has(focus.pos.y * 50 + focus.pos.x)) {
+                reserve(focus.pos);
+                const rc = a.move(a.pos.getDirectionTo(focus.pos));
+                if (rc === OK && a.pos.isNearTo(m)) {
+                    reserve(a.pos);
+                    m.move(m.pos.getDirectionTo(a));
+                }
+            }
+            // Keep medic adjacent to its OWN attacker (never break pair adjacency).
+            if (!m.pos.isNearTo(a)) {
                 const mv = m.originMoveTo || m.moveTo;
-                mv.call(m, hot.pos, {range: 1, maxRooms: 1, ignoreCreeps: false, reusePath: 0, costCallback: noBorder});
+                mv.call(m, a.pos, {range: 1, maxRooms: 1, ignoreCreeps: false, reusePath: 0, costCallback: noBorderReserved});
             }
             continue;
         }
+        a._a2h2FocusPos = {id: focus.id, x: focus.pos.x, y: focus.pos.y};
+
         // Protect fragile medics: if a medic ended up strictly closer to the focus
         // than its paired attacker, swap them so the attacker shields the front line.
         if (a.pos.isNearTo(m) && garrisonRange(m, focus) < garrisonRange(a, focus)
             && garrisonRange(m, focus) <= 2) {
+            reserve(m.pos);
+            reserve(a.pos);
             a.move(a.pos.getDirectionTo(m));
             m.move(m.pos.getDirectionTo(a));
             continue;
         }
+
+        // Advance attacker using a reserved step toward focus (avoiding double-contact
+        // flanks, keeping attackers cohesive against ALREADY-PLANNED teammate
+        // positions so both medics stay in range 1 for cross-heal, and never
+        // letting two attackers collide on the same tile).
+        if (typeof a.pos?.nearPos === "function" && garrisonRange(a, focus) <= 4) {
+            const curD = garrisonRange(a, focus);
+            const otherAtks = attackers.filter(o => o !== a);
+            const step = pickBestAdjStep(a, p => {
+                const nd = garrisonRange(p, focus);
+                const tc = enemyAtk.reduce((n, e) => n + (garrisonRange(p, e) <= 1 ? 1 : 0), 0);
+                // Measure cohesion against teammates' PLANNED positions this tick.
+                const cohPen = otherAtks.reduce((s, o) => {
+                    const op = posOf(o);
+                    const gap = garrisonRange(p, op);
+                    return s + Math.max(0, gap - 1) * (plannedPos.has(o) ? 85 : 35);
+                }, 0);
+                const d2 = (p.x - focus.pos.x) ** 2 + (p.y - focus.pos.y) ** 2;
+                const safeMedic = garrisonRange(p, m) <= 2 ? 15 : -80;
+                return (curD - nd) * 100 - tc * 45 - cohPen + safeMedic - d2 * 0.5;
+            });
+            if (step && garrisonRange(step, focus) <= curD) {
+                reserve(step);
+                plannedPos.set(a, step);
+                const rc = a.move(a.pos.getDirectionTo(step));
+                if (rc === OK && a.pos.isNearTo(m)) {
+                    // Only drag medic forward if its destination won't put it next to enemy ATTACK.
+                    const mNextThreat = enemyAtk.reduce((n, e) => n + (garrisonRange(a.pos, e) <= 1 ? 1 : 0), 0);
+                    if (mNextThreat === 0) {
+                        reserve(a.pos);
+                        plannedPos.set(m, a.pos);
+                        m.move(m.pos.getDirectionTo(a));
+                    } else if (garrisonRange(m, step) > 1) {
+                        const safeM = pickBestAdjStep(m, p => {
+                            const mt = enemyAtk.reduce((n, e) => n + (garrisonRange(p, e) <= 1 ? 1 : 0), 0);
+                            return (garrisonRange(p, step) <= 1 ? 100 : 0) - mt * 60 - garrisonRange(p, step) * 5;
+                        });
+                        if (safeM) { reserve(safeM); plannedPos.set(m, safeM); m.move(m.pos.getDirectionTo(safeM)); }
+                    }
+                }
+                continue;
+            }
+        }
         const mv = a.originMoveTo || a.moveTo;
-        const rc = mv.call(a, focus.pos, {range: 1, maxRooms: 1, ignoreCreeps: false, reusePath: 0, costCallback: noBorder});
-        if (rc === OK) m.move(m.pos.getDirectionTo(a));
+        const rc = mv.call(a, focus.pos, {range: 1, maxRooms: 1, ignoreCreeps: false, reusePath: 0, costCallback: noBorderReserved});
+        if (rc === OK && a.pos.isNearTo(m)) {
+            const mNextThreat = enemyAtk.reduce((n, e) => n + (garrisonRange(a.pos, e) <= 1 ? 1 : 0), 0);
+            if (mNextThreat === 0) {
+                reserve(a.pos);
+                m.move(m.pos.getDirectionTo(a));
+            }
+        }
+    }
+    for (const la of loneAttackers) {
+        if (la.fatigue || la.pos.isBorder?.()) continue;
+        if (garrisonRange(la, focus) > 1) {
+            const mv = la.originMoveTo || la.moveTo;
+            mv.call(la, focus.pos, {range: 1, maxRooms: 1, ignoreCreeps: false, reusePath: 0, costCallback: noBorderReserved});
+        }
     }
     for (const lm of loneMedics) {
         if (lm.fatigue || lm.pos.isBorder?.()) continue;
-        const follow = attackers.filter(c => c.hits < c.hitsMax || exposedScore(c).threat > 0)
+        const follow = attackers.filter(c => c.hits < c.hitsMax || threatCount(c) > 0)
             .sort((x, y) => x.hits - y.hits || garrisonRange(lm, x) - garrisonRange(lm, y))[0]
             || attackers.slice().sort((x, y) => garrisonRange(lm, x) - garrisonRange(lm, y))[0];
         if (follow && garrisonRange(lm, follow) > 1) {
             const mv = lm.originMoveTo || lm.moveTo;
-            mv.call(lm, follow.pos, {range: 1, maxRooms: 1, ignoreCreeps: false, reusePath: 0, costCallback: noBorder});
+            mv.call(lm, follow.pos, {range: 1, maxRooms: 1, ignoreCreeps: false, reusePath: 0, costCallback: noBorderReserved});
         }
     }
     return true;
@@ -2698,10 +2889,11 @@ function assistSquadAsHealer(healer, room) {
     } else {
         const p1 = hurtAllies.find(c => garrisonRange(healer, c) <= 1) || exposed.find(c => garrisonRange(healer, c) <= 1);
         const p3 = hurtAllies.find(c => garrisonRange(healer, c) <= 3);
+        const adjAlly = allies.find(c => garrisonRange(healer, c) <= 1);
         if (p1) { healer.heal(p1); healed = true; }
         else if (healer.hits < healer.hitsMax) { healer.heal(healer); healed = true; }
         else if (p3) { healer.rangedHeal(p3); healed = true; }
-        else if (allies.length && garrisonRange(healer, allies[0]) <= 1) { healer.heal(allies[0]); healed = true; }
+        else if (adjAlly) { healer.heal(adjAlly); healed = true; }
         else { healer.heal(healer); healed = true; }
     }
 
@@ -2714,7 +2906,10 @@ function assistSquadAsHealer(healer, room) {
         } else if (!anchor && armed.length && typeof healer.pos?.nearPos === "function") {
             const cur = Math.min(...armed.map(e => garrisonRange(healer, e)));
             if (cur <= 5) {
-                const choices = healer.pos.nearPos(1).filter(p => !p.isBorder?.() && p.walkable?.(true));
+                const portals = typeof room.getStructures === "function"
+                    ? room.getStructures().filter(s => s.structureType === "portal") : [];
+                const choices = healer.pos.nearPos(1).filter(p => !p.isBorder?.() && p.walkable?.(true)
+                    && !portals.some(o => garrisonRange(p, o) === 0));
                 choices.sort((a, b) => Math.min(...armed.map(e => garrisonRange(b, e))) - Math.min(...armed.map(e => garrisonRange(a, e))));
                 if (choices.length && Math.min(...armed.map(e => garrisonRange(choices[0], e))) >= cur) {
                     healer.move(healer.pos.getDirectionTo(choices[0]));
