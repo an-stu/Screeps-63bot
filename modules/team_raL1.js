@@ -40,20 +40,148 @@ if (!Creep.prototype.moveCrossShardByPath) {
 
 // shard1 / E50S20
 
+// One primary keeper owns the threat record and two temporary slots. These
+// slots share its physical flag, not its spawn timer or in-transit identity.
+function nodeWatch(flag) {
+    if (!flag?.name.startsWith("raL1_") || !flag.name.includes("_keeper")
+        || !flag.memory?.spawnRooms?.length || flag.memory.noRespawn) return;
+    const name=flag.pos.roomName;
+    const cache=Game._nodeWatches ||= {};
+    if (cache[name]) return cache[name];
+    const flags=(global.ManagerFlags?.getFlagsByPrefix?.("raL1") || Object.values(Game.flags||{}))
+        .filter(f=>f.pos.roomName===name && f.name.includes("_keeper") && f.memory.spawnRooms?.length
+            && !f.memory.noRespawn && f.name.startsWith("raL1_"));
+    const primary=flags.find(f=>!f.memory.nodeReserve);
+    if (!primary) return;
+    const room=Game.rooms?.[name], mem=primary.memory;
+    if (room?.controller?.owner) return;
+    const enemies=room ? garrisonHostiles(room).filter(e=>!e.spawning && e.owner?.username!=="lp136") : [];
+    const ranged=enemies.filter(e=>e.getActiveBodyparts(RANGED_ATTACK)>0);
+    if (ranged.length>=4) mem.nodeAlarm=Game.time;
+    const alert=Number.isFinite(mem.nodeAlarm) && Game.time-mem.nodeAlarm< (room ? 50 : 150);
+    if (!alert) {
+        delete mem.nodeAlarm;
+        delete mem.nodeTeam;
+        delete mem.nodeRally;
+    }
+    return cache[name]={primary,flags,enemies,alert,room};
+}
+
+function nodeSlot(flag,slot) {
+    return slot ? ((flag.memory.nodeSlots ||= {})[slot] ||= {}) : flag.memory;
+}
+
+function nodeRally(crew,node,enemies,closed,terrain,prev) {
+    const origin=node.pos, room=crew[0]?.room;
+    const safe=(x,y)=>garrisonSquareLegal(room,x,y,closed,terrain)
+        && enemies.every(e=>Math.max(x-e.pos.x,e.pos.x-x-1,y-e.pos.y,e.pos.y-y-1)>5);
+    if (prev && safe(prev.x,prev.y) && garrisonRange(prev,origin)<=14) return prev;
+    // A common assembly point away from the exit, with four distinct tiles.
+    let best,score=Infinity;
+    for(let x=Math.max(1,origin.x-13);x<=Math.min(47,origin.x+13);x++)
+        for(let y=Math.max(1,origin.y-13);y<=Math.min(47,origin.y+13);y++) {
+            const d=Math.max(Math.abs(x-origin.x),Math.abs(y-origin.y));
+            if (d<3 || !safe(x,y)) continue;
+            const p={x,y},cost=d*4+crew.reduce((n,c)=>n+garrisonRange(p,c),0);
+            if (cost<score) {score=cost;best=p;}
+        }
+    return best;
+}
+
+function nodeCombat(room,watch,node) {
+    const team=room.find(FIND_MY_CREEPS).filter(c=>{
+        const t=c.memory?.tasks?.[0];
+        return !c.spawning && t?.taskName==="raL1" && watch.flags.some(f=>f.name===t.id);
+    });
+    const enemies=watch.enemies.filter(e=>!e.pos.coverRampart?.());
+    const threats=enemies.filter(garrisonArmed);
+    const range=garrisonRange;
+    const fit=c=>c.body.length===50 && c.body.every(p=>p.boost?.startsWith("X"))
+        && c.getActiveBodyparts(RANGED_ATTACK)>0 && c.getActiveBodyparts(HEAL)>0 && c.hits>=c.hitsMax*0.75;
+    const mem=watch.primary.memory;
+    const old=mem.nodeTeam||[];
+    const crew=team.filter(fit).sort((a,b)=>Number(old.includes(b.name))-Number(old.includes(a.name))
+        || b.ticksToLive-a.ticksToLive || a.name.localeCompare(b.name)).slice(0,4);
+    const pivot=garrisonPivot(crew);
+    const closed=garrisonBlocks(room,crew),terrain=Game.map.getRoomTerrain(room.name);
+    const melee=threats.filter(e=>e.getActiveBodyparts(ATTACK)>0);
+    const unsafe=crew.some(c=>melee.some(e=>range(c,e)<=2));
+    const formed=pivot && !unsafe && crew.every(c=>!c.pos.isBorder());
+    const frame=garrisonKeeperCombat(room,team,enemies);
+    // Prefer a shared volley even if an individual could hit an easier decoy.
+    const shooters=crew.filter(c=>frame.heal.get(c.name)?.direct!==false);
+    const ranked=threats.map(e=>({e,count:shooters.filter(c=>range(c,e)<=3).length,
+        onNode:range(e,node)<=3,dist:range(e,node)}))
+        .sort((a,b)=>b.count-a.count || Number(b.onNode)-Number(a.onNode)
+            || a.e.hits-b.e.hits || a.dist-b.dist || a.e.name.localeCompare(b.e.name));
+    const focus=ranked[0]?.e;
+    for (const c of team) {
+        if (focus && range(c,focus)<=3) frame.shots.set(c.name,focus);
+        garrisonIssueCombat(c,frame);
+    }
+    const key="node:"+room.name;
+    if (formed) {
+        mem.nodeTeam=crew.map(c=>c.name);
+        delete mem.nodeRally;
+        const goal=focus && range(focus,node)<=8 ? focus.pos : node.pos;
+        // All four advance by the same vector or hold together. Stop once
+        // the whole square has range; never path through a melee screen.
+        if (focus && ranked[0].count===4 && range(focus,node)<=8) return;
+        if (melee.some(e=>crew.some(c=>range(c,e)<=3))) return;
+        if (!crew.some(c=>c.fatigue)) {
+            const goals=[];
+            for(let x=goal.x-3;x<=goal.x+2;x++)for(let y=goal.y-3;y<=goal.y+2;y++)
+                if(garrisonSquareLegal(room,x,y,closed,terrain))
+                    goals.push({pos:new RoomPosition(x,y,room.name),range:0});
+            if(goals.length) garrisonNavigateSquare(crew,pivot,goals,key,undefined,true);
+        }
+        return;
+    }
+    delete mem.nodeTeam;
+    const rally=mem.nodeRally=nodeRally(crew,node,threats,closed,terrain,mem.nodeRally);
+    const spots=rally ? GARRISON_OFFSETS.map(([dx,dy])=>new RoomPosition(rally.x+dx,rally.y+dy,room.name)) : [];
+    const seats=new Map();
+    for(const c of crew) {
+        const i=spots.findIndex(p=>range(c,p)===0);
+        if(i>=0) seats.set(c,spots.splice(i,1)[0]);
+    }
+    for(const c of team) {
+        if(c.fatigue)continue;
+        const close=threats.filter(e=>range(c,e)<=(e.getActiveBodyparts(RANGED_ATTACK)?4:2));
+        if(close.length){
+            const flee=PathFinder.search(c.pos,close.map(e=>({pos:e.pos,range:e.getActiveBodyparts(RANGED_ATTACK)?4:2})),
+                {flee:true,maxRooms:1,maxOps:300});
+            const step=flee.path[0];
+            if(step&&!step.isBorder()) {c.move(c.pos.getDirectionTo(step));continue;}
+        }
+        if(!crew.includes(c)||seats.has(c)||!spots.length)continue;
+        const seat=spots.shift();
+        c.moveTo(seat,{range:0,maxRooms:1,ignoreCreeps:false,reusePath:0,costCallback:(name,m)=>{
+            for(const e of threats) {
+                const r=e.getActiveBodyparts(RANGED_ATTACK)?4:2;
+                for(let x=Math.max(0,e.pos.x-r);x<=Math.min(49,e.pos.x+r);x++)
+                    for(let y=Math.max(0,e.pos.y-r);y<=Math.min(49,e.pos.y+r);y++)m.set(x,y,255);
+            }
+            return m;
+        }});
+    }
+}
+
 Creep.prototype.registerRaL1=function () {
     let flag= Game.flags[this.headTask().id];
     if(flag&&flag.memory){
+        const state=nodeSlot(flag,this.headTask().nodeSlot);
         // Overlapping watches both register every tick. Keep the younger
         // one as the replacement clock even if the old guard registers last.
-        const current = Game.creeps?.[flag.memory.creepName];
+        const current = Game.creeps?.[state.creepName];
         if (flag.name.includes("_keeper") && current && current.name !== this.name
             && current.ticksToLive >= this.ticksToLive) return;
-        flag.memory.creepName = this.name
+        state.creepName = this.name
         // Landing proof for one-shot flags: the watcher cleanup only deletes a
         // flag after the creep has actually run on the destination shard and
         // then disappeared from Game.creeps.
-        flag.memory.landedAt = Game.time
-        if(this.spawning)flag.memory.spawnTime = Game.time
+        state.landedAt = Game.time
+        if(this.spawning)state.spawnTime = Game.time
     }
 }
 
@@ -105,6 +233,17 @@ Creep.prototype.raL1=function () {
         // friendly swaps at the landing portal. Heal through incidental fire.
         if (this.body.some(p=>p.type===HEAL && p.hits>0)) this.heal(this);
         return this.moveTo(flag.pos,{range:1,ignoreCreeps:false});
+    }
+    if (keeper && flag.memory.spawnRooms?.length && !this.room.controller?.owner) {
+        const watch=nodeWatch(flag);
+        if (watch?.alert) {
+            if (!watch.acted) {
+                watch.acted=true;
+                const node=this.room.find(FIND_STRUCTURES,{filter:s=>s.structureType==="terminalNode"})[0];
+                nodeCombat(this.room,watch,node||watch.primary);
+            }
+            return;
+        }
     }
     // 目标房被别人 reserve/claim：先算塔/敌对爬伤害，拆得动才拆，拆不动就撤。
     if (global.RaL1Siege && RaL1Siege.tick(this, flag)) return;
@@ -403,7 +542,7 @@ let pro = {
 
     // raBody3:ManagerCreeps.calcBodyPart({ [TOUGH]: 1, [RANGED_ATTACK]: 1, [MOVE]: 1 , [HEAL]: 1 , [CARRY]: 1 , [ATTACK]: 1, [WORK]: 1 }),
     // raBoost3:{[BOOST_RES["damage"][0]]:30*1,[BOOST_RES["fatigue"][0]]:30*1,[BOOST_RES["rangedAttack"][0]]:30*1,[BOOST_RES["heal"][0]]:30*1,[BOOST_RES["capacity"][0]]:30*1,[BOOST_RES["attack"][0]]:30*1,[BOOST_RES["build"][0]]:30*1},
-    execSpawnCrossShard (flag,raBody,raBoost) {
+    execSpawnCrossShard (flag,raBody,raBoost,slot=0) {
         if (!global.ManagerCrossShard) {
             if (Game.time % 100 == 0) Logger.log("TeamRaL1", flag.name + ": cross-shard manager is disabled");
             return;
@@ -414,7 +553,14 @@ let pro = {
         if (flag.memory && flag.memory.noRespawn) return;
         // The primary flag always runs. The second flag owns its own
         // relief timer and only orders new bodies above the strict threshold.
-        if (flag.memory.nodeReserve) {
+        const watch=nodeWatch(flag);
+        if (watch?.alert && !slot && watch.primary===flag) {
+            // Two permanent flags normally exist; a lone primary needs three extras.
+            const count=watch.flags.length;
+            for(let n=1;n<=4-count;n++)pro.execSpawnCrossShard(flag,raBody,raBoost,n);
+        }
+        const state=nodeSlot(flag,slot);
+        if (flag.memory.nodeReserve && !watch?.alert) {
             const room=Game.rooms[flag.pos.roomName];
             if (!room || room.controller?.owner) return;
             if (room._terminalNode == null)
@@ -423,24 +569,25 @@ let pro = {
         }
         if(flag.name.indexOf("_keeper")>=0){
             const lead = flag.memory.travelLead || 750;
-            const live = flag.memory.creepName && Game.creeps && Game.creeps[flag.memory.creepName];
-            const elapsed = Game.time - (flag.memory.spawnTime || 0);
+            const live = state.creepName && Game.creeps && Game.creeps[state.creepName];
+            const elapsed = Game.time - (state.spawnTime || 0);
             const needEarlyReplace = live && live.ticksToLive <= lead
-                && flag.memory.replacedFor !== live.name && elapsed >= 300;
-            const needDeadReplace = !live && flag.memory.creepName && elapsed >= 800;
-            const needTimeoutReplace = !live && elapsed > 1400;
+                && state.replacedFor !== live.name && elapsed >= 300;
+            const lost=state.creepName && state.landedAt>=state.spawnTime && state.replacedFor!==state.creepName;
+            const needDeadReplace = !live && state.creepName && (elapsed >= 800 || watch?.alert && lost && Game.time-state.landedAt>=5);
+            const needTimeoutReplace = !live && elapsed > (watch?.alert ? 850 : 1400);
             const needFallbackReplace = live && live.ticksToLive <= 200 && elapsed >= 700;
-            if(flag.memory.taskId && (needEarlyReplace || needDeadReplace || needTimeoutReplace || needFallbackReplace)){
-                if (live && needEarlyReplace) flag.memory.replacedFor = live.name;
-                else if (live && needFallbackReplace) delete flag.memory.creepName;
-                delete flag.memory.taskId;
+            if(state.taskId && (needEarlyReplace || needDeadReplace || needTimeoutReplace || needFallbackReplace)){
+                if (live && needEarlyReplace) state.replacedFor = live.name;
+                else if (live && needFallbackReplace) delete state.creepName;
+                delete state.taskId;
                 log(flag.name,"spawn")
             }
-            else if(!flag.memory.taskId){
-                flag.memory.spawnTime = Game.time
+            else if(!state.taskId){
+                state.spawnTime = Game.time
             }
         }
-        if(!flag.memory.taskId){
+        if(!state.taskId){
             let crossData = flag.getCrossShardParams()[0]
             let pathData = global.pathData[crossData]
             let originShard = pathData && pathData.path && pathData.path[0]
@@ -477,10 +624,15 @@ let pro = {
             if (flag.name.includes("_keeper") && Array.isArray(flag.memory.spawnRooms) && flag.memory.spawnRooms.length) {
                 mission.data.keeperRooms = flag.memory.spawnRooms.slice(0,8);
                 mission.data.keeperBoosts = raBoost;
+                if (watch) {
+                    mission.data.keeperPriority=flag.memory.nodePriority || 1;
+                    mission.data.tasks[0].nodeSlot=slot;
+                    if (slot) mission.data.nodeSlot=slot;
+                }
             }
-            if(raBoost)mission.data.tasks.push(StationLab.generatorBoostResTask(raBoost).head())
-            flag.memory.spawnTime = Game.time
-            flag.memory.taskId = ManagerCrossShard.addCrossShardRequest(originShard,mission)
+            if(raBoost)mission.data.tasks.push(StationLab.generatorBoostResTask({...raBoost},undefined,{requireFullT3:!!watch}).head())
+            state.spawnTime = Game.time
+            state.taskId = ManagerCrossShard.addCrossShardRequest(originShard,mission)
         }
     },
     /**
@@ -2408,8 +2560,8 @@ function garrisonDoorSeat(room,creep,hostiles,closed,terrain,fallback) {
     return null;
 }
 
-function garrisonKeeperCombat(room,crew) {
-    const enemies=room.controller?.safeMode?[]:garrisonHostiles(room);
+function garrisonKeeperCombat(room,crew,visible) {
+    const enemies=room.controller?.safeMode?[]:(visible||garrisonHostiles(room));
     const cover=garrisonOwnedCover(room), incoming=new Map();
     const ranged=crew.filter(c=>c.getActiveBodyparts(RANGED_ATTACK)>0);
     const inRange=new Map(ranged.map(c=>[c.name,enemies.filter(e=>garrisonRange(c,e)<=3)]));

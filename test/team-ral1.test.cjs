@@ -436,7 +436,8 @@ console.log("raL1 cross-shard dispatch checks passed");
     const spawn=()=>ctx.missionFunc.spawnCreepCressShard(data);
     ctx.Game.creeps.old={ticksToLive:1200,memory:{role:"raL1",tasks:[{id:flag.name},{taskName:"moveCrossShardByPath"}]}};
     assert.equal(spawn(),true);
-    ctx.Game.creeps.old.memory.tasks[0].id="different";
+    ctx.Game.creeps.old.memory.tasks[0].nodeSlot=1;
+    ctx.Game.creeps.old.memory.tasks[0].id=flag.name;
     A.spawn[0].spawning=true;
     assert.equal(spawn(),"B");
     A.short=true;
@@ -513,4 +514,98 @@ console.log("raL1 cross-shard dispatch checks passed");
     c.room={name:"W30N50"};
     run();
     assert.deepEqual(moves[2],[anchor,1,false]);
+}
+
+{
+    const ctx=load(),capture=installCrossStubs(ctx);
+    ctx.log=()=>{};
+    const main=makeCrossShardFlag({name:"raL1_W32N56_crossShard&s3W30N50-s2W30N50_keeper_1",
+        memory:{spawnRooms:["A","B"],nodePriority:2}});
+    const reserve=makeCrossShardFlag({name:"raL1_W33N55_crossShard&s3W30N50-s2W30N50_keeper_2",
+        memory:{spawnRooms:["A","B"],nodeReserve:true,nodePriority:2}});
+    const flags=[main,reserve];
+    ctx.Game.flags=Object.fromEntries(flags.map(f=>[f.name,f]));
+    let foes=[];
+    const room={name:"W30N51",getHostileCreeps:()=>foes,find:()=>[{hits:100000}]};
+    ctx.Game.rooms={W30N51:room};
+    ctx.StationLab.generatorBoostResTask=(data,r,o)=>({head:()=>({data,...o})});
+    const dispatch=()=>{
+        delete ctx.Game._nodeWatches;
+        for (const f of flags)ctx.TeamRaL1.execSpawnCrossShard(f,["move"],{XKHO2:660});
+    };
+    const hydra=()=>({getActiveBodyparts:t=>t==="ranged_attack"?18:0});
+    foes=[hydra(),hydra(),hydra(),{getActiveBodyparts:()=>0}];
+    dispatch();
+    assert.equal(capture.calls.length,1);
+    foes.push(hydra());
+    dispatch();dispatch();
+    assert.equal(capture.calls.length,4);
+    const orders=capture.calls.map(c=>c.mission.data);
+    assert.deepEqual(orders.map(o=>o.tasks[0].nodeSlot),[0,1,2,0]);
+    assert.ok(orders.every(o=>o.tasks[2].requireFullT3&&o.keeperPriority===2));
+    ctx.Creep.prototype.registerRaL1.call({headTask:()=>orders[1].tasks[0],name:"extra"});
+    assert.equal(main.memory.nodeSlots[1].creepName,"extra");
+    assert.equal(main.memory.creepName,undefined);
+    ctx.Game.time+=6;
+    dispatch();
+    assert.equal(capture.calls.length,5,"replace confirmed casualty, not the entire team");
+    foes=[];
+    ctx.Game.time+=1500;
+    dispatch();
+    assert.equal(capture.calls.length,6,"only primary may renew at low HP after alarm clears");
+}
+{
+    const ctx=load();
+    class Pos {
+        constructor(x,y,roomName="W31N52"){Object.assign(this,{x,y,roomName});}
+        isBorder(){return false;}
+        getDirectionTo(){return 3;}
+    }
+    const calls=[];
+    Object.assign(ctx,{RoomPosition:Pos,FIND_MY_CREEPS:10,FIND_CREEPS:11,TERRAIN_MASK_WALL:1,OBSTACLE_OBJECT_TYPES:[],
+        BOOSTS:{tough:{XGHO2:{damage:0.3}},heal:{XLHO2:{heal:4,rangedHeal:4}},ranged_attack:{XKHO2:{rangedAttack:4}}},
+        PathFinder:{search:()=>({path:[new Pos(14,15)]})}});
+    ctx.Game.map.getRoomTerrain=()=>({get:()=>0});
+    const flag={name:"raL1_A_keeper_1",memory:{spawnRooms:["A"]},pos:new Pos(20,15)};
+    ctx.Game.flags={[flag.name]:flag};
+    const body=()=>["tough","ranged_attack","heal","move"].flatMap((type,i)=>
+        Array.from({length:[6,22,12,10][i]},()=>({type,hits:100,boost:["XGHO2","XKHO2","XLHO2","XZHO2"][i]})));
+    let team=[],enemies=[];
+    const node={pos:new Pos(20,15),structureType:"terminalNode"};
+    const room={name:flag.pos.roomName,find:t=>t===10?team:t===11?[...team,...enemies]:[node],getHostileCreeps:()=>enemies};
+    ctx.Game.rooms={[room.name]:room};
+    const unit=(name,x,y)=>({name,room,pos:new Pos(x,y),hits:5000,hitsMax:5000,body:body(),ticksToLive:900,
+        memory:{tasks:[{taskName:"raL1",id:flag.name}]},headTask(){return this.memory.tasks[0];},
+        getActiveBodyparts(type){return this.body.filter(p=>p.type===type).length;},
+        moveTo(p){calls.push(["rally",name,p.x,p.y]);},move(){calls.push(["move",name]);},
+        heal(p){calls.push(["heal",name,p.name]);},rangedHeal(p){calls.push(["rh",name,p.name]);},
+        rangedMassAttack(){calls.push(["mass",name]);},rangedAttack(e){calls.push(["shot",name,e.name]);}});
+    enemies=[unit("e",18,15),unit("f",18,16),unit("g",19,15),unit("h",19,16)];
+    const run=()=>{calls.length=0;delete ctx.Game._nodeWatches;for(const c of team)ctx.Creep.prototype.raL1.call(c);};
+    team=[unit("a",10,10),unit("b",10,11),unit("c",11,10)];
+    run();
+    assert.equal(calls.filter(a=>a[0]==="shot").length,0);
+    assert.ok(calls.some(a=>a[0]==="rally"));
+    team=[unit("a",15,15),unit("b",16,15),unit("c",15,16),unit("d",16,16)];
+    team[0].hits=4100;
+    run();
+    const shots=calls.filter(a=>a[0]==="shot");
+    assert.equal(shots.length,4);
+    assert.equal(new Set(shots.map(a=>a[2])).size,1);
+    assert.ok(calls.some(a=>a[0]==="heal"&&a[1]!==a[2]));
+    team[3].body[0].boost=undefined;
+    run();
+    assert.equal(calls.filter(a=>a[0]==="move").length,4,"do not advance with an unboosted member");
+}
+
+{
+    const seen=[],ctx=load({shard:"shard3",time:500});
+    const req=priority=>({from:"shard2",stat:"req",data:{func:"spawnCreepCressShard",data:{keeperPriority:priority}}});
+    const mail={"shard3:east":req(1),"shard3:normal":req(undefined),"shard3:north":req(2),"shard3:south":req(2)};
+    Object.assign(ctx,{_: {keys:Object.keys},isCpuFeatureEnabled:()=>true,
+        InterShardMemory:{getRemote:s=>s==="shard2"?JSON.stringify(mail):"{}",getLocal:()=>"{}"}});
+    vm.runInNewContext("{"+fs.readFileSync(path.join(root,"modules/manager_crossShard.js"),"utf8")+"}",ctx);
+    ctx.ManagerCrossShard.applyRequest=id=>seen.push(id);
+    ctx.ManagerCrossShard.init();
+    assert.deepEqual(seen,["shard3:north","shard3:normal","shard3:south","shard3:east"]);
 }

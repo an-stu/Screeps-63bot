@@ -350,7 +350,18 @@ let pro={
         ALL_SHARD_NAME.forEach(name => {
             pro.shardData[name] = pro.shardData[name]||{};
             if(name != LOCAL_SHARD_NAME){
-                _.keys(pro.shardData[name]).forEach(taskId=>{
+                // Keep unrelated mailbox operations in place. Prioritize
+                // primary routes among the pending keeper orders only.
+                const mailbox=pro.shardData[name], ids=_.keys(mailbox);
+                const priority=id=>mailbox[id]?.data?.data?.keeperPriority || 0;
+                const pending=ids.filter(id=>priority(id) && mailbox[id].stat===REQUEST
+                    && id.startsWith(LOCAL_SHARD_NAME) && !pro.localShardData[id]);
+                if (pending.length>1) {
+                    const sorted=pending.slice().sort((a,b)=>priority(b)-priority(a));
+                    const indices=pending.map(id=>ids.indexOf(id));
+                    indices.forEach((index,i)=>{ids[index]=sorted[i];});
+                }
+                ids.forEach(taskId=>{
                     if(taskId.startsWith(LOCAL_SHARD_NAME)&&pro.shardData[name][taskId].stat==REQUEST){ // 需要获取的任务
                         pro.applyRequest(taskId,pro.shardData[name][taskId])
                     }else if(taskId.startsWith(name)){ //需要 变成关闭状态的 任务

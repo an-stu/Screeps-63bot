@@ -37,6 +37,7 @@ global.missionFunc = { //被crossShard引用 ，相当于交叉依赖了
             if (data.flagName && Object.values(Game.creeps).some(c=>{
                 const tasks=c.memory?.tasks;
                 return c.memory?.role==="raL1" && tasks?.[0]?.id===data.flagName
+                    && (tasks[0].nodeSlot||0)===(data.nodeSlot||0)
                     && (c.spawning || c.ticksToLive>300)
                     && tasks.some(t=>t.taskName==="moveCrossShardByPath");
             })) return true;
