@@ -120,10 +120,11 @@ Creep.prototype.balanceTerminalResource = function () {
             return;
         }
     }
-    // 终端快满（<30k 空位）且 storage 富余时，优先把 terminal 多余能量（>50k）或超额储备排入 storage，
-    // 避免堵死 market.deal 与 terminal.send（如 W31N51 节点恢复后瞬间灌到 298k/300k）。
+    // 终端快满（<30k 空位）或专属排空 carrier 且 storage 富余时，优先把 terminal 多余能量（>50k）
+    // 或超额储备（如 XUH2O >3000）排入 storage，立刻腾出市场直购/收货空间。
+    const drainCap = this.memory?.drainTerminal ? 100000 : 30000;
     if (this.ticksToLive > 30 && this.store.getResTypeList().length == 0
-        && this.room.storage && (this.room.terminal.store.getFreeCapacity?.() ?? Infinity) < 30000
+        && this.room.storage && (this.room.terminal.store.getFreeCapacity?.() ?? Infinity) < drainCap
         && (this.room.storage.store.getFreeCapacity?.() ?? 0) >= 1000) {
         let drainE = tE - 50000;
         let drainRes = drainE > 0 ? RESOURCE_ENERGY
@@ -151,7 +152,7 @@ Creep.prototype.balanceTerminalResource = function () {
             (room.terminal.store[resType] || 0) > resCnt && room.storage.store.getFreeCapacity(resType) > 0) break;
         delete needBalance[resTypes.shift()]
     }
-    if (this._balanceTerminalResource > 5) return this.popTask();
+    if (!this.memory?.drainTerminal && this._balanceTerminalResource > 5) return this.popTask();
     this._balanceTerminalResource = (this._balanceTerminalResource || 0) + 1;
     // HelperVisual.showText(this,resTypes.head())
     // this.say(pro.resRoomBalanceCache[this.room.name])
@@ -829,6 +830,33 @@ let pro = {
         // 如果没更新过，或者30t跟新一次
         if (!pro.resRoomBalanceCache[room.name] || (Game.time + room.hashCode()) % 30 == 0) pro.update(room);
 
+        // 要塞房（meleeDefense.enabled === true）专属 terminal -> storage 排空 carrier：
+        // 只要 terminal 空位 <100k、或能量 >50k、或 XUH2O >3k，且 storage 仍有空余，
+        // 固定指派 1 只 carrier 持续往 storage 搬空，其余 carrier 正常服务 hive。
+        const allCarriers = room.creeps("carrier");
+        const isFortress = room.memory?.meleeDefense?.enabled === true;
+        const needFortressDrain = isFortress
+            && (room.storage.store.getFreeCapacity?.() ?? 0) >= 1000
+            && ((room.terminal.store.getFreeCapacity?.() ?? Infinity) < 100000
+                || (room.terminal.store[RESOURCE_ENERGY] || 0) > 50000
+                || (room.terminal.store.XUH2O || 0) > 3000);
+        let drainCarrier = allCarriers.find(e => e.memory?.drainTerminal === true);
+        if (!needFortressDrain && drainCarrier) {
+            delete drainCarrier.memory.drainTerminal;
+            drainCarrier = null;
+        }
+        if (needFortressDrain && allCarriers.length >= 2) {
+            if (!drainCarrier) {
+                drainCarrier = allCarriers
+                    .filter(e => e.storeEmpty() && e.ticksToLive > 120)
+                    .sort((a, b) => (b.ticksToLive || 0) - (a.ticksToLive || 0))[0];
+                if (drainCarrier) drainCarrier.memory.drainTerminal = true;
+            }
+            if (drainCarrier && drainCarrier.isFree() && drainCarrier.storeEmpty() && drainCarrier.ticksToLive > 60) {
+                drainCarrier.addTask([UtilsTask.task(room.terminal, "balanceTerminalResource", "registerBalanceTerminalResource")]);
+                room.balancingTerminalResource = true;
+            }
+        }
         // hive 缺能时，唯一空闲 carrier 必须留给 hive 搬运，terminal/storage
         // 内部平衡让位于生存（W33N53/W34N52 的 bootstrap carrier 曾被它拐走）。
         // 例外：terminal 已接近满仓（<30k 空位）且 storage 富余时，放行排空以免堵死收发。
@@ -838,7 +866,7 @@ let pro = {
                 || (room.terminal.store.XUH2O || 0) > 3000);
         if (!room.balancingTerminalResource && _.keys(pro.resRoomBalanceCache[room.name]).length > 0
             && (!StationHive.HiveNeedToFill(room) || terminalNearlyFull)) {
-            let carrier = room.creeps("carrier").filter(e => e.isFree() && e.storeEmpty() && e.ticksToLive > 90).head();
+            let carrier = allCarriers.filter(e => !e.memory?.drainTerminal && e.isFree() && e.storeEmpty() && e.ticksToLive > 90).head();
             // if(carrier) carrier.say(_.keys(pro.resRoomBalanceCache[room.name]).length)
             if (carrier) carrier.addTask([UtilsTask.task(room.terminal, "balanceTerminalResource", "registerBalanceTerminalResource")])
         }

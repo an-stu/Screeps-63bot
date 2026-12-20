@@ -1,3 +1,9 @@
+## v0.78.784 — 要塞房专属 terminal→storage 搬运 carrier 与 worker/upgrader 双上限 3（仅推送未部署）
+
+- [strategy_resourceBalance.js](modules/strategy_resourceBalance.js)：启用 `meleeDefense.enabled === true` 的要塞房在 `terminal` 空位 `<100k`、能量 `>50k` 或 `XUH2O > 3k` 且 `storage` 有空余时，固定指派 1 只 `drainTerminal` 专属 `carrier` 持续将 `terminal` 多余能量/超额 T3（如 `XUH2O`）搬空到 `storage`，不受 `HiveNeedToFill` 与 `_balanceTerminalResource > 5` 打断，完成后自动释放回归普通物流。
+- [station_defense.js](modules/station_defense.js) / [strategy_highLevel.js](modules/strategy_highLevel.js)：为 `shard2/W31N51` 新增 `maxWorkers: 3`（与 `maxUpgraders: 3` 对称，`workerTarget` 由 `4` 收至 `3`），避免能量囤满后 `workerStorageCap` 跳至 `5` 爆孵过多 worker。
+- 仅同步 GitHub，等待攒批部署（线上已先将 1 只空闲 carrier 指派为 `drainTerminal` 立刻启动搬运）。
+
 ## v0.78.783 — W31N51 终端紧急排空、upgrader 限 3、W31N50 节点守卫禁扩 4
 
 - [strategy_resourceBalance.js](modules/strategy_resourceBalance.js)：当 `terminal` 空位 `<30k` 且 `storage` 空位 `≥30k`（且 `terminal.energy > 100k` 或 `XUH2O > 3k`）时，不再被 `HiveNeedToFill` 挡住内部平衡，优先把多余能量（`>50k`）与超额储备（如 `XUH2O`）立刻排入 `storage`（解决 `W31N51` 终端 `298,350/300,000` 堵死买能/收发的问题）。

@@ -157,7 +157,9 @@ let pro = {
         // 特殊防守房（W31N51）在敌情下需要更多修墙工；storage 阶梯不覆盖。
         let special = Math.max(global.StationDefense?.repairWorkerCap?.(room) || 0,
             global.StationDefense?.workerTarget?.(room) || 0);
-        return Math.max(cap, special);
+        let maxCap = global.StationDefense?.maxWorkerCount?.(room) || 0;
+        let result = Math.max(cap, special);
+        return maxCap > 0 ? Math.min(result, maxCap) : result;
     },
     workerManager(room) {
         // 核弹即将落地：孵化出的爬在落地时会被一起抹掉，暂停补员到落地后。

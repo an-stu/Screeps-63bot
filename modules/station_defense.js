@@ -70,8 +70,9 @@ const SPECIAL_DEFENSE = {
             // 数量全部走普通公式（只保留 29M 维护目标、能量地板、safeZone 与 boost）。
             repairEnergyFloor: 30000,
             repairWorkerBoost: true,
-            // 用户 2026-12-18：重建/抢修期保持 3-4 只 worker，并行修建筑与墙并优先外围。
-            workerTarget: 4,
+            // 用户 2026-12-20：囤满能量期间限制 worker 与 upgrader 各最多 3 只，避免能量上来后爆孵。
+            workerTarget: 3,
+            maxWorkers: 3,
             // 用户 2026-12-20：RCL7 冲 RCL8 期间 upgrader 上限 3 只，避免 storage 灌满后爆孵。
             maxUpgraders: 3,
             // rampart/核心区：北侧 y=31 一排 rampart、东侧 (45,28)，
@@ -607,6 +608,10 @@ let pro = {
     workerTarget(room) {
         let cfg = specialDefense(room);
         return (cfg && cfg.workerTarget) || 0;
+    },
+    maxWorkerCount(room) {
+        let cfg = specialDefense(room);
+        return (cfg && cfg.maxWorkers) || 0;
     },
     minUpgraderCount(room) {
         let cfg = specialDefense(room);
