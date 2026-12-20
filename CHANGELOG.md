@@ -1,3 +1,9 @@
+## v0.78.766 — 新增无强化 20RA/25M/5H 一体机旗帜前缀 raL7（仅推送未部署）
+
+- 现有 `raL3` 为 `20RA/25M/5H` + `raBoost3()`（`KO:150`），无对应不 boost 档位。
+- 在 [team_raL1.js](modules/team_raL1.js)、[main.js](modules/main.js)、[station_defense.js](modules/station_defense.js) 新增 `raL7` 前缀（复用 `raBody3` = `[20RA, 25M, 5H]`，**不传 boost**，支持同 shard 与 `crossShard`）。
+- 仅同步 GitHub，等待攒批部署。
+
 ## v0.78.765 — 战后补塔和 Hive 允许从中央 Link 和源容器少量取能
 
 - 2026-12-20，W31N51 战后 Storage 和 Terminal 都为空，矿区容器装不满运输爬，中央 Link 有存量，补能任务却持续取消。无战斗且双仓零能量时，Hive 和塔的空车取能允许从未被预约的中央 Link 或至少 200 能量的矿区容器取货。普通运输保留整车门槛。仅部署战后恢复修复。

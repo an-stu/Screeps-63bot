@@ -497,6 +497,12 @@ let pro = {
             else
                 pro.execSpawn(flag,pro.raBody5)
         });
+        ManagerFlags.getFlagsByPrefix("raL7").forEach(flag=>{
+            if(flag.name.indexOf("crossShard")>0)
+                pro.execSpawnCrossShard(flag,pro.raBody3)
+            else
+                pro.execSpawn(flag,pro.raBody3)
+        });
     },
     // Cross-shard RaL flags live on the target shard. Dispatching one only
     // writes a spawn request to the origin shard, so it must keep working on a
@@ -510,6 +516,7 @@ let pro = {
             ["raL3", pro.raBody3, pro.raBoost3()],
             ["raL4", pro.raBody4, undefined],
             ["raL5", pro.raBody5, undefined],
+            ["raL7", pro.raBody3, undefined],
         ];
         for (const [prefix, body, boost] of teams)
             ManagerFlags.getFlagsByPrefix(prefix).forEach(flag=>{

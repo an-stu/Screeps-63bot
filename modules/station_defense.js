@@ -306,7 +306,7 @@ const SAFE_ZONE_CIVILIAN_ROLES = new Set([
 // 警戒期允许孵化的角色（用户 2026-12-03）：内部运营 + 防守/战斗队。
 const SAFE_ZONE_ALERT_SPAWN_ROLES = new Set([
     "carrier", "worker",
-    "team", "raL1", "raL2", "raL3", "raL4", "raL5",
+    "team", "raL1", "raL2", "raL3", "raL4", "raL5", "raL7",
     "outerHarvestDefenser", "meleeSentry", "atk2", "heal2",
 ]);
 

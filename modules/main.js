@@ -114,7 +114,7 @@ let pro = {
         // switch, so an emergency combat pause could still enqueue combat
         // creeps every three ticks.
         if (global.TeamRaL1 && isCpuFeatureEnabled("combat")
-            && ManagerFlags.hasAnyPrefix(["raL1", "raL2", "raL3", "raL4", "raL5"])) {
+            && ManagerFlags.hasAnyPrefix(["raL1", "raL2", "raL3", "raL4", "raL5", "raL7"])) {
             HelperError.catchError(() => TeamRaL1.exec());
         }
         // Cross-shard RaL flags live on the target shard and only enqueue a
@@ -123,7 +123,7 @@ let pro = {
         // remain behind the combat switch above.
         if (global.TeamRaL1 && !isCpuFeatureEnabled("combat")
             && isCpuFeatureEnabled("crossShard")
-            && ManagerFlags.hasAnyPrefix(["raL1", "raL2", "raL3", "raL4", "raL5"])) {
+            && ManagerFlags.hasAnyPrefix(["raL1", "raL2", "raL3", "raL4", "raL5", "raL7"])) {
             HelperError.catchError(() => TeamRaL1.execCrossShard());
         }
         if (global.WarDefenseCore && isCpuFeatureEnabled("combat") && ManagerFlags.hasAnyPrefix(["defense","defenseAH","defenseRA"])) HelperError.catchError(() => WarDefenseCore.exec());
