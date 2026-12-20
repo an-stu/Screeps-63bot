@@ -1,3 +1,11 @@
+## v0.78.772 — 修复跨 shard _keeper 旗帜写死 spawnTime+1400 导致换班空档（仅推送未部署）
+
+- [team_raL1.js](modules/team_raL1.js)：`execSpawnCrossShard()` 对 `_keeper` 常驻旗帜改为按在岗爬实时 TTL 提前换班（默认 `travelLead = 750t`）：
+  - 在岗爬 `TTL ≤ 750` 且 `elapsed ≥ 300` 时立即发单，并记录 `replacedFor = live.name` 防每 tick 重复发单；
+  - 战损早死（`!live && creepName && elapsed ≥ 800`）与兜底超时（`!live && elapsed > 1400`、`live.TTL ≤ 200 && elapsed ≥ 700`）自动重试；
+  - 实测修复 `shard2/W31N50`、`W31N52`、`W30N51` 三处 `raL1`/`raL7` 原每次换班 `~350–450t` 的无守军空档。
+- 仅同步 GitHub，等待攒批部署（线上 `W31N50` 当班 `raL1` 已先手动提前触发补单消除当前空档）。
+
 ## v0.78.771 — 要塞房 XUH2O 囤料目标提至 12000
 
 - [strategy_resourceBalance.js](modules/strategy_resourceBalance.js)：`EMERGENCY_DEFENSE_BOOSTS.XUH2O` 从 `9000` 提至 **`12000`**（约 10× 满编 `37A meleeSentry`），同步更新 [fortress-terminal-recovery.test.cjs](test/fortress-terminal-recovery.test.cjs)。

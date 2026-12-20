@@ -335,7 +335,17 @@ let pro = {
         // dies; a later hydralisk sighting creates a fresh keeper flag.
         if (flag.memory && flag.memory.noRespawn) return;
         if(flag.name.indexOf("_keeper")>=0){
-            if(flag.memory.taskId && flag.memory.spawnTime+1400<Game.time){
+            const lead = flag.memory.travelLead || 750;
+            const live = flag.memory.creepName && Game.creeps && Game.creeps[flag.memory.creepName];
+            const elapsed = Game.time - (flag.memory.spawnTime || 0);
+            const needEarlyReplace = live && live.ticksToLive <= lead
+                && flag.memory.replacedFor !== live.name && elapsed >= 300;
+            const needDeadReplace = !live && flag.memory.creepName && elapsed >= 800;
+            const needTimeoutReplace = !live && elapsed > 1400;
+            const needFallbackReplace = live && live.ticksToLive <= 200 && elapsed >= 700;
+            if(flag.memory.taskId && (needEarlyReplace || needDeadReplace || needTimeoutReplace || needFallbackReplace)){
+                if (live && needEarlyReplace) flag.memory.replacedFor = live.name;
+                else if (live && needFallbackReplace) delete flag.memory.creepName;
                 delete flag.memory.taskId;
                 log(flag.name,"spawn")
             }

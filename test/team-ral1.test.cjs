@@ -230,6 +230,7 @@ function makeCombatFixture({ currentRoom = "battle", flagRoom = currentRoom, foc
 // is flag.pos.roomName, so any room the user places the flag in is valid.
 {
     const ctx = load();
+    ctx.log = () => {};
     const captured = installCrossStubs(ctx);
     const flag = makeCrossShardFlag({ room: "W30N51", x: 10, y: 6 });
     ctx.TeamRaL1.execSpawnCrossShard(flag, ["move"], { XKHO2: 30 });
@@ -249,6 +250,7 @@ function makeCombatFixture({ currentRoom = "battle", flagRoom = currentRoom, foc
 {
     // Same route id, different flag rooms: W30N52 must not be special.
     const ctx = load();
+    ctx.log = () => {};
     const captured = installCrossStubs(ctx);
     for (const [room, x, y] of [["W30N51", 10, 6], ["W30N52", 3, 18], ["W29N51", 25, 25]]) {
         const flag = makeCrossShardFlag({ room, x, y });
@@ -272,6 +274,7 @@ function makeCombatFixture({ currentRoom = "battle", flagRoom = currentRoom, foc
 {
     // Unknown route: no request, explicit path error.
     const ctx = load();
+    ctx.log = () => {};
     const captured = installCrossStubs(ctx);
     const flag = makeCrossShardFlag({
         name: "raL1_W31N55_crossShard&s3W30N51-s2W30N51_1", room: "W30N51",
@@ -310,6 +313,47 @@ function makeCombatFixture({ currentRoom = "battle", flagRoom = currentRoom, foc
     assert.equal(captured.calls.length, 1, "only cross-shard flags are dispatched");
     assert.equal(captured.calls[0].shard, "shard3");
     assert.equal(captured.calls[0].mission.data.targetRoomName, "W30N51");
+}
+
+{
+    // _keeper 跨 shard 提前量防空档（TTL <= 750 触发补单，replacedFor 防重复发单）
+    const ctx = load();
+    ctx.log = () => {};
+    const captured = installCrossStubs(ctx);
+    ctx.Game.creeps = { c1: { name: "c1", ticksToLive: 740 } };
+    const f1 = makeCrossShardFlag({
+        name: "raL1_W31N55_crossShard&s3W30N50-s2W30N50_keeper_1",
+        room: "W31N50", x: 2, y: 31,
+        memory: { creepName: "c1", spawnTime: 9000, taskId: "old_1" },
+    });
+    ctx.Game.time = 10000;
+    ctx.TeamRaL1.execSpawnCrossShard(f1, ["move"]);
+    assert.equal(captured.calls.length, 1, "should trigger early replacement before TTL expires");
+    assert.equal(f1.memory.replacedFor, "c1", "should record replacedFor to prevent duplicate requests");
+
+    // 下一 tick 仍是同一只老爬 → 不得重复发单
+    ctx.Game.time = 10001;
+    ctx.Game.creeps.c1.ticksToLive = 739;
+    ctx.TeamRaL1.execSpawnCrossShard(f1, ["move"]);
+    assert.equal(captured.calls.length, 1, "must not double-spawn for the same live creep");
+
+    // 战损早死且 elapsed >= 800 → 自动重发
+    delete ctx.Game.creeps.c1;
+    ctx.Game.time = 10850;
+    ctx.TeamRaL1.execSpawnCrossShard(f1, ["move"]);
+    assert.equal(captured.calls.length, 2, "should respawn dead keeper after transit window");
+
+    // 兜底：新爬在途失联，老爬 TTL <= 200 且 elapsed >= 700 → 清 creepName 重试
+    ctx.Game.creeps.c2 = { name: "c2", ticksToLive: 190 };
+    const f2 = makeCrossShardFlag({
+        name: "raL1_W31N55_crossShard&s3W30N50-s2W30N50_keeper_1",
+        room: "W31N50", x: 2, y: 31,
+        memory: { creepName: "c2", replacedFor: "c2", spawnTime: 10000, taskId: "stuck_2" },
+    });
+    ctx.Game.time = 10750;
+    ctx.TeamRaL1.execSpawnCrossShard(f2, ["move"]);
+    assert.equal(captured.calls.length, 3, "should retry if replacement failed to arrive");
+    assert.equal(f2.memory.creepName, undefined);
 }
 
 console.log("raL1 dead-team flag checks passed");
