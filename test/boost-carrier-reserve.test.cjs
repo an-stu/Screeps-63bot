@@ -24,7 +24,7 @@ const towerBypass = "if (freeCarries.length > (fillTowerTasks.length ? 2 : 1)) p
 assert.ok(carrierManagerMethod.includes(towerBypass),
     "carrierManager must give the boost dispatcher a chance before the hive-deficit return");
 
-function makeHarness({carrierCount, towerNeeds = false, invaderThreat = false, oldPriority = false}) {
+function makeHarness({carrierCount, blockedHive=false, towerNeeds = false, invaderThreat = false, oldPriority = false}) {
     const dispatches = [];
     const towerTask = {taskName:"fillRes", id:"tower"};
     const boostTasks = [
@@ -108,6 +108,13 @@ function makeHarness({carrierCount, towerNeeds = false, invaderThreat = false, o
         },
         getEnergyAvailable:() => 0,
     };
+    if (blockedHive) {
+        room._siege={safe:p=>p.y<40};
+        room._boost_waiting=new Set(["XGHO2"]);
+        room.tower=[{store:{energy:950}}];
+        room.creeps=role=>role==="carrier"?carriers:role==="meleeSentry"?[{memory:{tasks:[{taskName:"boostCreepBodyPart",requireFullT3:true}]}}]:[];
+        for(const c of carriers)c.addTask([{taskName:"fillHive"},{taskName:"fillRes",resType:"energy",x:41,y:40}]);
+    }
     pro.carrierManager(room);
     return {carriers, dispatches, room, towerTask};
 }
@@ -165,3 +172,12 @@ function taskNames(carrier) {
 }
 
 console.log("boost carrier reserve checks passed");
+
+{
+    const {carriers,dispatches}=makeHarness({carrierCount:3,blockedHive:true});
+    assert.equal(dispatches.length,1);
+    assert.equal(carriers.filter(c=>c.memory.tasks.at(-1).resType==="XGHO2").length,1);
+    assert.ok(carriers.every(c=>c.memory.tasks[0].taskName==="fillHive"));
+    assert.equal(makeHarness({carrierCount:1,blockedHive:true}).dispatches.length,0);
+    assert.equal(makeHarness({carrierCount:3,blockedHive:true,towerNeeds:true}).dispatches.length,0);
+}

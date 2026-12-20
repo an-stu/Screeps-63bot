@@ -1800,7 +1800,13 @@ function runGateColumnSquad(room, cfg, groups, visible, corridorMode = false) {
             garrisonClearRail(a, m);
             continue;
         }
-        if (m.pos.isBorder?.() || a.fatigue || m.fatigue) continue;
+        if (m.pos.isBorder?.()) {
+            // The final medic has no outside teammate to trigger defend's
+            // entry branch. Leaving it here bounces it back every other tick.
+            garrisonClearRail(m,a);
+            continue;
+        }
+        if (a.fatigue || m.fatigue) continue;
 
         // Re-attach if medic drifted to range 2 (never drop the pair out of combat).
         if (!a.pos.isNearTo(m)) {

@@ -770,6 +770,23 @@ let pro = {
                 creep.addTask(fillTowerTasks.shift());
                 pro.attachPickupForEmptyFill(creep, StorageCarryEnergyTasks);
             }
+            // During siege, extension fills outside the safety fence never
+            // pop. Borrow one empty carrier for a mandatory sentry boost,
+            // preserving its suspended hive stack and all tower deliveries.
+            if (room._siege?.safe && !fillTowerTasks.length && !room.carryLabs
+                && room._boost_waiting?.size && !freeCarries.length
+                && room.creeps("meleeSentry").some(c=>c.memory.tasks?.some(t=>
+                    t.taskName==="boostCreepBodyPart" && t.requireFullT3))) {
+                const local=room.creeps("carrier").filter(c=>!c.spawning && c.ticksToLive>50);
+                const spare=local.length>1 && local.find(c=>{
+                    const tasks=c.memory.tasks, top=tasks?.at(-1);
+                    return c.storeEmpty() && tasks[0]?.taskName==="fillHive" && top?.taskName==="fillRes"
+                        && top.resType===RESOURCE_ENERGY && top.x!=null && !room._siege.safe(top)
+                        && tasks.every(t=>!t.regFun || t.regFun==="registerStationHiveCarryInRoom")
+                        && !room._siege.repairs?.deliveries?.has(c);
+                });
+                if (spare) pro.dispatchBoostCarrier(room,[spare]);
+            }
             // Boost logistics get one spare carrier even while spawn energy
             // is being refilled. Keep one for the hive and preserve the tower
             // reserve; never divert the room's sole free carrier.

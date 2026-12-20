@@ -298,3 +298,14 @@ vm.runInContext(fnCode, ctx);
 }
 
 console.log("a2h2 squad combat checks passed");
+
+{
+    const pair=(name,x)=>[mkCreep(name,x,29,{room,parts:{attack:25}}),
+        mkCreep(name+"H",x+1,29,{room,parts:{heal:29}})];
+    const rear=pair("rear",48), front=pair("front",34);
+    const cleared=[];
+    ctx.garrisonClearRail=(unit,partner)=>cleared.push([unit,partner]);
+    const enemy=mkCreep("enemy",35,23,{room,parts:{ranged_attack:18}});
+    ctx.runGateColumnSquad(room,cfg,new Map([[1,front],[2,rear]]),[enemy]);
+    assert.deepEqual(cleared,[[rear[1],rear[0]]],"last healer on exit must step inside even if no one is outside");
+}
