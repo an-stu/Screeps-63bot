@@ -441,6 +441,7 @@ let pro={
                         focus=observed;
                         probeMode="follow";
                     } else if (!criticalGate && readyWith(MELEE_PROBE_RESERVE)
+                        && (!room.storage || room.storage.store?.[RESOURCE_ENERGY] || room.terminal?.store?.[RESOURCE_ENERGY])
                         && (Game.time+room.hashCode())%MELEE_PROBE_INTERVAL===0) {
                         // Probe against the target's own heal only. Enemy
                         // support can make the normal model pessimistic even

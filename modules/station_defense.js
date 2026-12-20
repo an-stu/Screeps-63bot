@@ -537,6 +537,15 @@ function safeZoneLogistics(creep, info, room) {
     }
     if (!target) return false;
     let source = [room.storage, room.terminal].find(s => usable(s) && energyOf(s) > 0);
+    if (!source && info.siege && creep.memory.role==="carrier" && !room._siegeSupply) {
+        // Both stores can be empty while miners are sheltering. Keep one
+        // local carrier on a safe withdrawal, without stealing repair stock.
+        const reserves=[...(room.link||[]), ...(room.container||[])];
+        source=reserves.find(s=>usable(s) && energyOf(s)>0
+            && !(s===info.siege.source && info.siege.repairs?.jobs?.size)
+            && !room.used?.[s.id]);
+        if (source) room._siegeSupply=source;
+    }
     if (!source) return false;
     if (creep.pos.getRangeTo(source.pos) <= 1) creep.withdraw(source, RESOURCE_ENERGY);
     else creep.moveTo(source, {range: 1, reusePath: 10});
@@ -644,6 +653,9 @@ let pro = {
             // exposed targets, including salvage and stale tasks across rooms.
             const task = creep.lastTask?.();
             const target = creep.lastTaskObj?.()?.pos || (task?.x != null ? task : null);
+            if (!task && role==="carrier" && !room.storage?.store?.[RESOURCE_ENERGY]
+                && !room.terminal?.store?.[RESOURCE_ENERGY] && (creep.store?.getUsedCapacity?.() ?? 0)===(creep.store?.[RESOURCE_ENERGY] || 0)
+                && safeZoneLogistics(creep,info,room)) return true;
             if ((!target || inside(target)) && !global.StationWork?.recoverySite?.(room,inside)) return false;
             if (task?.taskName === "boostCreepBodyPart" || task?.taskName === "recycleCreep") return false;
             if (role !== "worker" && role !== "crossShardBuilder" && (!target || inside(target))) return false;

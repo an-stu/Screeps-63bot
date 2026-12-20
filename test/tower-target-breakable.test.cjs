@@ -97,6 +97,7 @@ function runTower(o) {
         name: o.roomName || "E56S29",
         my: true,
         _defenseHits:o.defenseHits,
+        storage:o.storage,
         controller:{safeMode:o.safeMode},
         memory: {disableTowerRepair:o.disableTowerRepair,combatTowerRepair:o.combatRepair},
         getEventLog:()=>o.events||[],
@@ -433,6 +434,10 @@ Array.prototype.minBy = function (fn) {
         body:Array.from({length:3},()=>({type:"tough",hits:100,boost:"XGHO2"}))}));
     const frames = [{tick:100024}, {tick:100025,hits:{"opt-hydra-0":4904}},
         {tick:100026}, {tick:100049}];
+    const dry = runTower({roomName:"E56S29", shard:"shard2", towers:2, towerDamage:480,
+        storage:{store:{energy:0}},towerEnergy:700, hostiles:makeGroup(), frames, meleeDefenseEnabled:true,
+        meleeDefense:{damageOn:()=>0}});
+    assert.deepEqual(dry, [[],[],[],[]], "do not probe unbreakable groups while isolated and dry");
     const probes = runTower({roomName:"E56S29", shard:"shard2", towers:2, towerDamage:480,
         towerEnergy:700, hostiles:makeGroup(), frames, meleeDefenseEnabled:true,
         meleeDefense:{damageOn:()=>0}});

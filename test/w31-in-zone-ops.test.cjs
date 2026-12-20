@@ -442,3 +442,25 @@ for (const role of ["worker","crossShardBuilder"]) {
     assert.equal(creep.withdrawCalls[0][0],ruin,"empty workers salvage energy inside the alarm zone");
     assert.equal(creep.repairCalls.length,0);
 }
+
+{
+    const ctx=loadDefense(), S=ctx.StationDefense;
+    const room=makeRoom(ctx,[armed],{spawns:[structure("spawn",39,36,0)]});
+    room.storage.store.energy=0;
+    room.container=[structure("container",30,22,2000),structure("container",38,36,1500)];
+    const siege={zone:{minX:31,maxX:45,minY:28,maxY:39},safe:p=>p.x>=31&&p.y>=28};
+    ctx.StationSiege={get:()=>siege,civilian:()=>false};
+    const c=makeCreep(ctx,"carrier",38,37,room,null,{energy:0});
+    c.lastTask=()=>undefined;
+    c.lastTaskObj=()=>undefined;
+    assert.equal(S.safeZoneTick(c),true);
+    assert.equal(c.withdrawCalls[0][0],room.container[1]);
+    assert.equal(S.safeZoneTick(c),false);
+    delete room._siegeSupply;
+    room.container.pop();
+    assert.equal(S.safeZoneTick(c),false);
+    c.store.energy=500;
+    c.store.getUsedCapacity=()=>500;
+    assert.equal(S.safeZoneTick(c),true);
+    assert.equal(c.transferCalls[0][0],room.spawn[0]);
+}
