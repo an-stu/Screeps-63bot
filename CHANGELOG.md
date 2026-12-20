@@ -1,3 +1,8 @@
+## v0.78.789 — 扩充要塞房主防 T3 并纳入常用 LH 修墙/建造化合物囤料（仅推送未部署）
+
+- [strategy_resourceBalance.js](modules/strategy_resourceBalance.js)：按 `shard2` 全局余量进一步抬高要塞房 `EMERGENCY_DEFENSE_BOOSTS` 并保持只进不出：`XUH2O: 18000`、`XGHO2: 6000`、`XZHO2: 9000`、`XLHO2: 12000`、`XKHO2: 6000`，新增 `XLH2O: 12000`、`LH2O: 6000`、`LH: 12000`（实测 `W31N51` 的 `XLH2O/LH2O` 原先为 `0`，而全局库存分别为 `53k/13.5k/320k`）。
+- 同步更新 [fortress-terminal-recovery.test.cjs](test/fortress-terminal-recovery.test.cjs)。仅同步 GitHub，等待攒批部署。
+
 ## v0.78.788 — 完善四人队过虫洞顺序、方阵正反面朝向与前排换位保护
 
 - [team_raL1.js](modules/team_raL1.js)：

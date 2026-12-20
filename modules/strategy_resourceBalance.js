@@ -19,13 +19,16 @@ function evacRank(res) {
     if (/_bar$/.test(res)) return 3;
     return 1;
 }
-// 启用了本地主防（meleeDefense）的要塞房高额囤料目标（主防 T3 优先囤足多轮战损，兼顾治疗与远程备用）
+// 启用了本地主防（meleeDefense）的要塞房高额囤料目标（主防 T3 优先囤足多轮战损，兼顾治疗、远程与修墙/建造 LH 系列）
 const EMERGENCY_DEFENSE_BOOSTS = {
-    XUH2O: 12000, // 主防攻击（10× 37A meleeSentry）
-    XGHO2: 3000,  // 主防减伤（16× 3T meleeSentry / A2H2）
-    XZHO2: 3000,  // 主防移速（10× 10M meleeSentry / A2H2）
-    XLHO2: 6000,  // 治疗 T3 备用
-    XKHO2: 3000,  // 远程 T3 备用
+    XUH2O: 18000, // 主防攻击（16× 37A meleeSentry）
+    XGHO2: 6000,  // 主防减伤
+    XZHO2: 9000,  // 主防移速
+    XLHO2: 12000, // 治疗 T3
+    XKHO2: 6000,  // 远程 T3
+    XLH2O: 12000, // 修墙/建造 T3（W31N51 实测原先为 0）
+    LH2O: 6000,   // 修墙/建造 T2（W31N51 实测原先为 0）
+    LH: 12000,    // 修墙/建造 T1（shard2 全局 320k+ 充裕）
 };
 const EMERGENCY_DEFENSE_BOOST_KEEP = 900; // 发送方至少保留自身 1× 缓冲余量
 
