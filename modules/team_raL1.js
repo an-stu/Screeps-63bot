@@ -1900,6 +1900,22 @@ function garrisonTripwire(room, cfg) {
             attack:c.getActiveBodyparts(ATTACK),ranged:ranged(c),heal:healer(c)}))};
 }
 
+// The first attacker may land several tiles away from its medic. A
+// confirmed firing position beside the return portal is different from
+// a distant hostile in the same highway. Unknown vision is not a clear.
+function garrisonPortalCamp(cfg) {
+    const route=garrisonLandmarks(cfg);
+    const room=route && Game.rooms[route.landingRoom];
+    if (!room?.find) return;
+    const portals=room.find(FIND_STRUCTURES).filter(s=>s.structureType==="portal"
+        && s.destination?.shard===cfg.originShard && s.destination.room===route.path[0].roomName);
+    if (!portals.length) return false;
+    return garrisonHostiles(room).some(c=>!c.spawning && portals.some(p=>{
+        const d=garrisonRange(c,p);
+        return d<=5 && (c.getActiveBodyparts(ATTACK)>0 || c.getActiveBodyparts(RANGED_ATTACK)>0);
+    }));
+}
+
 function garrisonLandingClear(room) {
     return !room.controller?.owner && !garrisonHostiles(room).some(garrisonArmed)
         && !room.find(FIND_HOSTILE_POWER_CREEPS).length
@@ -3120,6 +3136,7 @@ const garrisonPro = {
                 cfg.remote.formation=data.formation==="A2H2"?"A2H2":"A1H1";
                 cfg.remote.flagConflict=data.flagConflict===true;
                 cfg.remote.routeBlocked=data.routeBlocked===true;
+                cfg.remote.portalCamp=data.portalCamp===true;
                 cfg.remote.aidPending=data.aidPending===true;
                 cfg.remote.aidComplete=data.aidComplete===true;
                 cfg.remote.escort=data.escort===true && data.formation==="A1H1" && !data.flagConflict;
@@ -3176,6 +3193,9 @@ const garrisonPro = {
             // Validate the complete named roster before the first crossing.
             // Remaining members have a short window to cross one at a time.
             if(release.startedAt==null){
+                // Only hold the leading hop. Once the front has crossed,
+                // keep the ordered 30-tick release for the remaining crew.
+                if(state.formation==="A2H2" && cfg.remote.portalCamp)return false;
                 if(!release.names.every(n=>{const c=Game.creeps[n],s=c&&this.spec(c);
                     return c&&!c.spawning&&s?.wave===state.wave&&garrisonBodyReady(c,s.slot)
                         &&garrisonRange(c,portal)<=4;})) return false;
@@ -3231,9 +3251,13 @@ const garrisonPro = {
         }
         const flagPresent=hasGuardFlag(cfg);
         const routeClear=this.aidRouteClear(cfg);
+        const camp=gatePair(cfg) && !portal ? garrisonPortalCamp(cfg) : false;
+        if (camp) cfg.portalCampAt=Game.time;
+        const portalCamp=camp===true || (camp==null && Game.time-(cfg.portalCampAt??-Infinity)<30);
+        if (camp===false) delete cfg.portalCampAt;
         const safeLead=garrisonSafeLead(cfg);
         const waiting=(room.controller?.safeMode||0)>safeLead;
-        if(cfg.audit&&Game.time-cfg.audit.tick<20 && cfg.audit.routeClear===routeClear
+        if(cfg.audit&&Game.time-cfg.audit.tick<20 && cfg.audit.routeClear===routeClear && !!cfg.audit.portalCamp===portalCamp
             && cfg.audit.flagPresent===flagPresent
             && ((cfg.audit.safeMode||0)>safeLead)===waiting
             && !!cfg.audit.safeMode===!!room.controller?.safeMode)return;
@@ -3282,7 +3306,7 @@ const garrisonPro = {
         });
         const scoutTtl=Math.max(0,...units.filter(c=>this.spec(c).taskName==="crossShardGarrisonScout").map(c=>c.ticksToLive??1500));
         const inRoom=fighters.filter(c=>c.room.name===postRoom);
-        cfg.audit={tick:Game.time,postRoom,flagPresent,phase:staged?(evacuating?"evacuate":after?"rebuild":Game.time>impact?"guard":"preserve"):undefined,routeClear,flag:order.name,formation:order.formation,flagConflict:order.conflict||undefined,safeMode:safe,safeModeAvailable:room.controller?.safeModeAvailable||0,
+        cfg.audit={tick:Game.time,postRoom,flagPresent,portalCamp,phase:staged?(evacuating?"evacuate":after?"rebuild":Game.time>impact?"guard":"preserve"):undefined,routeClear,flag:order.name,formation:order.formation,flagConflict:order.conflict||undefined,safeMode:safe,safeModeAvailable:room.controller?.safeModeAvailable||0,
             hostiles:hostiles.length,hostileOwners:[...new Set(hostiles.map(c=>c.owner?.username))].slice(0,4),
             hostileHeal:hostiles.reduce((n,c)=>n+c.getActiveBodyparts(HEAL),0),
             hostileRangedAttack:hostiles.reduce((n,c)=>n+c.getActiveBodyparts(RANGED_ATTACK),0),
@@ -3303,7 +3327,7 @@ const garrisonPro = {
         ManagerCrossShard.addCrossShardRequest(cfg.originShard,{
             func:"crossShardGarrisonPlan",data:{roomName:cfg.roomName,targetShard:cfg.targetShard,
                 observedAt:Date.now(),armedFor:cfg.armedFor,safeMode:safe,open,prepare,members,scoutTtl,
-                formation:order.formation,flagConflict:order.conflict,routeBlocked:!routeClear,
+                formation:order.formation,flagConflict:order.conflict,routeBlocked:!routeClear,portalCamp,
                 aidPending:!!Memory.crossShardBuilds?.[room.name]?.pending?.length,
                 aidComplete:!Memory.crossShardBuilds?.[room.name],
                 escort:!safe && gatePair(cfg) && !portal && postRoom===room.name && order.formation==="A1H1"

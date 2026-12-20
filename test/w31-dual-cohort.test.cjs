@@ -783,11 +783,24 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     ctx.Game.flags[base]={pos:pos(47,18)};
     ctx.Game.flags[base+'_A2H2Team']={pos:pos(48,19)};
     assert.equal(ctx.guardOrder(cfg).formation,'A2H2');
+    const camp={pos:new ctx.RoomPosition(7,20,"W30N50"),getActiveBodyparts:t=>t===ctx.ATTACK?32:0};
+    const gate={structureType:"portal",pos:new ctx.RoomPosition(4,21,"W30N50"),
+        destination:{shard:"shard3",room:"W30N50"}};
+    const landing=ctx.Game.rooms.W30N50={name:"W30N50",getHostileCreeps:()=>[camp],
+        find:k=>k===ctx.FIND_STRUCTURES?[gate]:[]};
+    assert.equal(ctx.garrisonPortalCamp(cfg),true);
+    camp.pos.x=35;
+    assert.equal(ctx.garrisonPortalCamp(cfg),false);
+    camp.pos.x=7;gate.destination.shard="shard1";
+    assert.equal(ctx.garrisonPortalCamp(cfg),false);
+    gate.destination.shard="shard3";
     delete ctx.Game.flags[base+'_A2H2Team'];
     ctx.Game.flags[base+'_2A2H']={pos:pos(48,19)};
     ctx.ManagerCrossShard.addCrossShardRequest=(_,r)=>reports.push(r.data);
     pro.audit(cfg);
     assert.equal(reports.at(-1).formation,'A2H2');
+    assert.equal(reports.at(-1).portalCamp,true);
+    delete ctx.Game.rooms.W30N50;
     assert.equal(ctx.guardFlag(room,cfg).x,48);
     ctx.Game.shard.name='shard3';
     ctx.Game.rooms.W31N55=makeRoom('W31N55');
@@ -848,8 +861,13 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     assert.equal(cfg.portalCrew.names.length,4);
     assert.equal(pro.canEnterPortal(actors[1],tag(1),portal),false,'medic cannot enter first');
     assert.ok(actors.every(c=>pro.spec(c).portalReleased));
+    assert.equal(cfg.remote.portalCamp,true);
+    assert.equal(pro.canEnterPortal(first,tag(0),portal),false,"confirmed ambush blocks first hop");
+    assert.equal(cfg.portalCrew.startedAt,undefined);
+    cfg.remote.portalCamp=false;
     for (const [i,c] of actors.entries()) {
         assert.equal(pro.canEnterPortal(c,tag(i),portal),true);
+        cfg.remote.portalCamp=true; // after first hop, do not strand the tail
         if(i<3)assert.equal(pro.canEnterPortal(actors[i+1],tag(i+1),portal),false);
         ctx.Game.time++;delete ctx.Game._garrisonPortalUsed;
         delete ctx.Game.creeps[c.name];
