@@ -99,13 +99,19 @@ Creep.prototype.raL1=function () {
         this.suicide();
         return;
     }
+    const keeper=flag.name.includes("_keeper") && this.body.some(p=>p.type===RANGED_ATTACK && p.hits>0);
+    if (keeper && this.room.name!==flag.pos.roomName) {
+        // Transit is not a combat post. No chase, volley, exit retreat or
+        // friendly swaps at the landing portal. Heal through incidental fire.
+        if (this.body.some(p=>p.type===HEAL && p.hits>0)) this.heal(this);
+        return this.moveTo(flag.pos,{range:1,ignoreCreeps:false});
+    }
     // 目标房被别人 reserve/claim：先算塔/敌对爬伤害，拆得动才拆，拆不动就撤。
     if (global.RaL1Siege && RaL1Siege.tick(this, flag)) return;
     if(flag&&flag.memory.roundRoom)funChangePos(flag,this);
     // A node is neutral, never a siege target. Resolve this before the
     // generic volley, flag-tile attack and chase logic can issue intents.
-    if (flag.name.includes("_keeper") && this.room.name === flag.pos.roomName
-        && !this.room.controller?.owner && this.body.some(p=>p.type===RANGED_ATTACK && p.hits>0)) {
+    if (keeper && !this.room.controller?.owner) {
         const room=this.room;
         if (room._terminalNode == null)
             room._terminalNode=room.find?.(FIND_STRUCTURES,{filter:s=>s.structureType==="terminalNode"})?.[0] || false;
@@ -134,11 +140,40 @@ Creep.prototype.raL1=function () {
                     return this.move(this.pos.getDirectionTo(step));
                 return;
             }
-            const target=threats.find(t=>t.rank<2 && t.d<=5);
-            if (target && near(target)>3) return this.moveTo(target.c.pos,{range:3,maxRooms:1});
-            if ((!target || gap(this.pos,node.pos)>5) && gap(this.pos,node.pos)>1) this.moveTo(node.pos,{range:1,maxRooms:1});
+            const target=threats.find(t=>t.rank===0);
+            const opts={maxRooms:1,ignoreCreeps:false};
+            if (target && near(target)>3)
+                return this.moveTo(target.c.pos,{...opts,range:3});
+            // Prefer the marked tile. A relocated node may be far from
+            // the old flag. Keep both relief and incumbent off the exits.
+            const interior=p=>p.x>0 && p.x<49 && p.y>0 && p.y<49;
+            if (target && interior(this.pos)) return;
+            const marked=gap(flag.pos,node.pos)<=3 && interior(flag.pos) && flag.pos.walkable?.();
+            const anchor=marked ? flag.pos : node.pos;
+            if (gap(this.pos,anchor)>4)
+                return this.moveTo(anchor,{...opts,range:1});
+            const taken=room._keeperTiles ||= new Set();
+            const key=p=>p.x*50+p.y;
+            const open=p=>interior(p) && !taken.has(key(p)) && gap(p,node.pos)<=3
+                && (gap(p,this.pos)===0 || p.walkable?.(true));
+            const slot=marked && open(anchor) ? anchor :
+                anchor.nearPos?.(2).filter(open).sort((a,b)=>
+                    gap(a,anchor)-gap(b,anchor) || gap(a,this.pos)-gap(b,this.pos) || key(a)-key(b))[0];
+            if (slot) {
+                taken.add(key(slot));
+                if (gap(slot,this.pos)) return this.moveTo(slot,{...opts,range:0});
+            } else if (gap(this.pos,anchor)>1 || !interior(this.pos)) {
+                return this.moveTo(anchor,{...opts,range:1});
+            }
             return;
         }
+    }
+    if (keeper && !this.room.controller?.owner) {
+        // While the node is a ruin, hold nearby without chasing passing units.
+        if (this.hits<this.hitsMax) this.heal(this);
+        if (!this.pos.inRangeTo(flag.pos,1) || this.pos.isBorder?.())
+            this.moveTo(flag.pos,{range:1,ignoreCreeps:false,maxRooms:1});
+        return;
     }
     const focus=global.RaLCombat?.focus(this);
     // Only the attack intent is shared. The flag, movement, and retreat below
@@ -377,6 +412,15 @@ let pro = {
         // replacement. The watcher cleanup removes the flag after the creep
         // dies; a later hydralisk sighting creates a fresh keeper flag.
         if (flag.memory && flag.memory.noRespawn) return;
+        // The primary flag always runs. The second flag owns its own
+        // relief timer and only orders new bodies above the strict threshold.
+        if (flag.memory.nodeReserve) {
+            const room=Game.rooms[flag.pos.roomName];
+            if (!room || room.controller?.owner) return;
+            if (room._terminalNode == null)
+                room._terminalNode=room.find(FIND_STRUCTURES,{filter:s=>s.structureType==="terminalNode"})[0] || false;
+            if (!(room._terminalNode?.hits>1300000)) return;
+        }
         if(flag.name.indexOf("_keeper")>=0){
             const lead = flag.memory.travelLead || 750;
             const live = flag.memory.creepName && Game.creeps && Game.creeps[flag.memory.creepName];

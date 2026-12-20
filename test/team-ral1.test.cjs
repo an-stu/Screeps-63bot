@@ -473,3 +473,44 @@ console.log("raL1 cross-shard dispatch checks passed");
     run();
     assert.equal(moves[1],room._terminalNode.pos);
 }
+
+{
+    const ctx=load();
+    const capture=installCrossStubs(ctx);
+    const flag=makeCrossShardFlag({name:"raL1_W33N55_crossShard&s3W30N50-s2W30N50_keeper_3",
+        memory:{nodeReserve:true}});
+    const order=()=>ctx.TeamRaL1.execSpawnCrossShard(flag,["move"]);
+    ctx.Game.rooms={};
+    order();
+    const node={hits:1300000};
+    ctx.Game.rooms.W30N51={find:()=>[node]};
+    order();
+    assert.equal(capture.calls.length,0);
+    node.hits++;
+    order(); order();
+    assert.equal(capture.calls.length,1);
+    ctx.Game.time+=2000;
+    node.hits=1200000;
+    order();
+    assert.equal(capture.calls.length,1);
+}
+{
+    const ctx=load();
+    const id="raL1_keeper_post";
+    const pos=(x,y)=>({x,y,roomName:"W31N50",walkable:()=>true});
+    const anchor=pos(2,31), spare=pos(2,32);
+    anchor.nearPos=()=>[pos(0,31),spare];
+    ctx.Game.flags={[id]:{name:id,pos:anchor,memory:{}}};
+    const room={name:"W31N50",_terminalNode:{pos:pos(1,32)},getHostileCreeps:()=>[]};
+    const moves=[];
+    const c={room,pos:pos(0,31),body:[{type:"ranged_attack",hits:100}],headTask:()=>({id}),
+        moveTo:(p,opts)=>moves.push([p,opts.range,opts.ignoreCreeps])};
+    const run=()=>ctx.Creep.prototype.raL1.call(c);
+    run();
+    c.pos=pos(4,31);
+    run();
+    assert.deepEqual(moves,[[anchor,0,false],[spare,0,false]]);
+    c.room={name:"W30N50"};
+    run();
+    assert.deepEqual(moves[2],[anchor,1,false]);
+}
