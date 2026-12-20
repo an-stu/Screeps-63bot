@@ -31,6 +31,15 @@ global.missionFunc = { //被crossShard引用 ，相当于交叉依赖了
         // Only opt-in keeper flags share a pool. Never probe trySpawn on a
         // busy room: its spawnFailure would block local roles for this tick.
         if (data.role==="raL1" && Array.isArray(data.keeperRooms)) {
+            // A previous order can still be boosting or walking to the
+            // portal when the destination shard requests relief again.
+            // Acknowledge that order, keeping different flags independent.
+            if (data.flagName && Object.values(Game.creeps).some(c=>{
+                const tasks=c.memory?.tasks;
+                return c.memory?.role==="raL1" && tasks?.[0]?.id===data.flagName
+                    && (c.spawning || c.ticksToLive>300)
+                    && tasks.some(t=>t.taskName==="moveCrossShardByPath");
+            })) return true;
             const cost=Utils.getBodyEnergyNeed(data.body);
             const choices=[];
             for (const name of new Set(data.keeperRooms)) {
