@@ -181,6 +181,23 @@ vm.runInContext(fnCode, ctx);
     assert.equal(f1._landingSquareTick, 100, "must mark all 4 acted to prevent overwrite on same tick");
     assert.equal(f4._landingSquareTick, 100);
 
+    // 78897627: a distant lone hydralisk kept a healthy wave circling
+    // the landing portal. Paired columns should resume the checked route.
+    const lone=mkU("passing",35,21,{ranged_attack:18});
+    ene.splice(0,ene.length,lone);
+    const line=[f1,f2,f3,f4];
+    const sizes=line.map(c=>c.actions.length);
+    assert.equal(lCtx.landingSquareRally(neutralRoom,cfg,line,gf,1),false);
+    assert.deepEqual(line.map(c=>c.actions.length),sizes);
+    lone.pos=mkFullPos(25,21);
+    assert.equal(lCtx.landingSquareRally(neutralRoom,cfg,line,gf,1),true);
+    lone.pos=mkFullPos(35,21);
+    const saved=f4.pos;
+    f4.pos=mkFullPos(29,21);
+    assert.equal(lCtx.landingSquareRally(neutralRoom,cfg,line,gf,1),true);
+    f4.pos=saved;
+    ene.splice(0,ene.length,mkU("z1",5,19,{attack:30}),mkU("z2",6,19,{attack:30}),mkU("tf1",5,18,{heal:30}));
+
     // 4c) squareSlotsForTarget puts both attackers in the front row facing target (no diagonal tie)
     const sq = lCtx.squareSlotsForTarget({x: 20, y: 20}, {x: 20, y: 10}, [f1, f3], [f2, f4], "W30N50");
     assert.deepEqual([sq.get(f1).y, sq.get(f3).y], [20, 20], "both attackers must occupy north front row facing (20,10)");

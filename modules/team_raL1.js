@@ -1479,6 +1479,17 @@ function landingSquareRally(room, cfg, waveCrew, groups, wave) {
 
     const inRoom = waveCrew.filter(c => c && !c.spawning && c.room === room);
     if (!inRoom.length) return false;
+    // Once both columns have regrouped, do not reset a healthy wave's
+    // approach for an unrelated enemy elsewhere on the highway. A real
+    // portal camp or a threat to either pair still gets the full rally.
+    const portals = (typeof room.getStructures === "function" ? room.getStructures() : [])
+        .filter(s => s.structureType === "portal");
+    const paired = inRoom.length===4 && groups?.size===2 && [...groups.values()].every(([a,h])=>
+        a && h && a.room===room && h.room===room && garrisonRange(a,h)<=1
+        && a.getActiveBodyparts(ATTACK)>0 && h.getActiveBodyparts(HEAL)>0);
+    if (paired && inRoom.every(c=>c.hits>=c.hitsMax*0.9)
+        && !armed.some(e=>inRoom.some(c=>garrisonRange(c,e)<=6)
+            || portals.some(p=>garrisonRange(p,e)<=5))) return false;
     const xs = inRoom.map(c => c.pos.x), ys = inRoom.map(c => c.pos.y);
     const formed = inRoom.length === 4
         && Math.max(...xs) - Math.min(...xs) <= 1
@@ -1517,8 +1528,6 @@ function landingSquareRally(room, cfg, waveCrew, groups, wave) {
 
     // Pick a single deterministic safe 2x2 rally square far from all armed hostiles.
     const terrain = room.getTerrain?.();
-    const portals = (typeof room.getStructures === "function" ? room.getStructures() : [])
-        .filter(s => s.structureType === "portal");
     const blocked = new Set();
     for (const s of (typeof room.getStructures === "function" ? room.getStructures() : [])) {
         if (s.structureType === "portal" || (typeof OBSTACLE_OBJECT_TYPES !== "undefined" && OBSTACLE_OBJECT_TYPES.includes(s.structureType))
@@ -4256,7 +4265,8 @@ const garrisonPro = {
             for(const c of crew)this.spec(c).roomExit=crossing;
             return garrisonTravel(creep,next,exit);
         }
-        if(creep===front && originTransit) escortMove(front,exit,0,enemies);
+        const landingTransit=transit && task.gateColumn && room.name===task.landingRoom && enemies.length;
+        if(creep===front && (originTransit || landingTransit)) escortMove(front,exit,0,enemies);
         else if(creep===front)garrisonTravel(front,next,exit);
         else medic.move(medic.pos.getDirectionTo(front));
     },
