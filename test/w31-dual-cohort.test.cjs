@@ -896,6 +896,25 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     assert.deepEqual(actors.filter((_,i)=>!(i%2)).map(c=>[c.pos.x,c.pos.y]),[[48,19],[48,18]]);
     assert.ok(actors.filter((_,i)=>i%2).every(c=>c.pos.x===47));
     assert.equal(pro.keeperStatus(room).members.length,4);
+    // A rear medic already covering both attackers must not walk around
+    // the occupied flag and immediately be recalled to its own partner.
+    const rearSeat=seats.get(key);
+    Object.assign(actors[3].pos,seats.get(cfg.wave).medic);
+    assert.equal(pro.keeperStatus(room)?.ready,false,"cannot share the primary medic tile");
+    Object.assign(actors[3].pos,rearSeat.medic);
+    const savedFlag=ctx.Game.flags[base+'_2A2H'].pos;
+    ctx.Game.flags[base+'_2A2H'].pos=pos(46,20);
+    const savedPositions=actors.map(c=>c.pos);
+    const savedFind=room.find;
+    const savedTerrain=room.getTerrain;
+    room.getTerrain=()=>({get:(x,y)=>[[46,20],[45,20],[47,20],[46,21],[46,19]].some(([a,b])=>a===x&&b===y)?0:1});
+    room.find=k=>k===ctx.FIND_CREEPS?actors:[];
+    [[46,20],[45,20],[47,20],[46,21]].forEach(([x,y],i)=>{actors[i].pos=pos(x,y);actors[i].pos.isNearTo=o=>ctx.garrisonRange(actors[i],o)<=1;});
+    delete room._pairPosts;
+    assert.equal(pro.keeperStatus(room)?.ready,true,"keep a legal shared rear heal square");
+    actors.forEach((c,i)=>c.pos=savedPositions[i]);
+    room.getTerrain=savedTerrain;room.find=savedFind;ctx.Game.flags[base+'_2A2H'].pos=savedFlag;
+    room._pairPosts=seats;
     actors[3].body[0].hits=0;
     assert.notEqual(pro.keeperStatus(room)?.ready,true);
     actors[3].body[0].hits=100;

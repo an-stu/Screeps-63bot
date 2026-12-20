@@ -1016,14 +1016,22 @@ function pairPosts(room,cfg,groups) {
             const side=p=>Math.min(p.x,49-p.x,p.y,49-p.y);
             const score=p=>Number(side(point)===1 && side(p)!==1)*10
                 + (gate && garrisonRange(point,gate)<=2 ? garrisonRange(p,gate) : 0);
-            fronts.sort((a,b)=>score(a)-score(b));
+            // Prefer the occupied front on ties to avoid swapping a
+            // settled pair. An entrance-facing tile still wins.
+            fronts.sort((a,b)=>score(a)-score(b)
+                || Number(garrisonRange(b,crew[0])===0)-Number(garrisonRange(a,crew[0])===0));
         }
         for(const front of fronts) {
             if (rear && garrisonRange(front,point)!==1) continue;
             if (!primary && !rear && garrisonRange(front,point)<2) continue;
-            const medic=around(front,1).find(p=>key(p)!==key(front)
+            const options=around(front,1).filter(p=>key(p)!==key(front)
                 && (primary || garrisonRange(p,point)>0)
                 && (!rear || garrisonRange(p,point)<=1));
+            // Keep an existing legal rear seat within direct healing range
+            // of both fronts. Repathing around the occupied flag otherwise
+            // competes with the pair's mandatory adjacency every other tick.
+            const medic=(rear && garrisonRange(crew[0],front)===0
+                && options.find(p=>garrisonRange(p,crew[1])===0)) || options[0];
             if (!medic) continue;
             if (primary) assigned=true;
             obstacles.add(key(front));obstacles.add(key(medic));
