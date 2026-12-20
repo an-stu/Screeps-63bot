@@ -412,3 +412,61 @@ function makeCombatFixture({ currentRoom = "battle", flagRoom = currentRoom, foc
 
 console.log("raL1 dead-team flag checks passed");
 console.log("raL1 cross-shard dispatch checks passed");
+
+{
+    const ctx=load();
+    const flag=makeCrossShardFlag({name:"raL1_W33N55_crossShard&s3W30N50-s2W30N50_keeper_2",
+        memory:{spawnRooms:["A","B"]}});
+    ctx.Game.flags={[flag.name]:flag};
+    const calls=installCrossStubs(ctx);
+    ctx.TeamRaL1.execSpawnCrossShard(flag,["move"],{XKHO2:660});
+    const data=calls.calls[0].mission.data;
+    assert.deepEqual(data.keeperRooms,["A","B"]);
+    ctx.Game.creeps.young={name:"young",ticksToLive:990};
+    flag.memory.creepName="young";
+    ctx.Creep.prototype.registerRaL1.call({name:"old",ticksToLive:50,headTask:()=>({id:flag.name})});
+    assert.equal(flag.memory.creepName,"young");
+    const mk=name=>({name,my:true,controller:{level:8},storage:{store:{energy:90000}},
+        spawn:[1,2,3].map(id=>({id,isActive:()=>true})),getEnergyAvailable:()=>12000});
+    const {A,B}=ctx.Game.rooms={A:mk("A"),B:mk("B")};
+    ctx.Utils={getBodyEnergyNeed:()=>6860};
+    ctx.StationLab.boostAble=r=>!r.short;
+    ctx.StationHive={trySpawn:r=>r.name};
+    vm.runInNewContext("{"+fs.readFileSync(path.join(root,"modules/manager_missions.js"),"utf8")+"}",ctx);
+    const spawn=()=>ctx.missionFunc.spawnCreepCressShard(data);
+    A.spawn[0].spawning=true;
+    assert.equal(spawn(),"B");
+    A.short=true;
+    assert.equal(spawn(),false);
+    A.short=false;
+    A.spawn[1].spawning=true;
+    assert.equal(spawn(),false);
+    A.spawn[1].spawning=false;
+    assert.equal(spawn(),"A");
+    assert.equal(spawn(),false);
+}
+{
+    const ctx=load();
+    const name="raL1_keeper_test";
+    const pos=(x,y)=>({x,y,roomName:"W30N51",getDirectionTo:()=>7});
+    ctx.Game.flags={[name]:{name,pos:pos(10,10),memory:{}}};
+    const enemy=(x,type)=>({pos:pos(x,10),body:[{type,hits:100}],hits:1000});
+    const decoy=enemy(6,"heal"), breaker=enemy(9,"attack");
+    const room={name:"W30N51",_terminalNode:null,find:()=>[{pos:pos(10,10)}],
+        getHostileCreeps:()=>[decoy,breaker]};
+    const shots=[],moves=[];
+    const c={room,pos:pos(6,10),headTask:()=>({id:name}),body:[{type:"ranged_attack",hits:100}],
+        rangedAttack:t=>shots.push(t),moveTo:t=>moves.push(t),move:d=>moves.push(d)};
+    const run=()=>ctx.Creep.prototype.raL1.call(c);
+    run();
+    assert.equal(shots[0],breaker);
+    assert.equal(moves.length,0);
+    ctx.PathFinder={search:()=>({path:[pos(6,10)]})};
+    c.pos=pos(7,10);
+    run();
+    assert.deepEqual(moves,[7]);
+    room._nodeThreats=null;
+    room.getHostileCreeps=()=>[decoy];
+    run();
+    assert.equal(moves[1],room._terminalNode.pos);
+}

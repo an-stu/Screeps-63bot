@@ -28,6 +28,30 @@ global.missionFunc = { //被crossShard引用 ，相当于交叉依赖了
      * @param data : {spawnRoom:String,targetRoomName:String,body:[MOVE],role:String,tasks:[]}
      */
     spawnCreepCressShard (data) {
+        // Only opt-in keeper flags share a pool. Never probe trySpawn on a
+        // busy room: its spawnFailure would block local roles for this tick.
+        if (data.role==="raL1" && Array.isArray(data.keeperRooms)) {
+            const cost=Utils.getBodyEnergyNeed(data.body);
+            const choices=[];
+            for (const name of new Set(data.keeperRooms)) {
+                const r=Game.rooms[name];
+                if (!r?.my || r.spawnFailure || r._siege || r._keeperSent || r.controller?.level!==8) continue;
+                const idle=r.spawn.filter(s=>!s.spawning && !r.spawnedMap?.[s.id] && s.isActive()).length;
+                const energy=r.currentEnergyAvailable ?? r.getEnergyAvailable();
+                if (idle<2 || energy<cost+2000 || (r.storage?.store.energy||0)<30000) continue;
+                if (data.keeperBoosts && !StationLab.boostAble(r,data.keeperBoosts)) continue;
+                choices.push({r,idle,energy});
+            }
+            choices.sort((a,b)=>b.idle-a.idle || b.energy-a.energy);
+            for (const {r} of choices) {
+                const name=StationHive.trySpawn(r,data.targetRoomName,data.body,data.role,data.tasks);
+                if (name) {
+                    r._keeperSent=true;
+                    return name;
+                }
+            }
+            return false;
+        }
         let room = Game.rooms[data.spawnRoom]
         // log(data)
         if(!room||!room.my){

@@ -46,10 +46,21 @@ for (const [energy,XUH2O] of [[20,120],[0,29]]) {
     pro.refuelWaitingBoost(room,free);
     assert.equal(free.length,1);
 }
+room.storage={store:{energy:100}};
 lab.store.XUH2O=120;
 pro.refuelWaitingBoost(room,free);
 assert.equal(free.length,0);
 assert.equal(spare.memory.tasks[0].resCount,50);
 assert.equal(spare.memory.tasks[0].fromStorage,true);
-assert.match(source,/if \(invaderThreat && !fillTowerTasks.length && room\._boost_waiting\?\.size\)\s+pro\.refuelWaitingBoost\(room, freeCarries\)/);
+assert.match(source,/!fillTowerTasks.length && room\._boost_waiting\?\.size\)\s+pro\.refuelWaitingBoost\(room, freeCarries\)/);
+const relief=makeCarrier(0);
+room.used={};carriers=[relief];room.lab=[lab,{id:"other",store:{energy:2000}}];
+room.storage.store.energy=0;
+room.memory={stationLab:{boostLabMap:{LH:["other"]}}};
+pro.refuelWaitingBoost(room,[relief]);
+assert.ok(relief.isFree());
+room.memory.stationLab.boostLabMap={};
+pro.refuelWaitingBoost(room,[relief]);
+assert.deepEqual(relief.memory.tasks.map(t=>t.taskName),["fillRes","carryRes"]);
+assert.equal(relief.memory.tasks.at(-1).id,"other");
 console.log('combat lab fuel and tower priority passed');

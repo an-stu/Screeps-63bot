@@ -43,6 +43,11 @@ if (!Creep.prototype.moveCrossShardByPath) {
 Creep.prototype.registerRaL1=function () {
     let flag= Game.flags[this.headTask().id];
     if(flag&&flag.memory){
+        // Overlapping watches both register every tick. Keep the younger
+        // one as the replacement clock even if the old guard registers last.
+        const current = Game.creeps?.[flag.memory.creepName];
+        if (flag.name.includes("_keeper") && current && current.name !== this.name
+            && current.ticksToLive >= this.ticksToLive) return;
         flag.memory.creepName = this.name
         // Landing proof for one-shot flags: the watcher cleanup only deletes a
         // flag after the creep has actually run on the destination shard and
@@ -97,6 +102,44 @@ Creep.prototype.raL1=function () {
     // 目标房被别人 reserve/claim：先算塔/敌对爬伤害，拆得动才拆，拆不动就撤。
     if (global.RaL1Siege && RaL1Siege.tick(this, flag)) return;
     if(flag&&flag.memory.roundRoom)funChangePos(flag,this);
+    // A node is neutral, never a siege target. Resolve this before the
+    // generic volley, flag-tile attack and chase logic can issue intents.
+    if (flag.name.includes("_keeper") && this.room.name === flag.pos.roomName
+        && !this.room.controller?.owner && this.body.some(p=>p.type===RANGED_ATTACK && p.hits>0)) {
+        const room=this.room;
+        if (room._terminalNode == null)
+            room._terminalNode=room.find?.(FIND_STRUCTURES,{filter:s=>s.structureType==="terminalNode"})?.[0] || false;
+        const node=room._terminalNode;
+        if (node?.pos) {
+            const gap=(a,b)=>Math.max(Math.abs(a.x-b.x),Math.abs(a.y-b.y));
+            const active=(c,type)=>c.body.some(p=>p.type===type && p.hits>0);
+            const threats=room._nodeThreats ||= (room.getHostileCreeps?.() || room.find(FIND_HOSTILE_CREEPS))
+                .filter(c=>c.owner?.username!=="lp136" && !c.pos.coverRampart?.())
+                .map(c=>{
+                    const melee=active(c,ATTACK), ranged=active(c,RANGED_ATTACK);
+                    const d=gap(c.pos,node.pos);
+                    const rank=(melee && d<=1 || ranged && d<=3) ? 0 : melee || ranged ? 1 : 2;
+                    return {c,melee,d,rank};
+                }).sort((a,b)=>a.rank-b.rank || a.c.hits-b.c.hits || a.d-b.d || String(a.c.id).localeCompare(String(b.c.id)));
+            const near=t=>gap(this.pos,t.c.pos);
+            const shot=threats.find(t=>near(t)<=3);
+            if (shot) this.rangedAttack(shot.c);
+            if (!global.RaLCombat?.healAlly(this) && active(this,HEAL)) this.heal(this);
+            const danger=threats.filter(t=>t.melee && near(t)<=2);
+            if (danger.length) {
+                const flee=PathFinder.search(this.pos,danger.map(t=>({pos:t.c.pos,range:2})),
+                    {flee:true,maxRooms:1,maxOps:150});
+                const step=flee.path[0];
+                if (step && step.x>0 && step.x<49 && step.y>0 && step.y<49)
+                    return this.move(this.pos.getDirectionTo(step));
+                return;
+            }
+            const target=threats.find(t=>t.rank<2 && t.d<=5);
+            if (target && near(target)>3) return this.moveTo(target.c.pos,{range:3,maxRooms:1});
+            if ((!target || gap(this.pos,node.pos)>5) && gap(this.pos,node.pos)>1) this.moveTo(node.pos,{range:1,maxRooms:1});
+            return;
+        }
+    }
     const focus=global.RaLCombat?.focus(this);
     // Only the attack intent is shared. The flag, movement, and retreat below
     // still run independently; don't emit a competing mass-attack intent.
@@ -208,8 +251,8 @@ Creep.prototype.raL1=function () {
             if(!this.pos.inRangeTo(em,1)){
                 this.moveTo(em)
             }
-        } else if(!em && (tarIsNode ? !this.pos.inRangeTo(tarPos, 1) : !this.pos.isEqualTo(tarPos))){
-            this.moveTo(tarPos, tarIsNode ? {range: 1} : undefined);
+        } else if(!em && !this.pos.isEqualTo(tarPos)){
+            this.moveTo(tarPos);
         }
         if(this.hits+1002<this.hitsMax){
             let exit=this.pos.findClosestByPath(FIND_EXIT);
@@ -288,20 +331,6 @@ Creep.prototype.raL1=function () {
 
     if(!flag)return;
     let tarPos = flag.pos;
-    let tarIsNode = false;
-    // 用户 2026-12-20：中立通道里的 _keeper 一体机防守爬默认贴近本房 terminalNode 驻守，
-    // 节点被拆后随机重生在新坐标时自动跟随，无需手动挪旗。
-    if (flag.name.indexOf("_keeper") >= 0 && this.room.name === flag.pos.roomName
-        && (!this.room.controller || !this.room.controller.owner)) {
-        const node = this.room._terminalNode !== undefined ? this.room._terminalNode
-            : (this.room._terminalNode = (typeof this.room.find === "function"
-                ? this.room.find(FIND_STRUCTURES, {filter: s => s.structureType === "terminalNode"})[0]
-                : null) || null);
-        if (node && node.pos) {
-            tarPos = node.pos;
-            tarIsNode = true;
-        }
-    }
     if(this.room.name!=flag.pos.roomName) {
         let inner=pos=> pos.x>2&&pos.x<47&&pos.y>2&&pos.y<47;
         if(this.hits+1002<this.hitsMax&&!inner(this.pos)&&!this.room.tower.find(e=>!e.my)){
@@ -400,6 +429,10 @@ let pro = {
                         UtilsTask.taskData("moveCrossShardByPath",undefined,pathData)
                     ],
                 }
+            }
+            if (flag.name.includes("_keeper") && Array.isArray(flag.memory.spawnRooms) && flag.memory.spawnRooms.length) {
+                mission.data.keeperRooms = flag.memory.spawnRooms.slice(0,8);
+                mission.data.keeperBoosts = raBoost;
             }
             if(raBoost)mission.data.tasks.push(StationLab.generatorBoostResTask(raBoost).head())
             flag.memory.spawnTime = Game.time

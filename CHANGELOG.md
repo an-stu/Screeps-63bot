@@ -1,3 +1,9 @@
+## v0.78.775 — 断供时恢复 Link、强化和核防维修
+
+- W31N51 两仓无能量时，矿区 Link 已满却等待容器积累。双仓不足 2000 时允许就绪的矿区 Link 直接发往空中央 Link。要塞断供时允许从空闲实验室补充等待强化所缺的能量。
+- 核防期间先保塔、Hive 和降级安全，再让一名空闲工人领取最多 500 能量修核防。核弹还剩 1500 tick 以上时，重建房爆区外低于 5000 血的薄墙优先防衰减。按授权在 shard3 bucket > 3000 时部署。
+- 中立节点远程守卫优先集火拆节点者，规避近战，不追远处诱饵。交接重叠时按年轻守卫续班。跨片 _keeper 旗可用 memory.spawnRooms 指定可用出生房，按空闲 Spawn 和能量排序，每房每 tick 最多一单，保留一个空闲 Spawn 和 2000 能量。
+
 ## v0.78.774 — 中立房 _keeper 一体机防守爬默认贴近 terminalNode 驻守（仅推送未部署）
 
 - [team_raL1.js](modules/team_raL1.js)：`Creep.prototype.raL1()` 中，当 `_keeper` 旗帜所在房间无敌方控制（`!controller?.owner`）且存在 `terminalNode` 时，无敌情空闲时默认 `tarPos` 自动指向该 `terminalNode`（`range: 1`），节点被拆后随机重生在新位置无需手动挪旗。

@@ -448,6 +448,10 @@ function setRoomExits(ctx, roomName, exits) {
     assert.equal(S.generatorRepairTask(room, makeWorker("r2"))[0].id, "c",
         "按 ram.hits - nuke.damage 最小切换（r2 有效值远高于中心）");
 
+    room.memory.safeRecovery=true;
+    walls.n1.hits=1900;
+    assert.equal(S.firstWallNeedingRepair(room).id,"n1");
+    walls.n1.hits=20305201;
     walls.c.hits = 12000000;
     assert.equal(S.generatorRepairTask(room, makeWorker("c"))[0].id, "r1",
         "中心修到 12M 保余量后让位给下一面（环 r1）");

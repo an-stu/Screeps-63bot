@@ -170,3 +170,11 @@ function run() {
 }
 
 run();
+
+{
+    const {room,world,byId}=buildRoom();
+    world.A.container.store.energy=world.B.container.store.energy=0;
+    room.storage={store:{energy:0}};
+    makeCtx(byId).transformLink(room);
+    assert.equal(world.hub.store.energy,800);
+}

@@ -148,7 +148,11 @@ function selectPerimeterRepair(room, candidates, pinnedId, margin = 1) {
         // disappears and workers switch from buildConst to repairWall.
         const fragile = room.memory?.safeRecovery && wall.structureType === STRUCTURE_RAMPART
             && wall.hits < 20000;
-        const rank = needsNukeCover(wall, damage, PERIMETER_NUKE_MARGIN) ? 0
+        // A 2k cover decays in under 700 ticks. Do not let it disappear
+        // while working on a nuke with hours of flight remaining.
+        const critical = fragile && wall.hits < 5000 && !damage && nukes.length
+            && nukes.every(n=>n.timeToLand>1500);
+        const rank = critical ? -1 : needsNukeCover(wall, damage, PERIMETER_NUKE_MARGIN) ? 0
             : fragile ? 1 : outer ? 2 : 3;
         const entry = {wall, effectiveHits, rank};
         if (wall.id === pinnedId) pinned = entry;

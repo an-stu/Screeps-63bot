@@ -403,6 +403,15 @@ let pro = {
         // 修墙永远轮不到。修墙缺人时把「只剩一条 upgrade 任务」的 worker 也拉回来。
         let wallRepairNeeded = StationDefense.needBuildWallWorkerFree(room);
         const recovery = StationWork.recoverySite?.(room);
+        const emergencyRepair = wallRepairNeeded && !StorageCarryEnergyTasks.length && !room.memory?.deferNukeRebuild
+            && !room.isDownGrade() && !invaderThreat && !towerFillTasks.length
+            && !StationHive.HiveNeedToFill(room) && StationDefense.nukeRepairActive?.(room);
+        let emergencySource;
+        if (emergencyRepair) {
+            const hub=room.memory?.stationCarry?.link;
+            emergencySource=[hub && Game.getObjectById(hub),room.storage,room.terminal]
+                .find(s=>s?.store?.[RESOURCE_ENERGY]>=500 && !room.used?.[s.id]);
+        }
         room.creeps("worker").filter(e => e.isFree()
             || ((wallRepairNeeded || recovery) && e.memory && Array.isArray(e.memory.tasks)
                 && e.memory.tasks.length === 1 && e.memory.tasks[0].taskName === "upgrade")
@@ -413,6 +422,18 @@ let pro = {
                 } else if (invaderThreat && towerFillTasks.length) {
                     creep.addTask(towerFillTasks.shift());
                     pro.attachPickupForEmptyFill(creep, StorageCarryEnergyTasks);
+                } else if (emergencySource && creep.isFree()) {
+                    const cover=StationWork.generatorBuildTask(creep);
+                    const target=cover?.id && StationWork.nukeCoverSite?.(room,Game.getObjectById(cover.id))
+                        ? cover : StationDefense.generatorRepairTask(room,creep);
+                    if (target?.id || target?.length) {
+                        creep.addTask(target);
+                        creep.addTask(UtilsTask.task(emergencySource,"carryRes",undefined,{
+                            resType:RESOURCE_ENERGY,resCount:Math.min(500,emergencySource.store[RESOURCE_ENERGY])
+                        }));
+                        (room.used ||= {})[emergencySource.id]=true;
+                        emergencySource=undefined;
+                    }
                 } else if (StorageCarryEnergyTasks.length > 0 && pro.workerHasConsumer(room, creep)) {
                     // 没有下家就别去 storage 取：取了只能站着（见 workerHasConsumer）
                     // 修墙配对（0.78.220，用户「怎么又在挂机」）：墙缺口存在时把
@@ -567,13 +588,22 @@ let pro = {
                 && (c.isFree() || c.memory.tasks.every(t => t.taskName === "fillHive"
                     || (t.taskName === "fillRes" && t.resType === RESOURCE_ENERGY
                         && Game.getObjectById(t.id)?.structureType === STRUCTURE_EXTENSION))));
+            const dry = !room.storage?.store?.[RESOURCE_ENERGY] && !room.terminal?.store?.[RESOURCE_ENERGY];
+            const donor = !loaded && dry && !room._siege && room.lab?.find(l=>l!==lab
+                && !room.used?.[l.id] && l.store[RESOURCE_ENERGY]>=1000
+                && !Object.values(room.memory?.stationLab?.boostLabMap || {}).some(ids=>ids.includes(l.id)));
+            if (!loaded && dry && !donor) continue;
             const carrier = loaded || freeCarries.pop();
             if (!carrier) return;
             const available = loaded ? loaded.store[RESOURCE_ENERGY] : carrier.store.getFreeCapacity();
-            const amount = Math.min(available, Math.floor(lab.store[compound] / 30) * 20);
+            const amount = Math.min(available, donor ? donor.store[RESOURCE_ENERGY] : available, Math.floor(lab.store[compound] / 30) * 20);
             carrier.addTask(UtilsTask.task(lab, "fillRes", undefined, {
-                resType:RESOURCE_ENERGY, resCount:amount, fromStorage:!loaded,
+                resType:RESOURCE_ENERGY, resCount:amount, fromStorage:!loaded && !donor,
             }));
+            if (donor) {
+                carrier.addTask(UtilsTask.task(donor,"carryRes",undefined,{resType:RESOURCE_ENERGY,resCount:amount}));
+                (room.used ||= {})[donor.id]=true;
+            }
             (room.used ||= {})[lab.id] = true;
             return;
         }
@@ -722,7 +752,8 @@ let pro = {
             }
         }
 
-        if (invaderThreat && !fillTowerTasks.length && room._boost_waiting?.size)
+        if ((invaderThreat || room.memory?.meleeDefense?.enabled && !room.storage?.store?.[RESOURCE_ENERGY]
+            && !room.terminal?.store?.[RESOURCE_ENERGY]) && !fillTowerTasks.length && room._boost_waiting?.size)
             pro.refuelWaitingBoost(room, freeCarries);
 
         if (StationHive.HiveNeedToFill(room)) {

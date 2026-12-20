@@ -311,3 +311,19 @@ for (const busy of [false,true]) {
     high.workerManagerAfterCarrier(room);
     assert.deepEqual(w.memory.tasks.map(t=>t.taskName),["buildConst"]);
 }
+
+{
+    const High = load({
+        StationCarry: {generatorCarryStorageEnergyTask: () => []},
+        StationDefense: {needBuildWallWorkerFree: () => true, nukeRepairActive: () => true,
+            generatorRepairTask: () => [{taskName:"repairWall"}]},
+    });
+    const a = mkCreep({}), b = mkCreep({});
+    const room = mkRoom({workers:[a,b], carriers:[{}], storageEnergy:900});
+    room.memory = {safeRecovery:true};
+    room.terminal.store.energy = 0;
+    High.workerManagerAfterCarrier(room);
+    assert.deepEqual(a.memory.tasks.map(t=>t.taskName), ["repairWall","carryRes"]);
+    assert.equal(a.memory.tasks.at(-1).resCount, 500);
+    assert.ok(b.isFree());
+}

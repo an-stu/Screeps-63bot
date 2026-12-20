@@ -152,7 +152,11 @@ let pro = {
                 let container = Game.getObjectById(e[STRUCTURE_CONTAINER]);
                 const threshold = primary?.store[RESOURCE_ENERGY] >= 800
                     && secondary?.store[RESOURCE_ENERGY] >= 800 ? 0 : 800;
-                if (container && (container.store[RESOURCE_ENERGY] || 0) > threshold
+                // A hauler can drain the bin before it reaches 800 every
+                // cycle. During a supply shortage, release a ready link anyway.
+                const depleted = room.storage && (room.storage.store[RESOURCE_ENERGY] || 0)
+                    + (room.terminal?.store[RESOURCE_ENERGY] || 0) < 2000;
+                if ((depleted || (container && (container.store[RESOURCE_ENERGY] || 0) > threshold))
                     && link.transferEnergy(centerLink) === 0) {
                     centerLink = null
                     e.lastLinkSend = Game.time;
