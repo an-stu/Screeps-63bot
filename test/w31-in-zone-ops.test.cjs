@@ -464,3 +464,19 @@ for (const role of ["worker","crossShardBuilder"]) {
     assert.equal(S.safeZoneTick(c),true);
     assert.equal(c.transferCalls[0][0],room.spawn[0]);
 }
+
+{
+    const ctx=loadDefense(),S=ctx.StationDefense;
+    const room=makeRoom(ctx,[armed],{spawns:[structure("spawn",39,36,0)]});
+    room.storage.store.energy=0;
+    room.container=[structure("container",45,28,1518)];
+    room.lab=[structure("lab",37,36,2000),structure("lab",37,37,2000)];
+    room.memory.stationLab={boostLabMap:{LH:[room.lab[0].id]}};
+    const siege={zone:{minX:31,maxX:45,minY:28,maxY:39},safe:()=>true};
+    ctx.StationSiege={get:()=>siege,civilian:()=>false};
+    const c=makeCreep(ctx,"carrier",38,37,room,null,{energy:0});
+    c.pos.findPathTo=()=>[{x:40,y:36}];
+    c.withdraw=(s,r,n)=>c.withdrawCalls.push([s,n]);
+    assert.ok(S.safeZoneTick(c));
+    assert.deepEqual(c.withdrawCalls,[[room.lab[1],1000]]);
+}

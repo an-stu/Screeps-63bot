@@ -525,7 +525,17 @@ function safeZoneLogistics(creep, info, room) {
     hive.sort((a, b) => creep.pos.getRangeTo(a.pos) - creep.pos.getRangeTo(b.pos));
     // 用户 2026-12-03：「不要一直补塔，先补 hive」—— 先保证 spawn 有人可孵，
     // hive 满了才轮到塔（塔本来就靠持续消耗慢慢磨）。
-    let target = hive[0] || fillTowers[0];
+    // A safe rectangle may contain disconnected pockets. Native moveTo
+    // follows incomplete paths, so verify the end tile before committing.
+    const dry=info.siege && creep.memory.role==="carrier" && !energyOf(room.storage) && !energyOf(room.terminal);
+    const reachable=s=>{
+        if (!dry || creep.pos.getRangeTo(s.pos)<=1 || !creep.pos.findPathTo) return true;
+        const path=creep.pos.findPathTo(s.pos,{range:1,maxRooms:1,
+            costCallback:(_,matrix)=>StationSiege.cost(info.siege,matrix,creep.pos)});
+        const end=path[path.length-1];
+        return end && Math.max(Math.abs(end.x-s.pos.x),Math.abs(end.y-s.pos.y))<=1;
+    };
+    let target = dry && energy ? [...hive,...fillTowers].find(reachable) : hive[0] || fillTowers[0];
     if (energy > 0) {
         if (!target && usable(room.storage) && room.storage.store
             && room.storage.store.getFreeCapacity
@@ -540,14 +550,21 @@ function safeZoneLogistics(creep, info, room) {
     if (!source && info.siege && creep.memory.role==="carrier" && !room._siegeSupply) {
         // Both stores can be empty while miners are sheltering. Keep one
         // local carrier on a safe withdrawal, without stealing repair stock.
-        const reserves=[...(room.link||[]), ...(room.container||[])];
+        const reserved=Object.values(room.memory?.stationLab?.boostLabMap||{}).flat();
+        const reserves=[...(room.link||[]), ...(room.container||[]),
+            ...(room.lab||[]).filter(l=>energyOf(l)>1000 && !reserved.includes(l.id)
+                && !room._boost_waiting?.has(l.mineralType))];
         source=reserves.find(s=>usable(s) && energyOf(s)>0
             && !(s===info.siege.source && info.siege.repairs?.jobs?.size)
-            && !room.used?.[s.id]);
+            && !room.used?.[s.id] && reachable(s));
         if (source) room._siegeSupply=source;
     }
     if (!source) return false;
-    if (creep.pos.getRangeTo(source.pos) <= 1) creep.withdraw(source, RESOURCE_ENERGY);
+    if (creep.pos.getRangeTo(source.pos) <= 1) {
+        if (dry && source.structureType==="lab")
+            creep.withdraw(source,RESOURCE_ENERGY,Math.min(energyOf(source)-1000,creep.store.getFreeCapacity(RESOURCE_ENERGY)));
+        else creep.withdraw(source, RESOURCE_ENERGY);
+    }
     else creep.moveTo(source, {range: 1, reusePath: 10});
     return true;
 }
