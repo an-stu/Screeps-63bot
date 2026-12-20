@@ -87,7 +87,7 @@ pro.balanceWithOtherRoom(sender);
     // When boosts already satisfied, empty fortress terminal gets seed energy (capped by freightBudget mock=5000)
     const r2 = runCase({
         senderBoosts: {},
-        targetBoosts: {XUH2O: 9000, XGHO2: 3000, XZHO2: 3000, XLHO2: 6000, XKHO2: 3000},
+        targetBoosts: {XUH2O: 12000, XGHO2: 3000, XZHO2: 3000, XLHO2: 6000, XKHO2: 3000},
         targetEnergy: 2600,
         targetTmEnergy: 0,
         senderTmEnergy: 25000,
@@ -99,7 +99,7 @@ pro.balanceWithOtherRoom(sender);
     const sentSeed = [];
     const mkS = (o, free = 200000) => ({...o, getFreeCapacity: () => free});
     const sdSender = {name:"E51S29",my:true,hashCode:()=>0,memory:{},terminal:{my:true,cooldown:0,_send:false,store:mkS({energy:30000}),send(r,a,to){sentSeed.push([r,a,to]);return 0;}},storage:{store:mkS({})}};
-    const sdTarget = {name:"W31N51",my:true,hashCode:()=>1,memory:{meleeDefense:{enabled:true}},terminal:{my:true,cooldown:0,isActive:()=>true,store:mkS({energy:3000,XUH2O:9000,XGHO2:3000,XZHO2:3000,XLHO2:6000,XKHO2:3000})},storage:{store:mkS({energy:30000})}};
+    const sdTarget = {name:"W31N51",my:true,hashCode:()=>1,memory:{meleeDefense:{enabled:true}},terminal:{my:true,cooldown:0,isActive:()=>true,store:mkS({energy:3000,XUH2O:12000,XGHO2:3000,XZHO2:3000,XLHO2:6000,XKHO2:3000})},storage:{store:mkS({energy:30000})}};
     vm.runInContext(seedSrc, vm.createContext({Game:{time:100,map:{getRoomLinearDistance:()=>10}},OK:0,RESOURCE_ENERGY:"energy",ManagerRooms:{getNormalRoom:()=>[sdSender,sdTarget]},StationCarry:{roomMassStoreCnt:(r,k)=>(r.terminal.store[k]||0)+(r.storage.store[k]||0)},Utils:{terminalLinked:()=>true},Logger:{log(){}},sender:sdSender}));
     assert.deepEqual(sentSeed, [["energy", 15000, "W31N51"]], "should send up to 15000 seed energy");
 

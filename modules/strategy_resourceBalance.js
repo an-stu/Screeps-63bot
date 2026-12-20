@@ -21,7 +21,7 @@ function evacRank(res) {
 }
 // 启用了本地主防（meleeDefense）的要塞房高额囤料目标（主防 T3 优先囤足多轮战损，兼顾治疗与远程备用）
 const EMERGENCY_DEFENSE_BOOSTS = {
-    XUH2O: 9000,  // 主防攻击（8× 37A meleeSentry）
+    XUH2O: 12000, // 主防攻击（10× 37A meleeSentry）
     XGHO2: 3000,  // 主防减伤（16× 3T meleeSentry / A2H2）
     XZHO2: 3000,  // 主防移速（10× 10M meleeSentry / A2H2）
     XLHO2: 6000,  // 治疗 T3 备用

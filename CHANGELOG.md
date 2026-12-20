@@ -1,3 +1,7 @@
+## v0.78.771 — 要塞房 XUH2O 囤料目标提至 12000
+
+- [strategy_resourceBalance.js](modules/strategy_resourceBalance.js)：`EMERGENCY_DEFENSE_BOOSTS.XUH2O` 从 `9000` 提至 **`12000`**（约 10× 满编 `37A meleeSentry`），同步更新 [fortress-terminal-recovery.test.cjs](test/fortress-terminal-recovery.test.cjs)。
+
 ## v0.78.770 — 终端恢复后要塞房高额囤料：主防 T3 扩仓、禁外流、能量尽量囤满（仅推送未部署）
 
 - [strategy_resourceBalance.js](modules/strategy_resourceBalance.js)：
