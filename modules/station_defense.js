@@ -72,6 +72,8 @@ const SPECIAL_DEFENSE = {
             repairWorkerBoost: true,
             // 用户 2026-12-18：重建/抢修期保持 3-4 只 worker，并行修建筑与墙并优先外围。
             workerTarget: 4,
+            // 用户 2026-12-20：RCL7 冲 RCL8 期间 upgrader 上限 3 只，避免 storage 灌满后爆孵。
+            maxUpgraders: 3,
             // rampart/核心区：北侧 y=31 一排 rampart、东侧 (45,28)，
             // 存储/终端/塔/控制器都在矩形内。入侵时 worker/carrier 等
             // 不离开这个区域，worker 只修区内 rampart。
@@ -609,6 +611,10 @@ let pro = {
     minUpgraderCount(room) {
         let cfg = specialDefense(room);
         return (cfg && cfg.minUpgraders) || 0;
+    },
+    maxUpgraderCount(room) {
+        let cfg = specialDefense(room);
+        return (cfg && cfg.maxUpgraders) || 0;
     },
     /** 本 tick 房间内是否有带武装的敌对爬（safe zone / 暂停民用补员用）。 */
     armedHostiles(room) {

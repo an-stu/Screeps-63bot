@@ -1,3 +1,9 @@
+## v0.78.783 — W31N51 终端紧急排空、upgrader 限 3、W31N50 节点守卫禁扩 4
+
+- [strategy_resourceBalance.js](modules/strategy_resourceBalance.js)：当 `terminal` 空位 `<30k` 且 `storage` 空位 `≥30k`（且 `terminal.energy > 100k` 或 `XUH2O > 3k`）时，不再被 `HiveNeedToFill` 挡住内部平衡，优先把多余能量（`>50k`）与超额储备（如 `XUH2O`）立刻排入 `storage`（解决 `W31N51` 终端 `298,350/300,000` 堵死买能/收发的问题）。
+- [station_defense.js](modules/station_defense.js) / [station_upgrade.js](modules/station_upgrade.js)：为 `shard2/W31N51` 新增 `maxUpgraders: 3` 上限，避免 `storage` 灌满后爆孵大量 `upgrader` 挤占运营。
+- [team_raL1.js](modules/team_raL1.js)：`nodeWatch()` 支持 `flag.memory.noNodeExpand === true` 跳过 4 席临时扩编，将 `W31N50` 严格控制在 2 只。
+
 ## v0.78.782 — 2026-12-20 四人驻守跨房接班
 
 - W30N50 → W30N51 回放 78893002–78893031 显示两名前排过界后阵亡，两名治疗滞留。对已按双列行军的 2A2H 开放与 1A1H 一致的安全绕行和跨界重聚，两个治疗同 tick 分配不同出口格。

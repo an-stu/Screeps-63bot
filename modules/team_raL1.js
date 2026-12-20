@@ -52,7 +52,7 @@ function nodeWatch(flag) {
         .filter(f=>f.pos.roomName===name && f.name.includes("_keeper") && f.memory.spawnRooms?.length
             && !f.memory.noRespawn && f.name.startsWith("raL1_"));
     const primary=flags.find(f=>!f.memory.nodeReserve);
-    if (!primary) return;
+    if (!primary || primary.memory?.noNodeExpand === true) return;
     const room=Game.rooms?.[name], mem=primary.memory;
     if (room?.controller?.owner) return;
     const enemies=room ? garrisonHostiles(room).filter(e=>!e.spawning && e.owner?.username!=="lp136") : [];

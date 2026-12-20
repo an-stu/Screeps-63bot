@@ -120,6 +120,29 @@ Creep.prototype.balanceTerminalResource = function () {
             return;
         }
     }
+    // 终端快满（<30k 空位）且 storage 富余时，优先把 terminal 多余能量（>50k）或超额储备排入 storage，
+    // 避免堵死 market.deal 与 terminal.send（如 W31N51 节点恢复后瞬间灌到 298k/300k）。
+    if (this.ticksToLive > 30 && this.store.getResTypeList().length == 0
+        && this.room.storage && (this.room.terminal.store.getFreeCapacity?.() ?? Infinity) < 30000
+        && (this.room.storage.store.getFreeCapacity?.() ?? 0) >= 1000) {
+        let drainE = tE - 50000;
+        let drainRes = drainE > 0 ? RESOURCE_ENERGY
+            : resTypes.find(k => (this.room.terminal.store[k] || 0) > (RES_BALANCE_ROOM[k] || RES_HOLD_ROOM[k]));
+        let drainExcess = drainRes === RESOURCE_ENERGY ? drainE
+            : (drainRes ? (this.room.terminal.store[drainRes] || 0) - (RES_BALANCE_ROOM[drainRes] || RES_HOLD_ROOM[drainRes]) : 0);
+        if (drainRes && drainExcess > 0) {
+            let amount = Math.min(drainExcess, this.store.getFreeCapacity(drainRes),
+                this.room.storage.store.getFreeCapacity(drainRes));
+            if (amount > 0) {
+                this.addTask([
+                    UtilsTask.task(this.room.storage, "fillRes", undefined, { resType: drainRes, resCount: amount }),
+                    UtilsTask.task(this.room.terminal, "carryRes", undefined, { resType: drainRes, resCount: amount }),
+                ]);
+                this.execLastTask();
+                return;
+            }
+        }
+    }
     while (resTypes.head()) {
         let resType = resTypes.head()
         let resCnt = RES_BALANCE_ROOM[resType] || RES_HOLD_ROOM[resType];
@@ -808,8 +831,13 @@ let pro = {
 
         // hive 缺能时，唯一空闲 carrier 必须留给 hive 搬运，terminal/storage
         // 内部平衡让位于生存（W33N53/W34N52 的 bootstrap carrier 曾被它拐走）。
+        // 例外：terminal 已接近满仓（<30k 空位）且 storage 富余时，放行排空以免堵死收发。
+        const terminalNearlyFull = (room.terminal.store.getFreeCapacity?.() ?? Infinity) < 30000
+            && (room.storage.store.getFreeCapacity?.() ?? 0) >= 30000
+            && ((room.terminal.store[RESOURCE_ENERGY] || 0) > 100000
+                || (room.terminal.store.XUH2O || 0) > 3000);
         if (!room.balancingTerminalResource && _.keys(pro.resRoomBalanceCache[room.name]).length > 0
-            && !StationHive.HiveNeedToFill(room)) {
+            && (!StationHive.HiveNeedToFill(room) || terminalNearlyFull)) {
             let carrier = room.creeps("carrier").filter(e => e.isFree() && e.storeEmpty() && e.ticksToLive > 90).head();
             // if(carrier) carrier.say(_.keys(pro.resRoomBalanceCache[room.name]).length)
             if (carrier) carrier.addTask([UtilsTask.task(room.terminal, "balanceTerminalResource", "registerBalanceTerminalResource")])

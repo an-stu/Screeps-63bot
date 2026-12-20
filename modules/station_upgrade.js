@@ -987,7 +987,11 @@ let pro = {
         // W31N51 特殊房：和平期至少 3 只 upgrader（武装入侵时
         // trySpawnUpgrader 的 civilianSpawnPaused 已提前挡住补给）。
         let specialMin = global.StationDefense?.minUpgraderCount?.(room) || 0;
+        let specialMax = global.StationDefense?.maxUpgraderCount?.(room) || 0;
         if (room.level < 8 || !room.storage) {
+            if (specialMax > 0 && liveUpgraderCnt >= specialMax && room.controller.ticksToDowngrade >= 500) {
+                return;
+            }
             let minUpgraderCnt = 0;
             if (upgradeFlag || (upgradeFlag && room.terminal && room.terminal.my)) {
                 let split = upgradeFlag.getNameSplit();
