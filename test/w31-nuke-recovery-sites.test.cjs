@@ -226,6 +226,15 @@ const p = (x, y) => ({ x, y });
         "first loaded builder keeps working on the remaining safe site after storage exists");
     assert.equal(W.recoveryRepair(mate), false,
         "all loaded builders finish buildings before outer walls");
+    room._nukeCache=[{pos:p(39,38)}];
+    sandbox.StationDefense.nukeRepairActive=()=>true;
+    sandbox.StationDefense.firstWallNeedingRepair=()=>({id:"shield",pos:p(39,38),hits:900000});
+    assert.ok(W.recoveryRepair(mate));
+    assert.equal(target.id,"shield");
+    room.memory.deferNukeRebuild=true;
+    assert.equal(W.recoveryRepair(worker),false);
+    delete room.memory.deferNukeRebuild;
+    room._nukeCache=[];
     target = null;
     room.constructionSite = [];
     assert.ok(W.recoveryRepair(mate), "after buildings are done, spare worker repairs a rampart");

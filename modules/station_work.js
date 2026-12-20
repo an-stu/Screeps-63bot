@@ -130,6 +130,19 @@ let pro={
             || !creep.store.energy || (!room.controller.safeMode && room.getHostileCreeps().length)) return false;
         const core=[...(room.spawn||[]),...(room.tower||[])];
         let target=core.find(s=>s.hits<s.hitsMax && !pro.inNukeBlast(room,s.pos));
+        // A loaded worker can still be running yesterday's buildConst.
+        // Use the same blast and decay ranking as repairWall before spending
+        // this load on optional infrastructure. Keep the build task underneath.
+        if (!target && room.storage && room.terminal && !room.memory.deferNukeRebuild
+            && pro.nukesInRoom(room).length && global.StationDefense?.specialConfig?.(room)?.perimeterTiles
+            && StationDefense.nukeRepairActive?.(room)) {
+            const cover=StationDefense.firstWallNeedingRepair?.(room);
+            if (cover && (cover.hits<5000 || pro.inNukeBlast(room,cover.pos))) {
+                room._recoveryRepairer=creep.name;
+                if (creep.repair(cover)===ERR_NOT_IN_RANGE) creep.moveTo(cover,{range:3});
+                return true;
+            }
+        }
         if (!target) {
             // 用户 2026-12-17：重建期也要修墙（W31N51 的 rampart 只有 2~2.6 万，
             // 目标 29M / 外围 39M）。取低于目标的最薄一面墙；核爆区内的跳过。
