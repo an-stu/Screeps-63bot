@@ -1191,6 +1191,111 @@ function escortStep(api,cfg,task) {
     return true;
 }
 
+// Coordinated combat for a real A2H2 (gateColumn) squad defending our own room.
+// Focuses enemy HEAL (transfuser) first to collapse sustain without eating melee
+// retaliation on the way in, cross-heals the most exposed attacker, and keeps
+// both pairs moving together instead of pinning the rear pair on the flag.
+function runGateColumnSquad(room, cfg, groups, visible) {
+    if (!room?.controller?.my || room.name !== cfg?.roomName || portalPost(cfg)
+        || room.controller.safeMode || !visible?.length || !groups?.size) return false;
+    const participating = [];
+    for (const pair of groups.values()) {
+        if (!pair || pair.acted) continue;
+        const [a, h] = pair;
+        if (!a || !h || a.room !== room || h.room !== room || a.spawning || h.spawning) continue;
+        if (!a.memory?.tasks?.some(t => t.formation === "A2H2" && t.gateColumn === true)) continue;
+        if (!a.getActiveBodyparts(ATTACK) || !h.getActiveBodyparts(HEAL) || !a.pos.isNearTo(h)) continue;
+        if (a.hits < a.hitsMax * 0.5 || h.hits < h.hitsMax * 0.5) continue;
+        participating.push(pair);
+    }
+    if (participating.length < 2) return false;
+    const attackers = participating.map(p => p[0]);
+    const medics = participating.map(p => p[1]);
+    const avgDist = c => attackers.reduce((s, a) => s + garrisonRange(a, c), 0) / attackers.length;
+    const byTarget = (a, b) => (a.hits / (a.hitsMax || 1)) - (b.hits / (b.hitsMax || 1))
+        || avgDist(a) - avgDist(b) || String(a.id).localeCompare(String(b.id));
+    const healers = visible.filter(c => c.getActiveBodyparts(HEAL) > 0).sort(byTarget);
+    const armed = visible.filter(c => c.getActiveBodyparts(ATTACK) > 0
+        || c.getActiveBodyparts(RANGED_ATTACK) > 0 || c.getActiveBodyparts(WORK) > 0).sort(byTarget);
+    const focus = healers[0] || armed[0] || visible.slice().sort(byTarget)[0];
+    if (!focus) return false;
+    room._a2h2SquadTarget = focus;
+
+    // 1. Focus-fire attacks. While an enemy HEAL focus is still alive, avoid
+    // opportunistic swings at adjacent ATTACK creeps (which trigger free 30A
+    // retaliation while our squad closes onto the healer).
+    const focusHasHeal = focus.getActiveBodyparts(HEAL) > 0;
+    for (const a of attackers) {
+        if (garrisonRange(a, focus) <= 1) {
+            a.attack(focus);
+        } else if (focusHasHeal) {
+            const adjH = healers.find(c => garrisonRange(a, c) <= 1);
+            if (adjH) a.attack(adjH);
+        } else {
+            const adj = armed.find(c => garrisonRange(a, c) <= 1)
+                || visible.find(c => garrisonRange(a, c) <= 1);
+            if (adj) a.attack(adj);
+        }
+    }
+
+    // 2. Cross-heal the most wounded or exposed friendly attacker.
+    const enemyAtk = visible.filter(c => c.getActiveBodyparts(ATTACK) > 0);
+    const exposedScore = c => {
+        const ratio = c.hits / (c.hitsMax || 1);
+        const threat = enemyAtk.reduce((n, e) => n + (garrisonRange(c, e) <= 1 ? 1 : 0), 0);
+        return {ratio, threat, isAtk: c.getActiveBodyparts(ATTACK) > 0 ? 1 : 0};
+    };
+    const friendlies = attackers.concat(medics);
+    for (const m of medics) {
+        const cands = friendlies.filter(c => c.hits < c.hitsMax || exposedScore(c).threat > 0)
+            .sort((x, y) => {
+                const sx = exposedScore(x), sy = exposedScore(y);
+                return (sx.ratio < 1 || sy.ratio < 1 ? sx.ratio - sy.ratio : 0)
+                    || (sy.threat - sx.threat) || (sy.isAtk - sx.isAtk)
+                    || garrisonRange(m, x) - garrisonRange(m, y);
+            });
+        const patient = cands.find(c => garrisonRange(m, c) <= 1)
+            || cands.find(c => garrisonRange(m, c) <= 3) || m;
+        if (m.pos.isNearTo(patient) || patient === m) m.heal(patient);
+        else if (m.pos.inRangeTo(patient, 3)) m.rangedHeal(patient);
+        else m.heal(m);
+    }
+
+    // 3. Coordinated advance on focus while keeping pairs adjacent.
+    const noBorder = (name, matrix) => {
+        if (name !== room.name) return false;
+        if (portalPost(cfg)) avoidPortalTiles(room, name, matrix);
+        for (let i = 0; i < 50; i++) {
+            matrix.set(i, 0, 255); matrix.set(i, 49, 255);
+            matrix.set(0, i, 255); matrix.set(49, i, 255);
+        }
+        return matrix;
+    };
+    for (const pair of participating) {
+        pair.acted = true;
+        const [a, m] = pair;
+        if (a.pos.isBorder?.() && room.controller?.my && room.name === cfg?.roomName) {
+            garrisonClearRail(a, m);
+            continue;
+        }
+        if (m.pos.isBorder?.() || a.fatigue || m.fatigue) continue;
+        if (garrisonRange(a, focus) <= 1) {
+            // Stay glued to the focus or move a redundant medic closer to the exposed tank.
+            const hot = attackers.filter(c => exposedScore(c).threat > 0 || c.hits < c.hitsMax)
+                .sort((x, y) => x.hits - y.hits || garrisonRange(m, x) - garrisonRange(m, y))[0];
+            if (hot && !m.pos.isNearTo(hot) && (!a.pos.isNearTo(m) || medics.some(o => o !== m && o.pos.isNearTo(a)))) {
+                const mv = m.originMoveTo || m.moveTo;
+                mv.call(m, hot.pos, {range: 1, maxRooms: 1, ignoreCreeps: false, reusePath: 0, costCallback: noBorder});
+            }
+            continue;
+        }
+        const mv = a.originMoveTo || a.moveTo;
+        const rc = mv.call(a, focus.pos, {range: 1, maxRooms: 1, ignoreCreeps: false, reusePath: 0, costCallback: noBorder});
+        if (rc === OK) m.move(m.pos.getDirectionTo(a));
+    }
+    return true;
+}
+
 function runGatePair(room, crew, cfg, seats) {
     const [front, medic] = crew;
     if (!front || !medic || front.room !== room || medic.room !== room) {
@@ -3656,14 +3761,19 @@ const garrisonPro = {
             if (postRoom!==task.roomName && !validGuardPost(room,order)) return;
             if (task.roomExit?.to===room.name) delete task.roomExit;
             if (pair && !pair.acted) {
-                pair.acted=true;
                 const cfg=this.config(task.roomName);
                 if(!cfg || cfg.active===false)return;
+                const groups=this.pairRoster(room,task.roomName);
+                const visible=room.controller?.safeMode ? [] : garrisonHostiles(room).filter(c =>
+                    !c.spawning && !c.pos.coverRampart?.()
+                    && (garrisonArmed(c) || c.getActiveBodyparts(HEAL) > 0 || c.getActiveBodyparts(WORK) > 0));
+                if (task.formation==="A2H2" && runGateColumnSquad(room,cfg,groups,visible)) return;
+                pair.acted=true;
                 if (portalPost(cfg) && !guardRoom(room,cfg)) {
                     for (const c of pair) if(c) garrisonSoloCombat(c,room);
                     return;
                 }
-                const seats=pairPosts(room,cfg,this.pairRoster(room,task.roomName)).get(columnKey(task));
+                const seats=pairPosts(room,cfg,groups).get(columnKey(task));
                 runGatePair(room,pair,cfg,seats);
             }
             return;

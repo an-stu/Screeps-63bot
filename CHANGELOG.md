@@ -1,3 +1,9 @@
+## v0.78.768 — 修复 A2H2 驻防小队面对 2A2H 敌军时前后脱节、原地不打的问题
+
+- [team_raL1.js](modules/team_raL1.js)：
+  - 线上实测 `shard2/W31N51` 已有 6 只满 T3 `A2H2`（`3A3H`）站在 `zGeneral` `2A2H` 旁 2–6 格却未发起合击：原因是 `gateColumn` 复用了面向单队 `A1H1` 的 `runGatePair`，触发 `pinned` 锁死后队、`clustered`/`melee.length===1` 禁追、`pressed>=2` 撤退及 `jointGateTarget` 遇 `ATTACK` 返回空。
+  - 新增 `runGateColumnSquad()`（仅对本房 `≥2` 组健康相邻 `A2H2` 小队生效，不改 `A1H1` 行为）：统一集火敌方 `HEAL`（`transfuser`，避免接近时白吃 `30A` 反伤）→ 武装目标 → 其余目标；所有奶妈跨队优先奶残血/贴身承伤前排；前排统一推进贴脸，不再把后排钉死在旗帜上。
+
 ## v0.78.767 — 终端节点恢复后要塞房优先调拨主防 T3 并大量买能（仅推送未部署）
 
 - [strategy_resourceBalance.js](modules/strategy_resourceBalance.js)：为启用 `meleeDefense.enabled === true` 且连通（`Utils.terminalLinked`）的房间新增紧急主防补给优先级：
