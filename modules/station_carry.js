@@ -174,14 +174,16 @@ let pro = {
         if (!room.my) return delete room.memory[pro.stationName];
         let objs = room.memory[pro.stationName] || {};
         let centerLink = null;
-        if (room.storage) room.link.forEach(e => {
-            if (e.pos.isNearTo(room.storage)) {
+        if (room.storage) (room.link || []).forEach(e => {
+            if (e && e.pos.isNearTo(room.storage) && (!e.isActive || e.isActive())) {
                 centerLink = e
             }
         })
 
         if (centerLink) {
             objs[STRUCTURE_LINK] = centerLink.id
+        } else {
+            delete objs[STRUCTURE_LINK]
         }
 
         room.memory[pro.stationName] = objs;

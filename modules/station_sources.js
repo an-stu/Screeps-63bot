@@ -8110,6 +8110,10 @@ let pro = {
             if (!tmp[e.id]) tmp[e.id] = tmp[e.id] || {};
             /** todo 更新寻找的算法 */
             let container = Game.getObjectById(tmp[e.id]["container"])
+            if (container && (container.structureType !== STRUCTURE_CONTAINER
+                || container.room?.name !== room.name || !container.pos?.isNearTo?.(e))) {
+                container = null;
+            }
             if (!container) container = room[STRUCTURE_CONTAINER].filter(c => c.pos.isNearTo(e) && !usedContainer[c.id]).head();
             // "一容器只归一个源"的去重：原来 usedContainer 只读从不写，
             // 恒为空对象，两个源共享容器时会被同时登记

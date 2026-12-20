@@ -1060,11 +1060,30 @@ let pro = {
         let objs = room.memory[pro.stationName] || {};
         if (!room.controller) return
         objs["creeps"] = objs["creeps"] || []
-        let container = room.controller.pos.findInRange(FIND_STRUCTURES, 1, { filter: e => e.structureType == STRUCTURE_CONTAINER }).head()
-        if (container && !Game.getObjectById(objs["container"])) objs["container"] = container.id
-        if (container) {
-            let link = room[STRUCTURE_LINK].filter(e => container.pos.isNearTo(e)).head();
-            if (link) objs[STRUCTURE_LINK] = link.id
+        // 定期校验缓存建筑是否仍然存活有效，失效即清空并重新发现（修复重建后一直指向旧 ID 的问题）。
+        let cachedContainer = objs[STRUCTURE_CONTAINER] && Game.getObjectById(objs[STRUCTURE_CONTAINER]);
+        if (!cachedContainer || cachedContainer.structureType !== STRUCTURE_CONTAINER
+            || cachedContainer.room?.name !== room.name) {
+            delete objs[STRUCTURE_CONTAINER];
+            cachedContainer = null;
+        }
+        let container = cachedContainer || room.controller.pos.findInRange(FIND_STRUCTURES, 1,
+            { filter: e => e.structureType == STRUCTURE_CONTAINER }).head();
+        if (container) objs[STRUCTURE_CONTAINER] = container.id;
+        else delete objs[STRUCTURE_CONTAINER];
+
+        const allLinks = (room[STRUCTURE_LINK] || []).filter(e => e && (!e.isActive || e.isActive()));
+        let cachedLink = objs[STRUCTURE_LINK] && Game.getObjectById(objs[STRUCTURE_LINK]);
+        if (!cachedLink || cachedLink.structureType !== STRUCTURE_LINK
+            || cachedLink.room?.name !== room.name || (cachedLink.isActive && !cachedLink.isActive())) {
+            delete objs[STRUCTURE_LINK];
+            cachedLink = null;
+        }
+        if (!cachedLink) {
+            let link = (container && allLinks.filter(e => container.pos.isNearTo(e))[0])
+                || allLinks.filter(e => room.controller.pos.inRangeTo(e, 3))[0];
+            if (link) objs[STRUCTURE_LINK] = link.id;
+            else delete objs[STRUCTURE_LINK];
         }
         objs[STRUCTURE_CONTROLLER] = {
             id: room.controller.id,

@@ -1,3 +1,11 @@
+## v0.78.785 — 定期清理失效建筑缓存与修复 worker 反复切换 repair 目标
+
+- [station_upgrade.js](modules/station_upgrade.js)：`update()` 校验缓存的 `container`/`link` 是否存活、同房且有效，失效即删除并重新发现；`link` 无容器时也按控制器 `range ≤ 3` 兜底重绑，避免升级位 link 被炸重建后长期指向旧 ID（用 `[0]` 兼容无 `.head()` 环境）。
+- [station_carry.js](modules/station_carry.js)：`update()` 在 `centerLink` 失效或不存在时删除旧 `stationCarry.link`，重选时过滤 `isActive()`。
+- [station_sources.js](modules/station_sources.js)：`update()` 校验缓存 `container` 的类型、房间与相邻关系。
+- [station_work.js](modules/station_work.js)：`recoveryRepair()` 正在修建关键建筑（`link/spawn/tower/storage/terminal`）时不再打断去修墙；新增 `room._recoveryWallClaims` 让多 worker 一人一面不扎堆；薄墙粘性阈值从 `20k` 放宽至 `50k`（修复刚修过 `20k` 就立刻切走导致反复横跳的问题）。
+- 新增单测 [structure-cache-refresh.test.cjs](test/structure-cache-refresh.test.cjs)，与 `v0.78.784` 一并部署。
+
 ## v0.78.784 — 要塞房专属 terminal→storage 搬运 carrier 与 worker/upgrader 双上限 3（仅推送未部署）
 
 - [strategy_resourceBalance.js](modules/strategy_resourceBalance.js)：启用 `meleeDefense.enabled === true` 的要塞房在 `terminal` 空位 `<100k`、能量 `>50k` 或 `XUH2O > 3k` 且 `storage` 有空余时，固定指派 1 只 `drainTerminal` 专属 `carrier` 持续将 `terminal` 多余能量/超额 T3（如 `XUH2O`）搬空到 `storage`，不受 `HiveNeedToFill` 与 `_balanceTerminalResource > 5` 打断，完成后自动释放回归普通物流。

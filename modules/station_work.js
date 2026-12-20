@@ -124,7 +124,11 @@ let pro={
     },
     recoveryRepair(creep) {
         const room=creep.room;
-        if (pro.nukeCoverSite(room,creep.lastTaskObj?.())) return false;
+        const activeObj=creep.lastTaskObj?.();
+        if (pro.nukeCoverSite(room,activeObj)) return false;
+        // 正在修建关键建筑（link/spawn/tower/storage/terminal）时，不打断切换去修墙
+        if (activeObj && activeObj.progressTotal !== undefined
+            && ["link","spawn","tower","storage","terminal"].includes(activeObj.structureType)) return false;
         const multiRepair=(global.StationDefense?.workerTarget?.(room) || 0) >= 3;
         if (!room.my || !room.memory?.safeRecovery || (!multiRepair && room._recoveryRepairer)
             || !creep.store.energy || (!room.controller.safeMode && room.getHostileCreeps().length)) return false;
@@ -143,10 +147,9 @@ let pro={
                 return true;
             }
         }
+        let keptThin = false;
         if (!target) {
-            // 用户 2026-12-17：重建期也要修墙（W31N51 的 rampart 只有 2~2.6 万，
-            // 目标 29M / 外围 39M）。取低于目标的最薄一面墙；核爆区内的跳过。
-            // 没有 StationDefense 时退回原来的 2 万薄墙阈值。
+            // 用户 2026-12-17 / 2026-12-21：重建期修墙保持目标粘性、一人一面不反复换目标。
             const defense = global.StationDefense;
             const need = s => defense && typeof defense.repairTargetForWall === "function"
                 ? defense.repairTargetForWall(room, s) : 20000;
@@ -156,15 +159,30 @@ let pro={
             const candidates = (room.rampart||[])
                 .filter(s=>s.hits < need(s) && !pro.inNukeBlast(room,s.pos))
                 .sort((a,b)=>rank(a)-rank(b) || a.hits-b.hits);
-            let chosen = candidates[0];
-            const kept = creep.memory?.recoveryWallTarget
+            const claims = room._recoveryWallClaims ||= new Set();
+            let kept = creep.memory?.recoveryWallTarget
                 && candidates.find(s=>s.id===creep.memory.recoveryWallTarget);
-            if (kept && chosen && rank(kept)===rank(chosen) && kept.hits<=chosen.hits+250000) chosen=kept;
-            if (chosen && creep.memory) creep.memory.recoveryWallTarget=chosen.id;
+            // 粘性阈值放宽到 50k：刚修过 20k 就切走会导致 worker 在修墙与建工地间反复横跳
+            let chosen;
+            if (kept && kept.hits < Math.min(need(kept), 50000)) {
+                chosen = kept;
+                keptThin = true;
+            } else {
+                const unclaimed = candidates.filter(s => !claims.has(s.id));
+                const pool = unclaimed.length ? unclaimed : candidates;
+                chosen = pool[0];
+                if (kept && chosen && rank(kept)===rank(chosen) && kept.hits<=chosen.hits+250000) chosen=kept;
+            }
+            if (chosen) {
+                claims.add(chosen.id);
+                if (creep.memory) creep.memory.recoveryWallTarget=chosen.id;
+            } else if (creep.memory) {
+                delete creep.memory.recoveryWallTarget;
+            }
             target = chosen;
         }
         let building=false;
-        if (!target || (!core.includes(target) && target.hits>=20000)) {
+        if (!target || (!core.includes(target) && !keptThin && target.hits>=20000)) {
             // Repair damaged buildings/core first; while safe construction sites
             // remain, keep loaded workers building them before outer ramparts.
             // Before storage exists, keep one builder on the core and let a
