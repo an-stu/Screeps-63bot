@@ -1444,13 +1444,155 @@ function escortStep(api,cfg,task) {
     return true;
 }
 
-// Coordinated combat for a real A2H2 (gateColumn) squad defending our own room.
+// Landing-room 2x2 square ("方阵") flee-and-rally for A2H2 (gateColumn) squads.
+// When enemies camp the W30N50 portal, flee far away to a single safe 2x2 corner
+// while avoiding portals, borders, and enemy attack rings. Once all 4 form the
+// tight 2x2 square, engage together via runGateColumnSquad (transfuser-first focus).
+function landingSquareRally(room, cfg, waveCrew, groups, wave) {
+    if (!room || !cfg || room.controller?.owner || portalPost(cfg) || !waveCrew?.length) return false;
+    const hostiles = garrisonHostiles(room).filter(c => !c.spawning && !c.pos.coverRampart?.());
+    const armed = hostiles.filter(garrisonArmed);
+    const combat = hostiles.filter(c => garrisonArmed(c) || c.getActiveBodyparts(HEAL) > 0 || c.getActiveBodyparts(WORK) > 0);
+    if (!armed.length) return false;
+
+    const inRoom = waveCrew.filter(c => c && !c.spawning && c.room === room);
+    if (!inRoom.length) return false;
+    const xs = inRoom.map(c => c.pos.x), ys = inRoom.map(c => c.pos.y);
+    const formed = inRoom.length === 4
+        && Math.max(...xs) - Math.min(...xs) <= 1
+        && Math.max(...ys) - Math.min(...ys) <= 1
+        && inRoom.every(c => !c.pos.isBorder?.());
+
+    // Once the 2x2 square is tightly formed and healthy, fight normally as a coordinated squad.
+    const healthy = inRoom.every(c => c.hits >= c.hitsMax * 0.7);
+    if (formed && healthy && groups?.size) {
+        if (runGateColumnSquad(room, cfg, groups, combat.length ? combat : armed, true)) {
+            for (const c of inRoom) c._landingSquareTick = Game.time;
+            return true;
+        }
+    }
+
+    // Keep surviving medics healing wounded or exposed allies while sprinting away.
+    const enemyAtk = armed.filter(c => c.getActiveBodyparts(ATTACK) > 0);
+    for (const c of inRoom) {
+        if (!c.getActiveBodyparts(HEAL)) continue;
+        const hurt = inRoom.filter(u => u.hits < u.hitsMax && garrisonRange(c, u) <= 3)
+            .sort((a, b) => a.hits / a.hitsMax - b.hits / b.hitsMax || garrisonRange(c, a) - garrisonRange(c, b))[0];
+        const nearThreat = enemyAtk.some(e => garrisonRange(c, e) <= 1);
+        const patient = (hurt && (hurt === c || garrisonRange(c, hurt) <= 1 || !nearThreat)) ? hurt : c;
+        if (c.pos.isNearTo(patient) || patient === c) c.heal(patient);
+        else if (c.pos.inRangeTo(patient, 3)) c.rangedHeal(patient);
+        else c.heal(c);
+    }
+
+    // Pick a single deterministic safe 2x2 rally square far from all armed hostiles.
+    const terrain = room.getTerrain?.();
+    const portals = (typeof room.getStructures === "function" ? room.getStructures() : [])
+        .filter(s => s.structureType === "portal");
+    const blocked = new Set();
+    for (const s of (typeof room.getStructures === "function" ? room.getStructures() : [])) {
+        if (s.structureType === "portal" || (typeof OBSTACLE_OBJECT_TYPES !== "undefined" && OBSTACLE_OBJECT_TYPES.includes(s.structureType))
+            || (s.structureType === "rampart" && !s.my && !s.isPublic)) {
+            blocked.add(s.pos.y * 50 + s.pos.x);
+        }
+    }
+    const squareOk = (x, y) => {
+        for (let dx = 0; dx <= 1; dx++) for (let dy = 0; dy <= 1; dy++) {
+            const tx = x + dx, ty = y + dy;
+            if (tx < 2 || tx > 47 || ty < 2 || ty > 47) return false;
+            if (terrain && (terrain.get(tx, ty) & TERRAIN_MASK_WALL)) return false;
+            if (blocked.has(ty * 50 + tx)) return false;
+        }
+        return true;
+    };
+    const minHostileDist = (x, y) => Math.min(...armed.map(e =>
+        Math.max(x - e.pos.x, e.pos.x - x - 1, y - e.pos.y, e.pos.y - y - 1, 0)));
+    const avgX = xs.reduce((s, v) => s + v, 0) / xs.length;
+    const avgY = ys.reduce((s, v) => s + v, 0) / ys.length;
+    let bestSq, bestScore = -Infinity;
+    for (let x = 3; x <= 45; x += 2) {
+        for (let y = 3; y <= 45; y += 2) {
+            if (!squareOk(x, y)) continue;
+            const dEnemy = minHostileDist(x, y);
+            const dTeam = Math.abs(x - avgX) + Math.abs(y - avgY);
+            // Strongly prefer being >= 10 tiles away from the enemy portal camp;
+            // once safely far, pick the closest safe corner for fast assembly.
+            const score = Math.min(dEnemy, 12) * 100 - dTeam;
+            if (score > bestScore) { bestScore = score; bestSq = {x, y}; }
+        }
+    }
+    if (!bestSq) return false;
+
+    // Assign the 4 square slots: attackers on the side facing nearest enemy, medics behind.
+    const cx = bestSq.x + 0.5, cy = bestSq.y + 0.5;
+    const nearest = armed.slice().sort((a, b) => garrisonRange({x: cx, y: cy}, a) - garrisonRange({x: cx, y: cy}, b))[0];
+    const sqTiles = [
+        new RoomPosition(bestSq.x, bestSq.y, room.name),
+        new RoomPosition(bestSq.x + 1, bestSq.y, room.name),
+        new RoomPosition(bestSq.x, bestSq.y + 1, room.name),
+        new RoomPosition(bestSq.x + 1, bestSq.y + 1, room.name),
+    ].sort((a, b) => garrisonRange(a, nearest) - garrisonRange(b, nearest));
+    const attackers = inRoom.filter(c => c.getActiveBodyparts(ATTACK) > 0).sort((a, b) => a.name.localeCompare(b.name));
+    const medics = inRoom.filter(c => !c.getActiveBodyparts(ATTACK)).sort((a, b) => a.name.localeCompare(b.name));
+    const ordered = attackers.concat(medics);
+    const slotOf = new Map();
+    for (let i = 0; i < ordered.length && i < 4; i++) slotOf.set(ordered[i], sqTiles[i]);
+
+    const evadeCost = (name, matrix) => {
+        if (name !== room.name) return false;
+        for (let i = 0; i < 50; i++) {
+            matrix.set(i, 0, 255); matrix.set(i, 49, 255);
+            matrix.set(0, i, 255); matrix.set(49, i, 255);
+        }
+        for (const p of portals) matrix.set(p.pos.x, p.pos.y, 255);
+        for (const e of armed) {
+            const rad = e.getActiveBodyparts(RANGED_ATTACK) ? 4 : 2;
+            for (let dx = -rad; dx <= rad; dx++) for (let dy = -rad; dy <= rad; dy++) {
+                const tx = e.pos.x + dx, ty = e.pos.y + dy;
+                if (tx > 0 && tx < 49 && ty > 0 && ty < 49 && matrix.get(tx, ty) < 200) matrix.set(tx, ty, 30);
+            }
+        }
+        return matrix;
+    };
+
+    for (const c of inRoom) {
+        c._landingSquareTick = Game.time;
+        if (c.fatigue) continue;
+        const goal = slotOf.get(c);
+        if (!goal) continue;
+        if (c.pos.isEqualTo(goal)) continue;
+        // If an enemy is right on top of this creep, take the fastest step away while heading toward goal.
+        const closeEnemy = armed.filter(e => garrisonRange(c, e) <= 5);
+        if (closeEnemy.length) {
+            const choices = (c.pos.nearPos?.(1) || []).filter(p => !p.isBorder() && p.walkable?.(true)
+                && !portals.some(o => garrisonRange(p, o) === 0));
+            const curSafe = Math.min(...closeEnemy.map(e => garrisonRange(c, e)));
+            const scoreStep = p => {
+                const safe = Math.min(...closeEnemy.map(e => garrisonRange(p, e)));
+                return Math.min(safe, 8) * 20 - garrisonRange(p, goal);
+            };
+            choices.sort((a, b) => scoreStep(b) - scoreStep(a));
+            if (choices.length && (curSafe <= 3 || scoreStep(choices[0]) > scoreStep(c.pos))) {
+                c.move(c.pos.getDirectionTo(choices[0]));
+                continue;
+            }
+        }
+        const mv = c.originMoveTo || c.moveTo;
+        mv.call(c, goal, {range: 0, maxRooms: 1, ignoreCreeps: false, reusePath: 0, costCallback: evadeCost});
+    }
+    return true;
+}
+
+// Coordinated combat for a real A2H2 (gateColumn) squad defending our own room
+// (or fighting as a formed 2x2 square in the neutral landing corridor).
 // Focuses enemy HEAL (transfuser) first to collapse sustain without eating melee
 // retaliation on the way in, cross-heals the most exposed attacker, and keeps
 // both pairs moving together instead of pinning the rear pair on the flag.
-function runGateColumnSquad(room, cfg, groups, visible) {
-    if (!room?.controller?.my || room.name !== cfg?.roomName || portalPost(cfg)
-        || room.controller.safeMode || !visible?.length || !groups?.size) return false;
+function runGateColumnSquad(room, cfg, groups, visible, corridorMode = false) {
+    const allowedRoom = corridorMode
+        ? (!room?.controller?.owner && !portalPost(cfg))
+        : (room?.controller?.my && room.name === cfg?.roomName && !portalPost(cfg) && !room.controller.safeMode);
+    if (!allowedRoom || !visible?.length || !groups?.size) return false;
     const participating = [];
     for (const pair of groups.values()) {
         if (!pair || pair.acted) continue;
@@ -3658,6 +3800,17 @@ const garrisonPro = {
         const room=creep.room, cfg=this.config(task.roomName);
         if (!arrived && task.portalReleased) return this.startPortal(creep,task,"member");
         const transit = arrived && !room.controller?.owner && task.landingRoute?.includes(room.name);
+        if (transit && room.name===task.landingRoom && !task.roomExit && task.gateColumn && task.formation==="A2H2") {
+            if (creep._landingSquareTick===Game.time) return;
+            const groups=new Map();
+            for (const c of waveCrew) {
+                if (!c || c.room!==room) continue;
+                const sp=this.spec(c), key=columnKey(sp);
+                if (!groups.has(key)) groups.set(key,[null,null]);
+                groups.get(key)[sp.slot%2]=c;
+            }
+            if (landingSquareRally(room,cfg,waveCrew,groups,task.wave)) return;
+        }
         if (transit && room.name===task.landingRoom && !task.roomExit
             && (crew.length<2 || crew.every(c=>c.room===room) && !crew[0].pos.isNearTo(crew[1]))) {
             return regroupLanding(creep,crew.find(c=>c!==creep && c.room===room),room);

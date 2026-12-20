@@ -94,4 +94,92 @@ vm.runInContext(fnCode, ctx);
     assert.deepEqual(a2.actions, [["attack", "z1"]]);
 }
 
+// 4) landingSquareRally: scattered A2H2 in W30N50 flees portal camp to a shared 2x2 square,
+//    then fights together via runGateColumnSquad(..., corridorMode=true) once formed
+{
+    const lStart = src.indexOf("function landingSquareRally(");
+    const lEnd = src.indexOf("\n// Coordinated combat for a real A2H2", lStart);
+    assert.ok(lStart > 0 && lEnd > lStart, "landingSquareRally must exist");
+    const lCode = `${src.slice(lStart, lEnd)}\n${fnCode}`;
+    const mkFullPos = (x, y, rn = "W30N50") => {
+        const p = {
+            x, y, roomName: rn,
+            isNearTo: o => Math.max(Math.abs(x - (o.pos || o).x), Math.abs(y - (o.pos || o).y)) <= 1,
+            inRangeTo: (o, r) => Math.max(Math.abs(x - (o.pos || o).x), Math.abs(y - (o.pos || o).y)) <= r,
+            isEqualTo: o => x === (o.pos || o).x && y === (o.pos || o).y,
+            isBorder: () => x === 0 || x === 49 || y === 0 || y === 49,
+            walkable: () => true,
+            getDirectionTo: o => `${(o.pos || o).x},${(o.pos || o).y}`,
+            nearPos: () => {
+                const out = [];
+                for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+                    if (!dx && !dy) continue;
+                    const nx = x + dx, ny = y + dy;
+                    if (nx >= 0 && nx <= 49 && ny >= 0 && ny <= 49) out.push(mkFullPos(nx, ny, rn));
+                }
+                return out;
+            },
+        };
+        return p;
+    };
+    const neutralRoom = {
+        name: "W30N50", controller: undefined,
+        getTerrain: () => ({get: () => 0}),
+        getStructures: () => [{structureType: "portal", pos: mkFullPos(4, 21)}],
+    };
+    const mkU = (name, x, y, parts, hits = 5000) => {
+        const actions = [];
+        return {
+            name, id: name, pos: mkFullPos(x, y), room: neutralRoom, spawning: false, fatigue: 0,
+            hits, hitsMax: 5000, memory: {tasks: [{formation: "A2H2", gateColumn: true}]},
+            getActiveBodyparts: t => parts[t] || 0,
+            attack: t => { actions.push(["attack", t.name]); return 0; },
+            heal: t => { actions.push(["heal", t.name]); return 0; },
+            rangedHeal: t => { actions.push(["rangedHeal", t.name]); return 0; },
+            move: d => { actions.push(["move", d]); return 0; },
+            moveTo: p => { actions.push(["moveTo", p.x, p.y]); return 0; },
+            actions,
+        };
+    };
+    const ene = [
+        mkU("z1", 5, 19, {attack: 30}),
+        mkU("z2", 6, 19, {attack: 30}),
+        mkU("tf1", 5, 18, {heal: 30}),
+    ];
+    const lCtx = vm.createContext({
+        ATTACK: "attack", RANGED_ATTACK: "ranged_attack", HEAL: "heal", WORK: "work", OK: 0,
+        TERRAIN_MASK_WALL: 1, OBSTACLE_OBJECT_TYPES: ["portal"], Game: {time: 100, shard: {name: "shard2"}},
+        RoomPosition: class { constructor(x, y, rn) { this.x = x; this.y = y; this.roomName = rn; } },
+        portalPost: () => false,
+        garrisonHostiles: () => ene,
+        garrisonArmed: c => c.getActiveBodyparts("attack") > 0 || c.getActiveBodyparts("ranged_attack") > 0,
+        garrisonRange: (a, b) => Math.max(Math.abs((a.pos || a).x - (b.pos || b).x), Math.abs((a.pos || a).y - (b.pos || b).y)),
+        garrisonClearRail: () => {},
+        avoidPortalTiles: () => {},
+    });
+    vm.runInContext(lCode, lCtx);
+
+    // 4a) Scattered landing -> sprint away from (5-6, 19) toward a safe 2x2 square far from portal camp
+    const s1 = mkU("s1", 3, 22, {attack: 25});
+    const s2 = mkU("s2", 4, 22, {heal: 29});
+    const s3 = mkU("s3", 2, 20, {attack: 25});
+    const s4 = mkU("s4", 1, 20, {heal: 29});
+    const gs = new Map([[1, [s1, s2]], ["1:rear", [s3, s4]]]);
+    assert.equal(lCtx.landingSquareRally(neutralRoom, cfg, [s1, s2, s3, s4], gs, 1), true);
+    for (const u of [s1, s2, s3, s4]) {
+        assert.ok(u.actions.some(a => a[0] === "move" || a[0] === "moveTo"), `${u.name} must flee toward safe square`);
+        assert.ok(!u.actions.some(a => a[0] === "attack"), `${u.name} must NOT attack while scattered`);
+    }
+    // 4b) Formed tight 2x2 square far from portal -> engages transfuser first via runGateColumnSquad
+    const f1 = mkU("f1", 20, 20, {attack: 25});
+    const f2 = mkU("f2", 21, 20, {heal: 29});
+    const f3 = mkU("f3", 20, 21, {attack: 25});
+    const f4 = mkU("f4", 21, 21, {heal: 29});
+    const gf = new Map([[1, [f1, f2]], ["1:rear", [f3, f4]]]);
+    assert.equal(lCtx.landingSquareRally(neutralRoom, cfg, [f1, f2, f3, f4], gf, 1), true);
+    assert.equal(neutralRoom._a2h2SquadTarget.name, "tf1", "formed 2x2 square focuses transfuser first");
+    assert.equal(f1._landingSquareTick, 100, "must mark all 4 acted to prevent overwrite on same tick");
+    assert.equal(f4._landingSquareTick, 100);
+}
+
 console.log("a2h2 squad combat checks passed");
