@@ -1,3 +1,11 @@
+## v0.78.810 — 2026-12-21 降低 init 阶段 CPU
+
+- 线上计时（临时包装已还原）：shard2 `init` 稳态约 1.7-1.8 CPU/tick，其中 `ManagerCreeps.init` 0.82、`ManagerFlags.init` 0.24、`ManagerCrossShard.init` 0.26、`prepareNukeEvacuation` 约 0.20；偶发一次 `prepareNukeEvacuation` 内 14.3 CPU（init 总 15.7，随后 46 tick 复测最大 0.82，形态像 GC 停顿而非核弹扫描常态）。shard3 `init` 平均 0.75（Creeps 0.40、Flags 0.09、CrossShard 每 5 tick 0.07、nuke 0.07）。
+- shard2 的 `taskDispatchThrottle` 恒为 false，`ManagerCrossShard.init` 原本每 tick 解析本片 12KB + shard3 7KB InterShardMemory；现在 shard2 也按 5 tick 错峰扫描入站任务（最多延迟 4 tick），其他分片节奏不变。
+- `ManagerCreeps.init`：房间供电启用检查每 10 tick、`powerCreepsGenerateOps` 每 5 tick、死爬 `Memory.creeps` 清理每 5 tick；每 tick 的 creep 分组、任务兜底和受伤房标记保持不变。
+- `ManagerFlags.init`：每个旗名只 `split("_")` 一次（取代 `getPrefix()`+`getRoomName()` 两次拆分），`nextPos` 直接读 `Memory.flags[name]`，不再逐旗调用引擎 `flag.memory` getter。
+- 新增 `test/init-cpu.test.cjs` 覆盖上述节流与旗表行为。
+
 ## v0.78.809 — 2026-12-21 修复外矿反复寻路，复用路点索引
 
 - shard2 在 tick 78911726 和 78911735 均观测到 E33S28 的路线刚刚重算。容器 (6,47) 已存在，预留容器的裁剪仍删除第一步，使首点 (8,46) 不再邻接容器。现在已有容器的路线保留第一步，未建容器仍可预留工位。对应回归连续 30 次检查只调用一次 PathFinder。

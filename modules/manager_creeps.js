@@ -91,13 +91,19 @@ let pro={
             if(!Game.powerCreeps[pcName])
                 delete Memory.powerCreeps[pcName];
 
-        pro.checkPowerCreepRoomPowered();
-        pro.powerCreepsGenerateOps();
+        // 电源开启与 GENERATE_OPS 都是分钟级状态，没必要每 tick 把全部 PC
+        // 扫一遍；错峰检查只带来最多几 tick 延迟。
+        if (Game.time % 10 === 0) pro.checkPowerCreepRoomPowered();
+        if (Game.time % 5 === 0) pro.powerCreepsGenerateOps();
 
         pro.otherCreeps = [];
         let creeps = {};
-        for (let name in Memory.creeps) {
-            if (!Game.creeps[name]) delete Memory.creeps[name];
+        // 死爬内存只有本管理器读取，按 5 tick 清理可省掉每 tick 300+ 次查找，
+        // 残留最多 4 tick 的少量记忆。
+        if (Game.time % 5 === 0) {
+            for (let name in Memory.creeps) {
+                if (!Game.creeps[name]) delete Memory.creeps[name];
+            }
         }
         for (let name in Game.creeps) {
             let creep = Game.creeps[name];

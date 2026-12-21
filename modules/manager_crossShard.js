@@ -330,7 +330,11 @@ let pro={
         // 开销，而跨 shard 任务以数百上千 tick 计时，入站扫描错峰到每 5 tick
         // 一次没有可感知影响。出站请求不走这条路：addCrossShardRequest 写入
         // addDataList，仍由每 tick 的 afterWork 冲洗保存。
-        if (global.taskDispatchThrottle !== false && Game.time % CROSS_SHARD_SCAN_INTERVAL) return;
+        // shard2 的 taskDispatchThrottle 恒为 false，原来会绕过下面的 5-tick
+        // 节流，每 tick 解析 12KB 本片 + 7KB shard3 邮袋；入站任务按数百 tick
+        // 计时，错峰 5 tick 无感，和 shard3 一样省掉 4/5 的解析开销。
+        if (Game.time % CROSS_SHARD_SCAN_INTERVAL
+            && (global.taskDispatchThrottle !== false || Game.shard?.name === "shard2")) return;
         pro.dirty = false;
         let parse = value=>{try{return JSON.parse(value||"{}")||{}}catch(e){return {}}};
         // 获取所有 shard 的 InterShardMemory

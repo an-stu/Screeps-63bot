@@ -68,21 +68,25 @@ let pro={
 
         for (let name in Game.flags) {
             let flag = Game.flags[name]
-            let prefix = flag.getPrefix()
+            // 前缀与任务房就是名字的两段，一次 split 取代两次 getPrefix/getRoomName。
+            let nameParts = flag.name.split("_");
+            let prefix = nameParts.length >= 1 ? nameParts[0] : nameParts;
             let roomName = flag.pos.roomName
             let room = Game.rooms[roomName]
-            // nextPos is rare; avoid the memory getter on almost every flag.
-            if (flag.memory && flag.memory.nextPos) {
-                let nextPos = flag.memory.nextPos;
+            // nextPos is rare; read its Memory entry directly instead of the
+            // engine flag.memory getter on almost every flag.
+            let flagMemory = Memory.flags[name];
+            if (flagMemory && flagMemory.nextPos) {
+                let nextPos = flagMemory.nextPos;
                 let rp = new RoomPosition(nextPos.x,nextPos.y,nextPos.roomName);
-                if(flag.pos.isEqualTo(rp))delete flag.memory.nextPos;
+                if(flag.pos.isEqualTo(rp))delete flagMemory.nextPos;
                 else flag.setPosition(rp)
             }
 
             if(prefixMap[prefix]) prefixMap[prefix].push(flag)
             else prefixMap[prefix] = [flag]
 
-            let missionRoomName = flag.getRoomName();
+            let missionRoomName = nameParts.length >= 2 ? nameParts[1] : undefined;
             if (missionRoomName) {
                 let roomKey = prefix + ":" + missionRoomName;
                 if (prefixRoomMap[roomKey]) prefixRoomMap[roomKey].push(flag);
