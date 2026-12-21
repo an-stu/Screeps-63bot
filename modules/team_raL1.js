@@ -1536,6 +1536,10 @@ function patrolDestination(flag,intel,from,last) {
     return best;
 }
 
+function patrolCrossed(crew,cross) {
+    return crew.every(c=>c.room.name===cross.to && !c.pos.isBorder());
+}
+
 function patrolStep(api,creep,t,cfg,flag) {
     const fm=flag.memory,rooms=fm.nodePatrol;
     if(!rooms.includes(creep.room.name))return false;
@@ -1563,7 +1567,8 @@ function patrolStep(api,creep,t,cfg,flag) {
             delete state.cross;
             return true;
         }
-        if(waiting.length){
+        if(!patrolCrossed(crew,cross)){
+            const reserved=new Set();
             for(const u of crew){
                 if(u.getActiveBodyparts(HEAL)) {
                     const patient=crew.find(v=>v.room===u.room && v.hits<v.hitsMax && u.pos.isNearTo(v));
@@ -1572,16 +1577,33 @@ function patrolStep(api,creep,t,cfg,flag) {
                 if(u.room.name===cross.from) {
                     const gate=cross.exits[Math.floor(api.spec(u).slot/2)]||cross.exits[0];
                     garrisonTravel(u,cross.to,gate);
-                } else if(u.pos.isBorder())garrisonClearRail(u);
-                else if(garrisonRange(u,cross.inside)>1)escortMove(u,new RoomPosition(cross.inside.x,cross.inside.y,cross.to),1);
+                } else if(u.pos.isBorder()){
+                    const p=u.pos.nearPos(1).find(p=>!p.isBorder() && p.walkable(true) && !reserved.has(p.x*50+p.y));
+                    if(p){reserved.add(p.x*50+p.y); u.move(u.pos.getDirectionTo(p));}
+                    else garrisonClearRail(u,crew.find(v=>v.room===u.room&&!v.pos.isBorder()&&u.pos.isNearTo(v)));
+                } else if(garrisonRange(u,cross.inside)>1)escortMove(u,new RoomPosition(cross.inside.x,cross.inside.y,cross.to),1);
             }
             return true;
         }
         delete state.cross;
     }
     if(crew.some(c=>c.room!==room)){
-        // A pre-upgrade column is still crossing. Keep the original rejoin
-        // logic until all members are in the same room.
+        // Recover a lost crossing record from the majority on the far
+        // side. Hold that group instead of letting its front leave alone.
+        const majority=crew.filter(c=>c.room===room);
+        const tail=crew.find(c=>c.room!==room);
+        if(majority.length===3 && tail && rooms.includes(tail.room.name)){
+            const dir=Game.map.findExit(tail.room.name,room.name);
+            if(dir>0 && Object.values(Game.map.describeExits(tail.room.name)).includes(room.name)){
+                const exit=tail.pos.findClosestByRange(dir);
+                if(exit){
+                    const q=garrisonEntryTile(exit);
+                    state.cross={tick:Game.time,from:tail.room.name,to:room.name,exits:[{x:exit.x,y:exit.y}],
+                        inside:{x:Math.max(3,Math.min(46,q.x)),y:Math.max(3,Math.min(46,q.y)),roomName:room.name}};
+                    return true;
+                }
+            }
+        }
         cache.delete(t.wave);delete state.started;
         return false;
     }

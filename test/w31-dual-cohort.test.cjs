@@ -1476,3 +1476,15 @@ console.log("w31-dual-cohort.test.cjs: ok");
     assert.equal(moves,1);
     assert.equal(ctx.marchGuardSquare(room,a,h.slice(0,1),pos(20,20)),false);
 }
+
+{
+    const {ctx}=load();
+    const crew=[1,2,3,4].map(()=>({room:{name:"B"},pos:{isBorder:()=>false}}));
+    const cross={from:"A",to:"B"};
+    assert.equal(ctx.patrolCrossed(crew,cross),true);
+    crew[3].pos.isBorder=()=>true;
+    assert.equal(ctx.patrolCrossed(crew,cross),false,"retain crossing while the last medic is on the rail");
+    crew[3].room.name="A";
+    crew[3].pos.isBorder=()=>false;
+    assert.equal(ctx.patrolCrossed(crew,cross),false);
+}
