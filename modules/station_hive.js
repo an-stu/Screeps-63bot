@@ -212,6 +212,10 @@ let pro = {
             Logger.log("Hive", "room not yours cannot spawn in " + targetRoomName);
             return
         }
+        // Check the actual spawning room even for queued and legacy team orders.
+        if (room.memory?.pausePowerBank && (role==="PBer" || role==="PBCarrier"
+            || tasks?.some(t=>t.taskName==="AttackerPB" || t.taskName==="HealerPB"))) return null;
+        if (room.memory?.pauseDeposit && ["harDeposits","carrierDeposits","depositDefender","depositRangedGuard"].includes(role)) return null;
         // 特殊防守房警戒期只允许 carrier/worker/防守爬（用户 2026-12-03）。
         if (global.StationDefense && StationDefense.spawnAllowedDuringAlert
             && !StationDefense.spawnAllowedDuringAlert(room, role)) return null;

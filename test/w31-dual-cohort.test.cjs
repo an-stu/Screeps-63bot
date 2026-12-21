@@ -792,6 +792,16 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
         find:k=>k===ctx.FIND_STRUCTURES?[gate]:[]};
     assert.equal(ctx.garrisonPortalCamp(cfg),true);
     // 78906355: four melee waited just outside the old five-tile gate.
+    assert.equal(ctx.pairPortalWindow(cfg),false);
+    camp.pos.x=35;
+    for(let i=0;i<10;i++){ctx.Game.time+=10;assert.equal(ctx.pairPortalWindow(cfg),false);}
+    ctx.Game.time+=10;
+    assert.equal(ctx.pairPortalWindow(cfg),true);
+    delete ctx.Game.rooms.W30N50;
+    ctx.Game.time+=13;
+    assert.equal(ctx.pairPortalWindow(cfg),false);
+    ctx.Game.rooms.W30N50=landing;
+    assert.equal(ctx.pairPortalWindow(cfg),false);
     camp.pos.x=10;
     const wing={...camp,pos:new ctx.RoomPosition(11,21,"W30N50")};
     landing.getHostileCreeps=()=>[camp,wing];

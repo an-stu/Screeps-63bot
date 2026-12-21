@@ -208,3 +208,11 @@ function mission({ history = true, l2Available = true, l1Available = true, memor
 }
 
 console.log("power-bank respawn checks passed");
+
+{
+    const S=load();
+    const home={memory:{pausePowerBank:true}};
+    S.cleanFlag=()=>{};
+    assert.equal(S.exec(home),undefined);
+    assert.equal(S.dispatchPBSpawnQueue(home,flag({directSpawnQueue:{spawnList:[{}]}})),false);
+}

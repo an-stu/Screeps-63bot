@@ -145,3 +145,9 @@ for (const [trip, ttl, leave] of [[174,225,false],[174,224,true],[300,360,true],
     assert.equal(c.calls.includes("fillHome"),leave);
     assert.equal(flag.memory.carriers.includes(c.id),!leave);
 }
+
+{
+    const ctx=load();
+    ctx.StrategyDeposits.cleanFlag=()=>{};
+    assert.equal(ctx.StrategyDeposits.exec({memory:{pauseDeposit:true}}),undefined);
+}

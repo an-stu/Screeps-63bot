@@ -471,6 +471,7 @@ let pro = {
         }
         let spawnRoomName = StationObserver.getClosedMyRoomName(targetRoomName);
         let spawnRoom = Game.rooms[spawnRoomName];
+        if (spawnRoom?.memory?.pausePowerBank) return;
         if (!spawnRoom) {
             pro.recordMissionDecision(targetRoomName, powerBankData, "skip:no-rcl8-observer", spawnRoomName);
             return;
@@ -685,6 +686,7 @@ let pro = {
         return damage;
     },
     dispatchPBSpawnQueue(room, flag) {
+        if (room.memory?.pausePowerBank) return false;
         let queue = flag.memory.directSpawnQueue;
         if (!queue) return false;
         if (Game.time - queue.createdAt > 2000 || !queue.spawnList.length) {
@@ -717,13 +719,14 @@ let pro = {
         Game._powerBankCleanFlag = true
         ManagerFlags.getFlagsByPrefix("powerBank").forEach(flag => {
             let roomName = flag.getRoomName();
-            if (!roomName || !Game.rooms[roomName] || !Game.rooms[roomName].my) {
+            if (!roomName || !Game.rooms[roomName] || !Game.rooms[roomName].my || Game.rooms[roomName].memory?.pausePowerBank) {
                 flag.remove()
             }
         })
     },
     exec(room) {
         pro.cleanFlag();
+        if (room.memory?.pausePowerBank) return;
         // Observer data can disappear while a mission flag remains in Memory.
         // Validate it before creating a spawn queue: otherwise an empty legacy
         // record can produce an attacker with no PB target.

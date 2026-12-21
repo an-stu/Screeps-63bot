@@ -500,7 +500,7 @@ let pro = {
         Game._depositCleanFlag = true
         ManagerFlags.getFlagsByPrefix("deposit").forEach(flag => {
             const home = Game.rooms[flag.getRoomName()];
-            if (!home?.my) return flag.remove();
+            if (!home?.my || home.memory?.pauseDeposit) return flag.remove();
             // 用户 2026-12-09：小一体机（远程+奶、带强化）还活着 → 放弃该 deposit：
             // 不采集、不防守，撤旗并把在岗/在途爬全部送回家。
             const target = Game.rooms[(flag.memory && flag.memory.roomName) || (flag.pos && flag.pos.roomName)];
