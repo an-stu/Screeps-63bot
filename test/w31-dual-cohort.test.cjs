@@ -1439,3 +1439,32 @@ console.log("w31-dual-cohort.test.cjs: ok");
     foe.pos.x=12;dest.controller={owner:{username:"enemy"}};assert.equal(step(),false);
     delete dest.controller;pair[0].body[0].hits=0;assert.equal(step(),false);
 }
+
+{
+    const {ctx}=load();
+    const names=["south","north","east","portal","upper"];
+    const flag={memory:{nodePatrol:names}};
+    ctx.Game.map.describeExits=n=>({south:["portal"],portal:["south","east"],east:["upper","portal"],upper:["east","north"],north:["upper"]})[n];
+    const info=Object.fromEntries(names.map((n,i)=>[n,{node:{x:20,y:20,roomName:n},tick:ctx.Game.time,priority:5-i,foes:[]}]));
+    info.north.loss=true;
+    assert.equal(ctx.patrolDestination(flag,info,"east"),"north");
+    assert.deepEqual(Array.from(ctx.patrolRoute("east","north",names)),["east","upper","north"]);
+    info.north.tick-=30;
+    info.south.foes=[{d:3}];
+    assert.equal(ctx.patrolDestination(flag,info,"east"),"south");
+    info.portal.owned=true;
+    assert.equal(ctx.patrolDestination(flag,info,"east"),"east");
+    const room={name:"east",getTerrain:()=>({get:()=>0}),find:()=>[]};
+    const pos=(x,y)=>({x,y,roomName:"east",isBorder:()=>false,isNearTo:p=>ctx.garrisonRange({x,y},p)<=1,
+        isEqualTo:p=>x===p.x&&y===p.y,getDirectionTo:()=>3});
+    const mk=(x,y)=>({pos:pos(x,y),room,name:x+"-"+y,hits:5000,hitsMax:5000,move:()=>0});
+    const a=[mk(10,10),mk(10,11)],h=[mk(11,10),mk(11,11)];
+    let moves=0;
+    ctx.garrisonNavigateSquare=crew=>{assert.equal(crew.length,4);moves++;return true;};
+    assert.equal(ctx.marchGuardSquare(room,a,h,pos(20,20)),true);
+    assert.equal(moves,1);
+    h[0].fatigue=2;
+    assert.equal(ctx.marchGuardSquare(room,a,h,pos(20,20)),true);
+    assert.equal(moves,1);
+    assert.equal(ctx.marchGuardSquare(room,a,h.slice(0,1),pos(20,20)),false);
+}

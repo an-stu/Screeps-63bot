@@ -1457,6 +1457,188 @@ function escortStep(api,cfg,task) {
 // Assign the 4 tiles of a 2x2 square using squared Euclidean distance so both
 // attackers always take the two front tiles facing `target` and both medics
 // take the two rear tiles directly behind them (no Chebyshev diagonal ties).
+// Keep all four in mutual direct-heal range. In a choke the existing
+// paired movement remains the fallback, then the square reforms.
+function marchGuardSquare(room,attackers,medics,goal) {
+    if(attackers.length!==2||medics.length!==2||!goal||!room.getTerrain||!room.find)return false;
+    const crew=attackers.concat(medics);
+    if(crew.some(c=>c.pos.isBorder?.()||c.hits<c.hitsMax*0.65))return false;
+    if(crew.some(c=>c.fatigue))return true;
+    const terrain=room.getTerrain(),closed=garrisonBlocks(room,crew),pivot=garrisonPivot(crew);
+    const target=goal.pos||goal;
+    if (pivot) {
+        const goals=[];
+        for(let x=target.x-2;x<=target.x+1;x++)for(let y=target.y-2;y<=target.y+1;y++)
+            if(garrisonSquareLegal(room,x,y,closed,terrain))
+                goals.push({pos:new RoomPosition(x,y,room.name),range:0});
+        if(goals.some(g=>garrisonRange(g.pos,pivot)===0)){
+            if(!goal.pos)return true;
+            const seats=squareSlotsForTarget(pivot,target,attackers,medics,room.name);
+            for(const [c,p] of seats)if(!c.pos.isEqualTo(p))c.move(c.pos.getDirectionTo(p));
+            return true;
+        }
+        return !!garrisonNavigateSquare(crew,pivot,goals,"guard:"+room.name+":"+attackers[0].name,undefined,true);
+    }
+    const x0=Math.round(crew.reduce((n,c)=>n+c.pos.x,0)/4-0.5);
+    const y0=Math.round(crew.reduce((n,c)=>n+c.pos.y,0)/4-0.5);
+    let best,score=Infinity;
+    for(let x=x0-3;x<=x0+3;x++)for(let y=y0-3;y<=y0+3;y++){
+        if(!garrisonSquareLegal(room,x,y,closed,terrain))continue;
+        const cost=(Math.abs(x-x0)+Math.abs(y-y0))*4+garrisonRange({x,y},target);
+        if(cost<score){score=cost;best={x,y};}
+    }
+    if(!best)return false;
+    const seats=squareSlotsForTarget(best,target,attackers,medics,room.name);
+    for(const [u,p] of seats){
+        if(u.pos.isEqualTo(p))continue;
+        if(u.pos.isNearTo(p))u.move(u.pos.getDirectionTo(p));
+        else escortMove(u,p,0);
+    }
+    return true;
+}
+
+// Patrol only the explicitly watched graph. The flag is the home post,
+// independent of which leg is currently under attack.
+function patrolRoute(from,to,rooms) {
+    const queue=[[from]],seen=new Set([from]);
+    for(const path of queue) {
+        const name=path.at(-1);
+        if(name===to)return path;
+        for(const n of Object.values(Game.map.describeExits(name)||{}))
+            if(rooms.includes(n)&&!seen.has(n)){seen.add(n);queue.push([...path,n]);}
+    }
+}
+
+function patrolDestination(flag,intel,from,last) {
+    const rooms=flag.memory.nodePatrol;
+    let best,score=-Infinity;
+    for(const n of rooms) {
+        const s=intel[n];
+        if(!s || s.owned || Game.time-s.tick>12)continue;
+        const route=patrolRoute(from,n,rooms);
+        if(!route || route.some(k=>intel[k]?.owned))continue;
+        const threat=s.foes?.slice().sort((a,b)=>a.d-b.d)[0];
+        // Actual loss, imminent contact, approaching fighters, then quiet
+        // nodes. A stale ruin cannot pull the squad away from a live node.
+        const danger=s.node && threat && threat.d<=3;
+        const points=(s.loss?1400:danger?1000:s.node&&threat?650:s.node?180:
+            threat&&s.respawn-Game.time<130?340:threat?100:0)
+            +(s.priority||0)*35+(n===last?65:0)-35*(route.length-1)
+            -(threat?Math.min(35,threat.d):0);
+        if(points>score){best=n;score=points;}
+    }
+    return best;
+}
+
+function patrolStep(api,creep,t,cfg,flag) {
+    const fm=flag.memory,rooms=fm.nodePatrol;
+    if(!rooms.includes(creep.room.name))return false;
+    const cache=Game._patrolWaves ||= new Set();
+    if(cache.has(t.wave))return true;
+    const crew=garrisonBestSlots(api.units(cfg.roomName).filter(c=>{
+        const a=api.spec(c);
+        return a.wave===t.wave && a.taskName==="crossShardGarrison" && !c.spawning;
+    }),c=>api.spec(c)).filter(Boolean);
+    if(!crew.length)return false;
+    const home=Game.rooms[cfg.roomName],intel=home?.memory.nodeIntel||{};
+    const lead=crew[0],room=lead.room;
+    const state=lead.memory.nodePatrolState ||= {};
+    // Leave the existing portal rendezvous in charge until the entire
+    // wave has landed. Never divert civilians or the source-shard crew.
+    if(crew.length<4 && !state.started)return false;
+    if(crew.some(c=>!rooms.includes(c.room.name)))return false;
+    cache.add(t.wave);
+    state.started=true;
+    const key="patrol:"+cfg.roomName+":"+t.wave;
+    const cross=state.cross;
+    if(cross){
+        const waiting=crew.filter(c=>c.room.name===cross.from);
+        if(waiting.length){
+            for(const u of crew){
+                if(u.getActiveBodyparts(HEAL)) {
+                    const patient=crew.find(v=>v.room===u.room && v.hits<v.hitsMax && u.pos.isNearTo(v));
+                    u.heal(patient||u);
+                }
+                if(u.room.name===cross.from) {
+                    const gate=cross.exits[Math.floor(api.spec(u).slot/2)]||cross.exits[0];
+                    garrisonTravel(u,cross.to,gate);
+                } else if(u.pos.isBorder())garrisonClearRail(u);
+                else if(garrisonRange(u,cross.inside)>1)escortMove(u,new RoomPosition(cross.inside.x,cross.inside.y,cross.to),1);
+            }
+            return true;
+        }
+        delete state.cross;
+    }
+    if(crew.some(c=>c.room!==room)){
+        // A pre-upgrade column is still crossing. Keep the original rejoin
+        // logic until all members are in the same room.
+        cache.delete(t.wave);delete state.started;
+        return false;
+    }
+    const enemies=garrisonHostiles(room).filter(e=>!e.spawning && e.owner?.username!=="lp136" &&
+        (garrisonArmed(e)||e.getActiveBodyparts(HEAL)||e.getActiveBodyparts(WORK)));
+    const attackers=crew.filter(c=>c.getActiveBodyparts(ATTACK)),medics=crew.filter(c=>c.getActiveBodyparts(HEAL));
+    if(crew.some(c=>c.pos.isBorder())) {
+        for(const c of crew)if(c.pos.isBorder())garrisonClearRail(c);
+        for(const m of medics)m.heal(m);
+        return true;
+    }
+    if(!state.target || Game.time-(state.checked||0)>=5){
+        state.target=patrolDestination(flag,intel,room.name,state.target)||flag.pos.roomName;
+        state.checked=Game.time;
+    }
+    const target=state.target;
+    const local=enemies.filter(e=>room.name===target || crew.some(c=>garrisonRange(c,e)<=4));
+    const groups=new Map();
+    for(const c of crew){
+        const a=api.spec(c),id=columnKey(a);
+        if(!groups.has(id))groups.set(id,[null,null]);
+        groups.get(id)[a.slot%2]=c;
+    }
+    if(local.length && runGateColumnSquad(room,cfg,groups,local,true))return true;
+    const frame=garrisonKeeperCombat(room,crew,enemies);
+    for(const c of crew)garrisonIssueCombat(c,frame);
+    const route=patrolRoute(room.name,target,rooms);
+    if(!route||crew.length!==4)return true;
+    if(route.length===1){
+        const node=intel[target]?.node;
+        const point=node || (target===flag.pos.roomName ? flag.pos : new RoomPosition(25,25,target));
+        if(point.roomName===room.name)marchGuardSquare(room,attackers,medics,point);
+        return true;
+    }
+    const next=route[1],s=intel[next];
+    if(!s || Game.time-s.tick>12 || s.owned)return true;
+    const dir=Game.map.findExit(room.name,next);
+    if(!(dir>0))return true;
+    const exits=room.find(dir).filter(p=>{
+        const q=garrisonEntryTile(p);
+        return q && !s.foes.some(e=>garrisonRange(q,e)<6)
+            && !enemies.some(e=>garrisonRange(p,e)<4);
+    });
+    if(!exits.length)return true;
+    const pivot=garrisonPivot(crew);
+    const best=exits.sort((a,b)=>garrisonRange(lead,a)-garrisonRange(lead,b))[0];
+    if(!pivot){
+        if(!marchGuardSquare(room,attackers,medics,best))
+            for(const c of crew)escortMove(c,lead.pos,1,enemies);
+        return true;
+    }
+    if(crew.some(c=>c.fatigue))return true;
+    const plans=garrisonExitPlan(room,next,pivot,crew).filter(g=>exits.some(e=>e.x===g.exit.x&&e.y===g.exit.y));
+    const plan=plans.find(g=>!garrisonRange(g.pos,pivot));
+    if(!plan && plans.length && garrisonNavigateSquare(crew,pivot,plans,key,undefined,true))return true;
+    const gate=plan?.exit||best;
+    if(crew.some(c=>garrisonRange(c,gate)>4)){
+        for(const c of crew) escortMove(c,best,1,enemies);
+        return true;
+    }
+    const q=garrisonEntryTile(gate);
+    const second=exits.find(p=>garrisonRange(p,gate)===1);
+    state.cross={from:room.name,to:next,exits:[{x:gate.x,y:gate.y},second&&{x:second.x,y:second.y}],
+        inside:{x:Math.max(3,Math.min(46,q.x)),y:Math.max(3,Math.min(46,q.y)),roomName:next}};
+    return true;
+}
+
 function squareSlotsForTarget(topLeft, target, attackers, medics, roomName) {
     const tiles = [
         new RoomPosition(topLeft.x, topLeft.y, roomName),
@@ -1760,6 +1942,12 @@ function runGateColumnSquad(room, cfg, groups, visible, corridorMode = false) {
         }
     }
 
+    if (corridorMode && typeof marchGuardSquare==="function" && attackers.length===2 && medics.length===2
+        && !enemyAtk.some(e=>friendlies.some(c=>garrisonRange(c,e)<=2))
+        && marchGuardSquare(room,attackers,medics,focus)) {
+        for(const pair of participating)pair.acted=true;
+        return true;
+    }
     // 3. Coordinated movement with reserved tiles so attackers never collide on
     // the same tile, never step forward into melee with medics behind them, and
     // rotate/step a broken-TOUGH tank out of double-30A contact.
@@ -3758,6 +3946,7 @@ const garrisonPro = {
         const prepare=flagPresent && !waiting && !evacuating && (open||w31Garrison(cfg)&&staging);
         const postRoom=guardPostRoom(cfg);
         const fighters=units.filter(c=>this.spec(c).taskName==="crossShardGarrison");
+        const patrolRooms=Game.flags?.[order.name]?.memory?.nodePatrol;
         const members=fighters.map(c=>{
             const t=this.spec(c),landed=c.room.name===postRoom
                 && !(t.formation==="A1H1" && c.pos?.isBorder?.());
@@ -3765,8 +3954,9 @@ const garrisonPro = {
             // square; arrival in a room alone must not start its replacement.
             const onDuty=landed&&(!garrisonKeeperWave(keeper,t.wave,t.cohort)
                 ||keeperStatus?.ready&&keeperStatus.wave===t.wave);
-            const entry = [t.slot,c.name,c.ticksToLive??1500,!!onDuty,t.wave];
-            if (gatePair(cfg)) entry.push(landed);
+            const patrolling=patrolRooms?.includes(c.room.name) && t.formation==="A2H2";
+            const entry = [t.slot,c.name,c.ticksToLive??1500,!!(onDuty||patrolling),t.wave];
+            if (gatePair(cfg)) entry.push(!!(landed||patrolling));
             return entry;
         });
         const scoutTtl=Math.max(0,...units.filter(c=>this.spec(c).taskName==="crossShardGarrisonScout").map(c=>c.ticksToLive??1500));
@@ -3800,7 +3990,7 @@ const garrisonPro = {
                     && cfg.landingRoute?.length>1 && !!Memory.crossShardBuilds?.[room.name],
                 preserve:!safe && staged && Game.time<impact-900,
                 rebuild:!safe && after && !evacuating,
-                aidReady:!safe && !evacuating && (!after || keeperStatus?.members?.length===4)
+                aidReady:!patrolRooms?.length && !safe && !evacuating && (!after || keeperStatus?.members?.length===4)
                     && !portal && !!keeperStatus?.ready && !hostiles.some(garrisonArmed)
                     && routeClear,
                 aidWave:keeperStatus?.wave,aidSize:keeperStatus?.members?.length},
@@ -4549,6 +4739,9 @@ const garrisonPro = {
             if (order.guardPatrol.names.every(n=>!Game.creeps[n] || Game.creeps[n].room.name===task.roomName))
                 delete order.guardPatrol;
         }
+        const patrol=order && task.formation==="A2H2" && Game.flags?.[guardFlagName(order)];
+        if (patrol?.memory?.nodePatrol?.length && guardPostRoom(order)!==task.roomName
+            && patrolStep(this,creep,task,order,patrol)) return;
         const postRoom=order ? guardPostRoom(order) : task.roomName;
         if(creep.room.name!==postRoom){
             if(creep.hits<creep.hitsMax)creep.heal(creep);
