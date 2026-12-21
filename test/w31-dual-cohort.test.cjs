@@ -747,7 +747,14 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     assert.equal(pro.canEnterPortal(pair[0],task(0),source),false,'no crossing before full pair release');
     cfg.portalCrew={wave:cfg.wave,names:pair.map(c=>c.name),ordered:true};
     assert.equal(pro.canEnterPortal(pair[1],task(1),source),false,'hold medic until attacker leaves');
+    cfg.remote.waitPortal=true;cfg.remote.portalCamp=true;
+    assert.equal(pro.canEnterPortal(pair[0],task(0),source),false,"pair must wait outside a camp");
+    cfg.remote.portalCamp=false;
+    cfg.remote.postReady=false;
+    assert.equal(pro.canEnterPortal(pair[0],task(0),source),false,"a patrol cannot leave before the portal guard is ready");
+    delete cfg.remote.postReady;
     assert.equal(pro.canEnterPortal(pair[0],task(0),source),true);
+    cfg.remote.portalCamp=true;
     assert.equal(pro.canEnterPortal(pair[1],task(1),source),false,'only one member per tick');
     ctx.Game.time++;delete ctx.Game._garrisonPortalUsed;
     assert.equal(pro.canEnterPortal(pair[1],task(1),source),false,'retry attacker before medic');
@@ -760,6 +767,10 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     assert.notEqual(ctx.garrisonRange(seats.medic,portal),0);
     Object.assign(pair[0].pos,seats.front);Object.assign(pair[1].pos,seats.medic);
     assert.equal(pro.keeperStatus(room).ready,true);
+    assert.equal(ctx.portalGuardReady(pro,n),true);
+    pair[1].ticksToLive=100;
+    assert.equal(ctx.portalGuardReady(pro,n),false);
+    pair[1].ticksToLive=950;
     const blocked=[];
     ctx.avoidPortalTiles(room,n,{set:(...a)=>blocked.push(a)});
     assert.deepEqual(blocked,[[4,21,255]]);

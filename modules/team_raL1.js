@@ -2583,6 +2583,13 @@ function garrisonPortalCamp(cfg) {
 
 // A one-pair patrol can stage while the destination observer watches.
 // A gap in vision never advances the safe interval.
+function portalGuardReady(api,name) {
+    const cfg=api.config(name),room=Game.rooms[name];
+    if(!cfg || !portalPost(cfg) || !guardRoom(room,cfg))return false;
+    const status=api.keeperStatus(room);
+    return !!status?.ready && status.members?.length===2 && status.members.every(n=>
+        Game.creeps[n]?.ticksToLive>180 && garrisonRange(Game.creeps[n],cfg.portalPost)<=3);
+}
 function pairPortalWindow(cfg) {
     const route=garrisonLandmarks(cfg), room=route && Game.rooms[route.landingRoom];
     const state=cfg.portalWindow ||= {};
@@ -3877,12 +3884,18 @@ const garrisonPro = {
                 open:!paused&&data.open===true,prepare:!paused&&data.prepare===true,
                 aidReady:data.aidReady===true,aidWave:data.aidWave,aidSize:data.aidSize,
                 members:data.members.slice(0,cfg.guard?.enabled===true?24:16),scoutTtl:data.scoutTtl||0};
+            if (gatePair(cfg) && portalPost(cfg)) {
+                cfg.remote.waitPortal=data.waitPortal===true;
+                cfg.remote.portalCamp=data.portalCamp===true;
+                if(!cfg.remote.portalCamp)delete cfg.blockedWave;
+            }
             if (gatePair(cfg) && !portalPost(cfg)) {
                 cfg.remote.formation=data.formation==="A2H2"?"A2H2":"A1H1";
                 cfg.remote.flagConflict=data.flagConflict===true;
                 cfg.remote.routeBlocked=data.routeBlocked===true;
                 cfg.remote.portalCamp=data.portalCamp===true;
                 cfg.remote.waitPortal=data.waitPortal===true;
+                cfg.remote.postReady=data.postReady;
                 if (!cfg.remote.portalCamp) delete cfg.blockedWave;
                 cfg.remote.aidPending=data.aidPending===true;
                 cfg.remote.aidComplete=data.aidComplete===true;
@@ -3943,7 +3956,7 @@ const garrisonPro = {
                 // Only hold the leading hop. Once the front has crossed,
                 // keep the ordered 30-tick release for the remaining crew.
                 if(state.formation==="A2H2" && cfg.remote.portalCamp)return false;
-                if(cfg.remote.waitPortal && (cfg.remote.portalCamp || !garrisonFresh(cfg.remote,60000)
+                if(cfg.remote.waitPortal && (cfg.remote.postReady===false || cfg.remote.portalCamp || !garrisonFresh(cfg.remote,60000)
                     || !release.names.every(n=>Game.creeps[n] && !Game.creeps[n].fatigue
                         && garrisonRange(Game.creeps[n],portal)<=1)))return false;
                 if(!release.names.every(n=>{const c=Game.creeps[n],s=c&&this.spec(c);
@@ -3978,6 +3991,9 @@ const garrisonPro = {
         // Maintain the ordered mission while dark. The source still checks
         // the actual outbound portal and the full named pair before crossing.
         const portal=portalPost(cfg);
+        // No vision is not a clear observation. Keep the last report until
+        // the observer returns; canEnterPortal rejects stale reports.
+        if(portal && cfg.waitPortal && !room)return;
         if (portal && cfg.active!==false && Game.shard.name===cfg.targetShard && !guardRoom(room,cfg)) {
             if (cfg.audit && Game.time-cfg.audit.tick<20) return;
             if (room) cfg.portalSeen=false;
@@ -4001,7 +4017,10 @@ const garrisonPro = {
         }
         const flagPresent=hasGuardFlag(cfg);
         const routeClear=this.aidRouteClear(cfg);
-        const waitPortal=!!Game.flags?.[guardFlagName(cfg)]?.memory?.waitPortal;
+        const flagMemory=Game.flags?.[guardFlagName(cfg)]?.memory;
+        const waitPortal=!!(cfg.waitPortal || flagMemory?.waitPortal);
+        const required=flagMemory?.requirePortalPost;
+        const postReady=required ? portalGuardReady(this,required) : undefined;
         const camp=waitPortal ? !pairPortalWindow(cfg) : gatePair(cfg) && !portal ? garrisonPortalCamp(cfg) : false;
         if (camp) cfg.portalCampAt=Game.time;
         const portalCamp=camp===true || (camp==null && Game.time-(cfg.portalCampAt??-Infinity)<30);
@@ -4009,7 +4028,7 @@ const garrisonPro = {
         const safeLead=garrisonSafeLead(cfg);
         const waiting=(room.controller?.safeMode||0)>safeLead;
         if(cfg.audit&&Game.time-cfg.audit.tick<(waitPortal ? 5 : 20) && cfg.audit.routeClear===routeClear && !!cfg.audit.portalCamp===portalCamp && !!cfg.audit.waitPortal===waitPortal
-            && cfg.audit.flagPresent===flagPresent
+            && cfg.audit.flagPresent===flagPresent && cfg.audit.postReady===postReady
             && ((cfg.audit.safeMode||0)>safeLead)===waiting
             && !!cfg.audit.safeMode===!!room.controller?.safeMode)return;
         const order=guardOrder(cfg);
@@ -4024,7 +4043,7 @@ const garrisonPro = {
             .filter(freshTripwire);
         const tripwire=reports.some(r=>w31Garrison(cfg)?r.assembled:r.hydralisk);
         const staging=reports.some(r=>r.preparing);
-        const scoutRoom=this.nextTripwire(cfg,room);
+        const scoutRoom=waitPortal ? undefined : this.nextTripwire(cfg,room);
         if(scoutRoom&&global.StationHive&&room.spawn&&room.spawn.length){
             room.spawnFailure=false;
             const scout=StationHive.trySpawn(room,cfg.roomName,[MOVE],"outerInvaderScout",
@@ -4059,7 +4078,7 @@ const garrisonPro = {
         });
         const scoutTtl=Math.max(0,...units.filter(c=>this.spec(c).taskName==="crossShardGarrisonScout").map(c=>c.ticksToLive??1500));
         const inRoom=fighters.filter(c=>c.room.name===postRoom);
-        cfg.audit={tick:Game.time,postRoom,flagPresent,portalCamp,waitPortal,phase:staged?(evacuating?"evacuate":after?"rebuild":Game.time>impact?"guard":"preserve"):undefined,routeClear,flag:order.name,formation:order.formation,flagConflict:order.conflict||undefined,safeMode:safe,safeModeAvailable:room.controller?.safeModeAvailable||0,
+        cfg.audit={tick:Game.time,postRoom,flagPresent,portalCamp,waitPortal,postReady,phase:staged?(evacuating?"evacuate":after?"rebuild":Game.time>impact?"guard":"preserve"):undefined,routeClear,flag:order.name,formation:order.formation,flagConflict:order.conflict||undefined,safeMode:safe,safeModeAvailable:room.controller?.safeModeAvailable||0,
             hostiles:hostiles.length,hostileOwners:[...new Set(hostiles.map(c=>c.owner?.username))].slice(0,4),
             hostileHeal:hostiles.reduce((n,c)=>n+c.getActiveBodyparts(HEAL),0),
             hostileRangedAttack:hostiles.reduce((n,c)=>n+c.getActiveBodyparts(RANGED_ATTACK),0),
@@ -4080,7 +4099,7 @@ const garrisonPro = {
         ManagerCrossShard.addCrossShardRequest(cfg.originShard,{
             func:"crossShardGarrisonPlan",data:{roomName:cfg.roomName,targetShard:cfg.targetShard,
                 observedAt:Date.now(),armedFor:cfg.armedFor,safeMode:safe,open,prepare,members,scoutTtl,
-                formation:order.formation,flagConflict:order.conflict,routeBlocked:!routeClear,portalCamp,waitPortal,
+                formation:order.formation,flagConflict:order.conflict,routeBlocked:!routeClear,portalCamp,waitPortal,postReady,
                 aidPending:!!Memory.crossShardBuilds?.[room.name]?.pending?.length,
                 aidComplete:!Memory.crossShardBuilds?.[room.name],
                 escort:!safe && gatePair(cfg) && !portal && postRoom===room.name && order.formation==="A1H1"
@@ -4162,6 +4181,10 @@ const garrisonPro = {
         if(!global.StationLab||!global.StationHive)return;
         const units=this.units(cfg.roomName);
         const tracked = gatePair(cfg) && !cohort;
+        if (tracked && cfg.remote.postReady!==undefined && (!cfg.remote.postReady || cfg.remote.portalCamp)) {
+            state.dispatchError="waiting for safe portal guard";
+            return;
+        }
         const size = this.squad(state);
         const members = cfg.remote.members.filter(x=>x[4]===state.wave && x[2]>0);
         const atTarget = members.filter(x=>x[3]);
@@ -4310,7 +4333,7 @@ const garrisonPro = {
         };
         // A filled roster can still be entirely on the source shard. It
         // needs a fresh landing report until the whole wave reaches the post.
-        if(!(tracked && state.formation==="A1H1" && missing.length && cfg.landingGate===false) && !portalPost(cfg)&&cohort!=="defense"&&(missing.length||!complete||cfg.remote.routeBlocked)&&cfg.remote.scoutTtl<(tracked?450:180)&&!units.some(c=>this.spec(c).taskName==="crossShardGarrisonScout"
+        if(!cfg.remote.waitPortal && !(tracked && state.formation==="A1H1" && missing.length && cfg.landingGate===false) && !portalPost(cfg)&&cohort!=="defense"&&(missing.length||!complete||cfg.remote.routeBlocked)&&cfg.remote.scoutTtl<(tracked?450:180)&&!units.some(c=>this.spec(c).taskName==="crossShardGarrisonScout"
             && (c.spawning||(c.ticksToLive||0)>(tracked?450:180))) && Game.time-(cfg.scoutSentAt??-Infinity)>70 && free()&&available()>=50){
             const scout=StationHive.trySpawn(room,cfg.roomName,[MOVE],"raL1",tasksFor("scout",null));
             if(scout)cfg.scoutSentAt=Game.time;
@@ -4521,7 +4544,7 @@ const garrisonPro = {
                     }
                     return;
                 }
-                if (cfg.remote.waitPortal && (cfg.remote.portalCamp || !garrisonFresh(cfg.remote,60000))) return;
+                if (cfg.remote.waitPortal && (cfg.remote.postReady===false || cfg.remote.portalCamp || !garrisonFresh(cfg.remote,60000))) return;
                 if (task.formation==="A1H1" && !escortManifest(this,cfg,waveCrew,p)) return;
                 const manifest=cfg.portalStage.manifest;
                 delete cfg.portalStage;
