@@ -333,6 +333,10 @@ let pro = {
         };
         for (const flag of flags) {
             const target = flag.pos.roomName;
+            // This pass runs once per owned room while every flag knows its spawn
+            // room. Skip other homes' flags before the per-flag flag/memory scans.
+            const assignedHome = flag.memory && flag.memory.spawnRoom;
+            if (assignedHome && assignedHome !== room.name && Game.rooms[assignedHome]?.my) continue;
             if (pro.hasStopRemoteFlag(target) || pro.invaderCoreBlocks(target)) continue;
             let home = flag.memory.spawnRoom && Game.rooms[flag.memory.spawnRoom];
             if (!home?.my) {
@@ -443,6 +447,8 @@ let pro = {
         // 必须放在 `if (!rows.length) return` 之前：只剩 core 矿时 rows 为空。
         for (const flag of harFlags) {
             const targetRoomName = flag.pos.roomName;
+            const assignedHome = flag.memory && flag.memory.spawnRoom;
+            if (assignedHome && assignedHome !== room.name && Game.rooms[assignedHome]?.my) continue;
             if (pro.hasStopRemoteFlag(targetRoomName)) continue;
             if (!flag.memory.spawnRoom) {
                 const home = StationHive.getClosestSpawnRoom(targetRoomName, 7, 3, 15);

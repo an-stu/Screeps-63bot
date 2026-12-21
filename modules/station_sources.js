@@ -3518,7 +3518,7 @@ let pro = {
             + " from=" + from.roomName + ":" + from.x + "," + from.y + " to=" + to.roomName + ":" + to.x + "," + to.y + " tick=" + Game.time;
         return undefined;
     },
-    /** 读取外矿路径：反序列化结果按 tick 全局缓存，多只爬共享 */
+    /** 读取外矿路径：反序列化结果按路线字符串全局缓存；调用方只读，不修改返回数组 */
     getOuterRoadPath(data) {
         let str = data.roadPathStr;
         if (str && str.indexOf("undefined") >= 0) {
@@ -3536,7 +3536,7 @@ let pro = {
         let cache = global._outerRoadPathCache = global._outerRoadPathCache || {};
         let key = data.roomName + ":" + data.id;
         let c = cache[key];
-        if (!c || c.tick != Game.time || c.str !== str) {
+        if (!c || c.str !== str) {
             let path = [];
             let sep = str.indexOf(";");
             if (sep < 0) return undefined;
@@ -3545,7 +3545,7 @@ let pro = {
             for (let i = 0; i + 2 < body.length; i += 3) {
                 path.push(new RoomPosition(pro.dc(body[i + 1]), pro.dc(body[i + 2]), rooms[pro.dc(body[i])]));
             }
-            cache[key] = c = { tick: Game.time, str: str, path: path };
+            cache[key] = c = { str: str, path: path };
         }
         return c.path;
     },
@@ -3600,12 +3600,27 @@ let pro = {
     /** Home shortcut beside the existing/planned roads: do not create a parallel road. */
     outerRoadSkipsHomeShortcut(room, p, routeTiles) {
         if(pro.blueprintWalkableSet(room).has(p.x + ":" + p.y)) return false;
+        let cache = pro._roadShortcutCache;
+        let roadTiles = cache && cache.roadTiles;
+        if (!roadTiles && cache && room.getStructures) {
+            roadTiles = cache.roadTiles = new Set();
+            for (const s of room.getStructures() || []) {
+                if (s.structureType === STRUCTURE_ROAD) roadTiles.add(s.pos.x + ":" + s.pos.y);
+            }
+            const sites = typeof FIND_MY_CONSTRUCTION_SITES !== "undefined" && room.find
+                ? (room.find(FIND_MY_CONSTRUCTION_SITES) || []) : [];
+            for (const s of sites) {
+                if (s.structureType === STRUCTURE_ROAD) roadTiles.add(s.pos.x + ":" + s.pos.y);
+            }
+        }
         let nearOtherRoad=false;
         for(let dx=-1; dx<=1; dx++) for(let dy=-1; dy<=1; dy++) {
             if(dx===0&&dy===0) continue;
             const x=p.x+dx,y=p.y+dy;
-            const hasRoad=room.lookForAt(LOOK_STRUCTURES,x,y).some(s=>s.structureType===STRUCTURE_ROAD)
-                || room.lookForAt(LOOK_CONSTRUCTION_SITES,x,y).some(s=>s.structureType===STRUCTURE_ROAD);
+            const hasRoad = roadTiles
+                ? roadTiles.has(x + ":" + y)
+                : room.lookForAt(LOOK_STRUCTURES,x,y).some(s=>s.structureType===STRUCTURE_ROAD)
+                    || room.lookForAt(LOOK_CONSTRUCTION_SITES,x,y).some(s=>s.structureType===STRUCTURE_ROAD);
             if (!hasRoad) continue;
             // The cache's own road/site is part of the corridor, not a reason
             // to suppress the next tile (v0.78.543 E51S26 regression).
@@ -3632,6 +3647,7 @@ let pro = {
         const created = [];
         let roomSites = {};
         const routeTiles = new Set(path.map(q => q.roomName + ":" + q.x + ":" + q.y));
+        pro._roadShortcutCache = {};
         for (let p of path) {
             if (created.length >= OUTER_ROAD_SITE_BATCH) break;
             // 边界格不能盖路

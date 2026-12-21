@@ -1,3 +1,9 @@
+## v0.78.808 — 2026-12-21 降低 shard2 外矿维护的每 tick 尖峰
+
+- 线上逐 tick 采样：shard2 均值 170-185/260、p90≈259、尖峰 300-350，6-9% tick 超过 260；主因是 shard2 经济 pass 每 tick 跑，11 个自有房每个 tick 都执行 `StrategyOuterHarvest.exec`，反复做 36 面外矿旗扫描、~72 条外矿路线维护和车队均衡（实测该函数约 60 CPU/tick，单次调用尖峰 30-80）。shard3（16-19/20，桶回升）保持现状。
+- shard2 的 high-level 外矿调用按房间序号错峰到每 3 tick 一次（仍比 shard3 的 7/14 更勤）。`orderOuterMines` 与 exec 拆核前置循环在 `hasStopRemoteFlag`/`invaderCoreBlocks` 之前跳过已归属其他自有主房的旗，避免每房每 pass 重复扫描全部 36 面旗。
+- `getOuterRoadPath` 的路径解码缓存改为按路线字符串跨 tick 复用（调用方只读），不再每 tick 为全部外矿重建 RoomPosition 数组；`placeOuterRoadSites` 的 home 邻路判定改为每次调用构建一次房间道路格集合，替代每格 16 次 `lookForAt`。新增 `test/shard2-outer-cpu.test.cjs` 覆盖上述四项。
+
 ## v0.78.807 — 2026-12-21 修复 dash() 控制台详情无法点击展开
 
 - 控制台用 ng-bind-html（innerHTML）渲染 HTML，内嵌 `<script>` 不会执行；v0.35.0 的悬停/点击浮层因此全部失效。`dash()` 和 `dash("ROOM")` 的详情改回原生 `<details>/<summary>` 点击展开：房间附加上下文（Terminal/Power/OPS/角色/任务）、Modules & feature gates、单房的 creep 任务详情与资源表、任务表都直接写在 DOM 里，无需脚本。

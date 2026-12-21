@@ -1355,7 +1355,13 @@ let pro = {
         // **顺序（用户 2026-11-29）**：本房 keeper/carrier → 外矿 defenser
         // （outer pass 内的 defense pre-pass）→ upgrader → 本房 mineral。
         // 改这里的调用顺序前先跑 `test/spawn-priority-order.test.cjs`。
-        if (global.StrategyOuterHarvest && isCpuFeatureEnabled("outerHarvest") && !room.flags("stopRemote").length) {
+        // shard2 有 11 个 RCL8 房、36 个外矿旗和 ~72 条外矿路线，而它的经济 pass
+        // 每 tick 都跑：外矿 pass 的路线维护/全旗扫描/车队均衡因此每 tick 全量重做
+        // （实测 ~60 CPU/tick，单次尖峰 30-80）。按房间序号错峰到每 3 tick 一次，
+        // 仍比 shard3 的 7/14-tick 经济 pass 更勤，但不再把整片顶到上限。
+        const outerDue = Game.shard?.name !== "shard2"
+            || Game.time % 3 == ((pro.economySlot(room, 3) + 3) % 3);
+        if (global.StrategyOuterHarvest && isCpuFeatureEnabled("outerHarvest") && !room.flags("stopRemote").length && outerDue) {
             HelperError.catchError(() => StrategyOuterHarvest.exec(room), room.name);
         }
         // 「hive 见底就别为 upgrader 抽能量」（90fca62）—— 但**门槛必须按本房容量折算**。
