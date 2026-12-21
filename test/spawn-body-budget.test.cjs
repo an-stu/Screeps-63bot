@@ -276,6 +276,9 @@ function mkRoom({ level = 6, cap = 2300, avail = 1500, storageEnergy = 49066, si
     assert.equal(run({ storageEnergy: 50000, workers: 2 }), 0, "5万封顶 2 只");
     assert.equal(run({ storageEnergy: 100000, workers: 2 }), 1, "10万允许第 3 只");
     assert.equal(run({ storageEnergy: 100000, workers: 3 }), 0, "10万封顶 3 只");
+    ctx.StationDefense.maxWorkerCount=()=>3;
+    assert.equal(run({level:8,storageEnergy:220000,workers:2,avail:12600,cap:12600}),1,
+        "two idle spawns must not fill the same worker vacancy twice");
 }
 
 console.log("spawn-body-budget: passed");

@@ -56,6 +56,10 @@ let pro={
     },
     stationName:"stationWork",
     // Build towers before the hive; preserve ordinary non-recovery ordering.
+    deferredSite(room,site) {
+        return ["powerSpawn","nuker","lab"].includes(site?.structureType)
+            && global.StationDefense?.conserving?.(room);
+    },
     buildSitePriority(site) {
         if (!site) return 9;
         if (site.structureType == "tower") return -1;
@@ -257,7 +261,7 @@ let pro={
         if (recovery) return UtilsTask.task(recovery,"buildConst","registerStationBuild");
         if (room.level >= 4) {
             // 先按结构类型优先级，再按距离；跨房走位时距离无意义，同优先级按清单顺序。
-            let sites = room.find(FIND_CONSTRUCTION_SITES).filter(s => !pro.inNukeBlast(room, s.pos));
+            let sites = room.find(FIND_CONSTRUCTION_SITES).filter(s => !pro.deferredSite(room,s) && !pro.inNukeBlast(room, s.pos));
             if (!sites.length) return [];
             let inRoom = creep.pos.roomName == room.name;
             let target = sites
@@ -280,7 +284,7 @@ let pro={
 
     },
     constructionNeedBuild(room){
-        return room.constructionSite?.some(s=>!pro.inNukeBlast(room,s.pos) || pro.nukeCoverSite(room,s))
+        return room.constructionSite?.some(s=>!pro.deferredSite(room,s) && (!pro.inNukeBlast(room,s.pos) || pro.nukeCoverSite(room,s)))
     },
     exec(room){
         let objs=room.memory[pro.stationName];

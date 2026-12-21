@@ -614,3 +614,29 @@ function setRoomExits(ctx, roomName, exits) {
 }
 
 console.log("nuke defense checks passed");
+
+{
+    const ctx=loadDefense(),S=ctx.StationDefense;
+    const early={pos:makePos(39,38),timeToLand:17000};
+    const late={pos:makePos(38,37),timeToLand:40000};
+    const room=makeRoom(ctx,{nukes:[early,late]});
+    room.level=8;room.terminal={my:true,store:{energy:50000}};
+    room.memory.conserveWhenIsolated=true;
+    ctx.Game.rooms.other={name:"other",controller:{my:true},terminal:{my:true}};
+    ctx.Game.map.hasTerminalConnection=()=>false;
+    const wall={id:"cover",structureType:"rampart",pos:early.pos,hits:10500000,hitsMax:300000000};
+    ctx.Game.getObjectById=()=>wall;
+    S.needRepairWallMap[room.name]=[wall.id];
+    assert.equal(S.conserving(room),true);
+    assert.equal(S.repairTargetForWall(room,wall),10200000);
+    assert.equal(S.firstWallNeedingRepair(room),undefined);
+    assert.equal(S.nukeRepairActive(room),false);
+    late.timeToLand=17999;
+    assert.equal(S.repairTargetForWall(room,wall),15200000);
+    assert.equal(S.firstWallNeedingRepair(room),wall);
+    assert.equal(S.nukeRepairActive(room),true);
+    ctx.Game.time+=25;
+    ctx.Game.map.hasTerminalConnection=()=>true;
+    assert.equal(S.conserving(room),false);
+    assert.ok(S.repairTargetForWall(room,wall)>15200000);
+}

@@ -202,6 +202,11 @@ Creep.prototype.upgrade = function () {
 Creep.prototype.upgradeKeeper = function () {
     let obj = this.lastTaskObj();
     let mainRoom = this.mainRoom();
+    if (global.StationDefense?.conserving?.(mainRoom) && mainRoom.controller.ticksToDowngrade>160000) {
+        this.popTask().addTask(UtilsTask.taskData("recycleCreep"));
+        if (this.store[RESOURCE_ENERGY]) this.fillAllMainRoomStorage();
+        return;
+    }
     let ms = mainRoom.memory[pro.stationName];
     // 记忆被清/房间易主瞬间 ms 为 undefined：196 行裸取 ms["link"] 抛
     // TypeError 让整只 upgrader 每 tick 中断。无记忆时只做升级本体。
@@ -914,6 +919,7 @@ let pro = {
         return demoted;
     },
     spawnUpgrader(room) {
+        if (global.StationDefense?.conserving?.(room) && room.controller.ticksToDowngrade>156000) return;
         // 用户 2026-12-04：房间到达 RCL8 后删除「upgrader 个数旗」（RCL8 不再
         // 按个数控制升级爬，只按降级计时/GCL 补一只）。放在所有早退之前，
         // 保证穷房/无容器时也能清掉。

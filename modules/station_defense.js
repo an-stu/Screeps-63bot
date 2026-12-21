@@ -120,6 +120,36 @@ function nukeDamageOn(wall, nukes) {
     return dmg;
 }
 
+// Only opt-in mature colonies. A room remains isolated until another
+// owned terminal can actually send supplies. Cache across ticks briefly.
+function conserving(room) {
+    if (!room?.memory?.conserveWhenIsolated || !room.my || room.level!==8 || !room.terminal
+        || !Game.map?.hasTerminalConnection) return false;
+    const m=room.memory;
+    if (!Number.isFinite(m.supplyChecked) || Game.time-m.supplyChecked>=25) {
+        m.supplyChecked=Game.time;
+        m.supplyCut=!Object.values(Game.rooms).some(r=>r.name!==room.name && r.controller?.my
+            && r.terminal?.my && Game.map.hasTerminalConnection(room.name,r.name));
+    }
+    return m.supplyCut===true;
+}
+
+// Earlier blasts consume their shield before later nukes. Budget damage
+// cumulatively inside a rolling horizon, leaving the rest for later income.
+function budgetCover(room,wall,nukes,outer) {
+    const lab=room.lab?.some(l=>l.pos.x===wall.pos.x && l.pos.y===wall.pos.y);
+    const energy=(room.storage?.store.energy||0)+(room.terminal?.store.energy||0);
+    const horizon=lab ? (energy<100000 ? 4000 : 14000) : 18000;
+    let damage=0,deadline=Infinity;
+    for(const n of nukes) {
+        if(n.timeToLand>horizon)continue;
+        const hit=nukeDamageOn(wall,[n]);
+        if(hit){damage+=hit;deadline=Math.min(deadline,n.timeToLand);}
+    }
+    const floor=outer ? 5000000 : lab ? 20000 : 50000;
+    return {damage,deadline,target:Math.min(wall.hitsMax,damage ? damage+PERIMETER_NUKE_MARGIN : floor)};
+}
+
 function isPerimeterCover(cfg, wall) {
     return wall?.pos && cfg?.perimeterTiles?.has(wall.pos.x + "," + wall.pos.y);
 }
@@ -143,9 +173,11 @@ function selectPerimeterRepair(room, candidates, pinnedId, margin = 1) {
         const wall = typeof candidate === "string" ? Game.getObjectById(candidate) : candidate;
         if (!wall) continue;
         const outer = isPerimeterCover(cfg, wall);
-        const damage = nukeDamageOn(wall, nukes);
-        if (damage && room.memory?.deferNukeRebuild) continue;
-        if (wall.hits >= perimeterRepairTarget(cfg, wall, base, damage, outer) * margin) continue;
+        const total=nukeDamageOn(wall,nukes);
+        if (total && room.memory?.deferNukeRebuild) continue;
+        const budget=conserving(room) ? budgetCover(room,wall,nukes,outer) : null;
+        const damage=budget?.damage ?? total;
+        if (wall.hits >= (budget?.target ?? perimeterRepairTarget(cfg,wall,base,damage,outer)) * margin) continue;
         const effectiveHits = wall.hits - damage;
         // Keep the recovery safety floor after the last construction site
         // disappears and workers switch from buildConst to repairWall.
@@ -155,7 +187,7 @@ function selectPerimeterRepair(room, candidates, pinnedId, margin = 1) {
         // while working on a nuke with hours of flight remaining.
         const critical = fragile && wall.hits < 5000 && nukes.length
             && nukes.every(n=>n.timeToLand>1500);
-        const rank = critical ? -1 : needsNukeCover(wall, damage, PERIMETER_NUKE_MARGIN) ? 0
+        const rank = critical ? -1 : budget?.damage ? budget.deadline/100000 : needsNukeCover(wall, damage, PERIMETER_NUKE_MARGIN) ? 0
             : fragile ? 1 : outer ? 2 : 3;
         // Decay can remove a future blast cover before workers finish a
         // larger deficit. Compare current HP inside this emergency tier.
@@ -592,6 +624,7 @@ function nextRoomPosition(pos, direction) {
 }
 
 let pro = {
+    conserving,
     stationName: "stationDefense",
     specialConfig(room) {
         return specialDefense(room);
@@ -824,7 +857,7 @@ let pro = {
         for (let id of map) {
             let w = Game.getObjectById(id);
             if (!w || !w.pos) continue;
-            let dmg = nukeDamageOn(w, nukes);
+            let dmg = conserving(room) ? budgetCover(room,w,nukes,false).damage : nukeDamageOn(w,nukes);
             if (needsNukeCover(w, dmg, margin)) return true;
         }
         return false;
@@ -1018,6 +1051,8 @@ let pro = {
         let damage = nukeDamageOn(wall, roomNukes(room));
         if (damage && room.memory?.deferNukeRebuild) return 0;
         const cfg = specialDefense(room);
+        if(cfg?.perimeterTiles && conserving(room))
+            return budgetCover(room,wall,roomNukes(room),isPerimeterCover(cfg,wall)).target;
         return cfg?.perimeterTiles ? perimeterRepairTarget(cfg, wall, base, damage) : base + damage;
     },
     /** needRepairWallMap 里第一面「低于自身修复目标」的墙（map 头可能已达标）。 */

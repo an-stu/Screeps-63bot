@@ -880,6 +880,7 @@ Creep.prototype.fillRes = function () {
 
 Creep.prototype.buildConst = function () {
     let obj = this.lastTaskObj();
+    if (obj && global.StationWork?.deferredSite?.(this.room,obj)) return this.popTask();
     // Drop completed sites before recoveryRepair can keep a stale build task alive.
     if (!obj) return this.popTask().execLastTask();
     if (this.room.memory?.deferNukeRebuild && global.StationWork?.inNukeBlast?.(this.room,obj.pos))

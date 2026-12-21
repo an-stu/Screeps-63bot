@@ -206,9 +206,12 @@ let pro = {
         let hasNormalCarrier = room.creeps("carrier", false).some(c =>
             bodyCost(c.body) >= normalCarrierCost && normalCarrierCost > 0);
         let holdWorkerForCarrier = localCarrierCnt > 0 && !hasNormalCarrier;
+        const conserve=global.StationDefense?.conserving?.(room);
+        let spawnedWorkers=0;
+        const atCap=()=>room.creeps("worker",false).length+spawnedWorkers>=pro.workerStorageCap(room);
         let spawnWorker = (noBoost) => {
             if (holdWorkerForCarrier) return;
-            if (room.creeps("worker", false).length >= pro.workerStorageCap(room)) return;
+            if (atCap()) return;
             // 体型按「本 tick 付得起」定（见 spawnTickBudget）：按满容量算的体型在
             // hive 未满时会被 trySpawn 静默吞掉，还会把 spawnFailure 置真挡住后面的
             // carrier / 外矿补员。
@@ -227,11 +230,11 @@ let pro = {
             if (extinct) room.spawnFailure = false;
             let task = []
             if (isBoost) task = StationLab.generatorBoostLevelTask(room, "build", partCnt, boostLevel)
-            StationHive.trySpawn(room, room.name, body, "worker", task)
+            if (StationHive.trySpawn(room, room.name, body, "worker", task)) spawnedWorkers++;
         }
         let spawnHighLevelWorker = () => {
             if (holdWorkerForCarrier) return;
-            if (room.creeps("worker", false).length >= pro.workerStorageCap(room)) return;
+            if (atCap()) return;
             if (!global.StationLab) return spawnWorker();
             let body = StationWork.getHighLevelWorkerBodyConfig(room);
             if (Utils.getBodyEnergyNeed(body) > pro.spawnTickBudget(room)) return;
@@ -240,13 +243,16 @@ let pro = {
                 return spawnWorker();
 
             let task = StationLab.generatorBoostResTask(boostRes, room)
-            StationHive.trySpawn(room, room.name, body, "worker", task)
+            if (StationHive.trySpawn(room, room.name, body, "worker", task)) spawnedWorkers++;
         }
         let workerCount = room.creeps("worker", false).length;
         // Construction and rampart repair are background jobs, not a reason
         // to consume every idle Spawn in a high-stock room. Keep them bounded
         // so critical creeps and CPU remain available.
-        let workerLimit = room.constructionSite.length
+        const building=conserve ? StationWork.constructionNeedBuild(room) : room.constructionSite.length;
+        if (conserve && !extinct && !building && !room._siege && !StationDefense.needBuildWallWorkerFree(room)
+            && !global.StrategyBuildCrossShard?.reserveDue?.(room)) return;
+        let workerLimit = building
             // More builders are useful only for a genuinely large batch of
             // sites. Small incremental planner sites stay with one Worker.
             ? Math.min(3, 1 + Math.floor((room.constructionSite.length - 1) / 5))
@@ -258,7 +264,7 @@ let pro = {
 
         if (room.creeps("worker", false).length + room.creeps("carrier", false).length == 0) {// 或者爬都死光了
             spawnWorker();
-        } else if (room.constructionSite.length) {//如果有工地也必生
+        } else if (building) {//如果有工地也必生
             if (noWorker || (EnergyOver && !isSaveCpu)) // 如果一个都没有就生一个（保证有人去修工地,如果能量够可以多生几个
                 spawnWorker();
             // add by an_w
@@ -1190,6 +1196,7 @@ let pro = {
         return (room.storage.store[RESOURCE_ENERGY] || 0) >= open;
     },
     processPowerSpawn(room) {
+        if (global.StationDefense?.conserving?.(room)) return;
         // **烧 power 的唯一权威开关是 `Memory.marketSettings.powerSpawnOtherRooms`。**
         //
         // 2026-10-23 实测：这个函数（每房每 tick 都跑）完全无视那开关，

@@ -254,6 +254,7 @@ let pro = {
      *   powerBurning      运行时状态（代码自己写，别手改）
      */
     tryProcessPower(room) {
+        if (global.StationDefense?.conserving?.(room)) return;
         let ms = Memory.marketSettings || (Memory.marketSettings = {});
         let s = room.powerSpawn;
         if (!s || !s.store) return;
@@ -344,6 +345,7 @@ let pro = {
         s.processPower();
     },
     generatorFillPowerSpawnTask(room, continuous = false) {
+        if (global.StationDefense?.conserving?.(room)) return [];
         // 集中烧 power 的决策也挂在这里：这是每个房每轮都会走到的位置
         pro.tryProcessPower(room);
         room.used = room.used || {};

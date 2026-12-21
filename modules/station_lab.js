@@ -855,7 +855,7 @@ let pro={
         let obj =  room.memory[pro.stationName];
         let boostLabMap = (obj.boostLabMap = obj.boostLabMap||{} ); // 使用中的lab
         // obj.lastCheckNeedReactionTick = Game.time;
-        let resType = pro.needReaction(room)
+        let resType = global.StationDefense?.conserving?.(room) ? undefined : pro.needReaction(room)
         // room._boost_need = []
         // room._boost_need.push({"GH":1000,"KH":800,"G":1100,"K":1100,"L":1100,"X":1100,"O":1100,"H":1100,"Z":1100});
         // room._boost_need.push({"GH":2000,"KH":1001});

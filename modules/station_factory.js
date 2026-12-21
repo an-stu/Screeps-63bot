@@ -432,6 +432,9 @@ let pro={
 
     },
     getProduceType (room){
+        if(global.StationDefense?.conserving?.(room))
+            return StationCarry.roomMassStoreCnt(room,RESOURCE_BATTERY)>=300
+                ? {produceResType:RESOURCE_ENERGY,needs:[[RESOURCE_BATTERY,300]]} : undefined;
         let energy = pro.energyCheck(room);
         if(energy && (energy.export || energy.produceResType===RESOURCE_ENERGY || Game.shard.name!=="shard2"))return energy;
         const high=pro.highLevel(room);
@@ -477,6 +480,8 @@ let pro={
         // HelperVisual.showText(room.factory,sm.stat)
         if(!sm.lastCooldown)sm.lastCooldown = Game.time
         if(!sm.stat) sm.stat = STAT_CLEAR
+        if(global.StationDefense?.conserving?.(room) && sm.produce && sm.produce.produceResType!==RESOURCE_ENERGY)
+            sm.stat=STAT_CLEAR;
         // 用户 2026-12-08：不再用账号级 isEnergyAbundant 重置 FILL/PRODUCE；
         // 本房阈值由 noLevel/highLevel 的 FACTORY_MIN_ENERGY 控制。
         if (sm.lastCooldown<=Game.time) {
