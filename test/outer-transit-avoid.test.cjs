@@ -136,6 +136,30 @@ function makeCreep(ctx, {room = "E43S29", x = 40, y = 25, parts = {}} = {}) {
     assert.equal(S.outerNextRoomToward("E43S29", "E43S29"), null, "同房不需要下一房");
 }
 
+{
+    const ctx=loadStation(), S=ctx.StationSources;
+    const query=()=>S.outerNextRoomToward("E43S29","E41S29");
+    for(let n=0;n<50;n++,ctx.Game.time++) assert.equal(query(),"E42S29");
+    assert.equal(ctx.__findRouteCalls.length,1);
+    ctx.__route=-2;
+    assert.equal(query(),null);
+    ctx.Game.time++;
+    ctx.__route=[{room:"E43S28"}];
+    assert.equal(query(),"E43S28");
+    assert.equal(ctx.__findRouteCalls.length,3);
+}
+{
+    const ctx=loadStation(), S=ctx.StationSources;
+    const path=[{x:5,y:5,roomName:"A"},{x:6,y:5,roomName:"B"},{x:7,y:5,roomName:"A"},{x:5,y:5,roomName:"A"}];
+    const at=(x,roomName="A")=>S.nextRoadPathIndex(path,{x,y:5,roomName});
+    assert.equal(at(5).index,0);
+    assert.equal(at(6).index,0);
+    assert.equal(at(6,"B").index,1);
+    assert.equal(at(6,"C").dist,999);
+    assert.equal(S.outerRoadRoomIndex(path,"A").last.get(255),3);
+    assert.equal(S.nextRoadPathIndex(path.slice(1),path[0]).index,2);
+}
+
 // ② 情报判定：无视野按 outerInvaderSeen 的 TTL 到期推算
 {
     const ctx = loadStation();

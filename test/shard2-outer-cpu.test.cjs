@@ -159,7 +159,6 @@ function extractMethod(source, header) {
         lookForAt: () => { lookups++; return []; },
     };
     const routeTiles = new Set(["HOME:10:10"]);
-    ctx.pro._roadShortcutCache = {};
     for (let i = 0; i < 5; i++) {
         assert.equal(ctx.pro.outerRoadSkipsHomeShortcut(cachedRoom, { roomName: "HOME", x: 10, y: 10 }, routeTiles), true,
             "an adjacent off-route road must still suppress the shortcut tile");
@@ -167,11 +166,13 @@ function extractMethod(source, header) {
     assert.equal(lookups, 0, "per-tile lookForAt scans must collapse into one per-call road-tile set");
     assert.equal(ctx.pro.outerRoadSkipsHomeShortcut(cachedRoom, { roomName: "HOME", x: 12, y: 10 },
         new Set(["HOME:10:10", "HOME:11:10"])), false, "a neighbouring tile on the same route stays buildable");
+    const otherRoom = {getStructures:()=>[], find:()=>[]};
+    assert.equal(ctx.pro.outerRoadSkipsHomeShortcut(otherRoom, {roomName:"OTHER",x:10,y:10}, routeTiles),false,
+        "a second home must not inherit the first home's adjacent road");
     // Rooms without getStructures keep the original lookForAt fallback.
     const fallbackRoom = {
         lookForAt: (type, x, y) => { lookups++; return type === "structures" && x === 11 && y === 10 ? structures : []; },
     };
-    ctx.pro._roadShortcutCache = {};
     assert.equal(ctx.pro.outerRoadSkipsHomeShortcut(fallbackRoom, { roomName: "HOME", x: 10, y: 10 }, routeTiles), true,
         "fallback rooms without getStructures must keep the lookForAt result");
     assert.ok(lookups > 0);

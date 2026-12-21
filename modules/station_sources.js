@@ -2894,6 +2894,10 @@ let pro = {
     trimOuterRoadSourceApproach(path, data) {
         if (!path || path.length < 2 || !data || data.x === undefined || data.y === undefined)
             return {path:path, containerPos:undefined};
+        // Only reserve the first source neighbour before a container exists.
+        // A route starting at the actual container must retain its first step,
+        // even when that step is another neighbour of the same source.
+        if (data.container) return {path, containerPos:undefined};
         let i = 0;
         while (i < path.length && path[i].roomName == data.roomName
             && Math.max(Math.abs(path[i].x - data.x), Math.abs(path[i].y - data.y)) <= 1) i++;
@@ -3600,10 +3604,11 @@ let pro = {
     /** Home shortcut beside the existing/planned roads: do not create a parallel road. */
     outerRoadSkipsHomeShortcut(room, p, routeTiles) {
         if(pro.blueprintWalkableSet(room).has(p.x + ":" + p.y)) return false;
-        let cache = pro._roadShortcutCache;
-        let roadTiles = cache && cache.roadTiles;
-        if (!roadTiles && cache && room.getStructures) {
-            roadTiles = cache.roadTiles = new Set();
+        // Both placement and completeness checks use this snapshot. Room
+        // objects live one tick and never share tiles with another home.
+        let roadTiles = room._outerShortcutRoadTiles;
+        if (!roadTiles && room.getStructures) {
+            roadTiles = room._outerShortcutRoadTiles = new Set();
             for (const s of room.getStructures() || []) {
                 if (s.structureType === STRUCTURE_ROAD) roadTiles.add(s.pos.x + ":" + s.pos.y);
             }
@@ -3647,7 +3652,6 @@ let pro = {
         const created = [];
         let roomSites = {};
         const routeTiles = new Set(path.map(q => q.roomName + ":" + q.x + ":" + q.y));
-        pro._roadShortcutCache = {};
         for (let p of path) {
             if (created.length >= OUTER_ROAD_SITE_BATCH) break;
             // 边界格不能盖路
@@ -3685,6 +3689,7 @@ let pro = {
             const result=room.createConstructionSite(p.x,p.y,STRUCTURE_ROAD);
             if (result === ERR_FULL) break; // 全局工地额度耗尽，不逐点重复尝试
             if (result === OK) {
+                room._outerShortcutRoadTiles?.add(p.x + ":" + p.y);
                 created.push([p.roomName,p.x,p.y]);
                 roomSites[p.roomName]++;
             }
@@ -3762,18 +3767,42 @@ let pro = {
         });
     },
     /** 路径上离当前位置最近的路点 */
+    // Decoded routes are immutable. A replacement array gets a new index,
+    // and the old index can be collected together with its route.
+    outerRoadRoomIndex(roadPath, roomName) {
+        const indexes = pro._outerRoadIndexes ||= new WeakMap();
+        let rooms = indexes.get(roadPath);
+        if (!rooms) {
+            rooms = new Map();
+            for (let i = 0; i < roadPath.length; i++) {
+                const p = roadPath[i];
+                let part = rooms.get(p.roomName);
+                if (!part) rooms.set(p.roomName, part = {indices:[], first:new Map(), last:new Map()});
+                const key = p.x * 50 + p.y;
+                part.indices.push(i);
+                if (!part.first.has(key)) part.first.set(key, i);
+                part.last.set(key, i);
+            }
+            indexes.set(roadPath, rooms);
+        }
+        return rooms.get(roomName);
+    },
     nextRoadPathIndex(roadPath, pos) {
-        let best = 0;
-        let bestDist = Infinity;
-        for (let i = 0; i < roadPath.length; i++) {
-            let wp = roadPath[i];
-            let dist = wp.roomName == pos.roomName ? Math.max(Math.abs(wp.x - pos.x), Math.abs(wp.y - pos.y)) : 999;
+        const part = pro.outerRoadRoomIndex(roadPath, pos.roomName);
+        if (!part) return {index:0, dist:roadPath.length ? 999 : Infinity};
+        const exact = part.first.get(pos.x * 50 + pos.y);
+        if (exact !== undefined) return {index:exact, dist:0};
+        let best = 0, bestDist = Infinity;
+        for (const i of part.indices) {
+            const wp = roadPath[i];
+            const dist = Math.max(Math.abs(wp.x - pos.x), Math.abs(wp.y - pos.y));
             if (dist < bestDist) {
                 bestDist = dist;
                 best = i;
+                if (dist === 1) break;
             }
         }
-        return { index: best, dist: bestDist };
+        return {index:best, dist:bestDist};
     },
     /** Lightweight combat facts; use actual live parts and boosts. */
     outerInvaderDuoStats(creep) {
@@ -4752,12 +4781,15 @@ let pro = {
     /** 外矿路上的「下一房」缓存（Game 每 tick 重建，天然按 tick 失效）。 */
     outerNextRoomToward(fromRoom, toRoom) {
         if (!fromRoom || !toRoom || fromRoom === toRoom) return null;
-        let cache = Game._outerNextRoomCache || (Game._outerNextRoomCache = {});
-        let key = fromRoom + ">" + toRoom;
-        if (key in cache) return cache[key];
+        // Only static map topology. Check Invaders and retreat orders live.
+        const cache = pro._outerHops ||= new Map();
+        const key = fromRoom + ">" + toRoom;
+        const hit = cache.get(key);
+        if (hit && Game.time < hit.until) return hit.next;
         let route = Game.map && Game.map.findRoute ? Game.map.findRoute(fromRoom, toRoom) : null;
         let next = route && route !== ERR_NO_PATH && route.length ? route[0].room : null;
-        cache[key] = next;
+        if (cache.size >= 256 && !hit) cache.delete(cache.keys().next().value);
+        cache.set(key, {next, until:Game.time + (next ? 50 : 1)});
         return next;
     },
     /** 战斗爬（防守/清怪）不拦：它们就是去处理敌人的。 */
@@ -5065,18 +5097,15 @@ let pro = {
     nearestOuterRoadSite(roadPath, pos) {
         let room = Game.rooms[pos.roomName];
         if (!room) return undefined;
-        let routeIndex = {};
-        roadPath.forEach((point, index) => {
-            if (point.roomName == pos.roomName) routeIndex[point.x + ":" + point.y] = index;
-        });
+        const routeIndex = pro.outerRoadRoomIndex(roadPath, pos.roomName)?.last;
+        if (!routeIndex) return;
         let best;
         room.find(FIND_MY_CONSTRUCTION_SITES).forEach(site => {
             if (site.structureType != STRUCTURE_ROAD) return;
             // 容器格不需要路（用户 2026-11-29）：容器/容器工地占着的格子上即使
             // 残留修路工地也不接活，让既有旧路（若有）自然衰减。
-            if (pro.outerRoadContainerTile(room, site.pos.x, site.pos.y)) return;
-            let index = routeIndex[site.pos.x + ":" + site.pos.y];
-            if (index == undefined) return;
+            const index = routeIndex.get(site.pos.x * 50 + site.pos.y);
+            if (index === undefined || pro.outerRoadContainerTile(room, site.pos.x, site.pos.y)) return;
             let range = pos.getRangeTo(site);
             if (!best || range < best.range || (range == best.range && index < best.index)) {
                 best = { site: site, index: index, range: range };

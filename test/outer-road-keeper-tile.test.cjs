@@ -330,3 +330,23 @@ assert.equal(cm.get(38, 12), 10, "沼泽底价对矿区房同样是 10");
 }
 
 console.log("outer road only protects the keeper's container tile");
+
+// E33S28: rebuilding from the actual container (6,47) must not drop
+// (7,46) and force another full search on every economy pass.
+{
+    const p=(x,y,roomName="E33S28")=>({x,y,roomName});
+    const path=[p(7,46),p(8,46),p(9,45),p(15,20,"E33S29")];
+    path.last=()=>path.at(-1);
+    const data={x:6,y:46,roomName:"E33S28",id:"mine",container:"box"};
+    const home={name:"E33S29",storage:{pos:p(15,21,"E33S29")}};
+    sandbox.Game.getObjectById=()=>({pos:p(6,47)});
+    let searches=0,saved;
+    sandbox.PathFinder.search=()=>{ searches++; return {path,incomplete:false}; };
+    pro.serializeOuterRoadPath=points=>{ saved=points; return "route"; };
+    pro.getOuterRoadPath=()=>saved;
+    pro.outerRoadSourceContainerPassThroughs=()=>[];
+    for(let n=0;n<30;n++,sandbox.Game.time++){
+        assert.equal(pro.ensureOuterRoadPath(data,home)[0].x,7);
+    }
+    assert.equal(searches,1,"container approach should survive repeated validation");
+}
