@@ -153,13 +153,15 @@ function selectPerimeterRepair(room, candidates, pinnedId, margin = 1) {
             && wall.hits < 20000;
         // A 2k cover decays in under 700 ticks. Do not let it disappear
         // while working on a nuke with hours of flight remaining.
-        const critical = fragile && wall.hits < 5000 && !damage && nukes.length
+        const critical = fragile && wall.hits < 5000 && nukes.length
             && nukes.every(n=>n.timeToLand>1500);
         const rank = critical ? -1 : needsNukeCover(wall, damage, PERIMETER_NUKE_MARGIN) ? 0
             : fragile ? 1 : outer ? 2 : 3;
-        const entry = {wall, effectiveHits, rank};
+        // Decay can remove a future blast cover before workers finish a
+        // larger deficit. Compare current HP inside this emergency tier.
+        const entry = {wall, effectiveHits:critical ? wall.hits : effectiveHits, rank};
         if (wall.id === pinnedId) pinned = entry;
-        if (!best || rank < best.rank || (rank === best.rank && effectiveHits < best.effectiveHits)) best = entry;
+        if (!best || rank < best.rank || (rank === best.rank && entry.effectiveHits < best.effectiveHits)) best = entry;
     }
     if (pinned && pinned.rank === best.rank && pinned.effectiveHits <= best.effectiveHits + 250000)
         return pinned.wall;

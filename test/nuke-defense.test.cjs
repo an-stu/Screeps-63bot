@@ -451,6 +451,9 @@ function setRoomExits(ctx, roomName, exits) {
     room.memory.safeRecovery=true;
     walls.n1.hits=1900;
     assert.equal(S.firstWallNeedingRepair(room).id,"n1");
+    walls.n1.pos=makePos(39,38);
+    assert.equal(S.firstWallNeedingRepair(room).id,"n1","a future blast does not prevent decay before impact");
+    walls.n1.pos=makePos(45,28);
     walls.n1.hits=20305201;
     walls.c.hits = 12000000;
     assert.equal(S.generatorRepairTask(room, makeWorker("c"))[0].id, "r1",

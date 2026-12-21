@@ -142,6 +142,17 @@ let pro={
             && StationDefense.nukeRepairActive?.(room)) {
             const cover=StationDefense.firstWallNeedingRepair?.(room);
             if (cover && (cover.hits<5000 || pro.inNukeBlast(room,cover.pos))) {
+                // Keep one loaded builder on an outside rampart site while
+                // the other workers repair blast covers. Never interrupt a
+                // decay rescue or the last 1500 ticks before impact.
+                if (multiRepair && cover.hits>=5000 && !room._outsideShieldBuilder
+                    && activeObj?.structureType==="rampart" && activeObj.progressTotal>0
+                    && !pro.inNukeBlast(room,activeObj.pos)
+                    && pro.nukesInRoom(room).every(n=>n.timeToLand>1500)
+                    && room.creeps("worker").some(c=>c!==creep && !c.spawning && c.store.energy>0)) {
+                    room._outsideShieldBuilder=creep.name;
+                    return false;
+                }
                 room._recoveryRepairer=creep.name;
                 if (creep.repair(cover)===ERR_NOT_IN_RANGE) creep.moveTo(cover,{range:3});
                 return true;
