@@ -1,3 +1,9 @@
+## v0.78.807 — 2026-12-21 修复 dash() 控制台详情无法点击展开
+
+- 控制台用 ng-bind-html（innerHTML）渲染 HTML，内嵌 `<script>` 不会执行；v0.35.0 的悬停/点击浮层因此全部失效。`dash()` 和 `dash("ROOM")` 的详情改回原生 `<details>/<summary>` 点击展开：房间附加上下文（Terminal/Power/OPS/角色/任务）、Modules & feature gates、单房的 creep 任务详情与资源表、任务表都直接写在 DOM 里，无需脚本。
+- 悬停改为 `<summary title>` 原生提示快速预览摘要；表头不再显示无法点击的 ⓘ 标记，页脚提示改为点击展开。
+- 新增 `test/console-dashboard.test.cjs` 在 VM 中执行 `dash()`，校验输出不含 `<script>`/内联事件、原生 disclosure 数量、详情内容、动态值转义与无 logUnsafe 时的纯文本降级；负对照为旧脚本浮层实现必失败。
+
 ## v0.78.806 — 2026-12-21 通用断供节能与防区配置
 
 - 自有 RCL8 房间的 Terminal 停用、曾启用后消失，或与所有其他可用自有 Terminal 断连时自动节能。每 25 tick 复查连通性。首座 Terminal 尚未建成、全片仅有一个可用终端时默认不按断连处理。节能限制升级、反应、生产和日常修墙，保留控制器续命、施工和临近核爆防护。

@@ -190,7 +190,8 @@ assert.ok(consoleLogger.includes("escapeHtml(text)"), "text logs must escape dyn
 assert.ok(consoleDashboard.includes("global.dash"), "console dashboard must expose the short dash() command");
 assert.ok(consoleDashboard.includes("console.logUnsafe(output)"), "rich dashboard output must use the post-security-update console API");
 assert.ok(consoleDashboard.includes("Object.keys(object.store)"), "resource details must exclude enumerable Store prototype helpers");
-assert.ok(consoleDashboard.includes('addEventListener("pointerenter"') && consoleDashboard.includes('addEventListener("click"') && consoleDashboard.includes("Modules & feature gates"), "dashboard details must support both stable hover and click interactions");
+assert.ok(consoleDashboard.includes("<details") && consoleDashboard.includes("<summary") && consoleDashboard.includes("Modules &amp; feature gates"), "dashboard details must use native click-to-expand <details> disclosures");
+assert.ok(!/<script/i.test(consoleDashboard), "dashboard must not rely on embedded script tags: the console injects HTML via innerHTML, which never executes them");
 assert.ok(consoleDashboard.includes("global.dash.help"), "dashboard must explain its callable console syntax");
 assert.ok(roomResource.includes("console.logUnsafe(html)"), "resource reports must use the rich console API");
 assert.ok(roomResource.includes('addEventListener("pointerenter"') && roomResource.includes("tip.innerHTML"), "room resource details must use local console tooltips without an external chart dependency");
