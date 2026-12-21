@@ -29,3 +29,7 @@ module, not JavaScript; preserve its exact raw representation when packaging.
 ## 房间近战主防
 
 按房间配置基准岗、巡逻护墙和安全区：[通用近战主防配置](docs/melee-defense.md)。
+
+## 人工操作手册
+
+旗帜插法与效果、控制台函数与开关速查：[人工操作手册](docs/manual-operations.md)。
