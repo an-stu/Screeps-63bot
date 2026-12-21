@@ -455,7 +455,7 @@ let pro = {
         const abandon = Memory.depositAbandon && Memory.depositAbandon[targetRoomName];
         if (abandon > Game.time) return;
         let spawnRoomName = StationObserver.getClosedMyRoomName(targetRoomName);
-        if (!spawnRoomName) return;
+        if (!spawnRoomName || Memory.rooms?.[spawnRoomName]?.pauseDeposit) return;
         let flagName = "deposit_" + spawnRoomName + "_" + targetRoomName + "_" + depositData.x + "_" + depositData.y;
         const existing = Game.flags[flagName];
         // An observer can retire an existing assignment without ever
@@ -616,6 +616,7 @@ let pro = {
     },
     exec(room) {
         pro.cleanFlag();
+        if (room.memory?.pauseDeposit) return;
         if (global.taskDispatchThrottle !== false && (Game.time + room.hashCode()) % 3 != 0) return;
         ManagerFlags.getFlagsByPrefixAndRoom("deposit", room.name).forEach(flag => {
             flag.memory.flagName = flag.name

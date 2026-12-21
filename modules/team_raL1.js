@@ -926,6 +926,8 @@ function columnKey(t) { return t.slot>=2 ? t.wave+":rear" : t.wave; }
 function hasGuardFlag(cfg) {
     if (!cfg || !Game.flags) return false;
     const base = cfg.guardFlag || "crossShardGuard_" + cfg.roomName;
+    const selected=Game.flags[guardFlagName(cfg)];
+    if (selected?.memory?.noRespawn) return false;
     if (Game.flags[base]) return true;
     return ["1A1H", "2A2H", "InRoomA1H1Team", "A1H1Team", "A2H2Team"]
         .some(s => !!Game.flags[base + "_" + s]);
@@ -4556,6 +4558,15 @@ const garrisonPro = {
             if(!task.landingRoute)creep.moveTo(new RoomPosition(25,25,task.roomName));
             return;
         }
+        // Clear the rail independently of flag presence, combat and
+        // execution order. The last arriving medic may be the only unit
+        // on an exit, with its partner already two tiles inside.
+        if (task.gateColumn && task.formation==="A2H2" && creep.pos.isBorder?.()
+            && creep.pos.nearPos && (creep.room.controller?.my || postRoom!==task.roomName)) {
+            if (creep.getActiveBodyparts(HEAL)) creep.heal(creep);
+            const pair=this.pairRoster(creep.room,task.roomName).get(columnKey(task));
+            return garrisonClearRail(creep,pair?.[1-task.slot%2]);
+        }
         // A member that already landed stands on the entry tile and blocks the
         // rest of its wave: clear the door while anyone is still outside.
         if(!(creep.pos.x>0&&creep.pos.y>0&&creep.pos.x<49&&creep.pos.y<49)
@@ -4583,7 +4594,7 @@ const garrisonPro = {
                 const visible=room.controller?.safeMode ? [] : garrisonHostiles(room).filter(c =>
                     !c.spawning && !c.pos.coverRampart?.()
                     && (garrisonArmed(c) || c.getActiveBodyparts(HEAL) > 0 || c.getActiveBodyparts(WORK) > 0));
-                if (task.formation==="A2H2" && runGateColumnSquad(room,cfg,groups,visible)) return;
+                if (task.formation==="A2H2" && runGateColumnSquad(room,cfg,groups,visible,postRoom!==task.roomName)) return;
                 pair.acted=true;
                 if (portalPost(cfg) && !guardRoom(room,cfg)) {
                     for (const c of pair) if(c) garrisonSoloCombat(c,room);

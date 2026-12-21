@@ -150,6 +150,7 @@ let pro = {
         return { mine: mine, stop: stop };
     },
     canMine(room, data) {
+        if (room?.memory?.pauseMineral) return false;
         let policy = pro.getMiningPolicy(data.resType);
         return policy.mine && (policy.stop == Infinity || pro.getMineralStock(room, data) < policy.stop);
     },
@@ -201,6 +202,7 @@ let pro = {
         return [task];
     },
     trySpawnHarKeeper(room) {
+        if (room.memory?.pauseMineral) return null;
         if (room.spawnFailure) return null;
         // 能量储备过少 → 暂停矿物链补员（用户 2026-11-29）：矿爬死掉/老死都
         // 不再补，等 storage 回血到 MINERAL_ENERGY_FLOOR 以上再恢复。

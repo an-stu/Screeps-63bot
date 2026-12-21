@@ -783,6 +783,8 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     ctx.Game.flags[base]={pos:pos(47,18)};
     ctx.Game.flags[base+'_A2H2Team']={pos:pos(48,19)};
     assert.equal(ctx.guardOrder(cfg).formation,'A2H2');
+    ctx.Game.flags[base+'_A2H2Team'].memory={noRespawn:true};
+    assert.equal(ctx.hasGuardFlag(cfg),false);
     const camp={pos:new ctx.RoomPosition(7,20,"W30N50"),getActiveBodyparts:t=>t===ctx.ATTACK?32:0};
     const gate={structureType:"portal",pos:new ctx.RoomPosition(4,21,"W30N50"),
         destination:{shard:"shard3",room:"W30N50"}};
@@ -878,6 +880,13 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     delete ctx.Game._crossGarrisonUnits;delete room._gatePairs;delete room._pairPosts;delete room._garrisonKeeperFrame;
     for (const c of actors) ctx.Game.creeps[c.name]=c;
     const groups=pro.pairRoster(room);
+    const tail=actors[3],previous=tail.pos;
+    tail.pos={x:49,y:29,roomName:n,isBorder:()=>true,nearPos:()=>[{isBorder:()=>false,walkable:()=>true}],getDirectionTo:()=>7};
+    let direction;
+    tail.move=d=>direction=d;
+    pro.defend(tail,pro.spec(tail));
+    assert.equal(direction,7);
+    tail.pos=previous;
     const key=cfg.wave+':rear';
     const waiting=ctx.pairPosts(room,cfg,new Map([[key,groups.get(key)]])).get(key);
     assert.equal(waiting.primary,false);

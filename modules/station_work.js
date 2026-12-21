@@ -91,6 +91,14 @@ let pro={
     // A mature colony can lose all its buildings without losing RCL. Share one
     // order across local workers, the alerted core and cross-shard builders.
     recoverySite(room, inside) {
+        if (room?.my && room.memory?.observerFirst && room.spawn?.length && room.tower?.length) {
+            const sites=room.constructionSite||[];
+            for (const type of ["observer","extension"]) {
+                const site=sites.find(s=>s.my!==false && s.structureType===type
+                    && (!inside || inside(s.pos)) && !pro.inNukeBlast(room,s.pos));
+                if (site) return site;
+            }
+        }
         if (!room?.my || !(room.level >= 6) || (room.spawn?.length && room.storage && room.terminal)) return;
         const sites = room.constructionSite || [];
         if (!sites.length) return;
@@ -126,6 +134,9 @@ let pro={
         const room=creep.room;
         const activeObj=creep.lastTaskObj?.();
         if (pro.nukeCoverSite(room,activeObj)) return false;
+        if (room.memory?.observerFirst && pro.recoverySite(room)
+            && !room._siege && !room.rampart?.some(w=>w.hits<5000)
+            && pro.nukesInRoom(room).every(n=>n.timeToLand>1500)) return false;
         // 正在修建关键建筑（link/spawn/tower/storage/terminal）时，不打断切换去修墙
         if (activeObj && activeObj.progressTotal !== undefined
             && ["link","spawn","tower","storage","terminal"].includes(activeObj.structureType)) return false;
