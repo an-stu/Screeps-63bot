@@ -15,7 +15,7 @@ function setup({shard = "shard2", name = HOME, legacy, current} = {}) {
         creeps(role) { return this.units.filter(unit => unit.memory.role === role); },
     };
     const ctx = {
-        Creep, Game:{shard:{name:shard}, rooms:{[room.name]:room}}, Memory:{rooms:{}},
+        Creep, Game:{shard:{name:shard}, rooms:{[room.name]:room}}, Memory:{legacySentryRoom:shard==="shard2"?HOME:undefined,rooms:{}},
         BODYPART_COST:{tough:10, attack:80, move:50},
         RoomPosition:function (x,y,roomName) { Object.assign(this,{x,y,roomName}); },
         UtilsTask:{taskData:taskName=>({taskName})},

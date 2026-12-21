@@ -46,48 +46,31 @@ Creep.prototype.repairWall = function () {
 }
 
 
-/**
- * 特殊防守房（用户 2026-11-30）：
- *   shard2/W31N51 被 T3 强化小队攻击过，重点补墙：
- *   · RCL6 起 rampart 维护目标至少 29M（该房 RCL6 rampart hitsMax=30M）；
- *   · 修墙能量闸放宽到 5 万（现场 storage 8.6 万，默认 10 万会一只都不派）；
- *   · 修墙编制 4 只（默认最多 2），墙低于目标 60% 时直接拉满；
- *   · RCL6 就开始给关键建筑上 rampart（默认要 RCL7），多一层保护。
- */
-const SPECIAL_DEFENSE = {
-    shard2: {
-        W31N51: {
-            minWallHits: 29000000,
-            perimeterHitBonus: 10000000,
-            // Live perimeter gates; core building and controller covers
-            // are not perimeter, even when listed in structMap.rampart.
-            perimeterTiles: new Set(["31,31", "35,31", "36,31", "37,31", "45,28"]),
-            // 用户 2026-12-01：持续被打，修墙提速。storage 会随修复消耗下降，
-            // 不能再用 5 万当硬闸；同时允许 worker boost。
-            // 用户 2026-11-30（后续）：6 只 worker 会互相堵路，回落编制到 4，
-            // 并让修墙目标按 worker 分配，不集中到同一面 rampart。
-            // 用户 2026-12-03：不再给 W31N51 特殊编制 —— 修墙/worker/upgrader
-            // 数量全部走普通公式（只保留 29M 维护目标、能量地板、safeZone 与 boost）。
-            repairEnergyFloor: 30000,
-            repairWorkerBoost: true,
-            // 用户 2026-12-20：囤满能量期间限制 worker 与 upgrader 各最多 3 只，避免能量上来后爆孵。
-            workerTarget: 3,
-            maxWorkers: 3,
-            // 用户 2026-12-20：RCL7 冲 RCL8 期间 upgrader 上限 3 只，避免 storage 灌满后爆孵。
-            maxUpgraders: 3,
-            // rampart/核心区：北侧 y=31 一排 rampart、东侧 (45,28)，
-            // 存储/终端/塔/控制器都在矩形内。入侵时 worker/carrier 等
-            // 不离开这个区域，worker 只修区内 rampart。
-            safeZone: {minX: 31, maxX: 45, minY: 28, maxY: 39},
-        },
-    },
-};
+// Opt-in on the local shard. Geometry comes from the room plan, never
+// from a room name. Flag removal takes effect on the next tick.
 function specialDefense(room) {
-    let roomName = typeof room === "string" ? room : room && room.name;
-    return roomName && SPECIAL_DEFENSE[Game.shard.name] && SPECIAL_DEFENSE[Game.shard.name][roomName];
+    const name=typeof room==="string"?room:room?.name;
+    if(!name)return;
+    const live=Game.rooms?.[name] || (typeof room==="object"?room:null);
+    if(live?.controller?.my===false || live?.my===false)return;
+    const flag=Game.flags?.["fortress_"+name];
+    const opt=flag?.pos?.roomName===name ? flag.memory : Memory.fortresses?.[name];
+    if(!opt || opt.enabled===false)return;
+    const cache=Game._fortressPlans ||= {};
+    if(cache[name])return cache[name];
+    const melee=(live?.memory||Memory.rooms?.[name])?.meleeDefense;
+    const zone=opt.safeZone||melee?.safeZone;
+    if(!zone || ![zone.minX,zone.maxX,zone.minY,zone.maxY].every(n=>Number.isInteger(n)&&n>0&&n<49)
+        || zone.minX>zone.maxX || zone.minY>zone.maxY)return;
+    const tiles=opt.perimeterTiles || Object.values(melee?.sectors||{}).flatMap(s=>s?.tiles||[]);
+    if(!Array.isArray(tiles))return;
+    return cache[name]={minWallHits:29000000,perimeterHitBonus:10000000,repairEnergyFloor:30000,
+        repairWorkerBoost:true,workerTarget:3,maxWorkers:3,maxUpgraders:3,...opt,safeZone:zone,
+        perimeterTiles:new Set(tiles.map(p=>Array.isArray(p)?p.join(","):p))};
 }
 function shardHasSpecialDefense() {
-    return !!(Game.shard && SPECIAL_DEFENSE[Game.shard.name]);
+    return Game._fortressEnabled ??= !!(Object.keys(Memory.fortresses||{}).length
+        || Object.keys(Game.flags||{}).some(n=>n.startsWith("fortress_")));
 }
 
 // 引擎在 landTime-1 清除整房 creep/PC。留出慢爬、绕路和排队出门的时间。
@@ -120,16 +103,27 @@ function nukeDamageOn(wall, nukes) {
     return dmg;
 }
 
-// Only opt-in mature colonies. A room remains isolated until another
-// owned terminal can actually send supplies. Cache across ticks briefly.
+// Mature rooms automatically conserve when an existing terminal fails
+// or all peer links are down. New colonies without a terminal bootstrap
+// normally. A local flag can force conservation before a blockade.
 function conserving(room) {
-    if (!room?.memory?.conserveWhenIsolated || !room.my || room.level!==8 || !room.terminal
-        || !Game.map?.hasTerminalConnection) return false;
+    if (!room?.my || room.controller?.my===false || room.level!==8 || !room.memory) return false;
     const m=room.memory;
-    if (!Number.isFinite(m.supplyChecked) || Game.time-m.supplyChecked>=25) {
+    if(Game.flags?.["conserve_"+room.name]?.pos.roomName===room.name)return true;
+    if(m.conserveWhenIsolated===false)return false;
+    const terminal=room.terminal;
+    if(!terminal || terminal.my===false || terminal.isActive?.()===false){
+        delete m.supplyChecked;
+        return !!terminal || m.hadActiveTerminal===true || m.conserveWhenIsolated===true;
+    }
+    m.hadActiveTerminal=true;
+    if(!Game.map?.hasTerminalConnection)return false;
+    if(!Number.isFinite(m.supplyChecked)||Game.time-m.supplyChecked>=25){
+        const peers=Object.values(Game.rooms).filter(r=>r.name!==room.name&&r.controller?.my
+            &&r.terminal?.my&&r.terminal.isActive?.()!==false);
         m.supplyChecked=Game.time;
-        m.supplyCut=!Object.values(Game.rooms).some(r=>r.name!==room.name && r.controller?.my
-            && r.terminal?.my && Game.map.hasTerminalConnection(room.name,r.name));
+        m.supplyCut=(peers.length>0||m.conserveWhenIsolated===true)
+            && !peers.some(r=>Game.map.hasTerminalConnection(room.name,r.name));
     }
     return m.supplyCut===true;
 }
@@ -146,7 +140,8 @@ function budgetCover(room,wall,nukes,outer) {
         const hit=nukeDamageOn(wall,[n]);
         if(hit){damage+=hit;deadline=Math.min(deadline,n.timeToLand);}
     }
-    const floor=outer ? 5000000 : lab ? 20000 : 50000;
+    // Without an explicit perimeter, keep the higher floor on unclassified walls.
+    const floor=(outer || (!specialDefense(room) && !lab)) ? 5000000 : lab ? 20000 : 50000;
     return {damage,deadline,target:Math.min(wall.hitsMax,damage ? damage+PERIMETER_NUKE_MARGIN : floor)};
 }
 
@@ -162,7 +157,7 @@ function needsNukeCover(wall, damage, margin = 0) {
     return damage > 0 && wall.hits - damage < margin;
 }
 
-// For W31N51, one priority rule serves spawn demand, normal work and the
+// For fortified or isolated rooms, one priority rule serves spawn demand, normal work and the
 // siege safe-zone override. Keep stickiness only within the same priority.
 function selectPerimeterRepair(room, candidates, pinnedId, margin = 1) {
     if (!candidates?.length) return;
@@ -853,7 +848,7 @@ let pro = {
         if (!nukes.length) return false;
         let map = pro.needRepairWallMap[room.name];
         if (!map || !map.length) return false;
-        const margin = specialDefense(room)?.perimeterTiles ? PERIMETER_NUKE_MARGIN : 0;
+        const margin = specialDefense(room)?.perimeterTiles || conserving(room) ? PERIMETER_NUKE_MARGIN : 0;
         for (let id of map) {
             let w = Game.getObjectById(id);
             if (!w || !w.pos) continue;
@@ -1051,7 +1046,7 @@ let pro = {
         let damage = nukeDamageOn(wall, roomNukes(room));
         if (damage && room.memory?.deferNukeRebuild) return 0;
         const cfg = specialDefense(room);
-        if(cfg?.perimeterTiles && conserving(room))
+        if(conserving(room))
             return budgetCover(room,wall,roomNukes(room),isPerimeterCover(cfg,wall)).target;
         return cfg?.perimeterTiles ? perimeterRepairTarget(cfg, wall, base, damage) : base + damage;
     },
@@ -1059,7 +1054,7 @@ let pro = {
     firstWallNeedingRepair(room, margin) {
         let map = pro.needRepairWallMap[room.name];
         if (!map || !map.length) return;
-        if (specialDefense(room)?.perimeterTiles) return selectPerimeterRepair(room, map, undefined, margin);
+        if (specialDefense(room)?.perimeterTiles || conserving(room)) return selectPerimeterRepair(room, map, undefined, margin);
         let ratio = margin || 1;
         for (let i = 0; i < map.length; i++) {
             let w = Game.getObjectById(map[i]);
@@ -1159,7 +1154,7 @@ let pro = {
     },
     retargetPerimeterRepair(creep, task, wall) {
         const room = creep.room;
-        if (!wall || !specialDefense(room)?.perimeterTiles || task.roomName !== room.name
+        if (!wall || (!specialDefense(room)?.perimeterTiles && !conserving(room)) || task.roomName !== room.name
             || (wall.structureType !== STRUCTURE_RAMPART && wall.structureType !== STRUCTURE_WALL)) return wall;
         // Retarget a loaded worker without waiting for it to spend a full
         // carry on safe interior cover after an urgent/outer job appears.
@@ -1174,7 +1169,7 @@ let pro = {
     generatorRepairTask(room, creep) {
         let map = pro.needRepairWallMap[room.name];
         if (!map || !map.length) return [];
-        if (specialDefense(room)?.perimeterTiles) {
+        if (specialDefense(room)?.perimeterTiles || conserving(room)) {
             const wall = selectPerimeterRepair(room, map, creep?.memory?.repairWallTarget);
             if (!wall) return [];
             if (creep?.memory) creep.memory.repairWallTarget = wall.id;

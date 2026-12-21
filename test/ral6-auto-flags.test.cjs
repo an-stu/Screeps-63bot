@@ -27,7 +27,7 @@ function load({shard = "shard2", time = 100, once = "100", rooms, flags = {}, re
                 : rooms,
             map: {getRoomTerrain() { return {get() { return 0; }}; }},
         },
-        Memory: {raL6FlagOnce: once},
+        Memory: {raL6Control:"W31N51",raL6FlagOnce: once},
         RoomPosition: function (x, y, roomName) {
             return {
                 x, y, roomName,

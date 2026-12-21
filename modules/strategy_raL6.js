@@ -1,5 +1,5 @@
 // Each flag owns one keeper. One post can fire alone; both posts coordinate.
-const CONTROL = "W31N51";
+const controlRoom = () => Memory.raL6Control;
 const SOURCE_SHARD = "shard3";
 const TARGET_SHARD = "shard2";
 const SOURCE = "W31N55";
@@ -24,8 +24,8 @@ const owned = room => (room?.controller?.my ?? room?.my) === true;
 const position = (room,x,y) => new RoomPosition(x,y,room);
 const terrainOpen = (x,y) => !(Game.map.getRoomTerrain(POST).get(x,y)&1);
 const goalOpen = () => {
-    const room=Game.rooms[CONTROL];
-    return room?.controller?.my===true && !room.controller.safeMode;
+    const room=Game.rooms[controlRoom()];
+    return room?.controller?.my===true && !room.controller.safeMode && !room.memory?.stopCrossShardAid;
 };
 const fresh = p => {
     const age=Date.now()-p?.observedAt;
@@ -253,7 +253,7 @@ const pro = {
         }
         if(Game.shard.name!==TARGET_SHARD) return;
         const v=this.destinationView(), p=v.flags[t.slot];
-        if(!p&&POSTS[t.slot]&&t.flagName===NAME+t.slot&&!Game.flags[t.flagName]&&retire(c,CONTROL)) return;
+        if(!p&&POSTS[t.slot]&&t.flagName===NAME+t.slot&&!Game.flags[t.flagName]&&retire(c,controlRoom())) return;
         if(here===PORTAL) { if(v.open) travel(c,STAGE,t); return; }
         if(here!==STAGE&&here!==POST) return;
         if(!v.open || !p || t.flagName!==p.name || v.members[t.slot]!==c)

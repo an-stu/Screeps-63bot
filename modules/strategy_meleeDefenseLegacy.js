@@ -1,17 +1,17 @@
 // Migration only: the patrol, spawning, and tower integration are generic.
-const ROOM = "W31N51";
+const legacyHome = () => Memory.legacySentryRoom;
 const LEGACY_TASK = "holdW31Sentry";
 const LEGACY_ROLE = "w31Sentry";
 const SECTORS = ["north", "west"];
 
 function matchingRoom(room) {
-    return Game.shard.name === "shard2" && room?.name === ROOM && room.controller?.my;
+    return !!legacyHome() && room?.name === legacyHome() && room.controller?.my;
 }
 
 function convertTask(creep, task) {
-    if (Game.shard.name !== "shard2" || task?.taskName !== LEGACY_TASK
-        || creep.memory.roomName !== ROOM || (task.slot !== 0 && task.slot !== 1)) return false;
-    task.roomName = ROOM;
+    if (!legacyHome() || task?.taskName !== LEGACY_TASK
+        || creep.memory.roomName !== legacyHome() || (task.slot !== 0 && task.slot !== 1)) return false;
+    task.roomName = legacyHome();
     task.sector = SECTORS[task.slot];
     task.taskName = "holdMeleeSentry";
     delete task.slot;
@@ -49,7 +49,7 @@ function migrate(room) {
 }
 
 Creep.prototype.holdW31Sentry = function () {
-    migrate(Game.rooms[ROOM]);
+    migrate(Game.rooms[legacyHome()]);
     const task = this.lastTask();
     if (task?.taskName === "holdMeleeSentry" || convertTask(this, task)) MeleeDefense.hold(this, task);
     else this.popTask().addTask(UtilsTask.taskData("recycleCreep"));

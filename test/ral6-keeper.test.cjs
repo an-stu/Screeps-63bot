@@ -89,7 +89,7 @@ function load({shard = "shard2", now = 1_800_000_000_000, safeMode = 0, flags = 
                 },
             },
         },
-        Memory: {raL6KeeperSource: {}, rooms: {}},
+        Memory: {raL6Control:"W31N51",raL6KeeperSource: {}, rooms: {}},
         Date: {now() { return now; }},
         Creep: function () {},
         RoomPosition: function (x, y, roomName) { return pos(x, y, roomName); },

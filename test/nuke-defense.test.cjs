@@ -85,6 +85,7 @@ function loadDefense() {
         return 0;
     };
     ctx.Creep.prototype.pull = function () { return 0; };
+    if(ctx.Game.shard?.name==="shard2")ctx.Memory.fortresses={W31N51:require("./fortress-fixture.cjs").fortress};
     vm.runInNewContext(`Array.prototype.head = function () { return this.length ? this[0] : undefined; };`, ctx);
     vm.runInNewContext(source, ctx, {filename: "station_defense.js"});
     return ctx;
@@ -639,4 +640,47 @@ console.log("nuke defense checks passed");
     ctx.Game.map.hasTerminalConnection=()=>true;
     assert.equal(S.conserving(room),false);
     assert.ok(S.repairTargetForWall(room,wall)>15200000);
+}
+
+{
+    const ctx=loadDefense(), S=ctx.StationDefense;
+    delete ctx.Memory.fortresses;
+    assert.equal(S.specialConfig(makeRoom(ctx)),undefined);
+    const room=makeRoom(ctx,{name:"E1S2"});
+    room.level=8;
+    room.controller={my:true};
+    ctx.Game.flags={};
+    assert.equal(S.conserving(room),false,"first terminal is still being built");
+    const terminal={my:true,store:{energy:10000}};
+    room.terminal=terminal;
+    ctx.Game.map.hasTerminalConnection=()=>false;
+    assert.equal(S.conserving(room),false,"only terminal on shard");
+    ctx.Game.rooms.peer={name:"peer",controller:{my:true},terminal:{my:true}};
+    ctx.Game.time+=25;
+    assert.equal(S.conserving(room),true);
+    const wall={id:"plain",pos:makePos(10,11,room.name),hits:6000000,hitsMax:300000000};
+    ctx.Game.getObjectById=()=>wall;
+    S.needRepairWallMap[room.name]=[wall.id];
+    assert.equal(S.repairTargetForWall(room,wall),5000000);
+    assert.equal(S.firstWallNeedingRepair(room),undefined);
+    assert.equal(S.generatorRepairTask(room).length,0);
+    ctx.Game.map.hasTerminalConnection=()=>true;
+    ctx.Game.time+=25;
+    assert.equal(S.conserving(room),false);
+    terminal.isActive=()=>false;
+    assert.equal(S.conserving(room),true);
+    delete room.terminal;
+    assert.equal(S.conserving(room),true);
+    room.memory.conserveWhenIsolated=false;
+    assert.equal(S.conserving(room),false);
+    const pos={roomName:room.name};
+    ctx.Game.flags.conserve_E1S2={pos};
+    assert.equal(S.conserving(room),true);
+    room.memory.meleeDefense={safeZone:{minX:9,maxX:15,minY:9,maxY:15},sectors:{gate:{tiles:[[10,11]]}}};
+    ctx.Game.flags.fortress_E1S2={pos,memory:{}};
+    assert.ok(S.specialConfig(room).perimeterTiles.has("10,11"));
+    delete ctx.Game.flags.fortress_E1S2;
+    assert.equal(S.specialConfig(room),undefined);
+    room.controller.my=false;
+    assert.equal(S.conserving(room),false);
 }

@@ -48,7 +48,7 @@ function goal(x, y) {
     const room = { name: "W31N51", hostiles: [] };
     const crew = [], closed = new Set(), terrain = { id: "ingress-terrain" };
     const ctx = {
-        GARRISON_W31_ZONE: { minX: 31, maxX: 45, minY: 28, maxY: 39 },
+        guardZone: () => require("./fortress-fixture.cjs").zone,
         RANGED_ATTACK: "ranged_attack",
         RoomPosition: function (x, y, roomName) { this.x = x; this.y = y; this.roomName = roomName; },
         garrisonHostiles: selectedRoom => selectedRoom.hostiles,
@@ -132,7 +132,8 @@ function makeHarness(helper = navigateSource, searchResults = []) {
             return x !== 44 && y !== 44;
         },
         garrisonRange: (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)),
-        w31Interior: () => false,
+        guardZone: () => null,
+        guardInterior: () => false,
         global: null,
         console: { log() {} },
     };
@@ -231,7 +232,7 @@ const legacyNavigateSource = `function garrisonNavigateSquare(crew, pivot, goals
     if(!goals.length||crew.some(c=>c.fatigue))return;
     const {room}=crew[0], goalKey=goals.map(g=>g.pos.x+":"+g.pos.y+":"+g.range).join(";");
     const terrain=Game.map.getRoomTerrain(room.name),closed=garrisonBlocks(room,crew);
-    const inside=room.name==="W31N51"&&Game.shard.name==="shard2"&&crew.every(c=>w31Interior(room,c.pos));
+    const inside=room.name==="W31N51"&&Game.shard.name==="shard2"&&crew.every(c=>guardInterior(room,c.pos));
     if(inside)key+=":interior";
     let data=garrisonTravelPaths[key];
     if(data?.goalKey===goalKey&&data.path[0]?.isEqualTo(pivot))data.path.shift();
@@ -242,7 +243,7 @@ const legacyNavigateSource = `function garrisonNavigateSquare(crew, pivot, goals
             roomCallback:name=>{
                 if(name!==room.name)return false;
                 const matrix=WarCache.getMoveAbleCostMatrix(name,crew,1000,undefined,0,true,true,false,5);
-                return inside?w31InteriorPath(room,matrix,true):matrix;
+                return inside?guardInteriorPath(room,matrix,true):matrix;
             }});
         if(result.incomplete)return;
         garrisonTravelPaths[key]={goalKey,path:result.path,tick:Game.time};

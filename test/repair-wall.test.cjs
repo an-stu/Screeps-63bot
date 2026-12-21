@@ -65,6 +65,7 @@ function load({ storage = undefined, wallHits = undefined, marketSettings = {}, 
     // 与线上一致：shard3 = isSaveCpu（20 CPU 口径），shard2 不是
     ctx.isSaveCpu = shard === "shard3";
     ctx.global = ctx;
+    if(ctx.Game.shard?.name==="shard2")ctx.Memory.fortresses={W31N51:require("./fortress-fixture.cjs").fortress};
     vm.runInNewContext(src, ctx, { filename: "station_defense.js" });
     ctx.wall = wall;
     return ctx;

@@ -103,6 +103,7 @@ function load() {
     ctx.Game.rooms[room.name] = room;
     const keeper = {x: 46, y: 18, firstWave: 2000};
     ctx.Memory.crossShardGarrisons[room.name] = {
+        ...require("./fortress-fixture.cjs").route,
         active: true,
         roomName: room.name,
         targetShard: "shard2",

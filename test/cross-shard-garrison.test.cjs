@@ -259,6 +259,7 @@ function makeSpawnRoom(ctx, spawnCount = 4) {
 
 function cfg(ctx, overrides = {}) {
     const value = Object.assign({
+        ...(overrides.targetShard && overrides.targetShard!=="shard2" || overrides.roomName && overrides.roomName!=="W31N51" ? {} : require("./fortress-fixture.cjs").route),
         active: true,
         roomName: "W31N51",
         targetShard: "shard2",
@@ -920,7 +921,7 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
     const c = cfg(ctx, {
         wave: 4,
         remote: freshRemote({members: [], scoutTtl: 500}),
-        originRoute: ["W31N55", "W30N50"],
+        originRoute: ["W31N55", "W30N50"], squareExits: {},
     });
     const room = ctx.Game.rooms.W31N55;
     room.find = function (type) {
@@ -1894,3 +1895,19 @@ function transitCreep(ctx, room, name, slot, pos, wave = 4) {
 
 assert.ok(!/GARRISON_W31_WATCH\s*=\s*\[[^\]]*W31N52/.test(src), "W31N52 must not be in the W31 garrison watch/scout rooms");
 console.log("cross-shard garrison checks passed");
+
+{
+    const target=load({shard:"shard2"}), source=load({shard:"shard3"});
+    const roomName="E1S2";
+    const home=cfg(target,{roomName}), origin=cfg(source,{roomName,remote:freshRemote()});
+    target.CrossShardGarrison.audit(home);
+    assert.equal(home.active,true,"loss of vision does not cancel a garrison");
+    target.Game.rooms[roomName]={name:roomName,controller:{my:false}};
+    target.CrossShardGarrison.audit(home);
+    assert.equal(home.active,false);
+    const plan=target.ManagerCrossShard.calls.at(-1).mission.data;
+    assert.equal(source.CrossShardGarrison.receivePlan(plan),true);
+    assert.equal(origin.active,false);
+    assert.equal(origin.dispatchEnabled,false);
+    assert.equal(origin.remote.open,false);
+}

@@ -71,6 +71,7 @@ function load(shard = "shard2") {
         this.nativePullCalls = (this.nativePullCalls || 0) + 1;
         return 0;
     };
+    if(ctx.Game.shard?.name==="shard2")ctx.Memory.fortresses={W31N51:require("./fortress-fixture.cjs").fortress};
     vm.runInNewContext(`Array.prototype.head = function () { return this.length ? this[0] : undefined; };`, ctx);
     vm.runInNewContext(source, ctx, {filename: "station_defense.js"});
     return ctx;

@@ -1,3 +1,10 @@
+## v0.78.806 — 2026-12-21 通用断供节能与防区配置
+
+- 自有 RCL8 房间的 Terminal 停用、曾启用后消失，或与所有其他可用自有 Terminal 断连时自动节能。每 25 tick 复查连通性。首座 Terminal 尚未建成、全片仅有一个可用终端时默认不按断连处理。节能限制升级、反应、生产和日常修墙，保留控制器续命、施工和临近核爆防护。
+- 本房插 conserve_房名 可强制 RCL8 节能，拔旗回到自动判断。room.memory.conserveWhenIsolated=false 可关闭自动判断，true 在缺少终端或同片无其他终端时也节能。
+- 本房插 fortress_房名 启用加强防守。读取 flag.memory.safeZone（含 minX、maxX、minY、maxY）和 perimeterTiles（形如 [[10,11],[11,11]]），缺省沿用本房 meleeDefense 的防区和扇区墙点。无有效防区不启用。无旗时也可用 Memory.fortresses[房名] 同格式配置。
+- 跨片驻守不再内置旧房路线。两片 Memory.crossShardGarrisons[房名] 可指定 safeZone、watchRooms、originRoute、landingRoute、muster、originExits、squareExits、landingExits。确认控制器不再归己方时通知来源片停派，单纯丢视野不触发。旧哨兵迁移和 raL6 控制房分别由 Memory.legacySentryRoom 和 Memory.raL6Control 显式指定。
+
 ## v0.78.805 — 2026-12-21 单旗撤资与独立确认
 
 - 在己方房间放置 evacuate_房名，排除常规市场、自动补货和物资平衡。断网时保留防守运营并预装资源，恢复后清理可搬库存，优先运走强化剂和 Power，再按七日中位价及运费筛选能量买单。遇袭或撤离时暂停。

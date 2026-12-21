@@ -131,7 +131,8 @@ function makeHarness({shard = "shard2", searchResults = []} = {}) {
         garrisonBlocks: () => closed,
         garrisonSquareLegal: () => true,
         garrisonRange: (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)),
-        w31Interior: () => false,
+        guardZone: () => null,
+        guardInterior: () => false,
         global: null,
         console: { log() {} },
     };

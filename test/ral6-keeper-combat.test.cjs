@@ -11,7 +11,7 @@ const post="W30N52", stage="W30N51";
 const body=Object.entries({tough:[4,"XGHO2"],ranged_attack:[27,"XKHO2"],move:[10,"XZHO2"],heal:[9,"XLHO2"]})
     .flatMap(([type,[n,boost]])=>Array.from({length:n},()=>({type,boost,hits:100})));
 function fixture() {
-    const memory={}, fires=[], heals=[], moves=[];
+    const memory={raL6Control:"W31N51"}, fires=[], heals=[], moves=[];
     const R=(x,y,roomName)=>({x,y,roomName});
     const enemy=(name="Hydralisk",x=1,y=12)=>({
         name,owner:{username:"zGeneral"},body:[{type:"ranged_attack",hits:100}],pos:R(x,y,post),

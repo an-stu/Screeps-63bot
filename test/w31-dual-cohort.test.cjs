@@ -86,7 +86,9 @@ const primaryRoute = ["W31N55", "W31N56", "W30N56", "W30N55", "W30N54", "W30N53"
 const alternateRoute = ["W32N56", "W31N56", "W30N56", "W30N55", "W30N54", "W30N53", "W30N52", "W30N51", "W30N50"];
 
 function configure(ctx, overrides = {}) {
-    const cfg = Object.assign({active: true, roomName: "W31N51", targetShard: "shard2", originShard: "shard3",
+    const cfg = Object.assign({
+        ...(overrides.roomName && overrides.roomName!=="W31N51" ? {} : require("./fortress-fixture.cjs").route),
+        active: true, roomName: "W31N51", targetShard: "shard2", originShard: "shard3",
         spawnRoom: "W31N55", anchor: {x: 41, y: 35}, wave: 0,
         path: {path: [{shard: "shard3", roomName: "W30N50", x: 30, y: 8}]},
         landingRoute: ["W30N50", "W30N51", "W31N51"],
