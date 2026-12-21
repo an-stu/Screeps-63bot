@@ -1521,8 +1521,14 @@ function patrolDestination(flag,intel,from,last) {
         // Actual loss, imminent contact, approaching fighters, then quiet
         // nodes. A stale ruin cannot pull the squad away from a live node.
         const danger=s.node && threat && threat.d<=3;
+        // Across two exits the square can spend >90 ticks in transit.
+        // Budget 75 per crossing plus assembly; keep the commitment as
+        // the remaining distance shrinks, even on the ruin expiry tick.
+        const lead=n===last ? 400 : Math.min(390,70+75*(route.length-1));
+        const due=s.respawn-Game.time;
+        const prepare=threat && due>=-10 && due<=lead;
         const points=(s.loss?1400:danger?1000:s.node&&threat?650:s.node?180:
-            threat&&s.respawn-Game.time<130?340:threat?100:0)
+            prepare?500-Math.max(0,due)*0.3:threat?100:0)
             +(s.priority||0)*35+(n===last?65:0)-35*(route.length-1)
             -(threat?Math.min(35,threat.d):0);
         if(points>score){best=n;score=points;}
@@ -1553,6 +1559,10 @@ function patrolStep(api,creep,t,cfg,flag) {
     const cross=state.cross;
     if(cross){
         const waiting=crew.filter(c=>c.room.name===cross.from);
+        if(waiting.length===crew.length && Game.time-cross.tick>12){
+            delete state.cross;
+            return true;
+        }
         if(waiting.length){
             for(const u of crew){
                 if(u.getActiveBodyparts(HEAL)) {
@@ -1583,7 +1593,7 @@ function patrolStep(api,creep,t,cfg,flag) {
         for(const m of medics)m.heal(m);
         return true;
     }
-    if(!state.target || Game.time-(state.checked||0)>=5){
+    if(!state.target || Game.time-(state.checked||0)>=3){
         state.target=patrolDestination(flag,intel,room.name,state.target)||flag.pos.roomName;
         state.checked=Game.time;
     }
@@ -1634,7 +1644,7 @@ function patrolStep(api,creep,t,cfg,flag) {
     }
     const q=garrisonEntryTile(gate);
     const second=exits.find(p=>garrisonRange(p,gate)===1);
-    state.cross={from:room.name,to:next,exits:[{x:gate.x,y:gate.y},second&&{x:second.x,y:second.y}],
+    state.cross={tick:Game.time,from:room.name,to:next,exits:[{x:gate.x,y:gate.y},second&&{x:second.x,y:second.y}],
         inside:{x:Math.max(3,Math.min(46,q.x)),y:Math.max(3,Math.min(46,q.y)),roomName:next}};
     return true;
 }

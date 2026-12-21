@@ -211,8 +211,11 @@ let pro={
                 const foes=seen.find(FIND_HOSTILE_CREEPS).filter(c=>c.owner?.username!=="lp136" &&
                     (c.getActiveBodyparts(ATTACK)||c.getActiveBodyparts(RANGED_ATTACK)||c.getActiveBodyparts(WORK)))
                     .map(c=>({x:c.pos.x,y:c.pos.y,d:node?c.pos.getRangeTo(node):25}));
+                const prior=intel[name];
+                const respawn=ruin ? Game.time+ruin.ticksToDecay
+                    : !node && prior?.respawn>=Game.time-10 ? prior.respawn : undefined;
                 intel[name]={tick:Game.time,owned:!!seen.controller?.owner,node:node?.pos,hits:node?.hits,
-                    loss:!!node && intel[name]?.hits>node.hits,respawn:ruin?Game.time+ruin.ticksToDecay:undefined,
+                    loss:!!node && prior?.hits>node.hits,respawn,
                     priority:watch.length-watch.indexOf(name),foes};
             }
             // Skip rooms already visible via a post. Leave one turn in
