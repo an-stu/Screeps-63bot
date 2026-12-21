@@ -2535,10 +2535,18 @@ function garrisonPortalCamp(cfg) {
     const portals=room.find(FIND_STRUCTURES).filter(s=>s.structureType==="portal"
         && s.destination?.shard===cfg.originShard && s.destination.room===route.path[0].roomName);
     if (!portals.length) return false;
-    return garrisonHostiles(room).some(c=>!c.spawning && portals.some(p=>{
-        const d=garrisonRange(c,p);
-        return d<=5 && (c.getActiveBodyparts(ATTACK)>0 || c.getActiveBodyparts(RANGED_ATTACK)>0);
-    }));
+    // A quartet arrives sequentially and scatters. Two attackers can
+    // close from beyond the immediate ring before both medics regroup.
+    // Count each portal separately and leave distant solo traffic alone.
+    const armed=garrisonHostiles(room).filter(c=>!c.spawning && garrisonArmed(c));
+    return portals.some(p=>{
+        let nearby=0;
+        for (const c of armed) {
+            const d=garrisonRange(c,p);
+            if (d<=5 || (d<=10 && ++nearby>=2)) return true;
+        }
+        return false;
+    });
 }
 
 function garrisonLandingClear(room) {

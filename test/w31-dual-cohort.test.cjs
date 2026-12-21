@@ -791,6 +791,17 @@ for(const prior of [{},{wave:90000,roster:{}}]) {
     const landing=ctx.Game.rooms.W30N50={name:"W30N50",getHostileCreeps:()=>[camp],
         find:k=>k===ctx.FIND_STRUCTURES?[gate]:[]};
     assert.equal(ctx.garrisonPortalCamp(cfg),true);
+    // 78906355: four melee waited just outside the old five-tile gate.
+    camp.pos.x=10;
+    const wing={...camp,pos:new ctx.RoomPosition(11,21,"W30N50")};
+    landing.getHostileCreeps=()=>[camp,wing];
+    assert.equal(ctx.garrisonPortalCamp(cfg),true,"two fronts can close during a staggered landing");
+    wing.pos.x=16;
+    assert.equal(ctx.garrisonPortalCamp(cfg),false,"distant second attacker is not a camp");
+    wing.pos.x=11;
+    wing.getActiveBodyparts=()=>0;
+    assert.equal(ctx.garrisonPortalCamp(cfg),false,"noncombatants do not count");
+    landing.getHostileCreeps=()=>[camp];
     camp.pos.x=35;
     assert.equal(ctx.garrisonPortalCamp(cfg),false);
     camp.pos.x=7;gate.destination.shard="shard1";
