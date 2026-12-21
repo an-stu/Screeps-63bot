@@ -130,7 +130,7 @@ let pro = {
      * Returns the config on valid input, otherwise false.
      */
     start(roomName, options) {
-        if (!validRoomName(roomName)) return false;
+        if (!validRoomName(roomName) || Memory.rooms?.[roomName]?.stopCrossShardAid) return false;
         options = options || {};
         if (options.originShard !== undefined && !validShardName(options.originShard)) return false;
         if (options.spawnRoom !== undefined && !validRoomName(options.spawnRoom)) return false;
@@ -201,7 +201,7 @@ let pro = {
         let builds = ensureBuildMap();
         Object.keys(builds).forEach(roomName => {
             let cfg = builds[roomName];
-            if (!cfg || cfg.roomName != roomName) return;
+            if (!cfg || cfg.roomName != roomName || Memory.rooms?.[roomName]?.stopCrossShardAid) return;
             pro.execRoom(cfg);
         });
         pro.recoverBootstrapConfigs(builds);
@@ -218,7 +218,7 @@ let pro = {
     recoverBootstrapConfigs(builds) {
         Object.keys(Game.rooms || {}).forEach(roomName => {
             let room = Game.rooms[roomName];
-            if (!room || !room.my || !room.controller) return;
+            if (!room || !room.my || !room.controller || room.memory?.stopCrossShardAid) return;
             let spawnless = !room.find(FIND_MY_SPAWNS).length;
             if (!spawnless) {
                 if ((room.controller.level || 0) >= 3) return;

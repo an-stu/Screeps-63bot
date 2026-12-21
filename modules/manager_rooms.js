@@ -67,7 +67,7 @@ const managerRooms = {
     getNormalRoom() {
         if (!Game._normal_room) {
             let rooms = Game._coreObjects ? Game._coreObjects.rooms : Object.values(Game.rooms);
-            Game._normal_room = rooms.filter(room => room.my && !room.flags().some(flag => SPECIAL_ROOM.has(flag.getPrefix())));
+            Game._normal_room = rooms.filter(room => room.my && !global.StrategyResourceBalance?.exitFlag?.(room) && !room.flags().some(flag => SPECIAL_ROOM.has(flag.getPrefix())));
         }
         return Game._normal_room;
     },
@@ -75,7 +75,7 @@ const managerRooms = {
     exec(room) {
         // 每 tick 推进一次 power 烧制（用户 2026-10-21：一 tick 一次，别等 8 tick 的批量循环）。
         // shard3 低桶/MIN_CPU 时整段跳过，省掉每房每 tick 的 powerSpawn 检查。
-        if (global.StationCarry && global.StationCarry.tryProcessPower) {
+        if (!global.StrategyResourceBalance?.exitFlag?.(room) && global.StationCarry && global.StationCarry.tryProcessPower) {
             const powerPaused = typeof isSaveCpu !== "undefined" && isSaveCpu
                 && Game.shard?.name === "shard3"
                 && ((typeof MIN_CPU !== "undefined" && MIN_CPU)
@@ -117,10 +117,11 @@ const managerRooms = {
 
         // 观察房/过道没有己方建筑，跳过这些 station pass，省掉每 tick 的
         // 敌对扫描与结构体 getter 构建（room.lab/tower 首次访问会建缓存）。
-        if (global.StationLab && room.lab && room.lab.length) {
+        const exit=global.StrategyResourceBalance?.exitFlag?.(room);
+        if ((!exit || room._boost_need?.length) && global.StationLab && room.lab && room.lab.length) {
             HelperError.catchError(() => StationLab.exec(room), room.name);
         }
-        if (global.StationFactory && room.factory) {
+        if (!exit && global.StationFactory && room.factory) {
             HelperError.catchError(() => StationFactory.exec(room), room.name);
         }
         if (room.tower && room.tower.length) {
@@ -130,6 +131,7 @@ const managerRooms = {
             HelperError.catchError(() => StationDefense.checkSafeMode(room), room.name);
         }
 
+        if(exit && StrategyResourceBalance.exitRun(room,exit))return;
         // A live Power Bank attacker is unsafe without its healer. Dispatch
         // its queue before background worker/upgrader management can consume
         // the only newly-idle Spawn this tick.

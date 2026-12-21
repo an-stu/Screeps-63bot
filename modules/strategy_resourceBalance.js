@@ -96,6 +96,7 @@ Creep.prototype.registerBalanceTerminalResource = function () {
 
 
 Creep.prototype.balanceTerminalResource = function () {
+    if(exitFlag(this.room))return this.popTask();
     let needBalance = pro.resRoomBalanceCache[this.room.name];
     let resTypes = _.keys(needBalance) // 从小到大排序
         .sort((a, b) => (this.room.terminal.store[a] || 0) - (this.room.terminal.store[b] || 0));
@@ -240,7 +241,206 @@ Creep.prototype.roomStorageEmpty = function () {
 
 
 
+// evacuate_ROOM is local to its exact room. The flag alone never unclaims.
+// Completion requires two separate clean scans and a subsequent approval.
+function exitFlag(room) {
+    const f=Game.flags?.["evacuate_"+room.name];
+    return f?.pos.roomName===room.name && room.controller?.my ? f : undefined;
+}
+
+function exitTargets(room) {
+    return Object.values(Game.rooms).filter(r=>r!==room && r.controller?.my && r.terminal?.my
+        && !exitFlag(r) && r.terminal.isActive() && !r.getHostileCreeps().length
+        && Game.map.hasTerminalConnection(room.name,r.name))
+        .sort((a,b)=>Game.map.getRoomLinearDistance(room.name,a.name)-Game.map.getRoomLinearDistance(room.name,b.name));
+}
+
+function exitAmount(from,to,available,energy,sale) {
+    let lo=0,hi=Math.floor(available);
+    while(lo<hi){
+        const n=Math.ceil((hi+lo)/2);
+        if(Game.market.calcTransactionCost(n,from,to)+(sale?n:0)<=energy)lo=n;
+        else hi=n-1;
+    }
+    return lo;
+}
+
+function exitSale(room,m,energy) {
+    const history=Game.market.getHistory(RESOURCE_ENERGY).slice(-7).map(x=>x.avgPrice)
+        .filter(p=>p>0).sort((a,b)=>a-b);
+    const ref=history[Math.floor(history.length/2)];
+    if(!ref)return;
+    let best;
+    for(const o of Game.market.getAllOrders({type:ORDER_BUY,resourceType:RESOURCE_ENERGY})){
+        if(!o.roomName || !o.amount || Game.market.orders[o.id] || Game.rooms[o.roomName]?.controller?.my
+            || o.price<ref*0.8 || !Game.map.hasTerminalConnection(room.name,o.roomName))continue;
+        const amount=exitAmount(room.name,o.roomName,Math.min(50000,o.amount),energy,true);
+        if(!amount)continue;
+        const fee=Game.market.calcTransactionCost(amount,room.name,o.roomName);
+        const net=amount*o.price/(amount+fee);
+        if(net>=ref*0.4 && (!best||net>best.net))best={id:o.id,roomName:o.roomName,amount,net,fee,price:o.price};
+    }
+    if(!best)return;
+    if(energy-best.amount-best.fee===1 && best.amount>1) {
+        best.amount--;
+        best.fee=Game.market.calcTransactionCost(best.amount,room.name,best.roomName);
+        best.net=best.amount*best.price/(best.amount+best.fee);
+    }
+    m.code=Game.market.deal(best.id,best.amount,room.name);
+    if(m.code===OK){
+        room.terminal._send=true;
+        m.sale={...best,tick:Game.time};
+        m.sold=(m.sold||0)+best.amount;
+        return true;
+    }
+}
+
+function exitRun(room,flag) {
+    const m=flag.memory,term=room.terminal;
+    if(m.phase!=="awaitingConfirmation")delete m.confirmUnclaim;
+    const orders=Object.values(Game.market.orders).filter(o=>o.roomName===room.name);
+    for(const o of orders)if(o.type===ORDER_BUY)Game.market.cancelOrder(o.id);
+    const destinations=term?.my && term.isActive() ? exitTargets(room) : [];
+    const online=destinations.length>0;
+    const danger=room.getHostileCreeps().length || global.StationDefense?.nukeEvacActive?.(room);
+    const liquidate=online && !danger;
+
+    const carriers=room.creeps("carrier").filter(c=>!c.spawning && c.room===room && c.ticksToLive>5);
+    const movable=new Set(["storage","terminal","factory","lab","container","link","powerSpawn","nuker"]);
+    const sources=room.find(FIND_STRUCTURES).filter(s=>s.store && movable.has(s.structureType)
+        && (s.my || s.structureType==="container"));
+    const units=room.find(FIND_MY_CREEPS).filter(c=>c.store);
+    const remoteCargo=Object.values(Game.creeps).filter(c=>c.memory?.roomName===room.name && c.room!==room && c.store?.getUsedCapacity());
+    m.remoteCargo=remoteCargo.length;
+    const salvage=room.find(FIND_RUINS).concat(room.find(FIND_TOMBSTONES));
+    const drops=room.find(FIND_DROPPED_RESOURCES);
+    const cargo=[],totals={};
+    const locked=sources.filter(s=>s.structureType==="nuker");
+    m.locked=locked.reduce((a,s)=>a+Object.keys(s.store).reduce((n,k)=>n+s.store[k],0),0);
+    const add=(o,k,n)=>{
+        if(!(n>0))return;
+        totals[k]=(totals[k]||0)+n;
+        if(o!==term && !locked.includes(o)) cargo.push({o,k,n});
+    };
+    for(const o of sources.concat(units,salvage))
+        for(const k of Object.keys(o.store))add(o,k,o.store[k]);
+    for(const d of drops)add(d,d.resourceType,d.amount);
+    const energy=totals.energy||0;
+    // A lone unit cannot cover even the minimum transaction fee. Keep
+    // the source operating until another load can settle the remainder.
+    const shortFuel=energy<2 && (energy>0 || Object.keys(totals).some(k=>k!==RESOURCE_ENERGY));
+    const goods=Object.keys(totals).filter(k=>k!==RESOURCE_ENERGY).sort((a,b)=>evacRank(b)-evacRank(a)||totals[b]-totals[a]);
+    m.energy=energy;m.goods=goods.reduce((sum,k)=>sum+totals[k],0);
+    m.updated=Game.time;m.connected=online;
+    m.phase=danger?"defending":!online?"waitingConnection":goods.length?"exporting":"selling";
+    if(m.goods||energy||remoteCargo.length||orders.length||!liquidate||room.spawn.some(s=>s.spawning)){
+        delete m.emptySince;delete m.confirmUnclaim;
+    }else{
+        m.emptySince??=Game.time;
+        m.phase="verifying";
+        if(Game.time-m.emptySince>=10){
+            m.phase="awaitingConfirmation";
+            // The approval identifies this specific empty snapshot. A prior
+            // confirmation cannot authorize another evacuation or new cargo.
+            if(m.confirmUnclaim===room.name+"@"+m.emptySince && !term.cooldown){
+                m.code=room.controller.unclaim();
+                if(m.code===OK)flag.remove();
+            }
+        }
+        return true;
+    }
+    if(!term || danger)return false;
+    if(shortFuel){m.phase="waitingFuel";return false;}
+    if(m.locked)m.phase="lockedNuker";
+    if(!online && (!room.storage || room.energyAvailable<room.energyCapacityAvailable*0.7
+        || room.tower.some(t=>t.store.energy<=400)))return false;
+    const energyInTerminal=term.store.energy||0;
+    const roomLeft=term.store.getFreeCapacity();
+    const rank=j=>j.k===RESOURCE_ENERGY ? (energyInTerminal<20000?10:0) : evacRank(j.k);
+    const jobs=cargo.filter(j=>!units.includes(j.o) && (liquidate || (j.o===room.storage && j.k!==RESOURCE_ENERGY)))
+        .sort((a,b)=>rank(b)-rank(a)||b.n-a.n);
+    let space=roomLeft-(liquidate&&!goods.length?0:Math.max(0,30000-energyInTerminal));
+    // Keep withdrawals already in transit reserved across ticks.
+    for(const c of carriers){
+        const t=c.memory.tasks?.at(-1);
+        if(t?.exitLoad && t.taskName==="carryRes"){
+            const job=jobs.find(j=>j.o.id===t.id && j.k===t.resType);
+            if(job)job.n-=t.resCount;
+        }
+    }
+    const handlers=liquidate?carriers:carriers.filter(c=>c.isFree()&&c.storeEmpty()).slice(0,Math.max(0,Math.min(2,carriers.length-1)));
+    if(liquidate){
+        for(const c of units){
+            if(c.spawning || !c.store.getCapacity() || carriers.includes(c) || c.memory.roomName!==room.name)continue;
+            const k=Object.keys(c.store).find(k=>c.store[k]>0);
+            if(k) c.memory.tasks=[UtilsTask.task(term,"fillRes",undefined,{resType:k,fromStorage:false})];
+            else c.memory.tasks=[];
+        }
+    }
+    for(const c of handlers){
+        const k=Object.keys(c.store).find(k=>c.store[k]>0);
+        if(k){
+            if(roomLeft>0)c.memory.tasks=[UtilsTask.task(term,"fillRes",undefined,{resType:k,fromStorage:false})];
+            continue;
+        }
+        if(c.memory.tasks?.some(t=>t.exitLoad))continue;
+        const job=jobs.find(j=>j.n>0 && (j.k===RESOURCE_ENERGY?roomLeft:space)>0);
+        if(!job){if(liquidate)c.memory.tasks=[];continue;}
+        const n=Math.min(job.n,c.store.getFreeCapacity(),job.k===RESOURCE_ENERGY?roomLeft:space);
+        if(!(n>0))continue;
+        const data={resType:job.k,resCount:n,fromStorage:false,exitLoad:true};
+        c.memory.tasks=[UtilsTask.task(term,"fillRes",undefined,data),
+            UtilsTask.task(job.o,job.o.resourceType?"pickupRes":"carryRes",undefined,data)];
+        job.n-=n;space-=n;
+    }
+    if(!liquidate)return false;
+    if(!carriers.some(c=>c.ticksToLive>100)&&cargo.length && !room.creeps("carrier",false).some(c=>c.spawning)){
+        const count=Math.min(25,Math.floor(room.energyAvailable/100));
+        if(count>0)StationHive.trySpawn(room,room.name,Array.from({length:count},()=>[CARRY,MOVE]).flat(),"carrier",[]);
+    }
+    if(term.cooldown || term._send)return true;
+    for(const k of goods){
+        if(!term.store[k])continue;
+        for(const to of destinations){
+            const amount=exitAmount(room.name,to.name,Math.min(term.store[k],to.terminal.store.getFreeCapacity()-1000),energyInTerminal,false);
+            if(amount<=0)continue;
+            m.code=term.send(k,amount,to.name);
+            if(m.code===OK){
+                term._send=true;m.lastSend={tick:Game.time,k,amount,to:to.name};
+                m.sent=(m.sent||0)+amount;
+                return true;
+            }
+        }
+    }
+    if(goods.length){
+        m.phase="staging";
+        // Make space for cargo still outside a terminal full of energy.
+        if(roomLeft<1000 && energyInTerminal>60000 && Game.time>=(m.nextSale||0)){
+            m.nextSale=Game.time+10;
+            exitSale(room,m,energyInTerminal-60000);
+        }
+        return true;
+    }
+    if(energyInTerminal && energyInTerminal<=100 && energy===energyInTerminal){
+        // A final market lot may leave an unsellable single energy unit.
+        // Move the remainder to an owned terminal, using it all for freight.
+        for(const to of destinations){
+            if(to.terminal.store.getFreeCapacity()<energyInTerminal)continue;
+            const n=exitAmount(room.name,to.name,energyInTerminal,energyInTerminal,true);
+            if(n && n+Game.market.calcTransactionCost(n,room.name,to.name)===energyInTerminal
+                && term.send(RESOURCE_ENERGY,n,to.name)===OK){term._send=true;return true;}
+        }
+        m.phase="energyRemainder";
+    }
+    if(energyInTerminal && Game.time>=(m.nextSale||0)){
+        m.nextSale=Game.time+10;
+        if(!exitSale(room,m,energyInTerminal))m.phase="waitingPrice";
+    }
+    return true;
+}
+
 let pro = {
+    exitFlag,exitRun,
     resRoomBalanceCache: {},
     update(room) {
         //RES_HOLD_ROOM[resType]
@@ -783,7 +983,7 @@ let pro = {
         for (const name in Game.rooms) {
             const other = Game.rooms[name];
             if (name === room.name || !other.controller || !other.controller.my) continue;
-            if (!other.terminal || !other.terminal.my) continue;
+            if (!other.terminal || !other.terminal.my || Game.flags?.["evacuate_"+name]?.pos.roomName===name) continue;
             if (other.find(FIND_HOSTILE_CREEPS).length) continue;
             if (other.terminal.store.getFreeCapacity() < 5000) continue;
             if (typeof Utils !== "undefined" && Utils.terminalLinked
@@ -794,6 +994,7 @@ let pro = {
         return best;
     },
     exec(room) {
+        if(exitFlag(room))return;
         // shard3 节能：房间间终端平衡放慢到 20 tick 一次（发送对 20 tick
         // 延迟不敏感），减少 processRoom/targetRooms 扫描的固定开销。
         const interval = (typeof isSaveCpu !== "undefined" && isSaveCpu) ? 20 : 10;

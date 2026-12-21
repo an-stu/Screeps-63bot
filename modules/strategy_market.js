@@ -1533,6 +1533,7 @@ let pro = {
             || (bucket < 9500 && time % 3 !== 0));
     },
     exec(room,salesOnly=false) {
+        if(global.StrategyResourceBalance?.exitFlag?.(room))return;
         // The main loop still batches market work and holds it in emergency
         // MIN_CPU mode on every shard. Only shard3 adds a second cadence gate.
         if (!pro.shouldRunMarketRoom()) return;

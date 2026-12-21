@@ -1,3 +1,9 @@
+## v0.78.805 — 2026-12-21 单旗撤资与独立确认
+
+- 在己方房间放置 evacuate_房名，排除常规市场、自动补货和物资平衡。断网时保留防守运营并预装资源，恢复后清理可搬库存，优先运走强化剂和 Power，再按七日中位价及运费筛选能量买单。遇袭或撤离时暂停。
+- 旗帜 Memory 记录 phase、goods、energy、sent、sold、lastSend、sale。可搬库存、在途货物、房间订单和孵化清空并连续核验至少 10 tick 后停在 awaitingConfirmation。必须在该阶段另行写入 confirmUnclaim=房名@emptySince 才能放弃所有权。新货或断线使确认失效。Tower、Spawn 和 Extension 战备能量不属于可转移库存。
+- stopCrossShardAid 阻止旧援建配置自动恢复。W31N51 本次仅撤资，不授权 unclaim。
+
 ## v0.78.804 — 2026-12-21 断供房分期核防与节能
 
 - W31N51 双仓 2000 tick 净减 91864 能量。启用 conserveWhenIsolated 的八级房每 25 tick 核对其他自有终端，断连时暂停非紧急升级、烧 Power、普通合成和新 Lab、Nuker、Power Spawn 施工。保留强化、电池解压、保级、抢修与日常塔防，连通后恢复。
