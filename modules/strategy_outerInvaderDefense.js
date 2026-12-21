@@ -16,6 +16,7 @@ const SCOUT = "outerInvaderScout";
 const dangerous = u => u && (u.a > 0 || u.r > 0);
 const hostileCreeps = room => room.getHostileCreeps?.() ?? room.find(FIND_HOSTILE_CREEPS);
 const isInvader = creep => creep.owner?.username === "Invader";
+const isKeeper = creep => creep.owner?.username === "Source Keeper";
 const roomMemory = name => Memory.rooms[name] || (Memory.rooms[name] = {});
 const hasUnclearedGroup = (intel, visible) => intel?.units?.length >= 2
     && (visible || intel.until > Game.time || intel.units.some(u => u?.until > Game.time));
@@ -133,12 +134,15 @@ function observe(room, hostiles = hostileCreeps(room)) {
     }).sort((a,b) => (a?.id || "").localeCompare(b?.id || ""));
     const active = invaders.length > 0;
     const unknown = units.some(u => !u);
-    let mixed = hostiles.some(c=>!isInvader(c)
+    // 中九房只有 Source Keeper / Keeper Lair 是常驻环境，不是混入的第三方威胁；
+    // 把它们算进 mixed 会让 Invader 小队情报永远无法确认截止时间（until=null），
+    // 既卡住 T3RA 专项派兵，也让 Invader 走后 operation 无法按 TTL 结算。
+    let mixed = hostiles.some(c=>!isInvader(c) && !isKeeper(c)
         && (global.StationSources?.outerHostileIsThreat?.(c) ?? true))
         || !!room.controller?.owner && !room.controller.my;
     if ((active || unknown) && !mixed) mixed = room.find(FIND_HOSTILE_STRUCTURES).some(s =>
         s.structureType === STRUCTURE_TOWER || s.structureType === STRUCTURE_RAMPART
-        || s.structureType === STRUCTURE_INVADER_CORE || s.structureType === STRUCTURE_KEEPER_LAIR);
+        || s.structureType === STRUCTURE_INVADER_CORE);
     // Signature includes per-individual active parts and boosts, not just totals.
     const signature = units.map(u => u ? [u.id,u.a,u.r,u.h,u.m,u.boosts.join("+")].join(":") : "?").join("|");
     const raidUntil = active ? Game.time + Math.max(...invaders.map(c=>Number.isFinite(c.ticksToLive)

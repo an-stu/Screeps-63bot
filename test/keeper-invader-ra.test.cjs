@@ -437,7 +437,7 @@ function setupRooms(squad, opts = {}) {
     delete Game.rooms.E56S26; // no vision!
     Memory.rooms.E56S26.outerInvaderIntel = {
         at: Game.time - 5,
-        mixed: true, // keeperLair marks mixed=true in SK rooms
+        mixed: true, // legacy mixed intel saved before SK mixed-classification fix
         unknown: false,
         units: [
             { id: "r1", until: Game.time + 1200, attack: 0, ranged: 30, heal: 0 },

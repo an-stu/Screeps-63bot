@@ -1556,4 +1556,38 @@ assert.ok(/plan\.rounds <= 30/.test(source),
     assert.notEqual(fallback[2], 25, "无坐标兜底也应避开边框中段");
 }
 
+// 中九房常驻的 Source Keeper / Keeper Lair 不得把 Invader 小队误判为 mixed；
+// 否则 intel.until / operation.until 为 null，T3RA 专项派兵和 TTL 结算都会卡住。
+{
+    const { ctx } = load();
+    const roomName = "E56S26";
+    const keeper = { id: "sk-1", owner: { username: "Source Keeper" }, hits: 5000, hitsMax: 5000,
+        pos: makePos(8, 5, roomName) };
+    const inv = invader("inv-sk", 40, 48,
+        { a: 0, r: 3, h: 0, m: 5, ranged: 30, hp: 1000, boosts: [], until: ctx.Game.time + 400 }, roomName);
+    const structures = [{ structureType: C.STRUCTURE_KEEPER_LAIR, pos: makePos(7, 6, roomName) }];
+    const room = makeRoom(roomName, [inv, keeper], structures);
+    ctx.Game.rooms[roomName] = room;
+    let intel = ctx.OuterInvaderDefense.observe(room);
+    assert.equal(intel.mixed, false, "Source Keeper + Keeper Lair 不能把 Invader 情报判成 mixed");
+    assert.equal(intel.unknown, false);
+    assert.equal(intel.until, ctx.Game.time + 400, "Invader 截止时间必须按 TTL 正常算出");
+    const op = ctx.Memory.rooms[roomName].outerInvaderOperation;
+    assert.equal(op.until, ctx.Game.time + 400, "operation.until 必须写入真实截止 tick");
+
+    // Invader 自然到期离场后，即使 Keeper 仍在也应按 TTL 及时结算，而不是永久挂着。
+    room.setHostiles([keeper]);
+    nextTick(ctx, 401);
+    intel = ctx.OuterInvaderDefense.observe(room);
+    assert.equal(intel.mixed, false, "仅剩 Source Keeper 时仍不是 mixed");
+    assert.equal(op.result, "expired-unconfirmed", "Invader 到期后 operation 必须及时结束");
+
+    // 负对照：真实第三方威胁仍必须判成 mixed。
+    const player = { id: "p-1", owner: { username: "OtherPlayer" }, hits: 1000, hitsMax: 1000,
+        pos: makePos(30, 30, roomName) };
+    room.setHostiles([keeper, player]);
+    nextTick(ctx);
+    assert.equal(ctx.OuterInvaderDefense.observe(room).mixed, true, "玩家/其他威胁仍须标为 mixed");
+}
+
 console.log("outer Invader operation regressions passed");

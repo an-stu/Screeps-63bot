@@ -1,3 +1,10 @@
+## v0.78.811 — 2026-12-21 修复中九房 Source Keeper 误判为 mixed 卡死 Invader 计时
+
+- 现场 shard2/E56S26：5 人 Invader 小队（2×3RA + 3×5H，其中 2 只 XLHO2）两波均未派兵；`outerInvaderIntel` 每次只剩 `{units:[], mixed:true, until:null}`，operation `until:null` 一直不结算（第一波 `E56S26:78908268` 直到 78910160 才 expired-unconfirmed，第二波 `E56S26:78912075` 拖到 78913818）。
+- 根因：`OuterInvaderDefense.observe()` 把常驻的 Source Keeper（带 ATTACK/RANGED_ATTACK 部件）和 Keeper Lair 都算作非 Invader 威胁 → `mixed=true`；`confirmedDeadline()` 对 mixed 直接返回 null，导致 `intel.until`/`operation.until` 丢失，`keeperInvaderSquadPlan` 也拿不到有效截止时间。`outerDefenseKeeperInvaderRa` 本就清场即回收，普通任务无 Invader 仍会途中回收。
+- 改动：`strategy_outerInvaderDefense.js` 的 `observe()` 在 mixed 判定中排除 `owner.username === "Source Keeper"` 的 Creep 与 `STRUCTURE_KEEPER_LAIR`；玩家/Invader/其他塔与 core 仍按原规则判 mixed。新增 `test/outer-invader-operation.test.cjs` 回归：Keeper+Lair+Invader 的 `mixed=false`、`until` 与 operation 截止时间正确写入、Invader 到期后 operation 按 TTL 结算；负对照玩家在场仍 `mixed=true`。
+- 说明：E58S26 的 T3RA 专项队仍要求 600 XKHO2 才能 boost（`StationLab.boostAble`），本次同时补足库存后下一波可直接走 `keeperInvaderSquadPlan()`。
+
 ## v0.78.810 — 2026-12-21 降低 init 阶段 CPU
 
 - 线上计时（临时包装已还原）：shard2 `init` 稳态约 1.7-1.8 CPU/tick，其中 `ManagerCreeps.init` 0.82、`ManagerFlags.init` 0.24、`ManagerCrossShard.init` 0.26、`prepareNukeEvacuation` 约 0.20；偶发一次 `prepareNukeEvacuation` 内 14.3 CPU（init 总 15.7，随后 46 tick 复测最大 0.82，形态像 GC 停顿而非核弹扫描常态）。shard3 `init` 平均 0.75（Creeps 0.40、Flags 0.09、CrossShard 每 5 tick 0.07、nuke 0.07）。
