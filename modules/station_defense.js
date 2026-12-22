@@ -1092,9 +1092,10 @@ let pro = {
         let useSafeZone = !!(safeInfo && safeInfo.roomName === obj.pos.roomName
             && safeInfo.cfg && safeInfo.cfg.safeZone && pro.inSafeZone(room, obj.pos));
         let objDist = obj.pos.getRangeTo(base.pos);
-        // 已经比墙更靠近主房：就在这一侧修，不再为「换边」乱走。
-        if (creep.pos.getRangeTo(base.pos) < objDist
-            && (!useSafeZone || creep.pos.getRangeTo(obj.pos) <= 3)) return null;
+        // Moving across the base-distance contour must not switch between
+        // the wall and the selected stand until repair is actually in range.
+        const inside = creep.pos.getRangeTo(base.pos) < objDist;
+        if (inside && creep.pos.getRangeTo(obj.pos) <= 3) return null;
         let key = obj.id || (obj.pos.roomName + ":" + obj.pos.x + ":" + obj.pos.y);
         let cached = creep.memory && creep.memory.repairWallStand;
         if (cached && cached.key === key) {
@@ -1102,6 +1103,7 @@ let pro = {
             if (!useSafeZone || (pro.inSafeZone(room, cachedPos)
                 && cachedPos.getRangeTo(base.pos) < objDist)) return cachedPos;
         }
+        if (inside && !useSafeZone) return null;
         // 同一面 rampart 允许多只 worker，但站位要错开：避开队友已记住的
         // 工作格；实在没有空位时才允许共用（用户 2026-12-03：尽量不同位置）。
         let taken = null;

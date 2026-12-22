@@ -1,3 +1,8 @@
+## v0.78.812 — 2026-12-23 修复修墙工往返换目标
+
+- 零点巡检发现 shard2/E53S21 的 worker 在 (11,25) 与 (11,26) 间往返超过 40 tick，能量 850、目标 hits 80801 均无变化。跨过与 Storage 等距的边界后，寻路在墙体和内侧站位之间切换。
+- 已分配的工作格在进入维修范围前保持有效，到达主房侧且可维修时仍就地工作。未分配站位的普通房保留原始按范围接近逻辑。JS 和 TS 均增加回归，未部署。
+
 ## v0.78.811 — 2026-12-21 修复中九房 Source Keeper 误判为 mixed 卡死 Invader 计时
 
 - 现场 shard2/E56S26：5 人 Invader 小队（2×3RA + 3×5H，其中 2 只 XLHO2）两波均未派兵；`outerInvaderIntel` 每次只剩 `{units:[], mixed:true, until:null}`，operation `until:null` 一直不结算（第一波 `E56S26:78908268` 直到 78910160 才 expired-unconfirmed，第二波 `E56S26:78912075` 拖到 78913818）。

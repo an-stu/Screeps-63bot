@@ -407,3 +407,19 @@ function makeRoom(ctx, { name = "E53S21", level = 8, storageEnergy = 50000, hasS
 }
 
 console.log("rampart repair energy-floor checks passed");
+
+// Keep a stable destination across the storage-distance contour.
+{
+    const ctx = load();
+    const pos = (x,y) => new ctx.RoomPosition(x,y,"E53S21");
+    const room = {name:"E53S21",storage:{pos:pos(6,14)}};
+    const wall = {id:"wall",structureType:"rampart",room,pos:pos(18,26)};
+    const worker = {room, memory:{repairWallStand:{key:"wall",x:15,y:23}}};
+    for (const y of [26,25,24]) {
+        worker.pos = pos(11,y);
+        const stand = ctx.StationDefense.repairWallApproachPos(worker,wall);
+        assert.deepEqual([stand?.x,stand?.y],[15,23]);
+    }
+    worker.pos = pos(15,23);
+    assert.equal(ctx.StationDefense.repairWallApproachPos(worker,wall),null);
+}
