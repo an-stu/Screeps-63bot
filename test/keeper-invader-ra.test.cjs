@@ -257,12 +257,17 @@ function setupRooms(squad, opts = {}) {
 {
     const { home, target } = setupRooms(makeE56Squad(1200));
     const plan = SS.keeperInvaderSquadPlan(target, home, Memory.rooms.E56S26.stationSources.s1);
-    assert(plan, "Should plan 20RA(XKHO2) for live 5-man E56S26 squad at TTL=1200");
+    assert(plan, "Should plan XGHO2-shield 16RA(XKHO2) for live 5-man E56S26 squad at TTL=1200");
     assert.strictEqual(plan.body.length, 50);
-    assert.strictEqual(plan.body.filter(p => p === "ranged_attack").length, 20);
-    assert.strictEqual(plan.body.filter(p => p === "heal").length, 5);
+    assert.strictEqual(plan.body.filter(p => p === "ranged_attack").length, 16);
+    assert.strictEqual(plan.body.filter(p => p === "heal").length, 4);
+    assert.strictEqual(plan.body.filter(p => p === "tough").length, 5);
     assert.strictEqual(plan.body.filter(p => p === "move").length, 25);
-    assert.strictEqual(JSON.stringify(plan.boostRes), JSON.stringify({ XKHO2: 600 }));
+    assert.strictEqual(plan.body[0], "tough");
+    assert.strictEqual(plan.body[5], "heal");
+    assert.strictEqual(plan.body[9], "ranged_attack");
+    assert.strictEqual(plan.body[25], "move");
+    assert.strictEqual(JSON.stringify(plan.boostRes), JSON.stringify({ XGHO2: 150, XKHO2: 480 }));
 
     // Reject marginal/dying waves (150 + 50 + 110 + 30 + 600 = 940 required)
     const r612 = setupRooms(makeE56Squad(612));
@@ -299,21 +304,31 @@ function setupRooms(squad, opts = {}) {
     const rTower = setupRooms(makeE56Squad(1400), { structures: [{ structureType: "tower" }] });
     assert.strictEqual(SS.keeperInvaderSquadPlan(rTower.target, rTower.home, Memory.rooms.E56S26.stationSources.s1), null);
 
-    // Reject small 2-unit low-heal wave
+    // Reject small 2-unit low-heal low-DPS wave (2 unboosted 3RA = 60 ranged/t < 180)
     const small = makeE56Squad(1400).slice(0, 2);
     const rSmall = setupRooms(small);
     assert.strictEqual(SS.keeperInvaderSquadPlan(rSmall.target, rSmall.home, Memory.rooms.E56S26.stationSources.s1), null);
+
+    // Allow 2-unit T3 high-DPS wave (2 XKHO2 3RA rangers = 240 ranged/t >= 180)
+    const t3Pair = [
+        makeCreep("tr1", { owner: "Invader", pos: makePos(40, 12), ttl: 1200, body: makeBody([["tough", 2, "XGHO2"], ["move", 5], ["ranged_attack", 3, "XKHO2"]]) }),
+        makeCreep("tr2", { owner: "Invader", pos: makePos(42, 13), ttl: 1200, body: makeBody([["tough", 2, "XGHO2"], ["move", 5], ["ranged_attack", 3, "XKHO2"]]) }),
+    ];
+    const rT3Pair = setupRooms(t3Pair);
+    const t3Plan = SS.keeperInvaderSquadPlan(rT3Pair.target, rT3Pair.home, Memory.rooms.E56S26.stationSources.s1, "E56S26");
+    assert(t3Plan, "2 T3 XKHO2 rangers (240 ranged/t) must trigger T3RA squad");
 }
 
-// 2. trySpawnOuterDefenser spawns 1 boosted 20RA without requireFullT3 and prevents double-spawn while boosting
+// 2. trySpawnOuterDefenser spawns 1 boosted squad without requireFullT3 and prevents double-spawn while boosting
 {
     const { home } = setupRooms(makeE56Squad(1200));
     const name = SS.trySpawnOuterDefenser("E56S26", home, true);
     assert.strictEqual(name, "def_ra_1");
     assert(sandbox._spawned, "Should spawn keeperInvaderRa defender");
-    assert.strictEqual(sandbox._lastBoostArgs.opts, undefined, "Must NOT pass requireFullT3 (5H/25M are unboosted!)");
+    assert.strictEqual(sandbox._lastBoostArgs.opts, undefined, "Must NOT pass requireFullT3 (HEAL/MOVE are unboosted!)");
     assert.strictEqual(Game.creeps[name].memory.keeperInvaderRa, true);
     assert.strictEqual(Game.creeps[name].memory.directRecycle, true);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(Game.creeps[name].memory.squadBoostRes)), { XGHO2: 150, XKHO2: 480 });
     assert.strictEqual(Game.creeps[name].headTask().taskName, "boostCreepBodyPart");
 
     // Second call while still boosting must NOT double-spawn

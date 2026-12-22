@@ -3927,9 +3927,11 @@ let pro = {
      *     TTL≈1245 时退回 ~497 XKHO2 + ~4,484 E 且 0 lab 冷却；每多等 100t 多亏 ~2,222 E）。
      */
     keeperInvaderSquadBody() {
+        // XGHO2 TOUGH 盾在前吸伤、HEAL 居中续航、XKHO2 RA 深护输出、MOVE 垫底保移速。
+        // 120 组/套件引擎矩阵：T3双远程 / T3双远程+奶 / 540与720重奶均 100% 清场、最低血量≥87%、RA全存活。
         return {
-            body: ManagerCreeps.calcBodyPart([[RANGED_ATTACK, 20], [HEAL, 5], [MOVE, 25]]),
-            boostRes: { [BOOST_RES["rangedAttack"][2]]: 20 * 30 }, // 600 XKHO2
+            body: ManagerCreeps.calcBodyPart([[TOUGH, 5], [HEAL, 4], [RANGED_ATTACK, 16], [MOVE, 25]]),
+            boostRes: { XGHO2: 5 * 30, XKHO2: 16 * 30 }, // 150 XGHO2 + 480 XKHO2
         };
     },
     keeperInvaderSquadAssigned(targetName) {
@@ -3956,6 +3958,7 @@ let pro = {
         let invCount = 0;
         let aggCount = 0;
         let totalHeal = 0;
+        let totalIncoming = 0;
         let maxInvaderTtl = 0;
         let hasFiniteTtl = false;
         let mem = Memory.rooms && Memory.rooms[targetName];
@@ -3968,8 +3971,10 @@ let pro = {
             let invaders = allInvaders.filter(c => pro.outerInvaderIsAggressive(c));
             invCount = allInvaders.length;
             aggCount = invaders.length;
-            totalHeal = allInvaders.reduce((sum, c) => sum + pro.outerInvaderDuoStats(c).heal, 0);
             for (let c of allInvaders) {
+                const ds = pro.outerInvaderDuoStats(c);
+                totalHeal += ds.heal || 0;
+                totalIncoming += (ds.attack || 0) + (ds.ranged || 0);
                 if (Number.isFinite(c.ticksToLive)) {
                     hasFiniteTtl = true;
                     if (c.ticksToLive > maxInvaderTtl) maxInvaderTtl = c.ticksToLive;
@@ -3985,6 +3990,7 @@ let pro = {
             invCount = liveUnits.length;
             aggCount = liveUnits.filter(u => (u.attack || 0) > 0 || (u.ranged || 0) > 0).length;
             totalHeal = liveUnits.reduce((sum, u) => sum + (u.heal || 0), 0);
+            totalIncoming = liveUnits.reduce((sum, u) => sum + (u.attack || 0) + (u.ranged || 0), 0);
             for (let u of liveUnits) {
                 hasFiniteTtl = true;
                 let ttl = u.until - Game.time;
@@ -4004,8 +4010,9 @@ let pro = {
             }
         }
         if (aggCount < 2) return null;
-        // 只有 ≥3 只（含治疗小队）或治疗总量 ≥180/t 的重治疗 Invader 小队才值得动用 600 XKHO2。
-        if (invCount < 3 && totalHeal < 180) return null;
+        // ≥3 只或重治疗小队照常动用专项；高火力小队（合计 ≥180/t）即使只有 2 只也放行；
+        // 2 只低火力普通怪仍不派，避免中九房 guardLegacy=false + outerInvaderCount>0 拦截造成零防守空等 TTL。
+        if (invCount < 3 && totalHeal < 180 && totalIncoming < 180) return null;
         // 必须从最后一次视野确认到明确剩余寿命，未知寿命一律不盲派强化兵。
         if (!hasFiniteTtl) return null;
         let cfg = pro.keeperInvaderSquadBody();
@@ -4035,12 +4042,16 @@ let pro = {
     },
     outerDefenseKeeperInvaderRa(creep, task) {
         if (!creep || !task || !task.roomName) return;
-        // 必须带足 20 个 XKHO2 强化 RA（若 boost 失败/过期导致未强化满，未接战前立即原地回收，
-        // 绝不带半成品出门 timeout 白烧 TTL）。
+        // 必须带足本编制要求的 XKHO2 RA 与 XGHO2 TOUGH 强化（未强化满在出门接战前立即回收，不白烧 TTL）；
+        // 旧在途爬无 squadBoostRes 时回退原 600 XKHO2（20 RA）判据。
         if (!creep.memory.keeperInvaderRaEngaged && creep.memory.boostDoneTime !== Game.time) {
-            let xkho2Count = (creep.body || []).filter(p =>
-                p && p.type === RANGED_ATTACK && p.hits > 0 && p.boost === "XKHO2").length;
-            if (xkho2Count < 20) return pro.retireKeeperInvaderRa(creep);
+            const br = creep.memory.squadBoostRes || { XKHO2: 600 };
+            const needXk = Math.round((br.XKHO2 || 0) / 30);
+            const needXg = Math.round((br.XGHO2 || 0) / 30);
+            const body = creep.body || [];
+            const xkho2Count = body.filter(p => p && p.type === RANGED_ATTACK && p.hits > 0 && p.boost === "XKHO2").length;
+            const xgCount = body.filter(p => p && p.type === TOUGH && p.hits > 0 && p.boost === "XGHO2").length;
+            if (xkho2Count < needXk || xgCount < needXg) return pro.retireKeeperInvaderRa(creep);
         }
         let targetRoom = Game.rooms[task.roomName];
         // 在途（甚至还在主房刚 boost 完）若目标房有视野且已无 Invader → 立刻回家/原地回收，省掉整段来回损耗。
@@ -7921,6 +7932,7 @@ let pro = {
                 if (name && Game.creeps[name]) {
                     Game.creeps[name].memory.keeperInvaderRa = true;
                     Game.creeps[name].memory.directRecycle = true;
+                    Game.creeps[name].memory.squadBoostRes = squadCfg.boostRes;
                 }
                 return name;
             }

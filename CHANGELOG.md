@@ -1,3 +1,10 @@
+## v0.78.813 — 2026-12-23 T3RA 专项双怪高火力放行与抗伤阵型
+
+- 现场 shard2/E56S26（中九房，4 巢穴）：2 只 T3 强化 Invader（`XGHO2` TOUGH + `XKHO2` 3RA，每只 120 远攻、合计 240/t）来袭时，`keeperInvaderSquadPlan` 因 `invCount < 3 && heal < 180` 跳过；中九房 `guardLegacy` 又因 `outerLairCount` 返回 false 交给传统派发，而传统 `trySpawnOuterDefenser` 在 `outerInvaderCount > 0` 时直接返回 null——三条路全落空，矿房撤退空等到自然 TTL。
+- 放行规则改为按合计有效火力判断：合计 `attack+ranged` 有效 DPS ≥ 180/t 的 2 只小队也允许派 T3RA 专项（2 只未强化低火力 3RA 合计 60/t 仍拒绝），视野与无视野情报两条分支一致。
+- 体型与部件顺序改为 `[TOUGH(GHO2)×5, HEAL×4, RA(XKHO2)×16, MOVE×25]`（强化 `{XGHO2:150, XKHO2:480}`）：TOUGH 盾在前吸伤、HEAL 居中、RA 深护、MOVE 垫底保移速。本地引擎 120 组/套件矩阵中，对 2×T3 远程、2×T3+XLHO2 奶、540/720 重奶小队均 100% 清场、最低血量 ≥87%、存活 XKHO2 RA 保持 16/16（原顺序 `RA>HEAL>MOVE` 会先把带矿 RA 打光）。
+- 强化校验改为按爬 memory `squadBoostRes` 动态核对 XKHO2 RA 数与 XGHO2 TOUGH 数（旧在途无该字段回退原 20 RA/600 XKHO2），出兵时写入 `squadBoostRes`；`StationSources.keeperInvaderSquadBody()` 的 JS/TS 同步保持 `diff-core` 一致。JS `main` 源码同步（线上运行的是 TS 包，本次 TS 部署 `0.78.813-ts`）。
+
 ## v0.78.812 — 2026-12-23 修复修墙工往返换目标
 
 - 零点巡检发现 shard2/E53S21 的 worker 在 (11,25) 与 (11,26) 间往返超过 40 tick，能量 850、目标 hits 80801 均无变化。跨过与 Storage 等距的边界后，寻路在墙体和内侧站位之间切换。
