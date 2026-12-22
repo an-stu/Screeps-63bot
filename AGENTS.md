@@ -11,6 +11,11 @@
 shard3 是成熟基地（14 房全 RCL8、20 CPU），shard2 是主要发育方向（10 房 RCL6~7、250 CPU）；
 代码部署是全局的，两片同时生效。
 
+## GitHub 同步硬性规则（用户 2026-12-22）
+
+- **每次改动都必须提交并推送 GitHub**：任何代码、脚本、测试或配置改动验证通过后，当次会话立即 commit 并 `git push` 到 GitHub（`origin/main` 或当前分支），不能只留本地未推提交，也不能只部署到游戏而不推源码。
+- 按具体文件名 `git add`（禁止 `git add -A`/`git add .`），绝不提交 token、`screeps.json`、临时文件；push 前若远端有新提交先 `git fetch` + `git pull --rebase`，`github.com` 阻断时重试或走 Git Data API 兜底。
+
 ## 发布与部署策略（用户 2026-12-07）
 
 - **默认只推 GitHub、不上传游戏**：改完代码 → 构建/全量测试 → 提交 → 推送；
